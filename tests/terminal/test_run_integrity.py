@@ -233,6 +233,51 @@ def test_stopping_at_a_satisfied_check_in_stops_the_run(proj, fake) -> None:
     assert statuses(run.id) == [("t1", "stopped", "checkin")]
 
 
+@pytest.mark.parametrize("max_iterations", [1, 2])
+def test_resuming_a_held_satisfied_check_in_reverifies_and_asks_again(proj, fake, max_iterations) -> None:
+    """Commit 13 A1, bite target: nothing changed since the stop, so the resume re-verifies the claim with no
+    model call and asks the same check-in again. With one iteration it needs none left; with two, an iteration
+    wrongly launched would reach the model."""
+    make_plan(proj, task("t1", **{**NEW_TASK, "max_iterations": max_iterations}))
+    fake.responses += [*claim_turn(real_test("def test_new():\n    pass\n"), claim("already true"))]
+    ui = UI()
+    ui.satisfied_choices.append("stop")
+    run = runner_for(proj, fake, ui, Runner(PASSES, cf=lambda tmp: PASSES)).run("mathx")
+    assert statuses(run.id) == [("t1", "stopped", "checkin")]
+    calls = len(fake.bodies())
+    # Scripted so a resume that wrongly launches an iteration reaches the assertions.
+    fake.responses += [*claim_turn(claim("again")), lessons_reply()]
+    ui2 = UI()
+    runner = Runner(PASSES, PASSES, PASSES, cf=lambda tmp: PASSES)
+    again = runner_for(proj, fake, ui2, runner).run("mathx")
+    assert len(fake.bodies()) == calls, "no model call on the resume"
+    (info,) = ui2.satisfied_checkins
+    assert (info.task, info.evidence) == ("t1", "already true"), "the same check-in, the stored claim"
+    assert statuses(again.id) == [("t1", "satisfied_at_base", None)]
+    assert len(runner.cf_calls) == 1, "the claim was verified again at the start commit"
+    t1 = planruns.task(again.id, "t1")
+    assert t1.iterations == 1 and len(loop.load_state(t1.run_id)["iterations"]) == 1
+
+
+def test_a_held_claim_that_no_longer_verifies_runs_a_new_iteration(proj, fake) -> None:
+    make_plan(proj, task("t1", **{**NEW_TASK, "max_iterations": 2}))
+    fake.responses += [*claim_turn(real_test("def test_new():\n    pass\n"), claim("already true"))]
+    ui = UI()
+    ui.satisfied_choices.append("stop")
+    run = runner_for(proj, fake, ui, Runner(PASSES, cf=lambda tmp: PASSES)).run("mathx")
+    assert statuses(run.id) == [("t1", "stopped", "checkin")]
+    calls = len(fake.bodies())
+    fake.responses += [*turn(IMPL, done="X"), lessons_reply()]
+    ui2 = UI()
+    # The re-verify's check passes, but at the start commit the red test now fails: the claim no longer holds.
+    runner = Runner(PASSES, PASSES, pytest_out(passed=3), cf=lambda tmp: IMPORT_ERROR)
+    again = runner_for(proj, fake, ui2, runner).run("mathx")
+    assert len(fake.bodies()) > calls, "a new iteration ran"
+    assert ui2.satisfied_checkins == []
+    assert any("no longer verifies" in s for s in ui2.said)
+    assert planruns.task(again.id, "t1").iterations == 2
+
+
 def test_an_unverified_satisfied_claim_is_refused(proj, fake) -> None:
     """Break 6 target: the goal does NOT hold at the start commit (the red test fails there)."""
     make_plan(proj, task("t1", **{**NEW_TASK, "max_iterations": 2}))

@@ -360,12 +360,14 @@ def test_migrates_a_version_3_queue_keeping_rows(state_root) -> None:
     import sqlite3
 
     state_root.mkdir(parents=True, exist_ok=True)
+    from queue_fixtures import CHANGESETS, V3_PROPOSALS  # frozen v3 DDL, never derived from the current code
+
     con = sqlite3.connect(queue.queue_path())
-    con.execute(queue._TABLE.format(name="proposals").replace(",\n                                    'superseded'", ""))
+    con.execute(V3_PROPOSALS)
     con.execute("INSERT INTO proposals (id, vault, rel_path, kind, content, source, summary, created_at, updated_at, "
                 "status, target_path) VALUES ('old3', 'alpha', 'plans/p-v1.md', 'create', 'x', 'claude', 's', 't', "
                 "'t', 'pending', '/t')")
-    for ddl in queue._CHANGESETS:
+    for ddl in CHANGESETS:
         con.execute(ddl)
     con.execute("PRAGMA user_version = 3")
     con.commit()

@@ -131,9 +131,67 @@ SAMPLE_PLAN_ROWS_V6 = tuple(
              "'2026-11-27T04:01:00+00:00', '2026-11-27T04:01:00+00:00', NULL)", 1)
     if sql.startswith("INSERT INTO plan_runs") else sql for sql in SAMPLE_PLAN_ROWS)
 
+# v7 (commit 12c), written out whole: the last schema with status CHECKs.
+V7_PLAN_RUNS = (
+    """CREATE TABLE plan_runs (
+        id             TEXT PRIMARY KEY,
+        plan_change_id TEXT NOT NULL,
+        project        TEXT NOT NULL,
+        slug           TEXT NOT NULL,
+        version        INTEGER NOT NULL,
+        branch         TEXT NOT NULL,
+        worktree_path  TEXT NOT NULL,
+        wt_slug        TEXT NOT NULL,
+        status         TEXT NOT NULL CHECK (status IN ('pending', 'running', 'done', 'stopped', 'failed')),
+        stop_reason    TEXT CHECK (stop_reason IS NULL OR stop_reason IN ('question', 'checkin', 'daily_cap',
+                       'interrupted', 'preflight', 'max_iterations', 'budget', 'honest_done_refused', 'final_suite')),
+        stop_text      TEXT,
+        started_at     TEXT NOT NULL,
+        ended_at       TEXT,
+        updated_at     TEXT NOT NULL,
+        final_output   TEXT,
+        merged_sha     TEXT
+    )""",
+    "CREATE INDEX plan_runs_by_plan ON plan_runs (project, plan_change_id)",
+    """CREATE TABLE plan_tasks (
+        plan_run_id   TEXT NOT NULL REFERENCES plan_runs (id),
+        task_id       TEXT NOT NULL,
+        idx           INTEGER NOT NULL,
+        summary       TEXT NOT NULL,
+        status        TEXT NOT NULL CHECK (status IN ('pending', 'running', 'done', 'stopped', 'failed',
+                      'satisfied_at_base')),
+        stop_reason   TEXT CHECK (stop_reason IS NULL OR stop_reason IN ('question', 'checkin', 'daily_cap',
+                      'interrupted', 'preflight', 'max_iterations', 'budget', 'honest_done_refused')),
+        run_id        TEXT,
+        base          TEXT,
+        baseline      TEXT,
+        iterations    INTEGER NOT NULL DEFAULT 0,
+        cost_usd      REAL NOT NULL DEFAULT 0,
+        text          TEXT,
+        started_at    TEXT,
+        ended_at      TEXT,
+        batches       TEXT,
+        satisfied_sha TEXT,
+        PRIMARY KEY (plan_run_id, task_id)
+    )""",
+)
+SAMPLE_PLAN_ROWS_V7 = (
+    *(sql.replace("'3 passed')", "'3 passed', 'abc1234')").replace(", NULL)", ", NULL, NULL)")
+      if sql.startswith("INSERT INTO plan_runs") else sql for sql in SAMPLE_PLAN_ROWS_V6 if "plan_runs" in sql[:22]),
+    "INSERT INTO plan_tasks VALUES ('pr000000000001', 't1', 1, 'multiply', 'done', NULL, 'r1', 'abc', "
+    "'{\"exit_code\": 1}', 1, 0.0021, NULL, 's', 'e', '[{\"stop\": \"done\"}]', NULL)",
+    "INSERT INTO plan_tasks VALUES ('pr000000000001', 't2', 2, 'cli', 'satisfied_at_base', NULL, 'r2', 'def', "
+    "'{\"empty\": true}', 2, 0.0042, 'it held', 's', 'e', '[]', 'def')",
+    "INSERT INTO plan_tasks VALUES ('pr000000000002', 't1', 1, 'cli', 'stopped', 'checkin', 'r3', 'ghi', NULL, 1, "
+    "0.001, 'held', 's', NULL, NULL, NULL)",
+    "INSERT INTO plan_tasks VALUES ('pr000000000003', 't1', 1, 'io', 'failed', 'preflight', NULL, NULL, NULL, 0, 0, "
+    "'red test already passes', NULL, 'e', NULL, NULL)",
+)
+
 DDL = {3: (V3_PROPOSALS, *CHANGESETS, INDEX), 4: (V4_PROPOSALS, *CHANGESETS, INDEX),
-       5: (V4_PROPOSALS, *CHANGESETS, INDEX, *V5_PLAN_RUNS), 6: (V4_PROPOSALS, *CHANGESETS, INDEX, *V6_PLAN_RUNS)}
-SAMPLE_ROWS = {5: SAMPLE_PLAN_ROWS, 6: SAMPLE_PLAN_ROWS_V6}
+       5: (V4_PROPOSALS, *CHANGESETS, INDEX, *V5_PLAN_RUNS), 6: (V4_PROPOSALS, *CHANGESETS, INDEX, *V6_PLAN_RUNS),
+       7: (V4_PROPOSALS, *CHANGESETS, INDEX, *V7_PLAN_RUNS)}
+SAMPLE_ROWS = {5: SAMPLE_PLAN_ROWS, 6: SAMPLE_PLAN_ROWS_V6, 7: SAMPLE_PLAN_ROWS_V7}
 
 COLUMNS = ("id", "vault", "rel_path", "kind", "content", "base_sha256", "base_content", "source", "summary",
            "created_at", "updated_at", "status", "status_reason", "commit_sha", "target_path", "repo_path",
@@ -219,6 +277,15 @@ def dump(path: Path) -> dict[str, Any]:
         out["changesets"] = [r for r in con.execute("SELECT * FROM changesets ORDER BY id")]
         out["changeset_paths"] = [r for r in con.execute("SELECT * FROM changeset_paths ORDER BY changeset_id, seq")]
         return out
+    finally:
+        con.close()
+
+
+def all_table_sql(path: Path) -> dict[str, str]:
+    """{name: sql} for every table and index in the file."""
+    con = sqlite3.connect(path)
+    try:
+        return dict(con.execute("SELECT name, sql FROM sqlite_master WHERE sql IS NOT NULL ORDER BY name"))
     finally:
         con.close()
 

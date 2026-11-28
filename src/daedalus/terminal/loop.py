@@ -373,16 +373,49 @@ class Loop:
             raise GoalError("no paused or stopped run to resume" + (f" with id {run_id}" if run_id else ""))
         return self.continue_run(candidates[-1], guidance)
 
+    def held_unchanged(self, state: dict, guidance: str | None = None) -> str | None:
+        """What a check-in held back, if resuming needs no new iteration: "done" (an honestly done iteration) or
+        "satisfied" (a verified report_already_satisfied), with no guidance and nothing changed since. Else None."""
+        last = state["iterations"][-1] if state["iterations"] else None
+        held_at_checkin = state.get("pause") == "checkin" or state.get("stop_reason") == "stopped at a check-in"
+        if not held_at_checkin or last is None or guidance or not self._unchanged_since(state, last):
+            return None
+        if last["done"]:
+            return "done"
+        if last.get("satisfied") and last.get("claim"):
+            return "satisfied"
+        return None
+
     def continue_run(self, state: dict, guidance: str | None = None) -> dict:
         """Resume a paused or stopped run from its saved state (its baseline is the one in ``state``)."""
         last = state["iterations"][-1] if state["iterations"] else None
-        held_at_checkin = state.get("pause") == "checkin" or state.get("stop_reason") == "stopped at a check-in"
-        if held_at_checkin and last is not None and last["done"] and not guidance and self._unchanged_since(state, last):
+        held = self.held_unchanged(state, guidance)
+        if held == "done":
             # The check-in held back an iteration that was honestly done; resuming is Mohamed's go-ahead.
             state["status"], state["pause"] = "running", None
             self.ui.say(f"Resuming {state['run_id']}: iteration {last['n']} was done and held at a check-in; "
                         "nothing has changed since, so it finishes as done.", "bold")
             return self.finish(state, "done")
+        if held == "satisfied":
+            # ★ The same claim, on the same head: verify it again (no model call), then ask the same check-in again.
+            # A new iteration runs only if the claim no longer verifies.
+            state["status"], state["pause"] = "running", None
+            recheck: dict[str, Any] = {"claim": last["claim"]}
+            self._check(state, recheck, claim=True)
+            if recheck.get("satisfied"):
+                self.ui.say(f"Resuming {state['run_id']}: iteration {last['n']}'s claim that the goal already holds "
+                            "was held at a check-in; nothing has changed since, and it verified again.", "bold")
+                choice = self.satisfied_checkin(state, last)
+                if choice == "accept":
+                    return self.finish(state, "satisfied_at_base")
+                if choice == "paused":
+                    return state
+                return self.finish(state, "stopped at a check-in")
+            last["satisfied"] = False
+            last["reverified"] = recheck.get("verdict")
+            save(state)
+            self.ui.say(f"Iteration {last['n']}'s claim no longer verifies ({recheck.get('verdict')}); "
+                        "a new iteration runs.", "yellow")
         if state["status"] == "stopped" and state.get("cumulative"):
             # A plan task: its limits are totals over every batch, already set by /run; nothing is granted.
             state.setdefault("batches", [{"started": state["started"], "spent_before": 0.0}]).append(

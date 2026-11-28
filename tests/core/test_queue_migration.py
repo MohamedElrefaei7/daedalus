@@ -6,7 +6,8 @@ import hashlib
 import sqlite3
 
 import pytest
-from queue_fixtures import V3_STATUSES, build_queue, dump, sample_changesets, sample_proposals, table_sql
+from queue_fixtures import (V3_STATUSES, all_table_sql, build_queue, dump, sample_changesets, sample_proposals,
+                            table_sql)
 
 from daedalus.core import queue
 from daedalus.terminal import ledger
@@ -63,7 +64,7 @@ def test_v3_to_v4_keeps_every_row_and_column(v3) -> None:
     assert after["changesets"] == before["changesets"] and len(after["changesets"]) == len(sets)
     assert after["changeset_paths"] == before["changeset_paths"] and len(after["changeset_paths"]) == len(paths)
     assert [p[5] for p in after["changeset_paths"]][:3] == [b"# x\n", b"answered: true\n", None]  # BLOBs intact
-    assert "superseded" in table_sql(v3, "proposals")
+    assert "superseded" not in table_sql(v3, "proposals") and "proposal_statuses" in table_sql(v3, "proposals")
     assert table_sql(v3, "proposals_by_status") is not None and table_sql(v3, "proposals_new") is None
     assert _ledger_digest() == ledger_before  # the queue migration never touches the ledger
     assert queue.transition(before["proposals"][0]["id"], "pending", "superseded")  # the new status works
@@ -94,7 +95,7 @@ def test_a_failed_rebuild_leaves_the_file_at_v3_with_every_row(v3, monkeypatch) 
         con.close()
 
 
-# v4 → v5 (commit 12): plan runs. Only tables are added; the proposals table isn't rebuilt. -------
+# v4 → current: v4 → v5 (commit 12) only added the plan-run tables; since v8 one rebuild covers every older file. ---
 
 @pytest.fixture
 def v4(state_root, monkeypatch):
@@ -113,13 +114,13 @@ def test_v4_to_v5_adds_the_plan_run_tables_and_keeps_every_row(v4) -> None:
     assert after["user_version"] == queue.SCHEMA_VERSION >= 5
     assert {k: v for k, v in after.items() if k != "user_version"} == \
         {k: v for k, v in before.items() if k != "user_version"}
-    assert table_sql(v4, "proposals") == proposals_sql, "v4 → v5 must not rebuild the proposals table"
+    assert table_sql(v4, "proposals") != proposals_sql and "proposal_statuses" in table_sql(v4, "proposals")
     assert table_sql(v4, "plan_runs") and table_sql(v4, "plan_tasks") and table_sql(v4, "plan_runs_by_plan")
 
 
 class _FailsAddingPlanTasks(sqlite3.Connection):
     def execute(self, sql, *args):
-        if "CREATE TABLE IF NOT EXISTS plan_tasks" in sql:
+        if sql.strip().startswith("CREATE TABLE plan_tasks"):
             raise sqlite3.OperationalError("injected: disk I/O error")
         return super().execute(sql, *args)
 
@@ -164,10 +165,10 @@ def test_v5_to_v6_rebuilds_plan_runs_keeping_every_row(v5) -> None:
     # + final_output (v6) and merged_sha (v7); plan_tasks + batches and satisfied_sha (v7)
     assert [r[:-2] for r in runs_after] == runs_before and all(r[-2:] == (None, None) for r in runs_after)
     assert [r[:-2] for r in tasks_after] == tasks_before and all(r[-2:] == (None, None) for r in tasks_after)
-    assert "satisfied_at_base" in table_sql(v5, "plan_tasks") and tasks_sql != table_sql(v5, "plan_tasks")
+    assert "task_statuses" in table_sql(v5, "plan_tasks") and tasks_sql != table_sql(v5, "plan_tasks")
     assert {k: v for k, v in dump(v5).items() if k != "user_version"} == \
         {k: v for k, v in before.items() if k != "user_version"}
-    assert "final_suite" in table_sql(v5, "plan_runs") and table_sql(v5, "plan_runs_by_plan")
+    assert "run_stop_reasons" in table_sql(v5, "plan_runs") and table_sql(v5, "plan_runs_by_plan")
     from daedalus.core import planruns
 
     planruns.set_run("pr000000000001", "failed", reason="final_suite", text="t", final_output="1 failed")
@@ -207,7 +208,7 @@ def test_v6_to_v7_keeps_every_plan_row(v6) -> None:
         assert con.execute("PRAGMA foreign_key_check").fetchall() == []
         assert con.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
     runs_after, tasks_after = _plan_rows(v6)
-    assert dump(v6)["user_version"] == 7
+    assert dump(v6)["user_version"] == queue.SCHEMA_VERSION
     assert [r[:-1] for r in runs_after] == runs_before and all(r[-1] is None for r in runs_after)
     assert [r[:-2] for r in tasks_after] == tasks_before
     assert {k: v for k, v in dump(v6).items() if k != "user_version"} == \
@@ -234,3 +235,87 @@ def test_a_failed_v7_migration_leaves_the_file_at_v6(v6, monkeypatch) -> None:
         queue.connect()
     monkeypatch.setattr(queue.sqlite3, "connect", real_connect)
     assert dump(v6) == before and _plan_rows(v6) == rows and table_sql(v6, "plan_tasks_new") is None
+
+
+# v7 → v8 (commit 12c follow-ups): the last rebuild. Every status CHECK becomes a foreign key to a reference table. ---
+
+@pytest.fixture
+def v7(state_root, monkeypatch):
+    monkeypatch.setattr(queue, "_reconciling", True)
+    build_queue(queue.queue_path(), 7, proposals=sample_proposals((*V3_STATUSES, "superseded")))
+    return queue.queue_path()
+
+
+def test_v7_to_v8_keeps_every_row_and_moves_every_check_into_a_reference_table(v7) -> None:
+    before, plan_before = dump(v7), _plan_rows(v7)
+    assert "CHECK (status IN" in table_sql(v7, "plan_tasks")
+    with queue.connect() as con:
+        assert con.execute("PRAGMA foreign_key_check").fetchall() == []
+        assert con.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+        assert con.execute("PRAGMA foreign_keys").fetchone()[0] == 1
+        for table, values in queue.reference_values().items():
+            assert {r[0] for r in con.execute(f"SELECT name FROM {table}")} == set(values), table
+    assert dump(v7) == {**before, "user_version": queue.SCHEMA_VERSION}
+    assert _plan_rows(v7) == plan_before, "every column of every plan row"
+    for name, sql in all_table_sql(v7).items():
+        assert "status IN" not in sql and "stop_reason IN" not in sql, f"{name} still has a status CHECK"
+        assert not name.endswith("_new")
+    assert table_sql(v7, "proposals_by_status") and table_sql(v7, "plan_runs_by_plan")
+
+
+def test_a_failed_v8_migration_leaves_the_file_at_v7(v7, monkeypatch) -> None:
+    before, rows, ddl = dump(v7), _plan_rows(v7), all_table_sql(v7)
+    real_connect = sqlite3.connect
+
+    class _Fails(sqlite3.Connection):
+        def execute(self, sql, *args):
+            if sql.strip() == "DROP TABLE plan_runs":  # after proposals and changesets are already rebuilt
+                raise sqlite3.OperationalError("injected: disk I/O error")
+            return super().execute(sql, *args)
+
+    monkeypatch.setattr(queue.sqlite3, "connect", lambda *a, **k: real_connect(*a, factory=_Fails, **k))
+    with pytest.raises(sqlite3.OperationalError, match="injected"):
+        queue.connect()
+    monkeypatch.setattr(queue.sqlite3, "connect", real_connect)
+    assert dump(v7) == before and _plan_rows(v7) == rows
+    assert all_table_sql(v7) == ddl, "no reference table, no half-built table: the file is exactly v7"
+
+
+def test_an_unknown_status_is_refused_by_its_foreign_key(state_root) -> None:
+    """Bite target: a status no reference table holds can't be written, on any table."""
+    from daedalus.core import planruns
+
+    p = queue.insert(vault="alpha", rel_path="inbox/a.md", kind="create", content="x", source="human", summary="s")
+    with pytest.raises(sqlite3.IntegrityError, match="FOREIGN KEY"):
+        with queue.connect() as con:
+            con.execute("UPDATE proposals SET status = 'bogus' WHERE id = ?", (p.id,))
+    run = planruns.create(plan_change_id=p.id, project="alpha", slug="s", version=1, branch="b", worktree_path="/w",
+                          wt_slug="w", task_rows=[("t1", "task")])
+    for sql in ("UPDATE plan_runs SET status = 'bogus'", "UPDATE plan_runs SET stop_reason = 'bogus'",
+                "UPDATE plan_tasks SET status = 'bogus'", "UPDATE plan_tasks SET stop_reason = 'final_suite'",
+                "UPDATE changesets SET status = 'bogus'"):
+        with queue.connect() as con:
+            con.execute("INSERT OR IGNORE INTO changesets (id, repo_path, summary, status, created_at, updated_at) "
+                        "VALUES ('cs1', '/r', 's', 'applied', 't', 't')")
+            with pytest.raises(sqlite3.IntegrityError, match="FOREIGN KEY"):
+                con.execute(sql)
+    planruns.set_run(run.id, "failed", reason="final_suite")  # a real one is fine
+    assert queue.get(p.id).status == "pending" and planruns.get(run.id).stop_reason == "final_suite"
+
+
+def test_a_migration_adding_a_status_changes_no_tables_ddl(state_root, monkeypatch) -> None:
+    """After v8, a new status is a row in a migration: no table is rebuilt, and the new status works at once."""
+    from daedalus.core import planruns
+
+    queue.connect().close()  # a current queue
+    ddl = all_table_sql(queue.queue_path())
+    monkeypatch.setattr(queue, "SCHEMA_VERSION", queue.SCHEMA_VERSION + 1)
+    monkeypatch.setattr(queue, "TASK_STATUSES", (*queue.TASK_STATUSES, "parked"))
+    with queue.connect() as con:
+        assert con.execute("PRAGMA user_version").fetchone()[0] == queue.SCHEMA_VERSION
+    assert all_table_sql(queue.queue_path()) == ddl, "adding a status rebuilt or altered a table"
+    p = queue.insert(vault="alpha", rel_path="inbox/a.md", kind="create", content="x", source="human", summary="s")
+    run = planruns.create(plan_change_id=p.id, project="alpha", slug="s", version=1, branch="b", worktree_path="/w",
+                          wt_slug="w", task_rows=[("t1", "task")])
+    planruns.set_task(run.id, "t1", status="parked")
+    assert planruns.task(run.id, "t1").status == "parked"

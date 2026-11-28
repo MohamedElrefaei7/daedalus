@@ -341,12 +341,15 @@ class PlanRunner:
         if state["status"] == "running":  # its process died mid-iteration: its edits wait, uncommitted
             state["status"], state["pause"] = "paused", "interrupted"
         state["baseline"] = t.baseline  # ★ the stored baseline, never a re-measured one
+        # A check-in that held a done iteration or a verified claim, with nothing changed, needs no new iteration,
+        # so it needs no iterations or budget left either.
+        held = self.loop.held_unchanged(state)
         # ★ max_iterations and budget_usd are the task's totals over every batch, from the stored counts.
-        if t.iterations >= goal.max_iterations:
+        if held is None and t.iterations >= goal.max_iterations:
             return self._stop(run, t, "failed", "max_iterations",
                               f"no iterations left: all {goal.max_iterations} were used across earlier runs")
         spent = max(t.cost_usd, ledger.spent(run_id=t.run_id))  # the ledger is the record of money
-        if spent >= goal.budget_usd:
+        if held is None and spent >= goal.budget_usd:
             return self._stop(run, t, "failed", "budget",
                               f"no budget left: ${spent:.4f} of ${goal.budget_usd:.2f} spent across earlier runs")
         state["cumulative"] = True
