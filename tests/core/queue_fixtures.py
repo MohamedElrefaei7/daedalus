@@ -188,10 +188,43 @@ SAMPLE_PLAN_ROWS_V7 = (
     "'red test already passes', NULL, 'e', NULL, NULL)",
 )
 
+# v8 (commit 12c follow-ups), written out whole: statuses are reference rows, every status column a foreign key.
+V8_REFERENCE = {
+    "proposal_statuses": ("pending", "applying", "applied", "rejected", "stale", "failed", "superseded"),
+    "changeset_statuses": ("applying", "applied", "failed"),
+    "run_statuses": ("pending", "running", "done", "stopped", "failed"),
+    "task_statuses": ("pending", "running", "done", "stopped", "failed", "satisfied_at_base"),
+    "task_stop_reasons": ("question", "checkin", "daily_cap", "interrupted", "preflight", "max_iterations", "budget",
+                          "honest_done_refused"),
+    "run_stop_reasons": ("question", "checkin", "daily_cap", "interrupted", "preflight", "max_iterations", "budget",
+                         "honest_done_refused", "final_suite"),
+}
+V8_TABLES = (
+    *(f"CREATE TABLE {t} (name TEXT PRIMARY KEY) WITHOUT ROWID" for t in V8_REFERENCE),
+    *(f"INSERT INTO {t} (name) VALUES ('{v}')" for t, vs in V8_REFERENCE.items() for v in vs),
+    V4_PROPOSALS.replace("CHECK (status IN ('pending', 'applying', 'applied', 'rejected', 'stale', 'failed',\n"
+                         "'superseded'))", "REFERENCES proposal_statuses (name)"),
+    CHANGESETS[0].replace("CHECK (status IN ('applying', 'applied', 'failed'))", "REFERENCES changeset_statuses (name)"),
+    CHANGESETS[1],
+    INDEX,
+    V7_PLAN_RUNS[0].replace("CHECK (status IN ('pending', 'running', 'done', 'stopped', 'failed'))",
+                            "REFERENCES run_statuses (name)")
+    .replace("CHECK (stop_reason IS NULL OR stop_reason IN ('question', 'checkin', 'daily_cap',\n"
+             "                       'interrupted', 'preflight', 'max_iterations', 'budget', 'honest_done_refused', "
+             "'final_suite'))", "REFERENCES run_stop_reasons (name)"),
+    V7_PLAN_RUNS[1],
+    V7_PLAN_RUNS[2].replace("CHECK (status IN ('pending', 'running', 'done', 'stopped', 'failed',\n"
+                            "                      'satisfied_at_base'))", "REFERENCES task_statuses (name)")
+    .replace("CHECK (stop_reason IS NULL OR stop_reason IN ('question', 'checkin', 'daily_cap',\n"
+             "                      'interrupted', 'preflight', 'max_iterations', 'budget', 'honest_done_refused'))",
+             "REFERENCES task_stop_reasons (name)"),
+)
+assert not any("CHECK (status" in d or "CHECK (stop_reason" in d for d in V8_TABLES), "the frozen v8 DDL is wrong"
+
 DDL = {3: (V3_PROPOSALS, *CHANGESETS, INDEX), 4: (V4_PROPOSALS, *CHANGESETS, INDEX),
        5: (V4_PROPOSALS, *CHANGESETS, INDEX, *V5_PLAN_RUNS), 6: (V4_PROPOSALS, *CHANGESETS, INDEX, *V6_PLAN_RUNS),
-       7: (V4_PROPOSALS, *CHANGESETS, INDEX, *V7_PLAN_RUNS)}
-SAMPLE_ROWS = {5: SAMPLE_PLAN_ROWS, 6: SAMPLE_PLAN_ROWS_V6, 7: SAMPLE_PLAN_ROWS_V7}
+       7: (V4_PROPOSALS, *CHANGESETS, INDEX, *V7_PLAN_RUNS), 8: V8_TABLES}
+SAMPLE_ROWS = {5: SAMPLE_PLAN_ROWS, 6: SAMPLE_PLAN_ROWS_V6, 7: SAMPLE_PLAN_ROWS_V7, 8: SAMPLE_PLAN_ROWS_V7}
 
 COLUMNS = ("id", "vault", "rel_path", "kind", "content", "base_sha256", "base_content", "source", "summary",
            "created_at", "updated_at", "status", "status_reason", "commit_sha", "target_path", "repo_path",

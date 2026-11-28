@@ -43,7 +43,7 @@ from .errors import (  # re-exported: callers import these from daedalus.core.qu
 
 STATE_ROOT = Path("~/.local/state/daedalus").expanduser()
 MAX_CONTENT_BYTES = 256 * 1024
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 
 KINDS = ("create", "edit")
 STATUSES = ("pending", "applying", "applied", "rejected", "stale", "failed", "superseded")
@@ -58,6 +58,10 @@ STOP_REASONS = ("question", "checkin", "daily_cap", "interrupted", "preflight", 
 RESUMABLE = ("question", "checkin", "daily_cap", "interrupted")
 # A run (not a task) can also fail its final full-suite gate (v6, commit 12b); not resumable.
 RUN_STOP_REASONS = STOP_REASONS + ("final_suite",)
+# Context sets (v9, commit 13): what an entry or a logged read is, which tool read it, and what opened a window.
+CONTEXT_KINDS = ("note", "code")
+CONTEXT_READ_TOOLS = ("read_note", "read_code", "read_context")
+CONTEXT_WINDOW_OPENERS = ("server_start", "read_context")
 
 
 def reference_values() -> dict[str, tuple[str, ...]]:
@@ -71,6 +75,9 @@ def reference_values() -> dict[str, tuple[str, ...]]:
         "task_statuses": TASK_STATUSES,
         "task_stop_reasons": STOP_REASONS,
         "run_stop_reasons": RUN_STOP_REASONS,
+        "context_kinds": CONTEXT_KINDS,
+        "context_read_tools": CONTEXT_READ_TOOLS,
+        "context_window_openers": CONTEXT_WINDOW_OPENERS,
     }
 
 
@@ -162,6 +169,43 @@ _PLAN_RUNS_V7_COLUMNS = _PLAN_RUNS_V6_COLUMNS + ("merged_sha",)
 _PLAN_TASKS_V5_COLUMNS = ("plan_run_id", "task_id", "idx", "summary", "status", "stop_reason", "run_id", "base",
                           "baseline", "iterations", "cost_usd", "text", "started_at", "ended_at")
 _PLAN_TASKS_V7_COLUMNS = _PLAN_TASKS_V5_COLUMNS + ("batches", "satisfied_sha")
+# v9 (commit 13): context sets are state, not knowledge, so they live here and never in a vault. Only added.
+_CONTEXT_TABLES = (
+    """CREATE TABLE context_sets (
+        project    TEXT NOT NULL,
+        name       TEXT NOT NULL,
+        entries    TEXT NOT NULL,   -- JSON: [{"kind": "note" | "code", "path": ...}], sorted
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (project, name)
+    )""",
+    """CREATE TABLE context_active (
+        project    TEXT PRIMARY KEY,  -- one active set per project
+        entries    TEXT NOT NULL,
+        name       TEXT,              -- the saved set it was last loaded from or saved as
+        updated_at TEXT NOT NULL
+    )""",
+    """CREATE TABLE context_windows (
+        id         TEXT PRIMARY KEY,
+        project    TEXT NOT NULL,
+        opened_by  TEXT NOT NULL REFERENCES context_window_openers (name),
+        opened_at  TEXT NOT NULL,
+        pid        INTEGER NOT NULL   -- the daedalus-mcp process the window belongs to
+    )""",
+    """CREATE TABLE context_reads (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        project    TEXT NOT NULL,
+        window_id  TEXT NOT NULL REFERENCES context_windows (id),
+        kind       TEXT NOT NULL REFERENCES context_kinds (name),
+        target     TEXT NOT NULL,     -- a note as vault:rel_path, or a repo-relative code path
+        tool       TEXT NOT NULL REFERENCES context_read_tools (name),
+        in_set     INTEGER NOT NULL CHECK (in_set IN (0, 1)),
+        reason     TEXT,              -- required (non-empty) when in_set is 0
+        chars      INTEGER NOT NULL,  -- characters returned
+        read_at    TEXT NOT NULL
+    )""",
+    "CREATE INDEX context_reads_by_window ON context_reads (project, window_id)",
+    "CREATE INDEX context_windows_by_project ON context_windows (project, opened_at)",
+)
 _INDEXES = ("CREATE INDEX IF NOT EXISTS proposals_by_status ON proposals (status, vault, id)",
             "CREATE INDEX IF NOT EXISTS plan_runs_by_plan ON plan_runs (project, plan_change_id)")
 
@@ -326,6 +370,9 @@ def _ensure_schema(con: sqlite3.Connection) -> None:
         _sync_reference_rows(con)  # every migration: a status added to a tuple is an INSERT, nothing more
         if version < 8:
             _to_v8(con, version)
+        if version < 9:  # tables added, nothing rebuilt
+            for ddl in _CONTEXT_TABLES:
+                con.execute(ddl)
         for ddl in _INDEXES:
             con.execute(ddl)
         bad = con.execute("PRAGMA foreign_key_check").fetchall()

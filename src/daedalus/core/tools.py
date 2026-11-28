@@ -18,6 +18,7 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import os
+import posixpath
 import re
 import stat
 from dataclasses import dataclass, field
@@ -31,7 +32,7 @@ from .vaultio import (
     write_lock,
 )
 from .links import Catalog, Match, link_scope, parse_link, resolve
-from .policy import Op, PolicyError, authorize
+from .policy import Op, PolicyError, authorize, hidden, secret_match
 from .queue import CommitFailed, DraftInvalid, ProposalError, ProposalTooLarge, Proposal
 from .registry import SHARED_NAME
 from .schema import SCHEMA
@@ -75,7 +76,7 @@ INVALID = "INVALID"
 
 def _catalogs(session: Session) -> dict[str, Catalog]:
     return {
-        vault: Catalog.build(vault, (rel for rel, _ in index.walk_markdown(root)))
+        vault: Catalog.build(vault, (rel for rel, _ in index.walk_markdown(root) if not hidden(session, rel)))
         for vault, root in session.scope
     }
 
@@ -88,7 +89,7 @@ def list_notes(
     entries = []
     for vault, root in session.scope:
         for rel, _ in sorted(index.walk_markdown(root), key=lambda item: item[0]):
-            if prefix and not rel.startswith(prefix):
+            if (prefix and not rel.startswith(prefix)) or hidden(session, rel):
                 continue
             try:
                 note, errors = notes.read_note(root / rel, session, strict=False)
@@ -169,6 +170,8 @@ def search(session: Session, query: str, limit: int = 20) -> list[SearchHit]:
     for vault, root in session.scope:
         authorize(root, Op.READ, session)
         for hit in index.open_index(root).search(query, limit):
+            if hidden(session, hit.rel_path):
+                continue
             ranked.append((hit.rank, vault, hit.rel_path, hit.snippet))
     ranked.sort(key=lambda r: r[0])
     return [SearchHit(vault, rel, snippet) for _, vault, rel, snippet in ranked[:limit]]
@@ -372,7 +375,7 @@ def _propose(session: Session, vault: str, rel_path: str, content: str, source: 
         base_sha256 = hashlib.sha256(base).hexdigest()
 
     errors = (notes.draft_errors(content, auth) + notes.source_errors(content, source, base_content)
-              + link_errors(session, auth, content))
+              + link_errors(session, auth, content) + code_link_problems(session, auth.vault, content)[0])
     if errors:
         raise DraftInvalid(f"{auth.vault}:{auth.rel}", errors)
 
@@ -380,6 +383,55 @@ def _propose(session: Session, vault: str, rel_path: str, content: str, source: 
         vault=auth.vault, rel_path=auth.rel, kind=kind, content=content, source=source, summary=summary,
         base_sha256=base_sha256, base_content=base_content,
     )
+
+
+# code: links (commit 13) --------------------------------------------------------------------
+
+def code_links(content: str) -> list[str]:
+    """A note's `code:` paths (strings only; notes.validate reports anything else)."""
+    raw, _ = notes.split_frontmatter(content)
+    if raw is None:
+        return []
+    fm, error = notes.load_frontmatter(raw)
+    value = fm.get("code") if not error else None
+    return [p for p in value if isinstance(p, str) and p.strip()] if isinstance(value, list) else []
+
+
+def code_link_problems(session: Session, vault: str, content: str) -> tuple[list[str], list[str]]:
+    """(errors, warnings) for a note's `code:` paths, relative paths in the project's checkout. An error is a path
+    that's absolute, escapes with '..', is under .git (or .obsidian) or the checkout's vault/, or is on the secrets
+    deny list. A path that doesn't exist yet is only a warning: a note can describe code that's coming."""
+    errors: list[str] = []
+    warnings: list[str] = []
+    repo = session.registry.repos.get(vault)
+    vault_dir = (os.path.relpath(session.registry.projects[vault], repo).replace(os.sep, "/").casefold()
+                 if repo is not None else "vault")
+    for i, raw in enumerate(code_links(content)):
+        where = f"code[{i}]: {raw!r}"
+        p = raw.strip()
+        if p.startswith("/") or os.path.isabs(p) or re.match(r"^[A-Za-z]:[\\/]", p):
+            errors.append(f"{where} must be relative to the project's checkout")
+            continue
+        parts = [s for s in p.replace("\\", "/").split("/") if s not in ("", ".")]
+        if ".." in parts:
+            errors.append(f"{where} escapes the checkout with '..'")
+            continue
+        folded = [s.casefold() for s in parts]
+        if ".git" in folded or ".obsidian" in folded:
+            errors.append(f"{where} is under .git or .obsidian, which are off limits")
+            continue
+        if folded and folded[0] == vault_dir:
+            errors.append(f"{where} is under {vault_dir}/: link notes with wikilinks, not code:")
+            continue
+        hit = secret_match("/".join(parts))
+        if hit is not None:
+            errors.append(f"{where}: '{hit[0]}' matches the secrets deny list ({hit[1]})")
+            continue
+        if repo is None:
+            errors.append(f"{where}: {vault} has no checkout, so it can't link code")
+        elif not os.path.lexists(repo / posixpath.normpath("/".join(parts))):
+            warnings.append(f"{where} doesn't exist in {vault}'s checkout yet")
+    return errors, warnings
 
 
 # Root files describe a vault; they aren't notes, so nothing links to them.

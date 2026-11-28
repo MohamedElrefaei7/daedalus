@@ -33,7 +33,7 @@ from dataclasses import dataclass
 from typing import NamedTuple
 
 from . import queue
-from .errors import CommitFailed, NotPending, PlanApprovalOnly, ProposalError, StaleProposal
+from .errors import CommitFailed, DraftInvalid, NotPending, PlanApprovalOnly, ProposalError, StaleProposal
 from .policy import Op, PolicyError, authorize
 from .queue import Proposal
 from .registry import SHARED_NAME, Registry
@@ -97,8 +97,13 @@ def apply(session: Session, change_id: str) -> Proposal:
                                    "only by plan approval (/approve in the terminal), which writes it and its new "
                                    "decisions in one commit. Nothing was written.")
 
-        # 2. Re-authorize against the session passed in now.
+        # 2. Re-authorize against the session passed in now, and re-check the note's code: paths.
         auth = authorize(vault_root(session.registry, rec.vault) / rec.rel_path, Op.PROPOSE, session)
+        from .tools import code_link_problems  # tools imports this module
+
+        code_errors, _ = code_link_problems(session, rec.vault, rec.content)
+        if code_errors:
+            raise DraftInvalid(f"{rec.vault}:{rec.rel_path}", code_errors)
         repo = repo_for(session.registry, rec.vault)
         rel_to_repo = os.path.relpath(auth.path, repo)
         name = auth.path.name

@@ -10,8 +10,8 @@ import threading
 from pathlib import Path
 
 import pytest
-from mcp_helpers import TOOLS, run, write_state
-from core_conftest import git, note_text, write_raw
+from mcp_helpers import TOOLS, WHY, run, write_state
+from core_conftest import git, note_text, write_note, write_raw
 
 from daedalus.core import queue, tools
 
@@ -104,15 +104,18 @@ def test_writes_outside_inbox_refused_and_nothing_changes(mcp, mworld, args, rul
 # 5. Switching takes effect without a restart ----------------------------------------------
 
 def test_switching_project_takes_effect_on_next_call(mcp, mworld) -> None:
+    # gamma's fixture note is concepts/secret.md, which rule 8 keeps from Claude; this test reads a plain one.
+    write_note(mworld.gamma, "concepts/not-pulled.md", "concept", "# Not pulled\n")
+
     async def go():
         async with mcp:
-            a = await mcp.ok("read_note", {"ref": "alpha:decisions/storage-engine.md"})
+            a = await mcp.ok("read_note", {"ref": "alpha:decisions/storage-engine.md", **WHY})
             scope_a = await mcp.ok("get_scope")
             write_state(mworld.state_path, "gamma")  # nothing restarts
             scope_b = await mcp.ok("get_scope")
-            b = await mcp.ok("read_note", {"ref": "gamma:concepts/secret.md"})
-            old = await mcp.refused("read_note", {"ref": "alpha:decisions/storage-engine.md"})
-            old_link = await mcp.refused("read_note", {"ref": "storage-engine"})
+            b = await mcp.ok("read_note", {"ref": "gamma:concepts/not-pulled.md", **WHY})
+            old = await mcp.refused("read_note", {"ref": "alpha:decisions/storage-engine.md", **WHY})
+            old_link = await mcp.refused("read_note", {"ref": "storage-engine", **WHY})
             return a, scope_a, scope_b, b, old, old_link
 
     a, scope_a, scope_b, b, old, old_link = run(go())
@@ -144,12 +147,13 @@ def code(mworld):
 def test_read_code_caps_at_2000_lines_and_pages(mcp, code) -> None:
     async def go():
         async with mcp:
-            first = await mcp.ok("read_code", {"rel_path": "src/long.py"})
-            second = await mcp.ok("read_code", {"rel_path": "src/long.py", "start_line": first["next_start_line"]})
-            last = await mcp.ok("read_code", {"rel_path": "src/long.py", "start_line": 4001})
-            window = await mcp.ok("read_code", {"rel_path": "src/long.py", "start_line": 10, "end_line": 12})
-            huge = await mcp.ok("read_code", {"rel_path": "src/long.py", "start_line": 1, "end_line": 9999})
-            past = await mcp.refused("read_code", {"rel_path": "src/long.py", "start_line": 4501})
+            first = await mcp.ok("read_code", {"rel_path": "src/long.py", **WHY})
+            second = await mcp.ok("read_code", {"rel_path": "src/long.py", "start_line": first["next_start_line"],
+                                                **WHY})
+            last = await mcp.ok("read_code", {"rel_path": "src/long.py", "start_line": 4001, **WHY})
+            window = await mcp.ok("read_code", {"rel_path": "src/long.py", "start_line": 10, "end_line": 12, **WHY})
+            huge = await mcp.ok("read_code", {"rel_path": "src/long.py", "start_line": 1, "end_line": 9999, **WHY})
+            past = await mcp.refused("read_code", {"rel_path": "src/long.py", "start_line": 4501, **WHY})
             return first, second, last, window, huge, past
 
     first, second, last, window, huge, past = run(go())
@@ -169,7 +173,7 @@ def test_read_code_character_cap(mcp, mworld) -> None:
 
     async def go():
         async with mcp:
-            return await mcp.ok("read_code", {"rel_path": "min.js"})
+            return await mcp.ok("read_code", {"rel_path": "min.js", **WHY})
 
     r = run(go())
     assert len(r["text"]) <= tools.MAX_CHARS + 100
@@ -180,12 +184,12 @@ def test_read_code_refuses_binary_vault_and_outside(mcp, code) -> None:
     async def go():
         async with mcp:
             return (
-                await mcp.refused("read_code", {"rel_path": "logo.png"}),
-                await mcp.refused("read_code", {"rel_path": "vault/CONTEXT.md"}),
-                await mcp.refused("read_code", {"rel_path": "../beta/vault/AGENTS.md"}),
-                await mcp.refused("read_code", {"rel_path": "../../etc/passwd"}),
-                await mcp.refused("read_code", {"rel_path": ".git/config"}),
-                await mcp.refused("read_code", {"rel_path": "src"}),
+                await mcp.refused("read_code", {"rel_path": "logo.png", **WHY}),
+                await mcp.refused("read_code", {"rel_path": "vault/CONTEXT.md", **WHY}),
+                await mcp.refused("read_code", {"rel_path": "../beta/vault/AGENTS.md", **WHY}),
+                await mcp.refused("read_code", {"rel_path": "../../etc/passwd", **WHY}),
+                await mcp.refused("read_code", {"rel_path": ".git/config", **WHY}),
+                await mcp.refused("read_code", {"rel_path": "src", **WHY}),
             )
 
     binary, vault, pulled, outside, dotgit, folder = run(go())
@@ -251,7 +255,7 @@ def test_server_survives_errors(mcp, mworld) -> None:
             mworld.state_path.unlink()
             results.append(await mcp.refused("get_scope"))
             write_state(mworld.state_path, "alpha")
-            results.append((await mcp.ok("read_note", {"ref": "red-test-first"}))["vault"])
+            results.append((await mcp.ok("read_note", {"ref": "red-test-first", **WHY}))["vault"])
             return results
 
     policy, ok1, schema, ok2, state, ok3 = run(go())
@@ -284,7 +288,7 @@ def test_read_note_returns_json_safe_frontmatter_and_schema_errors(mcp, mworld) 
 
     async def go():
         async with mcp:
-            return await mcp.ok("read_note", {"ref": "alpha:concepts/dated.md"})
+            return await mcp.ok("read_note", {"ref": "alpha:concepts/dated.md", **WHY})
 
     r = run(go())
     assert r["frontmatter"]["created"] == "2026-11-25"
@@ -383,7 +387,7 @@ def test_refusals_are_not_logged_as_errors(mcp, monkeypatch, caplog) -> None:
         async with mcp:
             await mcp.refused("propose_note", {"vault": "shared", "rel_path": "practices/x.md", "content": "x\n",
                                                "summary": "s"})
-            await mcp.refused("read_note", {"ref": "nope:x.md"})
+            await mcp.refused("read_note", {"ref": "nope:x.md", **WHY})
 
     caplog.set_level("DEBUG")
     run(refuse())

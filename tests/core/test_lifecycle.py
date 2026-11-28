@@ -141,6 +141,27 @@ def test_the_vault_gets_obsidian_property_types_in_the_init_commit(proj) -> None
     assert "Turn on Templates".lower() in steps.lower() and "types.json" in steps
 
 
+def test_types_json_pins_code_as_a_list_in_new_vaults_and_every_live_one() -> None:
+    """Commit 13 D (break 10 target, with the byte-exact test above): `code` is a List (multitext), so a note's
+    code: property is a list chip in Obsidian. /new writes it byte for byte, and every live vault agrees."""
+    import json
+    from pathlib import Path
+
+    from daedalus.core.registry import RegistryError
+
+    assert b'    "code": "multitext",\n' in OBSIDIAN_TYPES_BYTES
+    assert lifecycle.obsidian_types_json() == OBSIDIAN_TYPES_BYTES
+    try:
+        reg = load_registry(Path("~/.config/daedalus/vaults.toml").expanduser())
+    except (RegistryError, OSError):
+        return  # no live vaults on this machine
+    for vault in [reg.shared, *reg.projects.values()]:
+        path = vault / ".obsidian" / "types.json"
+        if path.is_file():
+            types = json.loads(path.read_text())["types"]
+            assert {k: types.get(k) for k in lifecycle.OBSIDIAN_TYPES} == lifecycle.OBSIDIAN_TYPES, path
+
+
 def test_empty_vault_folder_is_fine(proj) -> None:
     (proj.extra["repo"] / "vault").mkdir()
     new_project("delta", proj.extra["repo"], proj.registry_path)

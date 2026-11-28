@@ -5,6 +5,10 @@
     timeout_s = 300
     allow_localhost = false      # true only if tests need to bind local sockets
 
+    [context]                    # optional (commit 13): context sets for Claude
+    context_soft_cap = 60000     # /context warns above this many characters
+    exploration_budget = 40000   # outside reads past this many characters in a window start with a warning
+
 It's read from the project repo root (your checkout), never from a worktree,
 so code an agent edits can't widen what it may run. No file means the project
 can't run commands. Unknown keys are errors, like config.toml's.
@@ -45,10 +49,52 @@ def load_config(repo: str | os.PathLike[str]) -> ProjectConfig:
     return parse(data, path)
 
 
-def parse(data: dict, where: object = FILENAME) -> ProjectConfig:
-    extra = sorted(set(data) - {"sandbox"})
+@dataclass(frozen=True)
+class ContextConfig:
+    context_soft_cap: int = 60_000
+    exploration_budget: int = 40_000
+
+
+CONTEXT_KEYS = ("context_soft_cap", "exploration_budget")
+
+
+def parse_context(data: dict, where: object = FILENAME) -> ContextConfig:
+    ctx = data.get("context", {})
+    if not isinstance(ctx, dict):
+        raise SandboxConfigError(f"{where}: [context] must be a table")
+    extra = sorted(set(ctx) - set(CONTEXT_KEYS))
     if extra:
-        raise SandboxConfigError(f"{where}: unknown table or key {', '.join(extra)}; only [sandbox] is allowed")
+        raise SandboxConfigError(f"{where}: unknown key {', '.join(extra)} in [context] "
+                                 f"(the keys are {', '.join(CONTEXT_KEYS)})")
+    values = {}
+    for key in CONTEXT_KEYS:
+        if key in ctx:
+            v = ctx[key]
+            if isinstance(v, bool) or not isinstance(v, int) or v < 1:
+                raise SandboxConfigError(f"{where}: context.{key} must be a whole number of characters, at least 1")
+            values[key] = v
+    return ContextConfig(**values)
+
+
+def load_context_config(repo: str | os.PathLike[str]) -> ContextConfig:
+    """daedalus.toml's [context] table from your checkout; the defaults if there's no file or no table."""
+    path = Path(repo) / FILENAME
+    try:
+        with open(path, "rb") as f:
+            data = tomllib.load(f)
+    except FileNotFoundError:
+        return ContextConfig()
+    except tomllib.TOMLDecodeError as e:
+        raise SandboxConfigError(f"{path}: not valid TOML: {e}") from None
+    return parse_context(data, path)
+
+
+def parse(data: dict, where: object = FILENAME) -> ProjectConfig:
+    extra = sorted(set(data) - {"sandbox", "context"})
+    if extra:
+        raise SandboxConfigError(f"{where}: unknown table or key {', '.join(extra)}; only [sandbox] and [context] "
+                                 "are allowed")
+    parse_context(data, where)
     sb = data.get("sandbox")
     if not isinstance(sb, dict):
         raise SandboxConfigError(f"{where}: needs a [sandbox] table")

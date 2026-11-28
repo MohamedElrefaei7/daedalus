@@ -46,9 +46,10 @@ from . import gate, notes, planruns, queue, tools
 from .apply import repo_for
 from .errors import DraftInvalid, ProposalError
 from .policy import Authorized, Op, PolicyError, authorize, check_argv
-from .registry import PROJECT_NAME
+from .registry import PROJECT_NAME, SHARED_NAME
 from .schema import DESIGN_CATEGORIES, SCHEMA
 from .session import Area, Session, SessionError, normalize_protected
+from .vaultio import git
 
 FOLDER = "plans"
 BODY_HEADING = "## Context and non-obvious decisions"
@@ -65,7 +66,7 @@ DECISION_OPTIONAL = ("consequences",)  # commit 12b: what follows from the choic
 DECISION_SERVER_KEYS = ("note",)  # approval links each new decision to the note it wrote
 # What Claude may put in a plan's frontmatter; the server sets the rest.
 CLAUDE_KEYS = ("spec", "decisions", "tasks", "related", "shared_refs", "project_refs")
-SERVER_KEYS = ("type", "status", "created", "source", "supersedes")
+SERVER_KEYS = ("type", "status", "created", "source", "supersedes", "context_used")
 
 
 class PlanError(ProposalError):
@@ -515,7 +516,8 @@ def _frontmatter_errors(frontmatter: Any) -> list[str]:
 
 
 def build(session: Session, slug: str, version: int, frontmatter: dict[str, Any], body: str, source: str,
-          supersedes: str | None = None, today: dt.date | None = None) -> str:
+          supersedes: str | None = None, today: dt.date | None = None,
+          context_used: list[dict[str, Any]] | None = None) -> str:
     """The plan note's text: the server's keys around Claude's, then the body under its heading."""
     given = {k: v for k, v in frontmatter.items() if k in CLAUDE_KEYS}
     related = given.get("related", [])
@@ -537,6 +539,8 @@ def build(session: Session, slug: str, version: int, frontmatter: dict[str, Any]
     for key in SCHEMA["extra"]["plan"]:
         if key in given:
             fm[key] = given[key]
+    if context_used is not None:  # ★ set by the server from its read log, never by Claude
+        fm["context_used"] = context_used
     text = body.strip() if isinstance(body, str) else ""
     if not any(line.strip() == BODY_HEADING for line in text.splitlines()):
         text = f"{BODY_HEADING}\n\n{text}".rstrip()
@@ -558,10 +562,48 @@ def _queue_plan(session: Session, slug: str, version: int, text: str, source: st
                         summary=tools._check_summary(summary), supersede=supersede)
 
 
+def read_before_plan_errors(session: Session, tasks: Any, read: set[str]) -> list[str]:
+    """★ A plan can't change a file nobody read (commit 13): every task's files entry that exists on main (the
+    checkout's HEAD) must have been read in the read window. A directory read covers its files; a file a task
+    creates (absent from HEAD) is exempt."""
+    from .context import covered
+
+    if not isinstance(tasks, list):
+        return []
+    try:
+        head = {p for p in git(session.active_repo, "ls-tree", "-r", "-z", "--name-only", "HEAD").split("\0") if p}
+    except Exception:  # noqa: BLE001 - a repo with no commit yet: nothing exists on main
+        head = set()
+    errors = []
+    for i, t in enumerate(tasks, 1):
+        if not isinstance(t, dict) or not isinstance(t.get("files"), list):
+            continue
+        tid = t.get("id")
+        where = f"tasks[{tid}]" if isinstance(tid, str) and TASK_ID.fullmatch(tid) else f"tasks[#{i}]"
+        for j, f in enumerate(t["files"]):
+            if not isinstance(f, str) or not f.strip():
+                continue
+            rel = posixpath.normpath(f.strip())
+            under = sorted(p for p in head if p.startswith(rel.rstrip("/") + "/"))
+            if rel in head:
+                if not covered(rel, read):
+                    errors.append(f"{where}.files[{j}]: {rel} exists and hasn't been read in this session — read it "
+                                  "before planning")
+            elif under:
+                unread = [p for p in under if not covered(p, read)]
+                if unread:
+                    more = f" and {len(unread) - 5} more" if len(unread) > 5 else ""
+                    errors.append(f"{where}.files[{j}]: {rel}/ exists, and {len(unread)} of its files haven't been read "
+                                  f"in this session ({', '.join(unread[:5])}{more}) — read them before planning")
+    return errors
+
+
 def submit(session: Session, source: str, slug: str, frontmatter: Any, body: Any,
-           session_cap_usd: float | None = None) -> Submitted:
+           session_cap_usd: float | None = None, *, context_used: list[dict[str, Any]] | None = None,
+           read_paths: set[str] | None = None) -> Submitted:
     """Validate a new plan in full and queue it as plans/<slug>-v1.md. Raises PlanInvalid with every error, queuing
-    nothing."""
+    nothing. daedalus-mcp passes ``context_used`` and ``read_paths`` from its read log: the first is written into
+    the plan, the second is what the read-before-plan rule checks against."""
     tools._check_source(source)
     errors = _slug_errors(slug) + _frontmatter_errors(frontmatter)
     if not isinstance(body, str):
@@ -574,8 +616,10 @@ def submit(session: Session, source: str, slug: str, frontmatter: Any, body: Any
                           "with revise_plan, or pick another slug")
     fm = frontmatter if isinstance(frontmatter, dict) else {}
     text = build(session, slug if isinstance(slug, str) else "plan", 1, fm, body if isinstance(body, str) else "",
-                 source)
+                 source, context_used=context_used)
     errors += validate_plan(session, text, session_cap_usd=session_cap_usd)
+    if read_paths is not None:
+        errors += read_before_plan_errors(session, fm.get("tasks"), read_paths)
     if errors:
         raise PlanInvalid(f"{session.active}:{FOLDER}/{slug}-v1.md", errors)
     p = _queue_plan(session, slug, 1, text, source, f"plan: {slug} v1", None)
@@ -583,7 +627,8 @@ def submit(session: Session, source: str, slug: str, frontmatter: Any, body: Any
 
 
 def revise(session: Session, source: str, plan_ref: str, frontmatter: Any, body: Any,
-           session_cap_usd: float | None = None) -> Submitted:
+           session_cap_usd: float | None = None, *, context_used: list[dict[str, Any]] | None = None,
+           read_paths: set[str] | None = None) -> Submitted:
     """Queue plans/<slug>-v<N+1>.md superseding v<N>, the latest; v<N> is marked superseded if still pending."""
     tools._check_source(source)
     slug, named = resolve(session, plan_ref)
@@ -599,8 +644,11 @@ def revise(session: Session, source: str, plan_ref: str, frontmatter: Any, body:
         errors.append("body: must be markdown text")
     fm = frontmatter if isinstance(frontmatter, dict) else {}
     supersedes = f"[[{slug}-v{latest.version}]]"
-    text = build(session, slug, n, fm, body if isinstance(body, str) else "", source, supersedes=supersedes)
+    text = build(session, slug, n, fm, body if isinstance(body, str) else "", source, supersedes=supersedes,
+                 context_used=context_used)
     errors += validate_plan(session, text, session_cap_usd=session_cap_usd)
+    if read_paths is not None:
+        errors += read_before_plan_errors(session, fm.get("tasks"), read_paths)
     if errors:
         raise PlanInvalid(f"{session.active}:{FOLDER}/{slug}-v{n}.md", errors)
     supersede = latest.id if latest.id is not None and latest.status == "pending" else None
@@ -644,6 +692,7 @@ class PlanView:
     decisions: tuple[DecisionView, ...]
     tasks: tuple[TaskView, ...]
     body: str  # everything after the title heading
+    context_used: tuple[dict[str, Any], ...] = ()  # set by the server: what Claude read in its window
 
 
 def _strs(value: Any) -> tuple[str, ...]:
@@ -667,8 +716,9 @@ def view(text: str, rel_path: str) -> PlanView:
     if lines and lines[0].startswith("# "):
         lines = lines[1:]
     sup = fm.get("supersedes")
+    used = tuple(u for u in fm.get("context_used") or [] if isinstance(u, dict))
     return PlanView(slug, n, str(fm.get("spec", "")), sup if isinstance(sup, str) else None, decisions, tasks,
-                    "\n".join(lines).strip())
+                    "\n".join(lines).strip(), used)
 
 
 def _version_dict(v: Version) -> dict[str, Any]:
@@ -843,8 +893,30 @@ def decision_text(session: Session, category: str, choice: str, plan_stem: str, 
     return head + body
 
 
-def _accepted_plan_text(text: str, notes_by_index: dict[int, str]) -> str:
-    """The plan note as approval writes it: status accepted, each new decision linked to its note."""
+def context_links(session: Session, context_used: Any) -> dict[str, list[str]]:
+    """The notes a plan was built from (its context_used), as links for its link keys: the active vault's in
+    related, the shared vault's in shared_refs, a pulled project's in project_refs. Each is path-qualified, so it's
+    never ambiguous; root files (CONTEXT.md, AGENTS.md) aren't link targets, and code paths are never links."""
+    out: dict[str, list[str]] = {"related": [], "shared_refs": [], "project_refs": []}
+    if not isinstance(context_used, list):
+        return out
+    for item in context_used:
+        note = item.get("note") if isinstance(item, dict) else None
+        if not isinstance(note, str) or ":" not in note:
+            continue
+        vault, _, rel = note.partition(":")
+        if rel in tools.ROOT_FILES or not rel.casefold().endswith(".md"):
+            continue
+        key = "related" if vault == session.active else ("shared_refs" if vault == SHARED_NAME else "project_refs")
+        link = f"[[{rel[:-3]}]]"
+        if link not in out[key]:
+            out[key].append(link)
+    return out
+
+
+def _accepted_plan_text(session: Session, text: str, notes_by_index: dict[int, str]) -> str:
+    """The plan note as approval writes it: status accepted, each new decision linked to its note, and the notes
+    in its context_used linked, so the graph shows what the plan was built from."""
     raw, body = notes.split_frontmatter(text)
     fm, _ = notes.load_frontmatter(raw)
     fm["status"] = "accepted"
@@ -852,6 +924,14 @@ def _accepted_plan_text(text: str, notes_by_index: dict[int, str]) -> str:
         fm["decisions"][i - 1]["note"] = f"[[{stem}]]"
     related = list(fm.get("related") or [])
     fm["related"] = related + [f"[[{stem}]]" for stem in notes_by_index.values() if f"[[{stem}]]" not in related]
+    spec_target = str(fm.get("spec", "")).strip().removeprefix("[[").removesuffix("]]")
+    for key, links in context_links(session, fm.get("context_used")).items():
+        have = list(fm.get(key) or [])
+        for link in links:
+            # The spec is already in related by name: don't link it twice.
+            if link not in have and not (key == "related" and link[2:-2].rsplit("/", 1)[-1] == spec_target):
+                have.append(link)
+        fm[key] = have
     dumped = yaml.safe_dump(fm, sort_keys=False, default_flow_style=None, allow_unicode=True, width=1000)
     return f"---\n{dumped}---\n{body if body.startswith(chr(10)) else chr(10) + body}"
 
@@ -899,7 +979,7 @@ def prepare_approval(session: Session, change_id: str, *, session_cap_usd: float
         text = decision_text(session, d.category, d.choice, plan_stem, str(fm["spec"]).strip(), rec.source, day,
                              d.consequences)
         new.append(NewDecision(i, d.category, d.choice, stem, rel, text))
-    plan_text = _accepted_plan_text(rec.content, {d.index: d.stem for d in new})
+    plan_text = _accepted_plan_text(session, rec.content, {d.index: d.stem for d in new})
     for rel, text in [(rec.rel_path, plan_text), *((d.rel_path, d.text) for d in new)]:
         auth = Authorized(session.active_vault / rel, Area.ACTIVE_VAULT, session.active, rel)
         errs = notes.draft_errors(text, auth)

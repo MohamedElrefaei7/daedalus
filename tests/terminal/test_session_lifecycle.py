@@ -111,9 +111,11 @@ def test_mcp_follows_the_switch_without_a_restart(world, fake) -> None:
 
     async def go():
         async with Client(server) as c:
-            before = await c.call_tool("read_note", {"ref": "alpha:decisions/storage-engine.md"}, raise_on_error=False)
+            before = await c.call_tool("read_note", {"ref": "alpha:decisions/storage-engine.md", "reason": "the test reads it"},
+                                       raise_on_error=False)
             repl.run(Script("/vault gamma"))  # the switch happens in "another terminal"
-            after = await c.call_tool("read_note", {"ref": "alpha:decisions/storage-engine.md"}, raise_on_error=False)
+            after = await c.call_tool("read_note", {"ref": "alpha:decisions/storage-engine.md", "reason": "the test reads it"},
+                                       raise_on_error=False)
             scope = await c.call_tool("get_scope", {})
             return before, after, scope
 

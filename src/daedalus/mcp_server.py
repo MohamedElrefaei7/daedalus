@@ -1,7 +1,8 @@
 """daedalus-mcp: the MCP server the Claude desktop app talks to, over stdio.
 
 A thin layer over daedalus.core. Claude can read the session's vaults and the
-active project's code, propose new notes, submit and revise plans (into the
+active project's code (the context set first, with read_context; every read
+logged, and a reason for every read outside the set), propose new notes, submit and revise plans (into the
 queue, never the vault), and read how an approved plan's run went. It can't approve, apply, reject, edit, or write
 logs: those tools are never registered here.
 
@@ -20,17 +21,19 @@ Three rules this file keeps:
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import functools
 import logging
 import os
 from pathlib import Path
-from typing import Any, Callable, TypeVar
+from typing import Annotated, Any, Callable, TypeVar
 
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
+from pydantic import Field
 
 from daedalus import toolset
-from daedalus.core import queue
+from daedalus.core import context, queue
 from daedalus.core.state import load_session
 from daedalus.terminal.config import load_config
 
@@ -46,11 +49,19 @@ lessons, and the active project's code. You can't change anything directly: prop
 for the user to approve in their terminal, and submit_plan queues a plan written to their spec (revise_plan \
 after a rejection; plan_status tells you why). After a plan run stops with a failure, call read_runs, then \
 revise_plan if the plan was the problem, and say in chat which it was: the plan, or the code. Call get_scope \
-first to see which project is active. Notes are \
-addressed as vault:path/to/note.md (for example shared:practices/red-test-first.md) or by bare wikilink \
-target (red-test-first)."""
+first to see which project is active, then read_context: it returns the context set Mohamed checked in for \
+the project, in one call, which keeps usage down. The set is a soft boundary. Before reading anything outside \
+it, use read_context's manifest and where_is to find what you need. Give a real reason for each outside read \
+(read_note and read_code take reason): it's logged, and Mohamed sees it. If a result starts with the \
+exploration-budget warning, ask Mohamed in chat whether to add those paths to the set. Read every existing \
+file a plan's task changes before submitting it: the server checks. Notes are addressed as \
+vault:path/to/note.md (for example shared:practices/red-test-first.md) or by bare wikilink target \
+(red-test-first)."""
 
 refusal = toolset.refusal
+
+# read_note's and read_code's reason (commit 13). Module level: tool annotations are resolved here.
+Reason = Annotated[str | None, Field(description=toolset.REASON_DESCRIPTION)]
 
 
 def _tool_errors(name: str) -> Callable[[F], F]:
@@ -90,12 +101,16 @@ def build_server(registry_path: str | os.PathLike[str] | None = None,
                  config_path: str | os.PathLike[str] | None = None) -> FastMCP:
     """The server object. Paths default to ~/.config/daedalus/{vaults.toml,state.json,config.toml}."""
     mcp = FastMCP("daedalus", instructions=INSTRUCTIONS, mask_error_details=False)
+    # ★ One read window per project, from this server starting until read_context opens a new one. The server
+    # records what Claude reads; Claude never reports it.
+    reader = context.Reader()
 
     def session():
-        return load_session(registry_path, state_path)  # every call: switching projects needs no restart
+        # Every call: switching projects needs no restart. ★ Claude-facing: rule 8 refuses the secrets deny list.
+        return dataclasses.replace(load_session(registry_path, state_path), deny_secrets=True)
 
     def describe(name: str) -> str:
-        return toolset.description(name, SOURCE)
+        return toolset.description(name, SOURCE) + toolset.MCP_EXTRA.get(name, "")
 
     def session_cap() -> float:
         return load_config(config_path).session_cap_usd  # every call, like the session
@@ -113,8 +128,8 @@ def build_server(registry_path: str | os.PathLike[str] | None = None,
 
     @mcp.tool(name="read_note", description=describe("read_note"))
     @_tool_errors("read_note")
-    def read_note(ref: str) -> dict[str, Any]:
-        return toolset.read_note(session(), ref)
+    def read_note(ref: str, reason: Reason = None) -> dict[str, Any]:
+        return toolset.read_note(session(), ref, reason, reader)
 
     @mcp.tool(name="search", description=describe("search"))
     @_tool_errors("search")
@@ -133,8 +148,9 @@ def build_server(registry_path: str | os.PathLike[str] | None = None,
 
     @mcp.tool(name="read_code", description=describe("read_code"))
     @_tool_errors("read_code")
-    def read_code(rel_path: str, start_line: int | None = None, end_line: int | None = None) -> dict[str, Any]:
-        return toolset.read_code(session(), rel_path, start_line, end_line)
+    def read_code(rel_path: str, start_line: int | None = None, end_line: int | None = None,
+                  reason: Reason = None) -> dict[str, Any]:
+        return toolset.read_code(session(), rel_path, start_line, end_line, reason, reader)
 
     @mcp.tool(name="propose_note", description=describe("propose_note"))
     @_tool_errors("propose_note")
@@ -148,17 +164,30 @@ def build_server(registry_path: str | os.PathLike[str] | None = None,
     def find_precedent(topic: str, category: str | None = None) -> dict[str, Any]:
         return toolset.find_precedent(session(), topic, category, asker=SOURCE)
 
+    @mcp.tool(name="read_context", description=describe("read_context"))
+    @_tool_errors("read_context")
+    def read_context() -> dict[str, Any]:
+        result = toolset.read_context(session(), reader)
+        log.info("read_context %s: window %s, %d files, %d chars", result["project"], result["window"],
+                 len(result["entries"]), result["total_chars"])
+        return result
+
+    @mcp.tool(name="where_is", description=describe("where_is"))
+    @_tool_errors("where_is")
+    def where_is(query: str) -> dict[str, Any]:
+        return toolset.where_is(session(), query)
+
     @mcp.tool(name="submit_plan", description=describe("submit_plan"))
     @_tool_errors("submit_plan")
     def submit_plan(slug: str, frontmatter: dict[str, Any], body: str) -> dict[str, Any]:
-        result = toolset.submit_plan(session(), SOURCE, slug, frontmatter, body, session_cap())
+        result = toolset.submit_plan(session(), SOURCE, slug, frontmatter, body, session_cap(), reader)
         log.info("submit_plan %s: %s", slug, result.get("id") or f"invalid, {len(result.get('errors', []))} errors")
         return result
 
     @mcp.tool(name="revise_plan", description=describe("revise_plan"))
     @_tool_errors("revise_plan")
     def revise_plan(plan_ref: str, frontmatter: dict[str, Any], body: str) -> dict[str, Any]:
-        result = toolset.revise_plan(session(), SOURCE, plan_ref, frontmatter, body, session_cap())
+        result = toolset.revise_plan(session(), SOURCE, plan_ref, frontmatter, body, session_cap(), reader)
         log.info("revise_plan %s: %s", plan_ref, result.get("id") or f"invalid, {len(result.get('errors', []))} errors")
         return result
 

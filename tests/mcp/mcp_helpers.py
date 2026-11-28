@@ -10,7 +10,11 @@ from typing import Any
 from fastmcp import Client
 
 TOOLS = {"get_scope", "list_notes", "read_note", "search", "backlinks", "list_files", "read_code", "propose_note",
-         "find_precedent", "submit_plan", "revise_plan", "plan_status", "list_plans", "read_runs"}
+         "find_precedent", "read_context", "where_is", "submit_plan", "revise_plan", "plan_status", "list_plans",
+         "read_runs"}
+CONTEXT_TOOLS = {"read_context", "where_is"}
+# A read outside the active context set needs a reason (commit 13); tests with no set give this one.
+WHY = {"reason": "the test reads it"}
 PLAN_TOOLS = {"submit_plan", "revise_plan", "plan_status", "list_plans", "read_runs"}
 
 

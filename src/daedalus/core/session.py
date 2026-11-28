@@ -62,6 +62,9 @@ class Session:
     # Worktree-relative paths a goal run protects (commit 10c): the edit tools refuse them, rule 6. An entry
     # ending in "/" protects everything under it.
     protected: tuple[str, ...] = ()
+    # ★ Claude-facing (commit 13): daedalus-mcp builds every session with this set, so rule 8 refuses reads of
+    # anything on the secrets deny list, and the listing tools leave such paths out.
+    deny_secrets: bool = False
 
     def __post_init__(self) -> None:
         projects = self.registry.projects

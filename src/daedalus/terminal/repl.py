@@ -3,7 +3,7 @@
     daedalus [project]     # set the active project (as `python -m daedalus.state set-active`), then start
 
 Commands: /new, /vaults, /vault, /pull, /drop, /open, /here, /add, /answer, /promote, /wt, /code, /goal, /review,
-/end, /cost, /pending, /plans, /diff, /approve, /reject, /help, /quit.
+/context, /end, /cost, /pending, /plans, /diff, /approve, /reject, /run, /runs, /help, /quit.
 The Textual interface comes in commit 14; this is the plain REPL.
 """
 
@@ -28,7 +28,7 @@ from rich.text import Text
 from daedalus import secrets
 import yaml
 
-from daedalus.core import accept, notes, plans, queue, worktree
+from daedalus.core import accept, context, notes, plans, queue, worktree
 from daedalus.core.goals import GoalError
 from daedalus.core.registry import SHARED_NAME
 from daedalus.core.apply import apply, diff, is_plan_proposal, pending, reject
@@ -59,8 +59,8 @@ log = logging.getLogger("daedalus.terminal")
 # Every slash command the REPL handles. Commands are Mohamed's: text sent to Claude names one only in a
 # sentence addressed to him (tests/mcp/test_client_text.py).
 COMMANDS = ("/new", "/vaults", "/vault", "/pull", "/drop", "/end", "/open", "/here", "/add", "/answer", "/promote",
-            "/wt", "/code", "/goal", "/review", "/cost", "/pending", "/plans", "/diff", "/approve", "/reject", "/run",
-            "/runs", "/help",
+            "/wt", "/code", "/goal", "/review", "/context", "/cost", "/pending", "/plans", "/diff", "/approve", "/reject",
+            "/run", "/runs", "/help",
             "/quit", "/exit")
 
 HELP = """\
@@ -84,6 +84,14 @@ HELP = """\
 /goal resume [text]    continue a paused or stopped run; text is guidance for the next iteration
 /goal list             goal runs and their state
 /review lessons        walk pending lessons in the shared inbox: approve, reject, or skip
+/context               Claude's context set for this project: each entry, its size, ≈ tokens, and the total
+/context add <entry>…  add notes (a stem or vault path) or code paths (a file, or a folder: its tracked files);
+                       --with-code also adds a note's code: paths. Tab completes.
+/context rm <entry>…   remove entries; /context clear empties the set
+/context save <name>   save the set under a name; /context use <name> makes a saved set the active one
+/context list          saved sets
+/context log           what Claude read in its latest read window: outside the set first, with its reasons
+/context adopt         offer each path Claude read outside the set for adding to it, one at a time (y/n)
 /end                   propose a CONTEXT.md log entry for this session, review proposals, exit
 /cost                  calls, tokens, and dollars for this session and today, plus the DeepSeek balance
 /pending               proposals waiting for you
@@ -325,6 +333,8 @@ class Repl:
                 self.goal(rest)
             elif name == "/review":
                 self.review_lessons(rest)
+            elif name == "/context":
+                self.context(rest)
             elif name == "/new":
                 self.new(rest)
             elif name == "/vaults":
@@ -406,9 +416,168 @@ class Repl:
             for f in e.files:
                 self.console.print(Text(f"  conflict: {f}", style="red"))
         except (queue.ProposalError, StateError, RegistryError, LifecycleError, KeyError, ValueError, RefError,
-                obsidian.ObsidianError, worktree.WorktreeError, SandboxError, GoalError, plans.PlanError) as e:
+                obsidian.ObsidianError, worktree.WorktreeError, SandboxError, GoalError, plans.PlanError,
+                context.ContextError) as e:
             self.console.print(Text(f"error: {e}", style="red"))
         return None
+
+    # Context sets (commit 13) ------------------------------------------------------------
+
+    CONTEXT_USAGE = ("usage: /context [add <entry>… [--with-code] | rm <entry>… | clear | save <name> | use <name> | "
+                     "list | log | adopt]")
+
+    def context(self, rest: str) -> None:
+        words = shlex.split(rest)
+        sub, args = (words[0], words[1:]) if words else ("", [])
+        project = self.session.active
+        if sub == "":
+            self.show_context()
+        elif sub == "add":
+            with_code = "--with-code" in args
+            names = [a for a in args if a != "--with-code"]
+            if not names:
+                raise ValueError("usage: /context add <note or code path>… [--with-code]")
+            changed = context.add(self.session, names, with_code=with_code)
+            for e in changed.added:
+                self.say_path(f"  added {e.kind}  ", e.path, "green")
+            for e in changed.already:
+                self.say_path(f"  already in the set: {e.kind}  ", e.path, "dim")
+            for sk in changed.skipped:
+                self.say_path("  skipped  ", f"{sk['path']}: {sk['why']}", "yellow")
+            self.show_context()
+        elif sub == "rm":
+            if not args:
+                raise ValueError("usage: /context rm <entry>…")
+            changed = context.remove(self.session, args)
+            for e in changed.removed:
+                self.say_path(f"  removed {e.kind}  ", e.path)
+            for raw in changed.missing:
+                self.console.print(Text(f"  not in the set: {raw}", style="yellow"))
+            self.show_context()
+        elif sub == "clear":
+            context.clear(project)
+            self.console.print(f"cleared {project}'s context set.")
+        elif sub == "save":
+            if len(args) != 1:
+                raise ValueError("usage: /context save <name>")
+            st, replaced = context.save(project, args[0])
+            self.console.print(f"saved {project}'s context set as {st.name} ({len(st.entries)} entries"
+                               + (", replacing the saved set of that name)" if replaced else ")"))
+        elif sub == "use":
+            if len(args) != 1:
+                raise ValueError("usage: /context use <name>")
+            context.use(project, args[0])
+            self.show_context()
+        elif sub == "list":
+            found = context.saved(project)
+            if not found:
+                self.console.print(f"no saved context sets for {project}; /context save <name> saves the active one.")
+            current = context.active(project)
+            for name, entries, updated in found:
+                mark = "*" if name == current.name else " "
+                self.console.print(Text(f"{mark} {name}  {len(entries)} entries  saved {updated[:16].replace('T', ' ')}"))
+        elif sub == "log":
+            self.context_log()
+        elif sub == "adopt":
+            self.context_adopt()
+        else:
+            raise ValueError(self.CONTEXT_USAGE)
+
+    def show_context(self) -> None:
+        current = context.active(self.session.active)
+        saved_as = f"saved as {current.name}" if current.name else "not saved"
+        if current.name:
+            same = [e for n, e, _ in context.saved(self.session.active) if n == current.name]
+            if same and tuple(same[0]) != current.entries:
+                saved_as += ", changed since"
+        self.console.print(Text(f"context set · {self.session.active} · {saved_as} · {len(current.entries)} "
+                                f"entr{'y' if len(current.entries) == 1 else 'ies'}", style="bold"))
+        if not current.entries:
+            self.console.print("  empty: /context add <note or code path> puts something in it.")
+            return
+        sizes, skipped = context.sizes(self.session, current.entries)
+        total = 0
+        for sz in sizes:
+            total += sz.chars
+            files = f" ({sz.files} files)" if sz.entry.is_dir else ""
+            # Sizes first, the path last and whole: a path is never cut, at any width.
+            self.say_path(f"  {sz.chars:>9,} chars  ≈ {context.tokens(sz.chars):>7,} tokens  {sz.entry.kind}  ",
+                          sz.entry.path + files)
+            for problem in sz.problems:
+                self.say_path("      unavailable: ", problem, "yellow")
+        for sk in skipped:
+            self.say_path("      skipped: ", f"{sk['path']}: {sk['why']}", "yellow")
+        self.console.print(Text(f"  {total:>9,} chars  ≈ {context.tokens(total):>7,} tokens  total "
+                                "(≈ is characters ÷ 4)", style="bold"))
+        cap = context.soft_cap(self.session)
+        if total > cap:
+            self.console.print(Text(f"⚠ {total:,} characters is above the soft cap of {cap:,} (context_soft_cap in "
+                                    "daedalus.toml): every read_context call sends all of it.", style="bold yellow"))
+
+    def context_log(self) -> None:
+        project = self.session.active
+        w = context.latest_window(project)
+        if w is None:
+            self.console.print(f"Claude hasn't read anything in {project} through daedalus-mcp yet.")
+            return
+        rows = context.reads(project, w.id)
+        opened = "the server starting" if w.opened_by == "server_start" else "read_context"
+        self.console.print(Text(f"Claude's reads in {project} · window {w.id} (from {opened}, "
+                                f"{w.opened_at[:19].replace('T', ' ')} UTC, daedalus-mcp pid {w.pid}) · "
+                                f"{len(rows)} reads", style="bold"))
+        if not rows:
+            self.console.print("  none yet in this window.")
+            return
+        budget = context._budget(self.session)
+        for inside in (False, True):
+            group: dict[tuple[str, str], dict[str, Any]] = {}
+            for r in rows:
+                if r.in_set != inside:
+                    continue
+                g = group.setdefault((r.kind, r.target), {"chars": 0, "n": 0, "tools": [], "reasons": []})
+                g["chars"] += r.chars
+                g["n"] += 1
+                if r.tool not in g["tools"]:
+                    g["tools"].append(r.tool)
+                if r.reason and r.reason not in g["reasons"]:
+                    g["reasons"].append(r.reason)
+            chars = sum(g["chars"] for g in group.values())
+            title = (f"outside the set: {len(group)} paths, {chars:,} chars (exploration budget {budget:,})"
+                     if not inside else f"in the set: {len(group)} paths, {chars:,} chars")
+            self.console.print(Text(title, style="bold yellow" if not inside and group else "bold"))
+            for (kind, target), g in sorted(group.items(), key=lambda kv: (-kv[1]["chars"], kv[0][1])):
+                times = f" ×{g['n']}" if g["n"] > 1 else ""
+                self.say_path(f"  {g['chars']:>9,} chars  {'/'.join(g['tools'])}{times}  {kind}  ", target,
+                              "yellow" if not inside else "")
+                for reason in g["reasons"]:
+                    self.console.print(Text(f"      reason: {reason}", style="yellow" if not inside else "dim"))
+
+    def context_adopt(self) -> None:
+        project = self.session.active
+        w = context.latest_window(project)
+        current = context.active(project).entries
+        offered = []
+        if w is not None:
+            for target, _chars in context.outside_totals(project, w.id):
+                kind = "note" if ":" in target else "code"
+                if not context.in_set(current, kind, target):
+                    offered.append(target)
+        if not offered:
+            self.console.print(f"nothing to adopt: Claude's latest window in {project} has no reads outside the set.")
+            return
+        for target in offered:
+            answer = self.read_line(f"add {target} to {project}'s context set? [y/n] ").strip().lower()
+            if answer != "y":
+                self.console.print(Text(f"  left out {target}", style="dim"))
+                continue
+            try:
+                changed = context.add(self.session, [target])
+            except context.ContextError as e:
+                self.console.print(Text(f"  can't add {target}: {e}", style="red"))
+                continue
+            for e in changed.added:
+                self.say_path(f"  added {e.kind}  ", e.path, "green")
+        self.show_context()
 
     # Projects ---------------------------------------------------------------------------
 
@@ -837,8 +1006,24 @@ class Repl:
             say(f"    caps:       {t.max_iterations} iterations, {budget}")
             if t.protected:
                 say(f"    protected:  {', '.join(t.protected)}")
+        self.context_used(pv)
         if pv.body:
             self.console.print(Markdown(pv.body))
+
+    def context_used(self, pv: plans.PlanView) -> None:
+        """What Claude read to write the plan (the server's record): outside reads first, highlighted, with reasons."""
+        if not pv.context_used:
+            self.console.print(Text("Context used: none recorded (submitted before commit 13, or nothing was read)"))
+            return
+        outside = [u for u in pv.context_used if not u.get("in_set")]
+        inside = [u for u in pv.context_used if u.get("in_set")]
+        self.console.print(Text(f"Context used ({len(pv.context_used)}: {len(inside)} in the set, {len(outside)} "
+                                "outside it)", style="bold"))
+        for u in outside:
+            self.say_path("  outside  ", str(u.get("note") or u.get("path")), "bold yellow")
+            self.console.print(Text(f"           reason: {u.get('reason') or '(none recorded)'}", style="yellow"))
+        for u in inside:
+            self.say_path("  in set   ", str(u.get("note") or u.get("path")))
 
     def decisions_table(self, pv: plans.PlanView, stems: dict[int, str] | None = None) -> int:
         """The plan's decisions, NEW ones highlighted (with the note approval writes, if known). Returns the count
@@ -999,7 +1184,46 @@ def setup_logging() -> Callable[[], None]:
     return undo
 
 
-def _prompt_reader() -> Callable[[], str]:
+CONTEXT_SUBCOMMANDS = ("add", "rm", "clear", "save", "use", "list", "log", "adopt")
+
+
+def context_completions(repl: "Repl", text: str) -> tuple[list[str], str]:
+    """(candidates, the word being completed) for a line being typed: /context's subcommands, then note stems and
+    code paths for add, the set's entries for rm, saved names for use."""
+    if not text.startswith("/context "):
+        return [], ""
+    parts = text.split(" ")
+    word = parts[-1]
+    if len(parts) == 2:
+        return [c for c in CONTEXT_SUBCOMMANDS if c.startswith(word)], word
+    sub = parts[1]
+    if sub == "add":
+        pool = context.completions(repl.session) + (["--with-code"] if word.startswith("-") else [])
+    elif sub == "rm":
+        pool = [e.path for e in context.active(repl.session.active).entries]
+    elif sub == "use":
+        pool = [n for n, _, _ in context.saved(repl.session.active)]
+    else:
+        return [], word
+    return [c for c in pool if c.startswith(word)], word
+
+
+def _completer(repl: "Repl"):
+    from prompt_toolkit.completion import Completer, Completion
+
+    class ContextCompleter(Completer):
+        def get_completions(self, document, complete_event):
+            try:
+                found, word = context_completions(repl, document.text_before_cursor)
+            except Exception:  # noqa: BLE001 - completion must never break the prompt
+                return
+            for c in found[:200]:
+                yield Completion(c, start_position=-len(word))
+
+    return ContextCompleter()
+
+
+def _prompt_reader(repl: "Repl | None" = None) -> Callable[[], str]:
     from prompt_toolkit import PromptSession
     from prompt_toolkit.history import FileHistory
 
@@ -1007,7 +1231,8 @@ def _prompt_reader() -> Callable[[], str]:
         return lambda prompt="› ": input(prompt)
     history = queue.STATE_ROOT / "repl_history"
     history.parent.mkdir(parents=True, exist_ok=True)
-    ps: PromptSession = PromptSession(history=FileHistory(str(history)))
+    ps: PromptSession = PromptSession(history=FileHistory(str(history)),
+                                      completer=_completer(repl) if repl is not None else None)
     return lambda prompt="› ": ps.prompt(prompt)
 
 
@@ -1043,7 +1268,7 @@ def main(argv: list[str] | None = None, *, transport=None, read_line: Callable[.
         repl = Repl(session, cfg, ds, out, registry_path=args.registry, state_path=args.state)
         repl.reconcile_plan_runs()
         log.info("session %s started: project %s, model %s", repl.session_id, session.active, cfg.model)
-        code = repl.run(read_line or _prompt_reader())
+        code = repl.run(read_line or _prompt_reader(repl))
         log.info("session %s ended", repl.session_id)
         return code
     finally:

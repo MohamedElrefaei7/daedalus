@@ -235,6 +235,12 @@ def ambiguous_link(w):
     return Case(lambda: propose_note(w.session, "alpha", "inbox/c.md", draft, "claude", "s"), DraftInvalid)
 
 
+def code_link_into_git(w):
+    """Commit 13 D: a code: path under .git is refused at propose time."""
+    draft = note_text("concept", "# Hello\n", source="claude", related=["[[usgs-fetcher]]"], code=[".git/config"])
+    return Case(lambda: propose_note(w.session, "alpha", "inbox/c.md", draft, "claude", "s"), DraftInvalid)
+
+
 def create_over_existing(w):
     return Case(note(w, "alpha", "CONTEXT.md"), ProposalError)
 
@@ -439,6 +445,20 @@ def plan_invalid(w):
     return Case(_submit(w, _plan(w, max_iterations=11, files=["vault/x.md"])), plans.PlanInvalid)
 
 
+def plan_unread_file(w):
+    """Commit 13 C4: a task changes a file on main nobody read in the window."""
+    fm = _plan(w)
+    git(w.alpha_repo, "add", "-A")
+    git(w.alpha_repo, "commit", "-q", "-m", "plan world")
+    return Case(lambda: plans.submit(w.session, "claude", "mathx", fm, "Why.", session_cap_usd=1.0,
+                                     context_used=[], read_paths=set()), plans.PlanInvalid)
+
+
+def plan_context_used_from_claude(w):
+    fm = {**_plan(w), "context_used": [{"path": "src/mathx.py", "in_set": True}]}
+    return Case(_submit(w, fm), plans.PlanInvalid)
+
+
 def plan_basis_not_precedent(w):
     fm = _plan(w)
     fm["decisions"][0]["basis"] = "[[maybe-postgres]]"
@@ -515,7 +535,7 @@ CASES = [
     rule5_propose_decision, rule5_edit_agents, rule5_edit_template, rule5_propose_into_logs, rule5_log_exists,
     stale_edit, stale_create_collision, double_apply, apply_rejected, commit_failure, log_commit_failure,
     oversized, invalid_draft, invalid_lesson_draft, source_mismatch_on_create, agent_edit_changes_source,
-    link_only_to_context, ambiguous_link,
+    link_only_to_context, ambiguous_link, code_link_into_git,
     create_over_existing, edit_missing, forged_trailer_summary,
     reject_without_reason,
     non_precedent_basis_in_proposal, promote_type_mismatch, answer_unknown_question,
@@ -526,7 +546,8 @@ CASES = [
     rule1_dotdot_escape_from_worktree, rule6_symlink_in_worktree_to_checkout, rule6_edit_with_no_worktree,
     edit_old_matches_zero_times, edit_old_matches_twice,
     protected_edit_code, protected_write_code, protected_delete_code,
-    plan_invalid, plan_basis_not_precedent, plan_invalid_revision, plan_approve,
+    plan_invalid, plan_unread_file, plan_context_used_from_claude, plan_basis_not_precedent, plan_invalid_revision,
+    plan_approve,
     plan_approve_superseded, plan_approve_rejected, plan_approve_older_version, plan_approve_no_longer_valid,
     plan_approve_target_appeared, plan_approve_commit_fails,
 ]

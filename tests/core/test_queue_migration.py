@@ -319,3 +319,42 @@ def test_a_migration_adding_a_status_changes_no_tables_ddl(state_root, monkeypat
                           wt_slug="w", task_rows=[("t1", "task")])
     planruns.set_task(run.id, "t1", status="parked")
     assert planruns.task(run.id, "t1").status == "parked"
+
+
+# v8 → v9 (commit 13): the context tables. The first migration under the v8 rule: tables added, nothing rebuilt. ---
+
+@pytest.fixture
+def v8(state_root, monkeypatch):
+    monkeypatch.setattr(queue, "_reconciling", True)
+    build_queue(queue.queue_path(), 8, proposals=sample_proposals((*V3_STATUSES, "superseded")))
+    return queue.queue_path()
+
+
+def test_v8_to_v9_adds_the_context_tables_and_rebuilds_nothing(v8) -> None:
+    before, plan_before, ddl = dump(v8), _plan_rows(v8), all_table_sql(v8)
+    assert table_sql(v8, "context_reads") is None
+    with queue.connect() as con:
+        assert con.execute("PRAGMA foreign_key_check").fetchall() == []
+        assert con.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+    after = all_table_sql(v8)
+    assert {k: v for k, v in after.items() if k in ddl} == ddl, "an existing table's DDL changed"
+    assert {"context_sets", "context_active", "context_windows", "context_reads", "context_kinds",
+            "context_read_tools", "context_window_openers"} <= set(after)
+    assert dump(v8) == {**before, "user_version": queue.SCHEMA_VERSION} and _plan_rows(v8) == plan_before
+
+
+def test_a_failed_v9_migration_leaves_the_file_at_v8(v8, monkeypatch) -> None:
+    before, ddl = dump(v8), all_table_sql(v8)
+    real_connect = sqlite3.connect
+
+    class _Fails(sqlite3.Connection):
+        def execute(self, sql, *args):
+            if sql.strip().startswith("CREATE TABLE context_reads"):
+                raise sqlite3.OperationalError("injected: disk I/O error")
+            return super().execute(sql, *args)
+
+    monkeypatch.setattr(queue.sqlite3, "connect", lambda *a, **k: real_connect(*a, factory=_Fails, **k))
+    with pytest.raises(sqlite3.OperationalError, match="injected"):
+        queue.connect()
+    monkeypatch.setattr(queue.sqlite3, "connect", real_connect)
+    assert dump(v8) == before and all_table_sql(v8) == ddl

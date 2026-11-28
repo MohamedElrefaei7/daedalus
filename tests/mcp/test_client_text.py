@@ -191,3 +191,56 @@ def test_every_command_the_repl_dispatches_is_listed() -> None:
     for m in re.finditer(r'name in \(([^)]*)\)', source):
         dispatched |= set(re.findall(r'"(/[a-z]+)"', m.group(1)))
     assert dispatched and dispatched <= set(COMMANDS), dispatched - set(COMMANDS)
+
+
+def context_texts(mcp, mworld, monkeypatch) -> list[str]:
+    """Commit 13: every text the context tools can send Claude: read_context (empty, full, over the cap),
+    where_is both ways, the reason refusal, the budget warning, and the read-before-plan error."""
+    from conftest import git_commit_all
+
+    from daedalus.core import context
+    from daedalus.core.session import Session
+
+    plan_world(mworld)
+    git_commit_all(mworld.alpha_repo)
+    monkeypatch.setattr(context, "_budget", lambda session: 0)
+
+    async def go():
+        texts: list[str] = []
+        async with mcp:
+            texts.append(str(await mcp.ok("read_context")))  # no set yet
+            context.add(Session(mworld.registry, "alpha", ("beta",)), ["mathx-cli-spec", "tests/test_mathx.py"])
+            texts.append(str(await mcp.ok("read_context")))
+            monkeypatch.setattr(context, "HARD_CAP", 10)
+            texts.append(str(await mcp.ok("read_context")))  # everything omitted, by name
+            monkeypatch.setattr(context, "HARD_CAP", 100_000)
+            texts.append(await mcp.refused("read_code", {"rel_path": "src/mathx.py"}))
+            texts.append(str(await mcp.ok("read_code", {"rel_path": "src/mathx.py", "reason": "r"})))  # warned
+            texts.append(str(await mcp.ok("where_is", {"query": "mathx cache"})))
+            texts.append(str(await mcp.ok("where_is", {"query": "src/cache.py"})))
+            texts.append(await mcp.refused("where_is", {"query": " "}))
+            texts.append(await mcp.refused("read_code", {"rel_path": ".env", "reason": "r"}))
+            bad = await mcp.ok("submit_plan", {"slug": "mathx", "frontmatter": {**good(), "context_used": []},
+                                               "body": BODY})
+            texts += bad["errors"]
+        return texts
+
+    return run(go())
+
+
+def test_claude_hears_only_about_its_own_tools_in_the_context_texts(mcp, mworld, monkeypatch) -> None:
+    texts = context_texts(mcp, mworld, monkeypatch)
+    joined = "\n".join(texts)
+    assert "Exploration budget passed" in joined and "an outside read needs a reason" in joined
+    assert "omitted whole, never cut" in joined and "hasn't been read in this session" in joined
+    assert "/context add" in joined, "the scenarios reached the texts that name Mohamed's commands"
+    problems = leaks("claude", texts, set(toolset.MCP_NAMES))
+    assert not problems, "\n".join(problems)
+
+
+def test_the_context_texts_check_bites(mcp, mworld, monkeypatch) -> None:
+    from daedalus.core import context
+
+    monkeypatch.setattr(context, "REASON_NEEDED", context.REASON_NEEDED + " Or use ask_user, or /context add it.")
+    problems = leaks("claude", context_texts(mcp, mworld, monkeypatch), set(toolset.MCP_NAMES))
+    assert any("ask_user" in p for p in problems) and any("slash command" in p for p in problems), problems

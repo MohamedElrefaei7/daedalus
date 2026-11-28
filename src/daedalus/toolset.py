@@ -1,5 +1,5 @@
-"""The agent tools, shared by daedalus-mcp (Claude, fourteen) and the terminal agent (DeepSeek: twelve in chat,
-fourteen in coder mode).
+"""The agent tools, shared by daedalus-mcp (Claude, sixteen) and the terminal agent (DeepSeek: twelve in chat,
+fifteen in coder mode).
 
 Each function takes the Session first and returns a JSON-ready dict. The
 front end decides where the session comes from and what ``source`` a
@@ -9,13 +9,14 @@ proposal carries; the model never supplies either.
 from __future__ import annotations
 
 import datetime as dt
+import json
 import logging
 from typing import Any
 
-from daedalus.core import accept, gate, plans, queue, tools
+from daedalus.core import accept, context, gate, plans, queue, tools
 from daedalus.core.schema import DESIGN_CATEGORIES
 from daedalus.core.notes import NoteSchemaError
-from daedalus.core.policy import PolicyError
+from daedalus.core.policy import Op, PolicyError, authorize
 from daedalus.core.registry import SHARED_NAME, RegistryError
 from daedalus.core.session import Session, SessionError
 from daedalus.core.state import StateError
@@ -29,8 +30,14 @@ NAMES = ("get_scope", "list_notes", "read_note", "search", "backlinks", "list_fi
          "find_precedent")
 # Plans are Claude's job: only daedalus-mcp has these five, never the DeepSeek agent.
 PLAN_TOOLS = ("submit_plan", "revise_plan", "plan_status", "list_plans", "read_runs")
-# daedalus-mcp's exact tool set (Claude), in order: fourteen.
-MCP_NAMES = NAMES + PLAN_TOOLS
+# Context sets (commit 13): Claude reads the set Mohamed checked in first, in one call, and asks where things are
+# before reading outside it. daedalus-mcp only: the DeepSeek agent's prompt doesn't change in this commit.
+CONTEXT_TOOLS = ("read_context", "where_is")
+# The tools that return a note's or a file's contents: daedalus-mcp gives each a `reason`, required for a read
+# outside the active set, and logs every read (in the set or not).
+REASON_TOOLS = ("read_note", "read_code")
+# daedalus-mcp's exact tool set (Claude), in order: sixteen.
+MCP_NAMES = NAMES + CONTEXT_TOOLS + PLAN_TOOLS
 # The terminal agent's (DeepSeek) adds the two /end needs (CONTEXT.md and inbox edits, and lessons), and
 # ask_user, which ends its turn. Claude asks in its own chat, so daedalus-mcp has no ask_user.
 AGENT_NAMES = NAMES + ("propose_edit", "propose_lesson", "ask_user")
@@ -51,7 +58,7 @@ MAX_SEARCH = 50
 # Refusals whose message already says what went wrong and how to fix it.
 PASS_THROUGH = (
     NoteSchemaError, StateError, RegistryError, SessionError, queue.ProposalError, tools.RefError, tools.ReadError,
-    tools.CodeEditError, SandboxError, WorktreeError, ConfigError,
+    tools.CodeEditError, SandboxError, WorktreeError, ConfigError, context.ContextError,
 )
 
 
@@ -101,16 +108,30 @@ def list_notes(s: Session, folder: str | None = None, type: str | None = None,
     return {"notes": [e._asdict() for e in entries[:MAX_NOTES]], "truncated": len(entries) > MAX_NOTES}
 
 
-def read_note(s: Session, ref: str) -> dict[str, Any]:
+def _warned(warning: str | None, out: dict[str, Any]) -> dict[str, Any]:
+    """★ Past the exploration budget, an outside read's result STARTS with the warning."""
+    return {"warning": warning, **out} if warning else out
+
+
+def read_note(s: Session, ref: str, reason: str | None = None,
+              reader: context.Reader | None = None) -> dict[str, Any]:
     match = tools.resolve_ref(s, ref)
+    if reader is not None:  # daedalus-mcp: the soft boundary, checked before anything is read
+        auth = authorize(s.vault_root(match.vault) / match.rel_path, Op.READ, s)
+        target = f"{auth.vault}:{auth.rel}"
+        inside = reader.check(s, "note", target, reason)
     note, errors = tools.read_note(s, f"{match.vault}:{match.rel_path}", strict=False)
-    return {
+    out = {
         "vault": match.vault,
         "rel_path": match.rel_path,
         "frontmatter": json_safe(note.frontmatter),
         "body": note.body,
         "schema_errors": errors,
     }
+    if reader is None:
+        return out
+    chars = len(note.body) + len(json.dumps(out["frontmatter"], ensure_ascii=False))
+    return _warned(reader.record(s, "note", target, "read_note", inside, reason, chars), out)
 
 
 def search(s: Session, query: str, limit: int = 20) -> dict[str, Any]:
@@ -127,8 +148,24 @@ def list_files(s: Session, subdir: str = "") -> dict[str, Any]:
     return {"files": result.files, "truncated": result.truncated}
 
 
-def read_code(s: Session, rel_path: str, start_line: int | None = None, end_line: int | None = None) -> dict[str, Any]:
-    return tools.read_code(s, rel_path, start_line, end_line)._asdict()
+def read_code(s: Session, rel_path: str, start_line: int | None = None, end_line: int | None = None,
+              reason: str | None = None, reader: context.Reader | None = None) -> dict[str, Any]:
+    if reader is not None:  # daedalus-mcp: the policy first (rule 8 included), then the boundary; nothing read yet
+        target = tools._repo_target(s, rel_path, "rel_path").rel
+        inside = reader.check(s, "code", target, reason)
+    chunk = tools.read_code(s, rel_path, start_line, end_line)
+    out = chunk._asdict()
+    if reader is None:
+        return out
+    return _warned(reader.record(s, "code", target, "read_code", inside, reason, len(chunk.text)), out)
+
+
+def read_context(s: Session, reader: context.Reader) -> dict[str, Any]:
+    return context.read_context(s, reader)
+
+
+def where_is(s: Session, query: str) -> dict[str, Any]:
+    return context.where_is(s, query)
 
 
 def propose_note(s: Session, source: str, rel_path: str, content: str, summary: str,
@@ -205,18 +242,26 @@ def _submitted(r: plans.Submitted) -> dict[str, Any]:
     return out
 
 
+def _reads(s: Session, reader: context.Reader | None) -> dict[str, Any]:
+    """What the server read log says Claude read in this window: context_used, and the paths the read-before-plan
+    rule checks against. None for a caller with no read log (core tests, the terminal)."""
+    if reader is None:
+        return {}
+    return {"context_used": reader.used(s), "read_paths": reader.read_paths(s)}
+
+
 def submit_plan(s: Session, source: str, slug: str, frontmatter: dict[str, Any], body: str,
-                session_cap_usd: float | None = None) -> dict[str, Any]:
+                session_cap_usd: float | None = None, reader: context.Reader | None = None) -> dict[str, Any]:
     try:
-        return _submitted(plans.submit(s, source, slug, frontmatter, body, session_cap_usd))
+        return _submitted(plans.submit(s, source, slug, frontmatter, body, session_cap_usd, **_reads(s, reader)))
     except plans.PlanInvalid as e:  # every error, as data: one round trip gives Claude all it must fix
         return _invalid(e, "submit_plan")
 
 
 def revise_plan(s: Session, source: str, plan_ref: str, frontmatter: dict[str, Any], body: str,
-                session_cap_usd: float | None = None) -> dict[str, Any]:
+                session_cap_usd: float | None = None, reader: context.Reader | None = None) -> dict[str, Any]:
     try:
-        return _submitted(plans.revise(s, source, plan_ref, frontmatter, body, session_cap_usd))
+        return _submitted(plans.revise(s, source, plan_ref, frontmatter, body, session_cap_usd, **_reads(s, reader)))
     except plans.PlanInvalid as e:
         return _invalid(e, "revise_plan")
 
@@ -346,6 +391,23 @@ DESCRIPTIONS = {
         "Refused: any other folder (practices/, decisions/, ...), editing an existing note, paths outside "
         "the vault, and drafts that break the schema; the error says which rule and why."
     ),
+    "read_context": (
+        "Read-only. Call it FIRST in a conversation about a project. Returns the context set Mohamed checked in for "
+        "the active project, whole, in one call: every note and code file in it, notes then code, each sorted by path "
+        f"under its own header line, at most {context.HARD_CAP:,} characters (anything over is omitted whole and "
+        "listed by name, never cut). It also returns a manifest of hints, not contents: the links and code: links "
+        "of the set's notes that point outside it, and every CONTEXT.md in the vault and the code. Each call starts a "
+        "new read window, which the server uses to record what you read; one daedalus-mcp process can serve several "
+        "conversations, so a window can also hold another conversation's reads. A plan you submit lists everything "
+        "read in the window as its context_used."
+    ),
+    "where_is": (
+        "Read-only, and returns no contents. Answers \"where is X implemented?\" with up to "
+        f"{context.MAX_WHERE_IS} candidates, best first, each with why it was found: a code: link in a note whose "
+        "name matches, a mention in a CONTEXT.md, a search hit in a note that links code, or a file path that "
+        "matches. Given a code path instead, it lists the notes whose code: links point at it. Use it, and "
+        "read_context's manifest, before reading anything outside the set."
+    ),
     "find_precedent": (
         "Read-only. Finds precedent for a design choice: accepted notes in the active project's decisions/ and the "
         "shared vault's practices/ that mention any word of topic, best matches first, at most 10, each with its "
@@ -393,7 +455,8 @@ DESCRIPTIONS = {
         "call again. If valid it's queued as plans/<slug>-v1.md; nothing touches the vault until he approves it. "
         "slug: letters, digits, '-' or '_' (no -v<N>; the server adds the version). body: markdown for the "
         "'Context and non-obvious decisions' section (the server adds the heading and title). frontmatter takes "
-        "ONLY these keys (type, status, created, source, and supersedes are set by the server; never pass them): "
+        "ONLY these keys (type, status, created, source, supersedes, and context_used are set by the server; never "
+        "pass them): "
         "spec: a wikilink to the spec note in the active vault, e.g. \"[[mathx-cli-spec]]\". "
         "decisions: a list of {category, choice, basis, consequences?}, one per design choice the plan makes; "
         "consequences (optional, non-empty if given) says what follows from the choice and goes into the decision "
@@ -411,8 +474,11 @@ DESCRIPTIONS = {
         "tests/test_x.py\"; its program must be in the project's daedalus.toml allow list); max_iterations 1 to "
         "10; budget_usd above 0 and at most the session cap; protected (optional) a list of repo paths that already "
         "exist and the task may not change. related, shared_refs, project_refs are optional lists of quoted "
-        "wikilinks; the spec is added to related for you. Before submitting, read every existing file a task's "
-        "files names: a task whose goal already holds can at best end as satisfied_at_base."
+        "wikilinks; the spec is added to related for you. Before submitting, read every file a task's files names that "
+        "already exists (read_context covers the set's own files): the server refuses a task that changes an existing "
+        "file nobody read in this read window, and a task whose goal already holds can at best end as "
+        "satisfied_at_base. The server adds context_used itself: every note and path read in the window, each with "
+        "in_set and, for outside reads, your reason."
     ),
     "revise_plan": (
         "Submits the next version of a plan, usually after Mohamed rejected it (plan_status gives his reason). "
@@ -455,6 +521,18 @@ DESCRIPTIONS = {
         "tags, source '{source}', and at least one link (usually a related practice)."
     ),
 }
+
+
+# daedalus-mcp only: what its read tools add for Claude (the DeepSeek agent's descriptions don't change).
+MCP_EXTRA = {
+    name: (" Every read is logged where Mohamed can see it. A target outside the active context set needs reason: "
+           "one line saying why the task needs it; without one the call is refused and nothing is read. Past the "
+           "read window's exploration budget, outside reads still work, but the result starts with a warning; then "
+           "ask Mohamed in chat whether to add those paths to the set.")
+    for name in REASON_TOOLS
+}
+REASON_DESCRIPTION = ("Why you need this, in one line (e.g. \"the spec's code: link points here\"). Required when the "
+                      "target isn't in the active context set; optional inside it.")
 
 
 # In coder mode the code tools read the worktree, so two descriptions change there (daedalus-mcp's don't).

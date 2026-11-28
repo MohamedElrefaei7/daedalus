@@ -7,7 +7,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "core"))  # test_plans' fixtures live with the core tests
 
-from mcp_helpers import PLAN_TOOLS, TOOLS, run  # noqa: E402
+from mcp_helpers import CONTEXT_TOOLS, PLAN_TOOLS, TOOLS, run  # noqa: E402
 from mcp_helpers import run as run_  # noqa: E402
 from test_plans import BODY, good, plan_world  # noqa: E402
 
@@ -16,17 +16,18 @@ from daedalus.core import queue  # noqa: E402
 from daedalus.core.apply import reject  # noqa: E402
 
 
-def test_exactly_fourteen_tools_and_none_takes_source(mcp) -> None:
+def test_exactly_sixteen_tools_and_none_takes_source(mcp) -> None:
+    """14 through commit 12c, + read_context and where_is (commit 13) = 16."""
     async def go():
         async with mcp:
             return await mcp.client.list_tools()
 
     tools = run(go())
-    assert {t.name for t in tools} == TOOLS and len(TOOLS) == 14
+    assert {t.name for t in tools} == TOOLS and len(TOOLS) == 16
     assert tuple(t.name for t in tools) == toolset.MCP_NAMES
     for t in tools:
         assert "source" not in t.input_schema.get("properties", {}), t.name
-        if t.name in PLAN_TOOLS:
+        if t.name in PLAN_TOOLS | CONTEXT_TOOLS:
             assert t.input_schema.get("additionalProperties") is False, t.name
 
 
@@ -38,6 +39,8 @@ def test_neither_deepseek_profile_has_a_plan_tool() -> None:
         assert not names & PLAN_TOOLS, profile
         assert not set(PROFILES[profile]) & PLAN_TOOLS
     assert not set(toolset.NAMES) & PLAN_TOOLS  # the shared nine stay shared
+    for profile in ("chat", "coder"):  # nor a context tool: the DeepSeek prompt doesn't change in commit 13
+        assert not {t["function"]["name"] for t in TOOLSETS[profile]} & CONTEXT_TOOLS, profile
 
 
 def test_nothing_lands_before_approval(mcp, mworld) -> None:

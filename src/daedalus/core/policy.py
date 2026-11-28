@@ -1,4 +1,4 @@
-"""The path policy: seven rules that every read and write passes through.
+"""The path policy: eight rules that every read and write passes through.
 
 Deny by default. Each area lists, per op, exactly where that op may act;
 anything not listed is refused. Nothing here is written as "allow unless X".
@@ -14,10 +14,14 @@ Rules (the number is PolicyError.rule):
   6. WRITE_CODE only in the worktree, never in your own checkout.
   7. Commands: argv[0] is a bare name on the project's allow list, and runs only
      as <venv>/bin/<name>; the host's PATH never matters.
+  8. Secrets (commit 13): a Claude-facing read (a session with deny_secrets, as
+     daedalus-mcp builds them) never reads a path whose basename or any segment
+     below its area's root matches SECRET_PATTERNS, compared case-folded.
 """
 
 from __future__ import annotations
 
+import fnmatch
 import os
 from dataclasses import dataclass
 from enum import Enum
@@ -82,9 +86,33 @@ HUMAN_ONLY = ("AGENTS.md", "templates/")
 # macOS file systems ignore case, so .OBSIDIAN/app.json *is* .obsidian/app.json.
 OFF_LIMITS = frozenset({".obsidian", ".git"})
 
+# Rule 8: names Claude never reads, matched case-folded against the basename and every segment of the path
+# below its area's root (the repo's or vault's own location never matters).
+SECRET_PATTERNS = (".env", ".env.*", "*.pem", "*.key", "id_rsa*", "id_ed25519*", "*credentials*", "*secret*",
+                   ".netrc", ".npmrc", ".pypirc")
+
+
+def secret_match(rel: str) -> tuple[str, str] | None:
+    """(segment, pattern) for the first segment of ``rel`` on the deny list, else None."""
+    for part in str(rel).replace(os.sep, "/").split("/"):
+        folded = part.casefold()
+        for pattern in SECRET_PATTERNS:
+            if folded and fnmatch.fnmatchcase(folded, pattern):
+                return part, pattern
+    return None
+
+
+def secret_refusal(path: str, hit: tuple[str, str]) -> "PolicyError":
+    return PolicyError(8, path, f"'{hit[0]}' matches the secrets deny list ({hit[1]}), so Claude never reads it")
+
+
+def hidden(session: Session, rel: str) -> bool:
+    """True if ``rel`` is on the deny list and the session is Claude-facing: listing tools leave it out."""
+    return session.deny_secrets and secret_match(rel) is not None
+
 
 def authorize(path: str | os.PathLike[str], op: Op, session: Session) -> Authorized:
-    """Resolve ``path`` and check ``op`` against the seven rules, or raise PolicyError."""
+    """Resolve ``path`` and check ``op`` against the eight rules, or raise PolicyError."""
     if not isinstance(op, Op):
         raise TypeError(f"op must be an Op, got {op!r}")
     raw = os.fspath(path)
@@ -106,6 +134,10 @@ def authorize(path: str | os.PathLike[str], op: Op, session: Session) -> Authori
     if area is Area.WORKTREE and rel.split("/", 1)[0].casefold() == "vault":
         raise PolicyError(4, real, "the worktree's vault/ is off limits; vault notes go through the active vault")
 
+    if op is Op.READ and session.deny_secrets:
+        hit = secret_match(rel) or secret_match(os.path.basename(raw))  # a symlink named .env counts too
+        if hit is not None:
+            raise secret_refusal(real, hit)
     _check_area(area, op, rel, raw, real)
     return Authorized(path=Path(real), area=area, vault=vault, rel=rel)
 

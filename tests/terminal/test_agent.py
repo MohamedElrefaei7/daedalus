@@ -95,10 +95,13 @@ def test_exact_agent_tool_set_and_no_source_parameter() -> None:
 
 def test_agent_parameters_match_daedalus_mcp(mcp_schemas) -> None:
     ours = {t["function"]["name"]: set(t["function"]["parameters"]["properties"]) for t in TOOLS}
-    # Claude never gets the edit, lesson, and ask_user tools; the agent never gets the four plan tools.
-    assert set(mcp_schemas) == NINE | set(toolset.PLAN_TOOLS)
-    assert {name: ours[name] for name in NINE} == {name: mcp_schemas[name] for name in NINE}
-    assert not set(ours) & set(toolset.PLAN_TOOLS)
+    # Claude never gets the edit, lesson, and ask_user tools; the agent never gets the plan or context tools.
+    assert set(mcp_schemas) == NINE | set(toolset.PLAN_TOOLS) | set(toolset.CONTEXT_TOOLS)
+    # Claude's content tools also take reason (commit 13): required outside its context set, which DeepSeek has none of.
+    claude = {name: mcp_schemas[name] - ({"reason"} if name in toolset.REASON_TOOLS else set()) for name in NINE}
+    assert {name: ours[name] for name in NINE} == claude
+    assert all("reason" in mcp_schemas[name] for name in toolset.REASON_TOOLS)
+    assert not set(ours) & (set(toolset.PLAN_TOOLS) | set(toolset.CONTEXT_TOOLS))
 
 
 @pytest.fixture

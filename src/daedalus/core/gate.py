@@ -25,7 +25,7 @@ from typing import NamedTuple, Union
 from . import index, tools
 from .errors import ProposalError
 from .notes import Note
-from .policy import Op, authorize
+from .policy import Op, authorize, hidden
 from .queue import Proposal
 from .registry import SHARED_NAME
 from .schema import DESIGN_CATEGORIES
@@ -168,7 +168,7 @@ def find_precedent(session: Session, topic: str, category: str | None = None,
         root = session.vault_root(vault)
         authorize(root, Op.READ, session)
         for hit in index.open_index(root).search(topic, limit=500, any_word=True):
-            if not hit.rel_path.startswith(folder):
+            if not hit.rel_path.startswith(folder) or hidden(session, hit.rel_path):
                 continue
             ref = f"{vault}:{hit.rel_path}"
             note, errors = tools.read_note(session, ref, strict=False)

@@ -513,8 +513,36 @@
 - **The live queue:** backed up first to `~/.local/state/daedalus/backups/queue-v7-2026-11-28.sqlite` (`.backup`, integrity ok), then migrated. The digests of all five tables are identical before and after (13 proposals, 6 change sets, 11 change-set paths, 3 plan runs, 4 plan tasks), with `foreign_key_check` empty and `integrity_check` ok.
 - **Tests:** 1098 by default, 7 new (1091 before). 14 live, all passing.
 
+### 2026-11-28 — Commit 13: context sets
+
+- **The set** (`core/context.py`): one per project. An entry is a vault note (by stem or vault path, through the link resolver; stored as `vault:rel_path`) or a code path in the checkout (a file, or a folder of tracked files, stored with a trailing `/`). Each entry is checked when it's added: it must exist, READ must allow it as Claude (rules 1, 4 and 8), a code path can't be under `vault/`, and it can't match the secrets list. A folder skips its secret files and lists them. `/context add` is all or nothing. Sets live in the queue (schema v9: `context_active`, `context_sets`, `context_windows`, `context_reads`, plus three reference tables, only added), never in a vault.
+- **Rule 8, the secrets deny list** (`policy.SECRET_PATTERNS`): **no list existed before**, so it was added as a policy rule for Claude-facing reads. `Session.deny_secrets`, which daedalus-mcp sets on every session, makes `authorize(READ)` refuse a match on the basename or any segment, case-folded, so it covers every daedalus-mcp read tool. The listing tools and link resolution leave such paths out. The DeepSeek agent isn't covered (Up Next).
+- **daedalus-mcp: sixteen tools.** `read_context` returns the set in one call, in a stable order, with headers, a 100,000-character hard cap (a file over it is omitted whole and listed, never cut) and a manifest of outside links, `code:` links and `CONTEXT.md` paths. It opens a new read window. `where_is` returns up to 30 ranked candidates with their reasons, or, given a path, the notes that point at it. **`reason` went on `read_note` and `read_code`**, the two tools that return a note's or a file's contents. Snippets and excerpts (`search`, `find_precedent`) aren't treated as reads, and secret paths are left out of them. An outside read with no reason is refused before anything is read. Every read is logged. Past the window's exploration budget, an outside read's result starts with a `warning`. Windows are per project and per process; a window can mix conversations, and that's documented, not solved.
+- **Plans:** `context_used` is server-set from the log (refused from Claude). daedalus-mcp's submit and revise refuse a task that changes a file on main nobody read in the window (`tasks[t1].files[0]: src/x.py exists and hasn't been read in this session — read it before planning`); a directory read covers its files, and files a task creates are exempt. Approval links `context_used`'s notes (related, shared_refs, project_refs; never root files, never the spec twice), and code paths stay in the list. `/diff` shows `context_used`, with outside reads first and highlighted.
+- **`code:` on any note:** checked at propose and again at apply (absolute, `..`, `.git`/`.obsidian`, `vault/` and secrets are errors; a path that doesn't exist yet is a warning). ★ **`code` was already a list key, and already `multitext` in `/new`'s `types.json` and in all three live vaults** (since "pin list property types"), so there are still nine list keys and **no `types.json` commits were needed**. The byte-exact test now also checks `code` in the frozen bytes and every live vault's types against `/new`'s.
+- **REPL:** `/context` (sizes, ≈ tokens, total, soft-cap warning), `add [--with-code]` (tab-completes), `rm`, `clear`, `save`, `use`, `list`, `log` (outside reads first, with reasons) and `adopt` (y/n per path). `daedalus.toml` gained an optional `[context]` table: `context_soft_cap`, `exploration_budget`.
+- **Server instructions:** call `read_context` first; use the manifest and `where_is` before reading outside the set; give a real reason; on the budget warning, ask Mohamed in chat; read every existing file a task changes. The cross-client text test now runs the context scenarios too (empty, full and over-cap `read_context`, `where_is` both ways, the reason refusal, the budget warning, a rule 8 refusal, the read-before-plan error), with a bite.
+- **Tests:** 1153 by default, 55 new (1098 before): core context 30, MCP context 8, REPL `/context` 9, client text 2, v8→v9 migration 2 (from frozen v8 DDL: existing DDL unchanged, a failure partway leaves v8), integrity rows +3 (77: a `code:` link into `.git`, a plan changing an unread file, `context_used` from Claude), and `types.json` 1. Old MCP tests now pass `reason`, since they read outside an empty set, and the switching test reads a plainly named gamma note (gamma's `concepts/secret.md` is now rule 8's). 14 live, all passing.
+- **Proved red eleven ways** (each break made, its test run, then restored byte for byte):
+  1. An outside read with no reason accepted: `test_an_outside_read_needs_a_reason` ("DID NOT RAISE ContextError"), and over MCP `test_an_outside_read_needs_a_reason_over_mcp` ("read_code should have been refused").
+  2. Outside reads not logged: `test_context_log_lists_outside_reads_first_with_reasons` (no "outside the set: 2 paths" line) and `test_context_used_is_set_by_the_server` (`KeyError: 'id'`: with the read unlogged, the read-before-plan rule refused the plan, a second guard).
+  3. No budget warning: `test_past_the_budget_outside_reads_warn_first` (`'NoneType' object has no attribute 'startswith'`).
+  4. `context_used` accepted from Claude: `test_context_used_from_claude_is_refused` ("DID NOT RAISE PlanInvalid").
+  5. No read-before-plan check: `test_plans_must_read_what_they_change` ("DID NOT RAISE PlanInvalid").
+  6. Another project's window counted: `test_windows_are_per_project` (one window for both: `'1m8hdtz5syhp4s' != '1m8hdtz5syhp4s'`; the log ignoring the project alone: "the project is checked, not only the window", `{'src/app/main.py'} == set()`), and `test_windows_are_per_project_over_mcp` (`'pending' == 'invalid'`: gamma's plan counted alpha's reads).
+  7. No secrets list: `test_context_add_refuses_secrets` ("DID NOT RAISE ContextError") and `test_read_tools_refuse_secrets` ("DID NOT RAISE PolicyError").
+  8. Cut silently over the cap: `test_read_context_never_cuts_silently` (`KeyError: 'omitted'`).
+  9. `code:` `.git/config` and `vault/x.md` accepted: `test_code_links_are_validated[.git/config-under .git]`, `[vault/x.md-under vault/]`, `[src/.GIT/hooks-under .git]` ("DID NOT RAISE DraftInvalid").
+  10. `code` dropped from `types.json`: `test_the_vault_gets_obsidian_property_types_in_the_init_commit` ("At index 166 diff: b'o' != b'c'") and `test_types_json_pins_code_as_a_list_in_new_vaults_and_every_live_one`.
+  11. A directory read not counting for its files: `test_a_directory_entry_counts_for_its_files` (`PlanInvalid: tasks[t1].files[0]: src/mathx.py exists and hasn't been read in this session — read it before planning`). To make this guard load-bearing, `read_context` logs a folder returned whole as one read of the folder. Logging per file would have hidden the break.
+- **The live queue:** backed up to `~/.local/state/daedalus/backups/queue-v8-2026-11-28.sqlite`, then migrated to v9. The five tables' digests are unchanged, `foreign_key_check` is empty, and `integrity_check` is ok.
+- **Live check:** pending, run by Mohamed (Part H).
+
 ## Key decisions
 
+- ★ **Context sets are a soft boundary, and the server keeps the record.** Claude may read past the set, but every outside read needs a reason, every read is logged by daedalus-mcp (never reported by Claude), and the budget warns rather than blocks. `context_used` and the read-before-plan rule rest on that log.
+- ★ **Secrets are a policy rule (8), not a set feature:** every Claude-facing read is refused, and the listing tools hide what can't be read.
+- ★ **Since v8, a status is a reference row and a migration only adds:** v9 (context tables) is the first under that rule, tested to change no existing table's DDL.
 - ★ **No unapproved plan touches the vault.** Plans are validated in full and held in the queue (Op.WRITE_PLAN into `plans/`); the generic `apply` refuses them, so approval (`approve_plan`) always writes the plan and its new decisions together.
 - ★ **Approval makes precedent, so it's explicit:** Mohamed sees the decisions again and types `y`; non-interactive paths need `--accept-decisions`; `/end` never approves a plan. The plan and every new decision land in one commit, re-validated at approval, or nothing lands.
 - **New decisions look hand-written:** filled from the vault's own `templates/decision.md`, `category` as an extra frontmatter key (unknown keys are allowed, so no schema change), stems unique across everything the link resolver sees.
@@ -682,9 +710,13 @@
 
 ## Up Next
 
-Commit 13: context sets.
+Commit 14: the chat UI (form still to be decided).
 
-Claude reads every file a task changes before submitting (`submit_plan` now says so; commit 13's `context_used` is where it gets a real check).
+Use the active context set in DeepSeek chat (commit 13 left the DeepSeek prompt alone: a set block would move the cache boundary).
+
+Apply the secrets deny list (rule 8) to the DeepSeek agent's reads too; commit 13 scoped it to Claude.
+
+A read window can mix several Claude conversations served by one daedalus-mcp process (documented in commit 13, not solved).
 
 Let Mohamed grant extra iterations at a check-in.
 
