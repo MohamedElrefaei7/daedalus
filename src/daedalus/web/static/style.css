@@ -143,7 +143,7 @@ main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
 .msg.assistant .streaming { white-space: pre-wrap; }
 .reasoning { color: var(--muted); font-style: italic; }
 .reasoning-text { white-space: pre-wrap; font-size: var(--mono-size); }
-.usage { color: var(--cyan); }
+.usage { color: var(--cyan); white-space: pre-wrap; }
 .tool.ok { color: var(--ok); }
 .tool.refused { color: var(--warn); }
 .tool pre { color: var(--muted); margin: var(--gap-small) 0 0; white-space: pre-wrap; }
