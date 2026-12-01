@@ -1,0 +1,228 @@
+"""The browser protocol (commit 14a): JSON events over one WebSocket, version 1.
+
+Every event is a dataclass here, and every message, in either direction, is checked by ``validate``: the right
+version, a known type, exactly its fields, each of the right type. A message with another version is refused, and
+the socket is closed.
+
+Server → client: ``hello`` (who's active, the projects, the commands, whether this tab is live or read-only),
+``token``, ``usage``, ``message_done``, ``tool_call``, ``meter``, ``confirm_request``, ``confirm_done``, ``status``,
+``error``, ``notice``. Client → server: ``auth``, ``say``, ``command``, ``confirm_response``, ``cancel``.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import types
+import typing
+from dataclasses import dataclass, field
+from typing import Any, ClassVar
+
+VERSION = 1
+
+
+class ProtocolError(ValueError):
+    """A message that doesn't match the protocol; the socket is closed with it."""
+
+
+@dataclass(frozen=True)
+class Message:
+    TYPE: ClassVar[str] = ""
+
+    def to_json(self) -> dict[str, Any]:
+        out = {"v": VERSION, "type": self.TYPE, **dataclasses.asdict(self)}
+        validate(out, SERVER if type(self) in SERVER.values() else CLIENT)  # ★ never send what doesn't validate
+        return out
+
+
+# Server → client ------------------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class Hello(Message):
+    TYPE: ClassVar[str] = "hello"
+    role: str  # "live": this tab has the session; "readonly": another tab has it (take over to get it)
+    project: str
+    shared: str
+    projects: list[dict]  # [{"name", "active", "pulled"}]
+    commands: list[str]  # the command layer's registry, for completion
+    coding: str | None  # the worktree branch in coder mode
+    meter: dict  # the SessionMeter fields plus "text"
+
+
+@dataclass(frozen=True)
+class Token(Message):
+    TYPE: ClassVar[str] = "token"
+    kind: str  # "content" or "reasoning"
+    text: str
+
+
+@dataclass(frozen=True)
+class Usage(Message):
+    """One call's meter, from the same Reading the REPL renders: ``line`` is exactly the REPL's meter line."""
+
+    TYPE: ClassVar[str] = "usage"
+    estimated: bool
+    input_tokens: int
+    cached_tokens: int | None
+    output_tokens: int
+    reasoning_tokens: int
+    call_usd: float
+    line: str
+
+
+@dataclass(frozen=True)
+class MessageDone(Message):
+    """A model reply settled: its HTML, rendered on the server (model text is never live HTML)."""
+
+    TYPE: ClassVar[str] = "message_done"
+    html: str
+    reasoning_tokens: int
+
+
+@dataclass(frozen=True)
+class ToolCall(Message):
+    TYPE: ClassVar[str] = "tool_call"
+    label: str
+    ok: bool
+    detail: str  # the refusal's first line, or a run's state; plain text
+    output: list[str]  # a run's last output lines; plain text
+
+
+@dataclass(frozen=True)
+class Meter(Message):
+    """The session meter (``meter.session_meter``): the same numbers as the REPL's, never counted here."""
+
+    TYPE: ClassVar[str] = "meter"
+    input_tokens: int
+    output_tokens: int
+    approx: bool
+    session_usd: float
+    session_cap: float
+    today_usd: float
+    daily_cap: float
+    period: str
+    text: str
+
+
+@dataclass(frozen=True)
+class ConfirmRequest(Message):
+    TYPE: ClassVar[str] = "confirm_request"
+    id: str
+    prompt: str
+    choices: list[str]  # empty: a free-text answer
+
+
+@dataclass(frozen=True)
+class ConfirmDone(Message):
+    TYPE: ClassVar[str] = "confirm_done"
+    id: str
+
+
+@dataclass(frozen=True)
+class Status(Message):
+    TYPE: ClassVar[str] = "status"
+    busy: bool  # a reply or a command is running: the input waits, and stop cancels a reply
+
+
+@dataclass(frozen=True)
+class Error(Message):
+    TYPE: ClassVar[str] = "error"
+    message: str
+
+
+@dataclass(frozen=True)
+class Notice(Message):
+    """Command output and other things to show: server-rendered, escaped HTML."""
+
+    TYPE: ClassVar[str] = "notice"
+    html: str
+    level: str = "info"  # "info", "warn", or "ended" (the session ended: the server is stopping)
+
+
+# Client → server ------------------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class Auth(Message):
+    TYPE: ClassVar[str] = "auth"
+    token: str
+    take_over: bool = False
+
+
+@dataclass(frozen=True)
+class Say(Message):
+    TYPE: ClassVar[str] = "say"
+    text: str
+
+
+@dataclass(frozen=True)
+class Command(Message):
+    TYPE: ClassVar[str] = "command"
+    line: str
+
+
+@dataclass(frozen=True)
+class ConfirmResponse(Message):
+    TYPE: ClassVar[str] = "confirm_response"
+    id: str
+    answer: str
+
+
+@dataclass(frozen=True)
+class Cancel(Message):
+    TYPE: ClassVar[str] = "cancel"
+
+
+SERVER: dict[str, type[Message]] = {c.TYPE: c for c in (Hello, Token, Usage, MessageDone, ToolCall, Meter,
+                                                         ConfirmRequest, ConfirmDone, Status, Error, Notice)}
+CLIENT: dict[str, type[Message]] = {c.TYPE: c for c in (Auth, Say, Command, ConfirmResponse, Cancel)}
+
+
+def _ok(value: Any, hint: Any) -> bool:
+    origin = typing.get_origin(hint)
+    if origin in (typing.Union, types.UnionType):
+        return any(_ok(value, h) for h in typing.get_args(hint))
+    if hint is type(None):
+        return value is None
+    if origin is list:
+        (item,) = typing.get_args(hint) or (Any,)
+        return isinstance(value, list) and all(_ok(v, item) for v in value)
+    if hint is Any:
+        return True
+    if hint is bool:
+        return isinstance(value, bool)
+    if hint is int:
+        return isinstance(value, int) and not isinstance(value, bool)
+    if hint is float:
+        return isinstance(value, (int, float)) and not isinstance(value, bool)
+    return isinstance(value, hint)
+
+
+def validate(msg: Any, kinds: dict[str, type[Message]]) -> type[Message]:
+    """Check one message against the protocol; returns its class. Raises ProtocolError saying what's wrong."""
+    if not isinstance(msg, dict):
+        raise ProtocolError("a message must be a JSON object")
+    if msg.get("v") != VERSION:
+        raise ProtocolError(f"protocol version {msg.get('v')!r} isn't supported; this server speaks v{VERSION}")
+    cls = kinds.get(msg.get("type"))  # type: ignore[arg-type]
+    if cls is None:
+        raise ProtocolError(f"unknown message type {msg.get('type')!r}")
+    hints = typing.get_type_hints(cls)
+    fields = {f.name: f for f in dataclasses.fields(cls)}
+    extra = sorted(set(msg) - set(fields) - {"v", "type"})
+    if extra:
+        raise ProtocolError(f"{cls.TYPE}: unknown field(s) {', '.join(extra)}")
+    for name, f in fields.items():
+        if name not in msg:
+            if f.default is dataclasses.MISSING and f.default_factory is dataclasses.MISSING:  # type: ignore[misc]
+                raise ProtocolError(f"{cls.TYPE}: missing {name}")
+            continue
+        if not _ok(msg[name], hints[name]):
+            raise ProtocolError(f"{cls.TYPE}: {name} has the wrong type ({type(msg[name]).__name__})")
+    return cls
+
+
+def parse_client(msg: Any) -> Message:
+    cls = validate(msg, CLIENT)
+    return cls(**{k: v for k, v in msg.items() if k not in ("v", "type")})
+
+
+__all__ = ["VERSION", "ProtocolError", "SERVER", "CLIENT", "validate", "parse_client", "field"]

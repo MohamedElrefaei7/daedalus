@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>daedalus</title>
+<link rel="stylesheet" href="/static/style.css">
+<link rel="stylesheet" href="/user.css">
+<script type="module" src="/static/app.js"></script>
+</head>
+<body>
+<div id="app">
+  <aside id="sidebar">
+    <div class="brand">daedalus</div>
+    <section>
+      <h2>Always in scope</h2>
+      <ul id="shared" class="vaults"></ul>
+    </section>
+    <section>
+      <h2>Projects</h2>
+      <ul id="projects" class="vaults"></ul>
+    </section>
+    <div id="coding" class="mono" hidden></div>
+  </aside>
+  <main>
+    <header id="header">
+      <span id="project-name"></span>
+      <span id="meter" class="mono" title="this session's tokens and cost, and today's cost, against the caps"></span>
+      <button id="stop" type="button" hidden>Stop</button>
+    </header>
+    <div id="banner" hidden>
+      <span id="banner-text"></span>
+      <button id="takeover" type="button">Take over</button>
+    </div>
+    <div id="log" aria-live="polite"></div>
+    <form id="composer" autocomplete="off">
+      <ul id="suggest" class="mono" hidden></ul>
+      <textarea id="input" rows="2" placeholder="Ask DeepSeek, or type / for a command (Tab completes)"></textarea>
+      <button type="submit" id="send">Send</button>
+    </form>
+  </main>
+</div>
+<dialog id="confirm">
+  <form id="confirm-form">
+    <p id="confirm-prompt" class="mono"></p>
+    <input id="confirm-text" class="mono" autocomplete="off" hidden>
+    <div id="confirm-choices"></div>
+  </form>
+</dialog>
+</body>
+</html>

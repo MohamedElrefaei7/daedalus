@@ -59,6 +59,49 @@ def render(r: Reading) -> str:
     return ("~ " + line) if r.estimated else line
 
 
+@dataclass(frozen=True)
+class SessionMeter:
+    """The session's running totals, as a header shows them (commit 14a). ★ Computed only here, from the ledger and
+    the live call's Reading: no front end counts tokens itself."""
+
+    input_tokens: int  # billed (or estimated, for an interrupted call) input of the calls that have settled
+    output_tokens: int  # settled output, plus the live call's streamed estimate
+    approx: bool  # the live call is still streaming: its output is counted from characters (≈)
+    session_usd: float
+    session_cap: float
+    today_usd: float
+    daily_cap: float
+    period: str
+
+
+def session_meter(cfg: Config, base: "ledger.Totals", today_before: float, live: Reading | None,
+                  when: dt.datetime | None = None) -> SessionMeter:
+    """``base`` is the session's ledger totals before the live call, ``today_before`` the day's spend then. While
+    the call streams, its output is the meter's estimate and its input isn't shown yet (only an estimate exists);
+    on the final chunk both snap to the billed numbers."""
+    settled_in = base.prompt_cache_hit + base.prompt_cache_miss
+    if live is None:
+        return SessionMeter(settled_in, base.completion, False, base.cost_usd, cfg.session_cap_usd, today_before,
+                            cfg.daily_cap_usd, period(when or ledger.utc_now()))
+    return SessionMeter(settled_in + (0 if live.estimated else live.input_tokens), base.completion + live.output_tokens,
+                        live.estimated, base.cost_usd + live.call_usd, cfg.session_cap_usd, live.today_usd,
+                        cfg.daily_cap_usd, live.period)
+
+
+def session_snapshot(cfg: Config, session_id: str, when: dt.datetime | None = None) -> SessionMeter:
+    """The meter with nothing streaming: the session's and the day's totals, straight from the ledger."""
+    now = when or ledger.utc_now()
+    return session_meter(cfg, ledger.totals(session_id=session_id), ledger.spent(since_utc=ledger.start_of_day(now)),
+                         None, now)
+
+
+def render_session(m: SessionMeter) -> str:
+    """The header line: ↑ 12,480   ↓ ≈312   $0.0021 of $1.00 this session   $0.21 of $3.00 today   off-peak"""
+    down = f"≈{m.output_tokens:,}" if m.approx else f"{m.output_tokens:,}"
+    return (f"↑ {m.input_tokens:,}   ↓ {down}   {money(m.session_usd)} of ${m.session_cap:.2f} this session   "
+            f"{money(m.today_usd)} of ${m.daily_cap:.2f} today   {m.period}")
+
+
 class Meter:
     """Per-session token estimation, calibrated from billed prompt_tokens."""
 
@@ -154,4 +197,5 @@ def metered_call(
     return reply, reading
 
 
-__all__ = ["Interrupted", "Meter", "Reading", "DeepSeekError", "metered_call", "render"]
+__all__ = ["Interrupted", "Meter", "Reading", "DeepSeekError", "SessionMeter", "metered_call", "render",
+           "render_session", "session_meter", "session_snapshot"]

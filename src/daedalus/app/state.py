@@ -1,0 +1,344 @@
+"""The app's state for one front end (commit 14a): the session, the conversation, coder mode, what /end carries, and
+the chat turn. The REPL and the browser each hold one; the slash commands (``commands.py``) act on it.
+
+Everything a person sees goes through ``self.ui`` (``frontend.Frontend``): nothing here reads stdin or prints.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import logging
+import secrets as _stdlib_secrets
+from pathlib import Path
+from typing import Any, Callable
+
+from daedalus.core import planruns, plans, queue, worktree
+from daedalus.core.apply import apply, diff, is_plan_proposal, reject
+from daedalus.core.policy import PolicyError
+from daedalus.core.session import Session
+from daedalus.core.state import set_active
+from daedalus.terminal import loop as goal_loop
+from daedalus.terminal import obsidian, planrun
+from daedalus.terminal.agent import Agent
+from daedalus.terminal.config import Config
+from daedalus.terminal.deepseek import DeepSeek, DeepSeekError
+from daedalus.terminal.ledger import CapExceeded
+from daedalus.terminal.meter import Interrupted
+
+from . import frontend
+from .frontend import Cancelled, Frontend, Markdown, Plain, Say, Table
+
+log = logging.getLogger("daedalus.terminal")
+
+COMMIT_SYSTEM = ("You write git commit messages. Reply with exactly one line: imperative mood, at most 72 "
+                 "characters, no quotes, no trailing period.")
+
+
+class App:
+    """One front end's session: who's active, the DeepSeek conversation, coder mode, and what /end must review."""
+
+    def __init__(self, session: Session, cfg: Config, ds: DeepSeek, ui: Frontend | None = None,
+                 session_id: str | None = None, registry_path=None, state_path=None,
+                 bridge: obsidian.Bridge | None = None) -> None:
+        self.session = session
+        self.cfg = cfg
+        self.ds = ds
+        self.ui: Frontend = ui if ui is not None else self  # type: ignore[assignment]  (the REPL is its own)
+        self.session_id = session_id or _stdlib_secrets.token_hex(8)
+        self.registry_path = registry_path
+        self.state_path = state_path
+        self.agent = Agent(session, ds, cfg, self.session_id)
+        self.bridge = bridge or obsidian.Bridge()
+        # /here's note, waiting for your next message. Never the system prompt: that would break the stable
+        # prefix DeepSeek caches. One at a time: a second /here replaces it.
+        self.attached: obsidian.Here | None = None
+        self.coding: worktree.Record | None = None  # set in coder mode (/code <slug>)
+        # What coder mode did this session, for /end: each stint's summary, and its proposals.
+        self.coded: list[str] = []
+        self.carried_proposals: list[str] = []
+        self.runner = None  # the goal loop's check runner; None is the real sandbox (tests inject a fake)
+
+    def prompt(self) -> str:
+        if self.coding is not None:
+            return f"[coding {self.session.active} · {self.coding.branch}] › "
+        return "› "
+
+    # Showing things -------------------------------------------------------------------------
+
+    def say(self, text: str, style: str = "", soft_wrap: bool = False) -> None:
+        self.ui.emit(Say(text, style, soft_wrap))
+
+    def plain(self, text: str) -> None:
+        self.ui.emit(Plain(text))
+
+    def markdown(self, text: str) -> None:
+        self.ui.emit(Markdown(text))
+
+    def table(self, title: str, columns: tuple[str, ...], rows: list[tuple[tuple[str, ...], str]]) -> None:
+        self.ui.emit(Table(title, columns, tuple(rows)))
+
+    def say_path(self, prefix: str, path: str, style: str = "") -> None:
+        """A line naming a file: never wrapped or cut, so the name can be copied whole at any width."""
+        self.say(prefix + path, style, soft_wrap=True)
+
+    def ask_line(self, prompt: str, choices: tuple[str, ...] = frontend.FREE_TEXT) -> str:
+        """The person's answer, as typed (EOFError if nobody can answer)."""
+        return self.ui.confirm(prompt, choices)
+
+    # The chat -------------------------------------------------------------------------------
+
+    def ask(self, text: str, attach: bool = True) -> None:
+        """One user message to the DeepSeek agent, with its tools; the same caps and reservations everywhere."""
+        sent = self.attached if attach else None
+        if sent is not None:
+            text = f"{obsidian.attachment(sent)}\n\n{text}"
+        view = self.ui.stream()
+        try:
+            self.agent.turn(text, view)
+            if sent is not None and self.attached is sent:
+                self.attached = None  # delivered; a failed turn keeps it for the retry
+        except CapExceeded as e:
+            view.end()
+            self.say(str(e), "bold red")
+        except DeepSeekError as e:
+            view.end()
+            self.say(str(e), "bold red")
+        except Interrupted as e:
+            view.end()
+            self.say(f"~ {e}", "yellow")
+        except (KeyboardInterrupt, Cancelled):
+            view.end()
+            self.say("stopped.", "yellow")
+        finally:
+            view.end()
+
+    # Switching projects and coder mode ---------------------------------------------------------
+
+    def switch(self, name: str) -> None:
+        if name == self.session.active:
+            self.plain(f"{name} is already the active project.")
+            return
+        if self.coding is not None:
+            self.leave_coding()
+        self.session = set_active(name, self.registry_path, self.state_path)
+        # A fresh conversation: history about the old project mustn't carry into this one. Same session id,
+        # so the session spend cap carries over: it belongs to this front end, not to a project.
+        self.agent = Agent(self.session, self.ds, self.cfg, self.session_id, meter=self.agent.meter)
+        self.attached = None  # a fresh conversation starts with nothing attached
+        self.say(f"Switched to {name}. Fresh conversation: history cleared, system prompt rebuilt "
+                 f"from {name}'s AGENTS.md and CONTEXT.md.", "bold")
+
+    def commit_message(self, changes: list[str]) -> str:
+        """An agent-written one-line message for the worktree's changes; the edit log's paths if that fails."""
+        edits = self.agent.edit_log.edits
+        fallback = "agent: " + (", ".join(f"{e.op} {e.rel_path}" for e in edits[-4:]) or "update worktree")
+        asks = [m["content"] for m in self.agent.history if m.get("role") == "user"][:3]
+        runs = [f"{' '.join(r['argv'] or [])} → exit {r['exit_code']}" for r in self.agent.runs[-3:]]
+        user = ("What the user asked:\n" + "\n".join(f"- {a[:300]}" for a in asks) +
+                "\n\nChanged paths (git status --porcelain):\n" + "\n".join(changes[:40]) +
+                "\n\nEdits:\n" + "\n".join(f"- {e.op} {e.rel_path}" for e in edits[-40:]) +
+                ("\n\nLast runs:\n" + "\n".join(runs) if runs else ""))
+        try:
+            line = self.agent.one_shot(COMMIT_SYSTEM, user).splitlines()
+        except (CapExceeded, DeepSeekError, Interrupted, KeyboardInterrupt, Cancelled):
+            return fallback[:72]
+        message = (line[0] if line else "").strip().strip("\"'`").rstrip(".")
+        return message[:72] or fallback[:72]
+
+    def leave_coding(self) -> str:
+        """Offer to commit the worktree's changes, then go back to the chat profile with a fresh conversation.
+
+        Returns a summary of the coding session, for /end's log entry.
+        """
+        rec, coder = self.coding, self.agent
+        assert rec is not None
+        changes = worktree.uncommitted(self.session)
+        committed = None
+        if changes:
+            self.plain(f"The {rec.slug} worktree has {len(changes)} uncommitted change(s):")
+            for line in changes[:20]:
+                self.say(f"  {line}", "dim")
+            try:
+                yes = self.ask_line(f"commit them to {rec.branch}? [Y/n] ", frontend.YES_NO).strip().lower() in (
+                    "", "y", "yes")
+            except (EOFError, KeyboardInterrupt):
+                yes = False
+            if yes:
+                default = self.commit_message(changes)
+                try:
+                    message = self.ask_line(f"message [{default}]: ").strip() or default
+                except (EOFError, KeyboardInterrupt):
+                    message = default
+                sha = worktree.commit(self.session, message)
+                committed = (sha, message)
+                self.say(f"committed {sha[:7]} on {rec.branch}: {message}", "green")
+            else:
+                self.plain(f"Left them uncommitted in the worktree; /code {rec.slug} picks them up again.")
+        self.session = dataclasses.replace(self.session, worktree=None)
+        self.agent = Agent(self.session, self.ds, self.cfg, self.session_id, meter=coder.meter)
+        self.coding = None
+        self.carried_proposals += coder.proposals
+        runs = "; ".join(f"{' '.join(r['argv'] or [])} → exit {r['exit_code']}" for r in coder.runs) or "none"
+        edits = ", ".join(f"{e.op} {e.rel_path}" for e in coder.edit_log.edits) or "none"
+        outcome = (f"committed {committed[0][:7]} \"{committed[1]}\"" if committed else
+                   "uncommitted changes left in the worktree" if changes else "nothing to commit")
+        summary = (f"Coder mode on {rec.branch} ({rec.path}): edits: {edits}. Runs: {runs}. Then: {outcome}. "
+                   "Merging is the user's action (/wt merge).")
+        self.coded.append(summary)
+        return summary
+
+    # Startup, reviews, plans ----------------------------------------------------------------
+
+    def reconcile_plan_runs(self) -> None:
+        """At startup: close every plan run whose branch is already merged into your checkout."""
+        try:
+            closed = planrun.reconcile_merged(self.session)
+        except Exception as e:  # never block startup on it; /run and /runs reconcile again
+            log.warning("plan run reconciliation failed: %s", e)
+            return
+        for run, sha in closed:
+            self.say(f"closed plan run {run.id} ({run.slug} v{run.version}): its branch {run.branch} "
+                     f"was merged at {sha[:7]}", "dim")
+
+    def plans_waiting(self) -> None:
+        """/end never approves plans: approving one makes its new decisions binding, so it's /approve's job."""
+        waiting = plans.list_plans(self.session)["pending"]
+        if waiting:
+            self.say("plans waiting — use /approve <id>:", "bold yellow")
+            for e in waiting:
+                self.say(f"  {e['id']}  {e['slug']} v{e['version']}")
+
+    def review(self, ids: list[str], after_approve: Callable[[Any], None] | None = None) -> None:
+        """Walk proposals one at a time: approve, reject with a reason, or skip (leave pending)."""
+        waiting = [i for i in dict.fromkeys(ids) if queue.get(i).status == "pending"
+                   and not is_plan_proposal(queue.get(i))]  # plans are approved only with /approve
+        if not waiting:
+            self.plain("No proposals to review.")
+            return
+        for n, change_id in enumerate(waiting, 1):
+            p = queue.get(change_id)
+            self.say(f"\n[{n}/{len(waiting)}] {p.id}  {p.kind}  {p.vault}:{p.rel_path}  ({p.source}) {p.summary}",
+                     "bold")
+            self.say(diff(p.id))
+            while True:
+                try:
+                    choice = self.ask_line("[a]pprove, [r]eject, or [s]kip? ",
+                                           frontend.APPROVE_REJECT_SKIP).strip().lower()
+                except (EOFError, KeyboardInterrupt):
+                    self.plain("Left the rest pending.")
+                    return
+                try:
+                    if choice in ("a", "approve"):
+                        done = apply(self.session, p.id)
+                        self.plain(f"applied {done.id} in commit {done.commit_sha[:7]}")
+                        if after_approve is not None:
+                            after_approve(done)
+                    elif choice in ("r", "reject"):
+                        reason = ""
+                        while not reason:
+                            reason = self.ask_line("reason: ").strip()
+                        self.plain(f"rejected {reject(p.id, reason).id}: {reason}")
+                    elif choice in ("s", "skip", ""):
+                        self.plain(f"skipped {p.id}; it stays pending (/pending lists it).")
+                    else:
+                        continue
+                except (PolicyError, queue.ProposalError) as e:
+                    self.say(f"error: {e}", "red")
+                break
+
+    def run_plan(self, plan_ref: str) -> None:
+        if self.coding is not None:
+            raise ValueError("leave coder mode (/code off) before running a plan")
+        runner = planrun.PlanRunner(self.session, self.ds, self.cfg, self.session_id, LoopView(self),
+                                    meter=self.agent.meter, runner=self.runner)
+        try:
+            done = runner.run(plan_ref)
+        finally:
+            self.carried_proposals += runner.proposals
+        self.coded.append(f"Plan run {done.id} ({done.slug} v{done.version}, {done.branch}): {done.status}"
+                          + (f" ({done.stop_reason})" if done.stop_reason else "") + ".")
+
+    def merge_worktree(self, project: str, slug: str) -> None:
+        """/wt merge: an unfinished plan run merges only on an explicit y, after showing what isn't finished."""
+        run = planruns.for_worktree(project, slug)
+        if run is not None and not run.closed and run.status != "done":
+            for line in planrun.merge_summary(run):
+                self.say(line, soft_wrap=True)
+            try:
+                answer = self.ask_line("Merge an unfinished plan run? [y/N] ", frontend.YES_NO).strip().lower()
+            except (EOFError, KeyboardInterrupt):
+                answer = ""
+            if answer != "y":
+                self.plain(f"not merged; agent/{slug} and the run are as they were.")
+                return
+        sha = worktree.merge(self.session.registry, project, slug)
+        self.plain(f"merged agent/{slug} into {self.session.active_repo} as {sha[:7]} (--no-ff)")
+        if run is not None:
+            planruns.close(run.id, sha)
+            self.say(f"  plan run {run.id} is closed: /run {run.slug}-v{run.version} now refuses; "
+                     "revise the plan for further work.", "dim")
+        self.say(f"  /wt drop {slug} removes the worktree and its branch.", "dim")
+
+    def enter_coding(self, rec: worktree.Record) -> None:
+        self.session = dataclasses.replace(self.session, worktree=Path(rec.path))
+        self.agent = Agent(self.session, self.ds, self.cfg, self.session_id, meter=self.agent.meter, profile="coder")
+        self.attached = None
+        self.coding = rec
+
+
+class LoopView:
+    """The coding loop's face, for any front end: its messages, the agent's stream, and check-ins."""
+
+    def __init__(self, app: App) -> None:
+        self.app = app
+        self.events = app.ui.stream()
+
+    def say(self, text: str, style: str | None = None) -> None:
+        self.events.end()
+        self.app.say(text, style or "")
+
+    def satisfied(self, info: goal_loop.Satisfied) -> str:
+        app = self.app
+        self.events.end()
+        app.say(f"\n── check-in ── {info.task} says the goal already holds at {info.sha12}: {info.evidence} "
+                "The red test passes there.", "bold magenta")
+        app.say(info.diff_stat, "dim")
+        while True:
+            choice = app.ask_line("[a]ccept as satisfied / [s]top? ", frontend.ACCEPT_STOP).strip().lower()
+            if choice in ("a", "accept"):
+                return "accept"
+            if choice in ("s", "stop"):
+                return "stop"
+
+    def checkin(self, info: goal_loop.CheckIn) -> tuple[str, str | None]:
+        app = self.app
+        self.events.end()
+        why = ((f"config edited and restored: {', '.join(info.config_changed)}" if not info.config_diff.strip() else
+                f"config changed: {', '.join(info.config_changed)}") if info.config_changed else "scheduled")
+        total = f"; ${info.total_spent:.4f} in total across {info.batches} batches" if info.batches > 1 else ""
+        app.say(f"\n── check-in ({why}) ── iteration {info.iteration} of {info.max_iterations} · spent "
+                f"${info.spent:.4f} of ${info.budget:.2f}{' this batch' if total else ''}{total}", "bold magenta")
+        app.plain(f"last: {info.last_summary}")
+        app.say(info.diff_stat, "dim")
+        if info.config_diff:
+            app.say(info.config_diff.rstrip(), "yellow")
+        if info.lockfile_note:
+            app.say(info.lockfile_note, "yellow")
+        if info.tests_modified:
+            app.say(f"existing tests modified: {', '.join(info.tests_modified)}", "bold yellow")
+            app.say(info.tests_diff.rstrip(), "yellow")
+        while True:
+            choice = app.ask_line("[c]ontinue, [r]edirect, or [s]top? ",
+                                  frontend.CONTINUE_REDIRECT_STOP).strip().lower()
+            if choice in ("c", "continue", ""):
+                return "continue", None
+            if choice in ("s", "stop"):
+                return "stop", None
+            if choice in ("r", "redirect"):
+                text = ""
+                while not text:
+                    text = app.ask_line("guidance for the next iteration: ").strip()
+                return "redirect", text
+
+
+__all__ = ["App", "LoopView", "COMMIT_SYSTEM", "Say", "Plain", "Markdown", "Table"]

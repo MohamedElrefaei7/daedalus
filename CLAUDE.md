@@ -21,7 +21,7 @@ Every commit uses these names. Don't invent alternatives.
 daedalus/
 ├── CLAUDE.md                 # this file
 ├── CONTEXT.md                # running log, key decisions, Up Next
-├── pyproject.toml            # hatchling build, src/ layout; deps pyyaml, fastmcp (pinned), openai, keyring, prompt_toolkit, rich, markitdown (pinned, 4 local extras)
+├── pyproject.toml            # hatchling build, src/ layout; deps pyyaml, fastmcp (pinned), openai, keyring, prompt_toolkit, rich, markitdown (pinned, 4 local extras), fastapi, uvicorn, markdown-it-py
 ├── uv.lock
 ├── config/
 │   └── vaults.example.toml   # shape of ~/.config/daedalus/vaults.toml
@@ -40,8 +40,17 @@ daedalus/
 │   │   ├── venv.py           # ~/.cache/daedalus/venvs/<project>-<sha12 of uv.lock>, via uv sync --frozen
 │   │   ├── config.py         # daedalus.toml ([sandbox] allow, timeout_s, allow_localhost)
 │   │   └── __main__.py       # python -m daedalus.sandbox run --project <name> -- <argv>
-│   ├── terminal/             # `daedalus`: the REPL (commit 5; Textual UI in commit 14)
-│   │   ├── repl.py           # prompt_toolkit input, rich Live output, /commands; main() is the script
+│   ├── app/                  # the command layer (commit 14a): every slash command and the chat, for both front ends
+│   │   ├── frontend.py       # the front-end interface: emit(event), confirm(prompt, choices), stream(); the event types
+│   │   ├── state.py          # App: the session, the conversation, coder mode, /end's carry, ask(), the loop's view
+│   │   └── commands.py       # REGISTRY of every slash command, dispatch(), HELP, completions; no stdin, no print
+│   ├── web/                  # `daedalus ui` (commit 14a): the browser front end
+│   │   ├── server.py         # FastAPI + uvicorn on 127.0.0.1, the security guard, the WebSocket, idle exit, ui.lock
+│   │   ├── protocol.py       # the WebSocket events (v1) as dataclasses, and their validator
+│   │   ├── render.py         # server-side HTML: markdown-it-py with HTML off, links http/https/mailto only
+│   │   └── static/           # index.html, style.css (all variables), app.js, token.js, complete.js; no build step
+│   ├── terminal/             # `daedalus`: the REPL (commit 5), now one front end over app/ (commit 14a)
+│   │   ├── repl.py           # Repl: the front-end interface with rich and prompt_toolkit; main() is the script
 │   │   ├── agent.py          # tool specs, the 12-round tool loop, reasoning_content kept in history
 │   │   ├── deepseek.py       # OpenAI SDK client for DeepSeek: streaming, accumulation, errors, retries
 │   │   ├── meter.py          # token estimates, worst-case cap check, the meter line, interrupted calls
@@ -83,7 +92,8 @@ daedalus/
     ├── core/                 # one file per core part, test_bench.py, test_write_integrity.py
     ├── mcp/                  # daedalus-mcp via FastMCP's in-memory client, plus a stdio subprocess test
     ├── sandbox/              # runner unit tests (fake executor); test_live.py is marked `sandbox`
-    └── terminal/             # recorded SSE streams through httpx2.MockTransport; no live calls
+    ├── terminal/             # recorded SSE streams through httpx2.MockTransport; no live calls
+    └── web/                  # the browser server through FastAPI's TestClient (HTTP and WebSocket); js/ runs with `node --test` if Node is installed
 
 Test helpers live in plain modules (`tests/terminal/fakes.py`, `tests/mcp/mcp_helpers.py`), not in conftest:
 pytest binds `conftest` to whichever folder's it imported last. Every conftest re-exports the core helpers.
@@ -200,14 +210,14 @@ The desktop app's entry, merged into `~/Library/Application Support/Claude/claud
 
 `daedalus [project]` sets the active project (like `python -m daedalus.state set-active`), then starts a plain REPL: `prompt_toolkit` input with history, `rich` `Live` output. A DeepSeek agent answers with the daedalus tools. Commands:
 - `/new <name> --repo <path>`, `/vaults`, `/vault <name>`, `/pull <name>`, `/drop <name>`, `/end`;
-- `/open <note>`, `/here`, `/add <file>`;
+- `/open <note>`, `/here`, `/add <file>` (also `/upload <file>`, commit 14a);
 - `/answer <question-id> <option-number | "free text">`, `/promote <inbox-note> [folder]`;
 - `/wt new <slug>`, `/wt list`, `/wt diff <slug>`, `/wt merge <slug>`, `/wt drop <slug> [--force]`, `/code <slug>`, `/code off`;
 - `/goal <note>`, `/goal resume [guidance]`, `/goal list`, `/review lessons`;
 - `/context`, `/context add <entry>… [--with-code]`, `/context rm <entry>…`, `/context clear`, `/context save <name>`, `/context use <name>`, `/context list`, `/context log`, `/context adopt` (commit 13; below);
 - `/cost`, `/pending`, `/plans`, `/diff <id>`, `/approve <id>`, `/reject <id> <reason>`, `/run <plan>`, `/runs [plan]`, `/help`, `/quit`.
 
-`daedalus` isn't on your PATH: run it as `uv run --directory ~/code/daedalus daedalus [project]`.
+`daedalus` isn't on your PATH: run it as `uv run --directory ~/code/daedalus daedalus [project]`, or `… daedalus ui [project]` for the browser (below). Since commit 14a the commands are the command layer's (`daedalus.app`), shared with the browser.
 
 `queue_cli` stays as a debug tool. The REPL changes the session only through its own commands, which write `state.json` through `daedalus.core.state`; `daedalus-mcp` follows on its next call.
 
@@ -249,7 +259,7 @@ Any failure rolls back in reverse. Each undo is armed before its step and tolera
 
 **Requests.** OpenAI SDK, `base_url="https://api.deepseek.com"`, `stream=True` with `stream_options={"include_usage": True}`. `max_tokens` (default 8,000) and `reasoning_effort` (default `low`) are set on every request, never left to the API defaults (64K and `high`). `thinking` is enabled explicitly, and `tool_choice` is `auto` (`required` is a 400 in thinking mode). 429 and 5xx retry twice with backoff; 400, 401, 402, and 422 surface as clear messages. **`reasoning_content` is passed back:** every assistant message in history keeps it, because DeepSeek returns 400 on a tools request without it. That passed-back reasoning bills as input on every later call, which is why the default effort is `low`.
 
-**Caps** (`~/.config/daedalus/config.toml`, defaults `session_cap_usd = 1.00`, `daily_cap_usd = 3.00`; an unknown key is an error). **Worst case before every call:**
+**Caps** (`~/.config/daedalus/config.toml`, defaults `session_cap_usd = 1.00`, `daily_cap_usd = 3.00`; an unknown key is an error; `ui_idle_minutes = 30` since commit 14a). **Worst case before every call:**
 - The worst case assumes every input token is a cache miss and the full `max_tokens` is used, at the current period's rate. Input is estimated at 3.0 characters per token, then calibrated from the last call's billed `prompt_tokens`.
 - If `spent_session + worst_case > session_cap` or `spent_today + worst_case > daily_cap`, the call is refused before any network I/O, and the message names the cap.
 - The check and a worst-case reservation row are one SQLite transaction in `~/.local/state/daedalus/ledger.sqlite`. The ledger is the single source of truth, so two terminals share the daily cap.
@@ -275,6 +285,38 @@ It's byte-identical for identical files: fixed order, sorted paths, no timestamp
 - The agent may also propose lessons into the shared `inbox/`. A lesson records what failed, why, and the fix; nothing else qualifies.
 - The REPL then walks this session's pending proposals one at a time (diff, then approve, reject with a reason, or skip), and exits.
 - Nothing is written until you approve. A `CONTEXT.md` edited meanwhile makes the approval refuse as stale.
+
+## One command layer (commit 14a)
+
+★ **Every slash command lives once, in `daedalus.app.commands`, and both front ends dispatch through its `REGISTRY`.** A command is a function `(app, args)`: `app` is the front end's `app.state.App` (the session, the DeepSeek conversation, coder mode, what `/end` must review, `ask()` for a chat turn), and `args` is the parsed line (`Args(name, rest)`, with `words` from `shlex`). `dispatch(app, line, registry)` runs one and turns every refusal into a red line, as the REPL always has. The chat itself is `App.ask`, so the browser gets the same system prompt, tools, caps and reservations as the REPL.
+
+**The front-end interface** (`app.frontend.Frontend`) has three methods, and nothing in `daedalus.app` reaches a screen or a keyboard any other way (`test_nothing_in_the_command_layer_reads_stdin_or_prints` greps the package for `input(`, `print(`, `sys.stdin`, `sys.stdout`):
+- `emit(event)` shows a `Say` (plain text with a rich style; `soft_wrap` for a line naming a file), `Plain` (a string the REPL prints as rich console text), `Markdown`, or `Table`.
+- `confirm(prompt, choices)` returns the answer as typed. `choices` are what the prompt offers (`YES_NO`, `APPROVE_REJECT_SKIP`, `CONTINUE_REDIRECT_STOP`, `ACCEPT_STOP`; empty for free text such as a reason). The caller interprets the answer exactly as before: only `y` is a yes, empty takes the default, and anything else asks again. A front end with nobody to answer raises `EOFError`, which every caller reads as "no".
+- `stream()` returns the agent's `Events` for a model call: tokens, meter readings, tool calls, the settled reply, and `end()`.
+
+The REPL (`terminal.repl.Repl`, a subclass of `App` that is its own front end) renders events with rich exactly as before; every existing REPL test passes unchanged. The browser (`web.server.WebUI`) is the other implementation. ★ **Parity:** `test_both_front_ends_accept_exactly_the_registry` checks that `Repl.commands()`, the browser's hello list, and `commands.names()` are the same, and that every registered command typed into either front end reaches the one registry. `/upload <file>` is `/add` under the browser's name (drag-and-drop is commit 14b).
+
+★ **One meter.** `terminal.meter.session_meter(cfg, base, today_before, live)` is the only code that turns the ledger and the live call's `Reading` into session totals; `render_session` formats it. The browser's per-call line is the REPL's own `render(reading)`, and no front end counts tokens itself (`test_one_meter_for_both_front_ends`).
+
+## The browser: `daedalus ui` (commit 14a)
+
+`daedalus ui [project] [--idle-minutes N] [--no-browser]` (`daedalus.web.server`) starts uvicorn on **127.0.0.1 only**, on a free port, from a socket it binds itself, prints the URL, and opens it with `webbrowser.open`. It replaces the REPL as Mohamed's main way in; the REPL stays as the fallback and the test harness. Ctrl-C stops it cleanly: the streaming call is cut and metered as an estimate, an open prompt is declined, and a run or goal pauses as `interrupted`, exactly as a REPL exit leaves it. **Idle exit:** with no tab connected for `ui_idle_minutes` (config.toml, default 30; `--idle-minutes` overrides) and nothing running, the server exits; a run waiting on a prompt nobody can see counts as idle. **One server per user:** `ui.lock` in the state directory (an OS lock, mode 0600, holding the pid, port and URL) makes a second `daedalus ui` print and open the first one's URL instead of starting another. `ui.log` there holds the server's log. `ui` as the first argument always means the browser, so a project named `ui` can't be opened that way (use `/vault ui`).
+
+★ **The security model (C2).** Every web page Mohamed visits can send requests to localhost, and this server can approve plans, write the vault and spend money. All of these hold, each with a test that fails without it:
+- **A token per launch**: 32 bytes from `secrets` (`token_urlsafe(32)`). The URL carries it once, in the fragment (`/#t=…`), which browsers never send to a server; the page moves it to `sessionStorage` and clears the URL. Every API request (`/api/…`) needs `Authorization: Bearer <token>`. Every WebSocket must send `{"v":1,"type":"auth","token":…}` as its first message within 2 seconds, or it's closed (4401). Compared with `hmac.compare_digest`. The page and its static files carry no state and need no token, since a browser can't add a header to a navigation or a `<script src>`.
+- **Host check**: only `127.0.0.1:<port>` and `localhost:<port>`, against DNS rebinding; anything else is a 403, before routing.
+- **Origin check**: every state-changing request (any method but GET, HEAD, OPTIONS) and the WebSocket upgrade must carry `Origin` exactly equal to the server's own origin (`http://` plus the accepted Host); missing or foreign is a 403.
+- **CSP** on every response, 403s and 404s included: `default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'`, plus `nosniff`, `no-referrer`, `X-Frame-Options: DENY` and `no-store`. The page has no inline script, style, or event handler. **No CORS headers at all**: the guard strips any `access-control-*` header.
+- ★ **Model output is never live HTML.** A reply, a plan's body, and every other markdown text are rendered on the server (`web.render`) with markdown-it-py: HTML input off, so `<img onerror>` comes out escaped, and a link or image only when its URL is `http`, `https` or `mailto` (links get `rel="noopener noreferrer"`). Every other line is escaped. The page inserts HTML only from `message_done` and `notice`; while a reply streams it's shown as text (`textContent`), and the server's HTML replaces it when the reply ends.
+
+The guard (`web.server.Guard`) is pure ASGI, so the Host and Origin checks cover the WebSocket too.
+
+**The page** (`web/static/`): no build step, no npm, no CDN, no third-party JS. Static HTML, ES modules and CSS shipped in the package. The sidebar shows the shared vault (always in scope) and every project, the active one highlighted; clicking one sends `/vault <name>` through the command layer, exactly what typing it does. The header shows the session meter: ↑ input and ↓ output tokens for the session, the session cost against its cap, and today's against the daily cap. While a reply streams, ↓ counts up marked ≈; when the final usage chunk arrives it snaps to the billed figure and the ≈ goes. Input appears once known (billed). The input box completes slash commands from the registry's list (Tab). Prompts are a modal with the choices as buttons, or a text field for free text; Escape declines. **One live session per server:** a second tab is read-only, with a "Take over" button; taking over closes the first tab's socket (4409). **Customizable:** `~/.config/daedalus/ui.css`, when it exists, is served as `/user.css` and linked after the built-in stylesheet; every colour, font and spacing value in `style.css` is a CSS variable (a test checks), and it follows the system's light or dark setting. Code and paths are monospace.
+
+**The protocol** (`web.protocol`, version `"v": 1`; any other version is refused and the socket closed, 4400): JSON events over one WebSocket, each a dataclass, each validated on the way out (`Message.to_json`) and on the way in (`parse_client`): exact fields, right types. Server → page: `hello` (live or read-only, the project, the projects, the registry's commands, the meter), `token`, `usage` (the call's Reading and the REPL's meter line), `message_done` (the server-rendered HTML), `tool_call`, `meter`, `confirm_request`, `confirm_done`, `status` (busy), `error`, `notice` (command output, server-rendered). Page → server: `auth`, `say`, `command`, `confirm_response`, `cancel`. One reply or command runs at a time, in a worker thread; input while one runs gets "Busy". **`cancel`** stops a streaming reply at its next chunk: the cut call is metered and capped like any interrupted one (`recorded as an estimate`), and it also declines an open prompt.
+
+**Tests** (`tests/web/`) use FastAPI's TestClient for HTTP and the WebSocket, and the terminal's fake DeepSeek; no browser is installed or automated. `web_helpers.recv` validates every message the server sends. The page's own logic (the token handoff, completion) is tested with `node --test` in `tests/web/js/`, only when Node is already installed; otherwise that test skips and says so.
 
 ## The Obsidian bridge: `/open`, `/here`
 

@@ -186,9 +186,11 @@ def test_each_deepseek_profile_hears_only_about_its_own_tools() -> None:
 
 
 def test_every_command_the_repl_dispatches_is_listed() -> None:
-    source = (Path(__file__).parents[2] / "src/daedalus/terminal/repl.py").read_text()
-    dispatched = set(re.findall(r'name == "(/[a-z]+)"', source))
-    for m in re.finditer(r'name in \(([^)]*)\)', source):
+    """Commit 14a: the commands live in the command layer's registry (app/commands.py), which the REPL and the
+    browser both dispatch through; every registration must be in COMMANDS."""
+    source = (Path(__file__).parents[2] / "src/daedalus/app/commands.py").read_text()
+    dispatched: set[str] = set()
+    for m in re.finditer(r'@command\(([^)]*)\)', source):
         dispatched |= set(re.findall(r'"(/[a-z]+)"', m.group(1)))
     assert dispatched and dispatched <= set(COMMANDS), dispatched - set(COMMANDS)
 

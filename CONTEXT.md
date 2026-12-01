@@ -555,8 +555,45 @@
 - **The live queue:** backed up to `~/.local/state/daedalus/backups/queue-v9-2026-12-01.sqlite` (integrity ok), then migrated to v10. Every table's rows are unchanged (14 proposals, 7 change sets, 12 change-set paths, 4 plan runs, 5 plan tasks, 6 context reads, now with `refused` 0), `foreign_key_check` is empty, and `integrity_check` is ok.
 - **Decided here:** a refused row stores `chars` 0, held there by a CHECK, rather than NULL. That keeps v10 an add-only migration (`chars` is `NOT NULL` in v9, so NULL would need a rebuild). The plan gets `refused_reads` only when there is at least one.
 
+### 2026-12-01 — Commit 14a: the browser chat (`daedalus ui`), one command layer
+
+- **The plan for commit 14** (it replaces "Textual" and "form still to be decided"): Mohamed chose **a browser window served by a local FastAPI backend** as his main way in; the REPL stays as the fallback and the test harness. Three commits, each with its own live check:
+  - **14a (this one):** the server, its security, one command layer shared by the REPL and the browser, and the chat with DeepSeek, with live ↑/↓ tokens, the cost meter and the project switcher. Every slash command works from the browser's input box.
+  - **14b:** panels: context-set checkboxes over a file and note tree, drag-and-drop uploads, and plans with diff and approval, including the decision confirmation.
+  - **14c:** runs: a live run view with check-ins as buttons, and the worktree diff, merge and drop.
+- **B, one command layer** (`daedalus.app`): every slash command moved out of `repl.py` into `app/commands.py` as a function `(app, args)` in one `REGISTRY`, with `dispatch()`; the session state and the chat turn (`App.ask`), coder mode, reviews and the loop's view are `app/state.py`. A front end implements three methods (`app/frontend.py`): `emit(event)`, `confirm(prompt, choices)`, `stream()`. `Repl` is now a subclass of `App` that implements them with rich and prompt_toolkit; the web server's `WebUI` is the other. Nothing in `daedalus.app` reads stdin or prints (a test greps for it). ★ **Every existing REPL test passed unchanged**, with no import moves needed (`repl.py` re-exports `HELP`, `COMMANDS`, `LiveView`, `LoopView`, `context_completions`). One test outside the REPL suite needed more than an import move: `tests/mcp/test_client_text.py::test_every_command_the_repl_dispatches_is_listed` scanned `repl.py` for `name == "/x"`; it now scans `app/commands.py`'s `@command(...)` registrations.
+- **C, the server** (`daedalus.web`): `daedalus ui [project]` binds 127.0.0.1 on a free port (its own socket, handed to uvicorn), prints the URL and opens it. Ctrl-C stops it cleanly (the streaming call metered as an estimate, an open prompt declined, a run paused as interrupted). It exits after `ui_idle_minutes` (30; `--idle-minutes`) with no tab and nothing running. A second `daedalus ui` finds the first through `ui.lock` (flock, 0600) and opens its URL. The security model is in CLAUDE.md: a per-launch token (fragment → sessionStorage; Bearer on the API; first WebSocket message within 2 s; `hmac.compare_digest`), the Host check, the Origin check on state-changing requests and the WebSocket, the CSP and no CORS headers, and model output rendered on the server with markdown-it-py (HTML off; links http/https/mailto). The page is static HTML, ES modules and CSS (no build, npm, CDN, or third-party JS), every colour, font and spacing a CSS variable, light or dark from the system, `~/.config/daedalus/ui.css` served as `/user.css` after it. One live tab; a second is read-only until it takes over (the first's socket closes, 4409). The protocol is version 1, every event a validated dataclass (`web/protocol.py`).
+- **The meter:** `meter.session_meter` (with `session_snapshot` and `render_session`) is the one place session totals are computed, from the ledger and the live call's `Reading`. The browser's per-call line is the REPL's own `render(reading)`. ↓ counts up with ≈ while streaming and snaps to the billed figure on the final chunk; ↑ shows the billed input once known.
+- **Tests:** 1195 by default, 31 new (1164 before), all in `tests/web/`: security 9, chat and sessions 14, protocol 4, parity 3, and the page's JS (5 `node --test` cases in one pytest test; **Node v25.9.0 was already installed**, so it ran). 14 live, all passing.
+- **Proved red eleven ways** (each break made, its test run, then restored byte for byte, checked by hash):
+  1. Bind to `0.0.0.0`: `test_the_server_listens_on_loopback_only` (`AssertionError: assert ('0.0.0.0' == '127.0.0.1'`).
+  2. Skip the token on the WebSocket: `test_a_socket_without_the_token_is_closed` (`Failed: DID NOT RAISE WebSocketDisconnect`).
+  3. Skip the Origin check: `test_a_wrong_origin_is_refused` (`{'origin': 'https://evil.example'}`, `assert 200 == 403`).
+  4. Skip the Host check: `test_a_wrong_host_is_refused` (`attacker.example:48765`, `assert 200 == 403`).
+  5. Send the model's raw text as HTML: `test_model_output_is_never_live_html` (`assert ('<img' not in 'Look: <img ...`).
+  6. Drop the CSP header: `test_every_response_has_the_csp_and_no_cors_headers` (`assert None == "default-src 'self'; …"`).
+  7. Register a command in the REPL only: `test_both_front_ends_accept_exactly_the_registry` (`Left contains one more item: '/clear'`).
+  8. Give the web meter its own token counter: `test_one_meter_for_both_front_ends` (`assert (True and 16 == 23)`).
+  9. Bypass the cap reservation on the web path: `test_the_cap_is_checked_before_sending_on_the_web_path_too` (`Left contains one more item: <Request('POST', 'https://api.deepseek.com/chat/completions')>`).
+  10. Turn off idle shutdown: `test_the_server_exits_when_idle` (`assert (False is True)`, `check_idle()`, on an injected clock).
+  11. Make `cancel` drop the metering: `test_a_cancelled_reply_is_still_metered` (`ValueError: not enough values to unpack (expected 2, got 1)`: the cancelled call's ledger row was gone).
+- **A real launch, headless** (`daedalus ui --no-browser`, no model call): it listened on `127.0.0.1:<port>` only (lsof); curl got the CSP, `nosniff` and `DENY` headers, a 403 for `Host: attacker.example`, a 403 for a POST with `Origin: https://evil.example`, a 401 for `/api/hello` without the token, and scratch2's hello with 28 commands with it; the lock file was 0600. A second `daedalus ui` printed "already running (pid …)" with the first one's URL and exited 0. SIGINT stopped the server and emptied the lock.
+- **Decided here** (the prompt didn't say):
+  - The page and its static files need no token (a browser can't add a header to a navigation or a `<script src>`); everything with state does: `/api/hello` (GET, Bearer) and `/api/shutdown` (POST, Bearer and Origin), and the WebSocket.
+  - Three protocol events beyond the listed ones: `hello` (the tab's role, the projects, the registry's commands, the meter), `confirm_done`, and `status` (busy). `auth` has `take_over`.
+  - `confirm` returns the answer as typed and the caller interprets it as the REPL always has; `choices` only drive the buttons, and no choices means free text. `cancel` also declines an open prompt, and Escape in the modal sends it.
+  - `/upload <file>` is registered as `/add` under another name, so it works from the input box now; the drag-and-drop is 14b.
+  - Idle means no tab and nothing running; a run waiting on a prompt nobody can see counts as idle, and shutdown declines that prompt.
+  - `/end` and `/quit` in the browser end the session and stop the server.
+  - The app state lives in `app/state.py` (`App`), beside `app/commands.py`, and the REPL is an `App`. A taking-over tab gets the settled transcript replayed (the last 2,000 events).
+  - The REPL's Tab now completes command names too (it uses the shared completions).
+  - The browser's ↑ shows billed input only; the live call's input joins on its final chunk.
+- **Live check:** pending, run by Mohamed (Part G).
+
 ## Key decisions
 
+- ★ **One command layer, two front ends** (commit 14a). Every slash command is registered once in `daedalus.app.commands` and reaches a screen only through `emit`, `confirm` and `stream`; the REPL and the browser dispatch through the same registry, and a parity test fails if either accepts a command the other doesn't.
+- ★ **The browser server trusts nothing it didn't hand out** (commit 14a): loopback only, a per-launch token, exact Host and Origin, a strict CSP with no CORS, and model output rendered to safe HTML on the server.
 - ★ **Context sets are a soft boundary, and the server keeps the record.** Claude may read past the set, but every outside read needs a reason, every read is logged by daedalus-mcp (never reported by Claude), and the budget warns rather than blocks. `context_used` and the read-before-plan rule rest on that log.
 - ★ **Secrets are a policy rule (8), not a set feature:** every Claude-facing read is refused, and the listing tools hide what can't be read.
 - ★ **Since v8, a status is a reference row and a migration only adds:** v9 (context tables) is the first under that rule, tested to change no existing table's DDL.
@@ -727,7 +764,9 @@
 
 ## Up Next
 
-Commit 14: the chat UI (form still to be decided).
+Commit 14b: the panels: context-set checkboxes over a file and note tree, drag-and-drop uploads, and plans with diff and approval, including the decision confirmation.
+
+Commit 14c: runs: a live run view with check-ins as buttons, and the worktree diff, merge and drop.
 
 Use the active context set in DeepSeek chat (commit 13 left the DeepSeek prompt alone: a set block would move the cache boundary).
 

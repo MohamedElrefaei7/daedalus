@@ -28,6 +28,7 @@ class Config:
     max_tokens: int = 8000  # sent on every request; thinking mode would default to 64K
     session_cap_usd: float = 1.00
     daily_cap_usd: float = 3.00
+    ui_idle_minutes: int = 30  # `daedalus ui` exits after this long with no connected tab (commit 14a)
 
 
 def load_config(path: str | os.PathLike[str] | None = None) -> Config:
@@ -61,6 +62,8 @@ def load_config(path: str | os.PathLike[str] | None = None) -> Config:
         raise ConfigError(f"{p}: reasoning_effort must be one of {', '.join(REASONING_EFFORTS)}")
     if not 1 <= cfg.max_tokens <= 393216:
         raise ConfigError(f"{p}: max_tokens must be between 1 and 393216")
+    if cfg.ui_idle_minutes < 1:
+        raise ConfigError(f"{p}: ui_idle_minutes must be at least 1")
     for cap in ("session_cap_usd", "daily_cap_usd"):
         if getattr(cfg, cap) < 0:
             raise ConfigError(f"{p}: {cap} can't be negative")

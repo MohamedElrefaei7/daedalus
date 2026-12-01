@@ -1,0 +1,223 @@
+/* The daedalus page (commit 14a). Every colour, font, and spacing value is a variable, so
+   ~/.config/daedalus/ui.css (served as /user.css, linked after this file) can restyle all of it. It follows the
+   system's light or dark setting. */
+
+:root {
+  --bg: #fbfaf8;
+  --panel: #f1efea;
+  --text: #1d1c1a;
+  --muted: #6b6862;
+  --border: #dedad2;
+  --accent: #2f5fd0;
+  --accent-text: #ffffff;
+  --user-bg: #e8eefc;
+  --ok: #217a3c;
+  --warn: #9a6200;
+  --error: #b3261e;
+  --magenta: #8c2f8c;
+  --cyan: #0e6f80;
+  --code-bg: #f1efea;
+  --backdrop: rgba(0, 0, 0, 0.35);
+  --font: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --font-size: 15px;
+  --mono-size: 13px;
+  --line-height: 1.5;
+  --gap: 12px;
+  --gap-small: 6px;
+  --radius: 8px;
+  --radius-small: 4px;
+  --border-width: 1px;
+  --gap-tiny: 2px;
+  --dialog-width: 640px;
+  --sidebar-width: 220px;
+  --content-width: 920px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #1b1b1d;
+    --panel: #242427;
+    --text: #e8e6e3;
+    --muted: #9d9a95;
+    --border: #3a3a3e;
+    --accent: #7aa2ff;
+    --accent-text: #10131a;
+    --user-bg: #26304a;
+    --ok: #6fcf8a;
+    --warn: #e5b45c;
+    --error: #ff8a80;
+    --magenta: #e29be2;
+    --cyan: #6fd3e2;
+    --code-bg: #2a2a2e;
+    --backdrop: rgba(0, 0, 0, 0.55);
+  }
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font);
+  font-size: var(--font-size);
+  line-height: var(--line-height);
+}
+
+.mono, code, pre, kbd, samp { font-family: var(--mono); font-size: var(--mono-size); }
+
+#app { display: flex; height: 100vh; }
+
+#sidebar {
+  width: var(--sidebar-width);
+  flex: none;
+  background: var(--panel);
+  border-right: var(--border-width) solid var(--border);
+  padding: var(--gap);
+  overflow-y: auto;
+}
+.brand { font-weight: 600; margin-bottom: var(--gap); letter-spacing: 0.02em; }
+#sidebar h2 {
+  font-size: var(--mono-size);
+  font-weight: 600;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  margin: var(--gap) 0 var(--gap-small);
+}
+.vaults { list-style: none; margin: 0; padding: 0; }
+.vault {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: var(--gap-small) var(--gap-small);
+  border: var(--border-width) solid transparent;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+}
+button.vault:not(:disabled) { cursor: pointer; }
+button.vault:not(:disabled):hover { border-color: var(--border); }
+.vault.active { background: var(--accent); color: var(--accent-text); }
+.vault.shared { color: var(--muted); }
+.vault.pulled { font-style: italic; }
+#coding { margin-top: var(--gap); color: var(--magenta); }
+
+main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+
+#header {
+  display: flex;
+  align-items: center;
+  gap: var(--gap);
+  padding: var(--gap-small) var(--gap);
+  border-bottom: var(--border-width) solid var(--border);
+  background: var(--panel);
+}
+#project-name { font-weight: 600; }
+#meter { margin-left: auto; color: var(--muted); white-space: pre; }
+
+#banner {
+  display: flex;
+  align-items: center;
+  gap: var(--gap);
+  padding: var(--gap-small) var(--gap);
+  background: var(--user-bg);
+  border-bottom: var(--border-width) solid var(--border);
+}
+#banner[hidden] { display: none; }
+
+#log {
+  flex: 1;
+  overflow-y: auto;
+  padding: var(--gap);
+}
+#log > * { max-width: var(--content-width); margin: 0 auto var(--gap-small); }
+
+.line { white-space: pre-wrap; overflow-wrap: anywhere; }
+.line.nowrap { white-space: pre; overflow-x: auto; }
+.msg.user { background: var(--user-bg); border-radius: var(--radius); padding: var(--gap-small) var(--gap); white-space: pre-wrap; }
+.msg.assistant { padding: var(--gap-small) 0; }
+.msg.assistant .streaming { white-space: pre-wrap; }
+.reasoning { color: var(--muted); font-style: italic; }
+.reasoning-text { white-space: pre-wrap; font-size: var(--mono-size); }
+.usage { color: var(--cyan); }
+.tool.ok { color: var(--ok); }
+.tool.refused { color: var(--warn); }
+.tool pre { color: var(--muted); margin: var(--gap-small) 0 0; white-space: pre-wrap; }
+.error { color: var(--error); }
+.notice.warn { color: var(--warn); }
+.notice.ended { color: var(--magenta); font-weight: 600; }
+
+.s-bold { font-weight: 600; }
+.s-dim { color: var(--muted); }
+.s-italic { font-style: italic; }
+.s-red { color: var(--error); }
+.s-yellow { color: var(--warn); }
+.s-green { color: var(--ok); }
+.s-cyan { color: var(--cyan); }
+.s-magenta { color: var(--magenta); }
+
+.md code { background: var(--code-bg); padding: 0 var(--radius-small); border-radius: var(--radius-small); }
+.md pre { background: var(--code-bg); padding: var(--gap); border-radius: var(--radius); overflow-x: auto; }
+.md a, .msg a { color: var(--accent); }
+.md table, .tbl { border-collapse: collapse; }
+.md th, .md td, .tbl th, .tbl td { border: var(--border-width) solid var(--border); padding: var(--gap-tiny) var(--gap-small); text-align: left; }
+.tbl caption { text-align: left; font-weight: 600; }
+
+#composer {
+  position: relative;
+  display: flex;
+  gap: var(--gap-small);
+  padding: var(--gap);
+  border-top: var(--border-width) solid var(--border);
+  background: var(--panel);
+}
+#input {
+  flex: 1;
+  resize: vertical;
+  font: inherit;
+  color: var(--text);
+  background: var(--bg);
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--radius);
+  padding: var(--gap-small) var(--gap);
+}
+button {
+  font: inherit;
+  color: var(--accent-text);
+  background: var(--accent);
+  border: 0;
+  border-radius: var(--radius);
+  padding: var(--gap-small) var(--gap);
+  cursor: pointer;
+}
+button:disabled { opacity: 0.5; cursor: default; }
+#suggest {
+  position: absolute;
+  bottom: 100%;
+  left: var(--gap);
+  list-style: none;
+  margin: 0;
+  padding: var(--gap-small);
+  background: var(--panel);
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--radius);
+}
+#suggest li { padding: var(--gap-tiny) var(--gap-small); cursor: pointer; }
+#suggest li:hover { background: var(--user-bg); }
+
+dialog {
+  background: var(--panel);
+  color: var(--text);
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--radius);
+  max-width: var(--dialog-width);
+}
+dialog::backdrop { background: var(--backdrop); }
+#confirm-prompt { white-space: pre-wrap; }
+#confirm-text { width: 100%; margin-bottom: var(--gap); padding: var(--gap-small); background: var(--bg); color: var(--text); border: var(--border-width) solid var(--border); border-radius: var(--radius); }
+#confirm-choices { display: flex; gap: var(--gap-small); flex-wrap: wrap; }
+[hidden] { display: none !important; }

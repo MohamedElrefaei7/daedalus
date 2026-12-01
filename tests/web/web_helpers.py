@@ -1,0 +1,125 @@
+"""Helpers for the browser tests: a Server on a fake DeepSeek, a TestClient on its exact origin, and a timed
+receive (the TestClient's own has no timeout, so a missing event fails the test instead of hanging it)."""
+
+from __future__ import annotations
+
+import json
+import time
+from contextlib import contextmanager
+from typing import Any, Callable
+
+import anyio
+from starlette.testclient import TestClient
+
+from daedalus.app.state import App
+from daedalus.core.state import load_session
+from daedalus.terminal.config import Config
+from daedalus.web import protocol as p
+from daedalus.web.server import Server, create_app
+
+PORT = 48765
+HOST = f"127.0.0.1:{PORT}"
+ORIGIN = f"http://{HOST}"
+TOKEN = "t" * 43
+SENT: list[dict] = []  # every message any test received from the server, for the protocol test
+
+
+class Clock:
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+def make_server(w, fake, *, cfg: Config | None = None, clock: Callable[[], float] | None = None,
+                idle_minutes: int = 30, user_css=None, auth_timeout: float = 0.5, registry=None) -> Server:
+    state_file = w.root / "state.json"
+    if not state_file.exists():
+        state_file.write_text(json.dumps({"active": "alpha", "pulled": ["beta"]}))
+    session = load_session(w.registry_path, state_file)
+    return Server(lambda ui: App(session, cfg or Config(), fake.client(), ui, registry_path=w.registry_path,
+                                 state_path=state_file),
+                  token=TOKEN, port=PORT, idle_minutes=idle_minutes, clock=clock or time.monotonic,
+                  user_css=user_css or (w.root / "no-ui.css"), auth_timeout=auth_timeout, registry=registry)
+
+
+@contextmanager
+def client(server: Server):
+    with TestClient(create_app(server), base_url=ORIGIN) as c:
+        yield c
+
+
+def recv(ws, timeout: float = 10.0) -> dict:
+    async def get():
+        with anyio.fail_after(timeout):
+            return await ws._send_rx.receive()
+
+    message = ws.portal.call(get)
+    ws._raise_on_close(message)
+    msg = json.loads(message["text"])
+    p.validate(msg, p.SERVER)  # ★ every event the server sends validates
+    SENT.append(msg)
+    if msg["type"] == "status" and msg["busy"]:
+        ws.__dict__["_job_started"] = True  # a job is running: idle_after_job needn't wait for it to start
+    return msg
+
+
+def until(ws, kind: str | Callable[[dict], bool], timeout: float = 10.0, seen: list | None = None) -> dict:
+    """Receive until a message of ``kind`` (or one the predicate accepts); everything before it goes in seen."""
+    pred = (lambda m: m["type"] == kind) if isinstance(kind, str) else kind
+    while True:
+        m = recv(ws, timeout)
+        if seen is not None:
+            seen.append(m)
+        if pred(m):
+            return m
+
+
+@contextmanager
+def tab(c: TestClient, take_over: bool = False, token: str = TOKEN):
+    """An authenticated tab: yields (ws, hello)."""
+    with c.websocket_connect(f"ws://{HOST}/ws", headers={"origin": ORIGIN}) as ws:
+        ws.send_json({"v": 1, "type": "auth", "token": token, "take_over": take_over})
+        hello = until(ws, "hello")
+        yield ws, hello
+
+
+def idle_after_job(ws, seen: list | None = None, timeout: float = 20.0) -> list[dict]:
+    """Everything up to the job's status busy=false."""
+    out = [] if seen is None else seen
+    if not ws.__dict__.get("_job_started"):
+        until(ws, lambda m: m["type"] == "status" and m["busy"] is True, timeout, out)
+    until(ws, lambda m: m["type"] == "status" and m["busy"] is False, timeout, out)
+    ws.__dict__["_job_started"] = False
+    return out
+
+
+def text_of(msgs: list[dict]) -> str:
+    """The visible text of notices, as the page shows it (tags stripped, entities decoded)."""
+    import html
+    import re
+
+    out = []
+    for m in msgs:
+        if m["type"] == "notice":
+            body = re.sub(r"</(div|tr|p|caption|li|h\d)>", "\n", m["html"])
+            out.append(html.unescape(re.sub(r"<[^>]+>", "", body)))
+        elif m["type"] == "error":
+            out.append(m["message"])
+    return "".join(out)
+
+
+def say(ws, text: str) -> None:
+    ws.send_json({"v": 1, "type": "say", "text": text})
+
+
+def command(ws, line: str) -> None:
+    ws.send_json({"v": 1, "type": "command", "line": line})
+
+
+def any_of(msgs: list[dict], kind: str) -> list[dict]:
+    return [m for m in msgs if m["type"] == kind]
+
+
+__all__ = ["Any"]
