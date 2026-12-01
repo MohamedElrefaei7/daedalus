@@ -546,6 +546,15 @@
   - **Found in the live check:** the plan body's "live verification step" (`PYTHONPATH=src python -m scratch2.mathx mul 4 5`) can't run in the sandbox. DeepSeek's attempt was refused by rule 7, because `python` isn't in the allow list. Claude had read `daedalus.toml` for `done_when`, but the free-text step isn't validated. No harm came of it: the agent reported the refusal and stopped at done. Up Next.
   - Also, the checklist didn't say to commit the Obsidian edit before merging. That's a gap in the steps, not a bug: the merge refusal is the intended guard.
 
+### 2026-12-01 — Commit 13 follow-ups: Claude sees the allowed commands; refused reads are logged (queue v10)
+
+- **A1, the allowed commands:** commit 13's live check found a plan whose verification step ran `python`, which scratch2's allow list (pytest, ruff) refuses. `read_context`'s manifest and `plan_status` now carry `allowed_commands`: the programs `daedalus.toml` lists, exactly as the file has them (or none, with the file's problem), and a note that a command in a plan must start with one of them. `submit_plan`'s description says commands written in task text must be on that list, because the sandbox refuses anything else. Nothing is pulled out of free text. Test: the manifest and `plan_status` list exactly the file's three programs, and none with the problem when the file is gone.
+- **A2, refused reads:** a `read_note` or `read_code` refused for a missing reason, by rule 8, or by the path policy is logged in `context_reads` with `refused = 1`, the refusal text Claude got, and any reason it gave, with no content and `chars` 0. Queue schema v10 adds the two columns with `ALTER TABLE` (no rebuild), and their CHECKs refuse a refused row with a size or without its refusal text. Refused reads never count toward the budget, `context_used`, or the read-before-plan rule. `/context log` shows them first, in their own group. A plan records them as the server-set `refused_reads`, apart from `context_used`, and `/diff` shows them as "Refused reads in this window". A note that doesn't exist isn't a refusal and isn't logged.
+- **Tests:** 1164 by default, 11 new (1153 before): v9→v10 keeps every read and changes only `context_reads` (from frozen v9 DDL, now in `queue_fixtures.py`), a failure partway leaves v9, and the CHECKs refuse a sized or unexplained refusal; the manifest and `plan_status` commands; a refused secrets read is logged; refused reads record no size; refused reads count for nothing; a plan keeps them apart; the same over MCP; `/context log` and `/diff` show them. 14 live, all passing.
+- **Proved red:** skipping the logging fails `test_a_refused_secrets_read_is_logged` (`assert [] == [('read_code', ...`). Storing the file's length fails `test_refused_reads_record_no_size` on the queue's own CHECK (`sqlite3.IntegrityError: CHECK constraint failed: refused IN (0, 1) AND (refused = 0 OR chars = 0)`).
+- **The live queue:** backed up to `~/.local/state/daedalus/backups/queue-v9-2026-12-01.sqlite` (integrity ok), then migrated to v10. Every table's rows are unchanged (14 proposals, 7 change sets, 12 change-set paths, 4 plan runs, 5 plan tasks, 6 context reads, now with `refused` 0), `foreign_key_check` is empty, and `integrity_check` is ok.
+- **Decided here:** a refused row stores `chars` 0, held there by a CHECK, rather than NULL. That keeps v10 an add-only migration (`chars` is `NOT NULL` in v9, so NULL would need a rebuild). The plan gets `refused_reads` only when there is at least one.
+
 ## Key decisions
 
 - ★ **Context sets are a soft boundary, and the server keeps the record.** Claude may read past the set, but every outside read needs a reason, every read is logged by daedalus-mcp (never reported by Claude), and the budget warns rather than blocks. `context_used` and the read-before-plan rule rest on that log.
@@ -725,8 +734,6 @@ Use the active context set in DeepSeek chat (commit 13 left the DeepSeek prompt 
 Apply the secrets deny list (rule 8) to the DeepSeek agent's reads too; commit 13 scoped it to Claude.
 
 A read window can mix several Claude conversations served by one daedalus-mcp process (documented in commit 13, not solved).
-
-Plan bodies name verification commands the sandbox refuses (commit 13's live check: `python -m …` with an allow list of pytest and ruff). Either tell Claude in `submit_plan`'s description that any command in the body must be on the allow list, or check commands in the body the way `done_when` is checked.
 
 Let Mohamed grant extra iterations at a check-in.
 

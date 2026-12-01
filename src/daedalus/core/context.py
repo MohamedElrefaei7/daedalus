@@ -457,6 +457,16 @@ def log_read(project: str, window_id: str, kind: str, target: str, tool: str, in
                     (project, window_id, kind, target, tool, int(bool(in_set_)), reason, int(chars), queue._now()))
 
 
+def log_refused(project: str, window_id: str, kind: str, target: str, tool: str, in_set_: bool,
+                reason: str | None, refusal: str) -> None:
+    """★ A refused read: what was asked for, the reason given (if any), and why it was refused. No content and no
+    size, because nothing was read (chars is 0, and a CHECK in the queue holds it there)."""
+    with closing(queue.connect()) as con:
+        con.execute("INSERT INTO context_reads (project, window_id, kind, target, tool, in_set, reason, chars, "
+                    "read_at, refused, refusal) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, 1, ?)",
+                    (project, window_id, kind, target, tool, int(bool(in_set_)), reason, queue._now(), refusal))
+
+
 @dataclass(frozen=True)
 class Read:
     kind: str
@@ -466,14 +476,34 @@ class Read:
     reason: str | None
     chars: int
     read_at: str
+    refused: bool = False
+    refusal: str | None = None
 
 
-def reads(project: str, window_id: str) -> list[Read]:
-    """★ Only this project's reads in this window: another project's window never counts."""
+def reads(project: str, window_id: str, *, refused: bool | None = False) -> list[Read]:
+    """★ Only this project's reads in this window: another project's window never counts. By default only the
+    reads that happened; refused=True gives only the refused ones, None both. A refused read never counts toward
+    the budget, context_used, or the read-before-plan rule, since nothing was read."""
     with closing(queue.connect()) as con:
-        rows = con.execute("SELECT kind, target, tool, in_set, reason, chars, read_at FROM context_reads "
-                           "WHERE project = ? AND window_id = ? ORDER BY id", (project, window_id)).fetchall()
-    return [Read(k, t, tool, bool(i), r, c, at) for k, t, tool, i, r, c, at in rows]
+        rows = con.execute("SELECT kind, target, tool, in_set, reason, chars, read_at, refused, refusal "
+                           "FROM context_reads WHERE project = ? AND window_id = ? ORDER BY id",
+                           (project, window_id)).fetchall()
+    out = [Read(k, t, tool, bool(i), r, c, at, bool(x), why) for k, t, tool, i, r, c, at, x, why in rows]
+    return out if refused is None else [r for r in out if r.refused == refused]
+
+
+def refused_reads(project: str, window_id: str) -> list[dict[str, Any]]:
+    """The window's refused reads, in order: what was asked for, by which tool, why it was refused, and any reason
+    Claude gave. A plan records these (server-set, beside context_used) and /diff shows them."""
+    out = []
+    for r in reads(project, window_id, refused=True):
+        item: dict[str, Any] = {"note": r.target} if r.kind == "note" else {"path": r.target}
+        item["tool"] = r.tool
+        item["refusal"] = r.refusal
+        if r.reason:
+            item["reason"] = r.reason
+        out.append(item)
+    return out
 
 
 @dataclass(frozen=True)
@@ -486,7 +516,8 @@ class Window:
 
 
 def latest_window(project: str) -> Window | None:
-    """The window with the latest read in it (else the latest opened): what /context log and adopt show."""
+    """The window with the latest read (or refused read) in it, else the latest opened: what /context log and
+    adopt show."""
     with closing(queue.connect()) as con:
         row = con.execute(
             "SELECT w.id, w.project, w.opened_by, w.opened_at, w.pid FROM context_windows w "
@@ -593,8 +624,17 @@ class Reader:
         log_read(session.active, window, kind, target, tool, inside, reason, chars)
         return None if inside else budget_warning(session, window)
 
+    def refuse(self, session: Session, kind: str, target: str, tool: str, reason: str | None, refusal: str) -> None:
+        """Log a read refused for a missing reason, by rule 8, or by the path policy; then the caller re-raises."""
+        reason = " ".join(reason.split()) if isinstance(reason, str) and reason.strip() else None
+        inside = in_set(active(session.active).entries, kind, target)
+        log_refused(session.active, self.window(session.active), kind, target, tool, inside, reason, refusal)
+
     def used(self, session: Session) -> list[dict[str, Any]]:
         return context_used(session.active, self.window(session.active))
+
+    def refused(self, session: Session) -> list[dict[str, Any]]:
+        return refused_reads(session.active, self.window(session.active))
 
     def read_paths(self, session: Session) -> set[str]:
         return read_code_paths(session.active, self.window(session.active))
@@ -714,7 +754,29 @@ def manifest(session: Session, entries: Iterable[Entry]) -> dict[str, Any]:
             if item not in code:
                 code.append(item)
     return {"links": links, "code_links": code, "context_files": _context_files(claude),
+            "allowed_commands": allowed_commands(session),
             "note": "Hints only, not contents. Reading any of these is a read outside the set: give a reason."}
+
+
+def allowed_commands(session: Session) -> dict[str, Any]:
+    """The programs the active project's daedalus.toml lets the sandbox run, exactly as the file lists them. ★ Read
+    from the file, never pulled out of free text: commands written in a plan's task text must be on this list,
+    because the sandbox refuses anything else."""
+    from daedalus.sandbox.config import load_config
+    from daedalus.sandbox.errors import SandboxConfigError
+
+    try:
+        allow = list(load_config(session.active_repo).allow)
+        why = None
+    except SandboxConfigError as e:
+        allow, why = [], str(e).splitlines()[0]
+    out: dict[str, Any] = {"programs": allow,
+                           "note": ("Only these programs run, from the project's own venv, sandboxed. A command in a "
+                                    "plan (done_when, a red_test_note, the body's verification steps) must start with "
+                                    "one of them, or the sandbox refuses it.")}
+    if why:
+        out["problem"] = why
+    return out
 
 
 # where_is -----------------------------------------------------------------------------------------

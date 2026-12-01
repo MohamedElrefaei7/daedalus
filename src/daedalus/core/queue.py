@@ -43,7 +43,7 @@ from .errors import (  # re-exported: callers import these from daedalus.core.qu
 
 STATE_ROOT = Path("~/.local/state/daedalus").expanduser()
 MAX_CONTENT_BYTES = 256 * 1024
-SCHEMA_VERSION = 9
+SCHEMA_VERSION = 10
 
 KINDS = ("create", "edit")
 STATUSES = ("pending", "applying", "applied", "rejected", "stale", "failed", "superseded")
@@ -205,6 +205,13 @@ _CONTEXT_TABLES = (
     )""",
     "CREATE INDEX context_reads_by_window ON context_reads (project, window_id)",
     "CREATE INDEX context_windows_by_project ON context_windows (project, opened_at)",
+)
+# v10 (commit 13 follow-ups): a refused read is logged too, with why, and never with a size: nothing was read. Two
+# columns added (no rebuild); the CHECKs hold the rule in the file as well as in the code.
+_CONTEXT_REFUSALS = (
+    "ALTER TABLE context_reads ADD COLUMN refused INTEGER NOT NULL DEFAULT 0 "
+    "CHECK (refused IN (0, 1) AND (refused = 0 OR chars = 0))",
+    "ALTER TABLE context_reads ADD COLUMN refusal TEXT CHECK ((refused = 1) = (refusal IS NOT NULL))",
 )
 _INDEXES = ("CREATE INDEX IF NOT EXISTS proposals_by_status ON proposals (status, vault, id)",
             "CREATE INDEX IF NOT EXISTS plan_runs_by_plan ON plan_runs (project, plan_change_id)")
@@ -372,6 +379,9 @@ def _ensure_schema(con: sqlite3.Connection) -> None:
             _to_v8(con, version)
         if version < 9:  # tables added, nothing rebuilt
             for ddl in _CONTEXT_TABLES:
+                con.execute(ddl)
+        if version < 10:  # columns added, nothing rebuilt
+            for ddl in _CONTEXT_REFUSALS:
                 con.execute(ddl)
         for ddl in _INDEXES:
             con.execute(ddl)

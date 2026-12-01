@@ -521,10 +521,20 @@ class Repl:
             self.console.print(f"Claude hasn't read anything in {project} through daedalus-mcp yet.")
             return
         rows = context.reads(project, w.id)
+        refused = context.reads(project, w.id, refused=True)
         opened = "the server starting" if w.opened_by == "server_start" else "read_context"
         self.console.print(Text(f"Claude's reads in {project} · window {w.id} (from {opened}, "
                                 f"{w.opened_at[:19].replace('T', ' ')} UTC, daedalus-mcp pid {w.pid}) · "
-                                f"{len(rows)} reads", style="bold"))
+                                f"{len(rows)} reads" + (f", {len(refused)} refused" if refused else ""),
+                                style="bold"))
+        if refused:  # ★ their own group, first: nothing was read, so no sizes
+            self.console.print(Text(f"refused: {len(refused)} (nothing was read; they don't count toward the "
+                                    "budget or the plan rules)", style="bold red"))
+            for r in refused:
+                self.say_path(f"  {r.tool}  {r.kind}  ", r.target, "red")
+                self.console.print(Text(f"      refused: {r.refusal}", style="red"))
+                if r.reason:
+                    self.console.print(Text(f"      reason given: {r.reason}", style="dim"))
         if not rows:
             self.console.print("  none yet in this window.")
             return
@@ -1014,16 +1024,21 @@ class Repl:
         """What Claude read to write the plan (the server's record): outside reads first, highlighted, with reasons."""
         if not pv.context_used:
             self.console.print(Text("Context used: none recorded (submitted before commit 13, or nothing was read)"))
-            return
         outside = [u for u in pv.context_used if not u.get("in_set")]
         inside = [u for u in pv.context_used if u.get("in_set")]
-        self.console.print(Text(f"Context used ({len(pv.context_used)}: {len(inside)} in the set, {len(outside)} "
-                                "outside it)", style="bold"))
+        if pv.context_used:
+            self.console.print(Text(f"Context used ({len(pv.context_used)}: {len(inside)} in the set, "
+                                    f"{len(outside)} outside it)", style="bold"))
         for u in outside:
             self.say_path("  outside  ", str(u.get("note") or u.get("path")), "bold yellow")
             self.console.print(Text(f"           reason: {u.get('reason') or '(none recorded)'}", style="yellow"))
         for u in inside:
             self.say_path("  in set   ", str(u.get("note") or u.get("path")))
+        if pv.refused_reads:  # kept apart from context_used: these were asked for and refused, never read
+            self.console.print(Text(f"Refused reads in this window ({len(pv.refused_reads)})", style="bold red"))
+            for u in pv.refused_reads:
+                self.say_path(f"  {u.get('tool', '?')}  ", str(u.get("note") or u.get("path")), "red")
+                self.console.print(Text(f"           refused: {u.get('refusal')}", style="red"))
 
     def decisions_table(self, pv: plans.PlanView, stems: dict[int, str] | None = None) -> int:
         """The plan's decisions, NEW ones highlighted (with the note approval writes, if known). Returns the count

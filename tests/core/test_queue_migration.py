@@ -358,3 +358,68 @@ def test_a_failed_v9_migration_leaves_the_file_at_v8(v8, monkeypatch) -> None:
         queue.connect()
     monkeypatch.setattr(queue.sqlite3, "connect", real_connect)
     assert dump(v8) == before and all_table_sql(v8) == ddl
+
+
+# v9 → v10 (commit 13 follow-ups): refused reads are logged. Two columns added, nothing rebuilt. --------------------
+
+@pytest.fixture
+def v9(state_root, monkeypatch):
+    monkeypatch.setattr(queue, "_reconciling", True)
+    build_queue(queue.queue_path(), 9, proposals=sample_proposals((*V3_STATUSES, "superseded")))
+    return queue.queue_path()
+
+
+def _context_rows(path):
+    con = sqlite3.connect(path)
+    try:
+        return {t: con.execute(f"SELECT * FROM {t} ORDER BY 1").fetchall()
+                for t in ("context_sets", "context_active", "context_windows", "context_reads")}
+    finally:
+        con.close()
+
+
+def test_v9_to_v10_adds_the_refusal_columns_and_keeps_every_read(v9) -> None:
+    before, plan_before, ctx_before, ddl = dump(v9), _plan_rows(v9), _context_rows(v9), all_table_sql(v9)
+    with queue.connect() as con:
+        assert con.execute("PRAGMA foreign_key_check").fetchall() == []
+        assert con.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+    after = all_table_sql(v9)
+    assert {k: v for k, v in after.items() if k in ddl and k != "context_reads"} == \
+        {k: v for k, v in ddl.items() if k != "context_reads"}, "only context_reads changes, by two added columns"
+    assert after["context_reads"].startswith(ddl["context_reads"].rstrip(")").rstrip())
+    assert "refused INTEGER NOT NULL DEFAULT 0" in after["context_reads"] and "refusal TEXT" in after["context_reads"]
+    ctx = _context_rows(v9)
+    assert ctx["context_reads"] == [(*r, 0, None) for r in ctx_before["context_reads"]], "old reads are not refused"
+    assert {k: v for k, v in ctx.items() if k != "context_reads"} == \
+        {k: v for k, v in ctx_before.items() if k != "context_reads"}
+    assert dump(v9) == {**before, "user_version": queue.SCHEMA_VERSION} and _plan_rows(v9) == plan_before
+
+
+def test_a_refused_read_with_a_size_is_refused_by_the_queue_itself(v9) -> None:
+    queue.connect().close()
+    con = sqlite3.connect(queue.queue_path())
+    try:
+        for chars, refused, refusal in ((12, 1, "Refused by rule 8"), (0, 1, None), (0, 0, "why")):
+            with pytest.raises(sqlite3.IntegrityError, match="CHECK"):
+                con.execute("INSERT INTO context_reads (project, window_id, kind, target, tool, in_set, chars, "
+                            "read_at, refused, refusal) VALUES ('alpha', 'w0000000000001', 'code', '.env', "
+                            "'read_code', 0, ?, 'now', ?, ?)", (chars, refused, refusal))
+    finally:
+        con.close()
+
+
+def test_a_failed_v10_migration_leaves_the_file_at_v9(v9, monkeypatch) -> None:
+    before, ctx_before, ddl = dump(v9), _context_rows(v9), all_table_sql(v9)
+    real_connect = sqlite3.connect
+
+    class _Fails(sqlite3.Connection):
+        def execute(self, sql, *args):
+            if sql.strip().startswith("ALTER TABLE context_reads ADD COLUMN refusal"):
+                raise sqlite3.OperationalError("injected: disk I/O error")
+            return super().execute(sql, *args)
+
+    monkeypatch.setattr(queue.sqlite3, "connect", lambda *a, **k: real_connect(*a, factory=_Fails, **k))
+    with pytest.raises(sqlite3.OperationalError, match="injected"):
+        queue.connect()
+    monkeypatch.setattr(queue.sqlite3, "connect", real_connect)
+    assert dump(v9) == before and all_table_sql(v9) == ddl and _context_rows(v9) == ctx_before

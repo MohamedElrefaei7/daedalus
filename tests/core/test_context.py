@@ -4,6 +4,7 @@ where_is, code: links, the secrets deny list (rule 8), and the plan rules that r
 from __future__ import annotations
 
 import dataclasses
+from contextlib import closing
 
 import pytest
 from conftest import git_commit_all, write_note, write_raw
@@ -355,3 +356,96 @@ def test_core_submit_without_a_read_log_has_no_read_rule(pcw) -> None:
     """Only daedalus-mcp has a read log; it always passes it (tests/mcp/test_context_mcp.py)."""
     assert plans.submit(pcw.plain, "claude", "mathx", good(), BODY, session_cap_usd=CAP).version == 1
     assert "context_used" not in plans._fm_of(queue.select()[-1].content)
+
+
+# Commit 13 follow-ups: A1, the allowed commands; A2, refused reads are logged -----------------------------
+
+def test_the_manifest_and_plan_status_list_exactly_the_daedalus_toml_commands(pcw) -> None:
+    write_raw(pcw.alpha_repo, "daedalus.toml", '[sandbox]\nallow = ["pytest", "ruff", "mypy"]\n')
+    out = context.read_context(pcw.plain, context.Reader())
+    assert out["manifest"]["allowed_commands"]["programs"] == ["pytest", "ruff", "mypy"]
+    assert "sandbox refuses" in out["manifest"]["allowed_commands"]["note"]
+    p = plans.submit(pcw.plain, "claude", "mathx", good(), BODY, session_cap_usd=CAP).proposal
+    assert plans.status(pcw.plain, p.id)["allowed_commands"]["programs"] == ["pytest", "ruff", "mypy"]
+    (pcw.alpha_repo / "daedalus.toml").unlink()
+    none = context.allowed_commands(pcw.plain)
+    assert none["programs"] == [] and "doesn't exist" in none["problem"]
+
+
+def claude_reads(w):
+    """daedalus-mcp's read tools, as the server calls them: Claude's session (rule 8 on) and one Reader."""
+    from daedalus import toolset
+
+    return dataclasses.replace(w.plain, deny_secrets=True), context.Reader(), toolset
+
+
+def test_a_refused_secrets_read_is_logged(cw) -> None:
+    """A2 bite target (skip the logging)."""
+    claude, r, toolset = claude_reads(cw)
+    with pytest.raises(PolicyError):
+        toolset.read_code(claude, "config/.env.local", reason="I want the key", reader=r)
+    with pytest.raises(ContextError):
+        toolset.read_code(claude, "src/app/main.py", reader=r)  # no reason
+    with pytest.raises(PolicyError):
+        toolset.read_note(claude, "alpha:.obsidian/app.json", reason="settings", reader=r)
+    got = [(x.tool, x.kind, x.target, x.refusal.split(":")[0], x.reason)
+           for x in context.reads("alpha", r.window("alpha"), refused=True)]
+    assert got == [("read_code", "code", "config/.env.local", "Refused by rule 8", "I want the key"),
+                   ("read_code", "code", "src/app/main.py", "an outside read needs a reason", None),
+                   ("read_note", "note", "alpha:.obsidian/app.json", "Refused by rule 4", "settings")]
+    first = r.refused(claude)[0]
+    assert {k: v for k, v in first.items() if k != "refusal"} == {"path": "config/.env.local", "tool": "read_code",
+                                                                  "reason": "I want the key"}
+    assert first["refusal"].startswith("Refused by rule 8: '.env.local' matches the secrets deny list (.env.*)"), \
+        "the refusal is logged exactly as Claude got it"
+
+
+def test_refused_reads_record_no_size(cw) -> None:
+    """A2 bite target (store the content length): a refusal records no content and no size."""
+    import sqlite3
+
+    claude, r, toolset = claude_reads(cw)
+    for path in ("config/.env.local", "keys/server.pem"):
+        with pytest.raises(PolicyError):
+            toolset.read_code(claude, path, reason="r", reader=r)
+    with pytest.raises(ContextError):
+        toolset.read_code(claude, "src/app/main.py", reader=r)
+    with closing(sqlite3.connect(queue.queue_path())) as con:
+        rows = con.execute("SELECT chars, refusal FROM context_reads WHERE refused = 1").fetchall()
+    assert [c for c, _ in rows] == [0, 0, 0], "a refused read has no size"
+    assert not any("KEY=2" in why or "BEGIN" in why or "return 1" in why for _, why in rows), "and no content"
+
+
+def test_refused_reads_never_count_toward_the_budget_context_used_or_the_plan_rule(pcw) -> None:
+    write_raw(pcw.alpha_repo, "daedalus.toml", '[sandbox]\nallow = ["pytest"]\n\n[context]\nexploration_budget = 1\n')
+    write_raw(pcw.alpha_repo, ".env", "K=1\n")
+    claude, r, toolset = claude_reads(pcw)
+    with pytest.raises(ContextError):
+        toolset.read_code(claude, "src/mathx.py", reader=r)
+    with pytest.raises(PolicyError):
+        toolset.read_code(claude, ".env", reason="r", reader=r)
+    assert r.used(claude) == [] and r.read_paths(claude) == set()
+    assert context.outside_totals("alpha", r.window("alpha")) == []
+    assert context.budget_warning(claude, r.window("alpha")) is None
+    with pytest.raises(plans.PlanInvalid, match="src/mathx.py exists and hasn't been read"):
+        plans.submit(claude, "claude", "mathx", good(), BODY, session_cap_usd=CAP,
+                     **toolset._reads(claude, r))
+    out = toolset.read_code(claude, "tests/test_mathx.py", reason="the red test", reader=r)
+    assert next(iter(out)) == "warning", "the first read that happened is the one past the budget"
+
+
+def test_a_plan_records_the_refused_reads_apart_from_context_used(pcw) -> None:
+    claude, r, toolset = claude_reads(pcw)
+    write_raw(pcw.alpha_repo, ".env", "K=1\n")
+    with pytest.raises(PolicyError):
+        toolset.read_code(claude, ".env", reason="config", reader=r)
+    for path in ("src/mathx.py", "tests/test_mathx.py"):
+        toolset.read_code(claude, path, reason="t1 changes it", reader=r)
+    p = plans.submit(claude, "claude", "mathx", good(), BODY, session_cap_usd=CAP, **toolset._reads(claude, r))
+    fm = plans._fm_of(p.proposal.content)
+    assert [u["path"] for u in fm["context_used"]] == ["src/mathx.py", "tests/test_mathx.py"]
+    assert fm["refused_reads"] == [{"path": ".env", "tool": "read_code", "reason": "config",
+                                    "refusal": fm["refused_reads"][0]["refusal"]}]
+    assert fm["refused_reads"][0]["refusal"].startswith("Refused by rule 8")
+    with pytest.raises(plans.PlanInvalid, match="refused_reads: set by the server"):
+        plans.submit(claude, "claude", "other", {**good(), "refused_reads": []}, BODY, session_cap_usd=CAP)

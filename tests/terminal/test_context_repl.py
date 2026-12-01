@@ -163,3 +163,36 @@ def test_diff_on_a_plan_shows_context_used_with_outside_reads_highlighted(gworld
 def test_help_lists_context() -> None:
     assert "/context" in repl_mod.COMMANDS
     assert "/context adopt" in repl_mod.HELP and "/context log" in repl_mod.HELP
+
+
+def test_context_log_shows_refused_reads_first_with_no_size(gworld, fake) -> None:
+    setup(gworld)
+    r, buf = make_repl(gworld, fake)
+    reader = claude_read(gworld, [("code", "src/app/main.py", False, "the spec links it", 26)])
+    s = Session(gworld.registry, "alpha", ("beta",))
+    reader.refuse(s, "code", ".env", "read_code", "the key", "Refused by rule 8: '.env' matches the secrets deny list")
+    r.command("/context log")
+    out = buf.getvalue()
+    assert "1 reads, 1 refused" in out
+    assert out.index("refused: 1 (nothing was read") < out.index("read_code  code  .env") < out.index("outside the set")
+    assert "refused: Refused by rule 8: '.env' matches the secrets deny list" in out
+    assert "reason given: the key" in out
+
+
+def test_diff_shows_refused_reads_apart_from_context_used(gworld, fake) -> None:
+    import sys
+    from pathlib import Path
+
+    sys.path.insert(0, str(Path(__file__).parents[1] / "core"))
+    from test_plans import BODY, CAP, good, plan_world
+
+    plan_world(gworld)
+    refused = [{"path": ".env", "tool": "read_code", "refusal": "Refused by rule 8: '.env' matches the secrets list"}]
+    p = plans.submit(Session(gworld.registry, "alpha", ("beta",)), "claude", "mathx", good(), BODY,
+                     session_cap_usd=CAP, context_used=[], refused_reads=refused).proposal
+    r, buf = make_repl(gworld, fake)
+    r.command(f"/diff {p.id}")
+    out = buf.getvalue()
+    assert "Context used: none recorded" in out
+    assert out.index("Refused reads in this window (1)") < out.index("read_code  .env")
+    assert "refused: Refused by rule 8: '.env' matches the secrets list" in out

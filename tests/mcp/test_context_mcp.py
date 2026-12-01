@@ -174,3 +174,25 @@ def test_windows_are_per_project_over_mcp(mcp, mworld) -> None:
     out = run(go())
     assert out["status"] == "invalid", out
     assert any("src/mathx.py exists and hasn't been read" in e for e in out["errors"]), out["errors"]
+
+
+def test_refused_reads_are_logged_over_mcp_and_the_plan_keeps_them_apart(mcp, mworld) -> None:
+    setup(mworld)
+
+    async def go():
+        async with mcp:
+            ctx = await mcp.ok("read_context")
+            await mcp.refused("read_code", {"rel_path": "config/.env.local", "reason": "the key"})
+            await mcp.refused("read_code", {"rel_path": "src/mathx.py"})
+            await mcp.ok("read_code", {"rel_path": "src/mathx.py", "reason": "t1 changes it"})
+            ok = await mcp.ok("submit_plan", {"slug": "mathx", "frontmatter": good(), "body": BODY})
+            return ctx, ok
+
+    ctx, ok = run(go())
+    assert ctx["manifest"]["allowed_commands"]["programs"] == ["pytest"]
+    refused = context.reads("alpha", ctx["window"], refused=True)
+    assert [(r.target, r.chars, r.reason) for r in refused] == [("config/.env.local", 0, "the key"),
+                                                                 ("src/mathx.py", 0, None)]
+    fm = plans._fm_of(queue.get(ok["id"]).content)
+    assert [u.get("path") for u in fm["refused_reads"]] == ["config/.env.local", "src/mathx.py"]
+    assert {"path": "src/mathx.py", "in_set": False, "reason": "t1 changes it"} in fm["context_used"]

@@ -42,7 +42,7 @@ from typing import Any
 
 import yaml
 
-from . import gate, notes, planruns, queue, tools
+from . import context, gate, notes, planruns, queue, tools
 from .apply import repo_for
 from .errors import DraftInvalid, ProposalError
 from .policy import Authorized, Op, PolicyError, authorize, check_argv
@@ -66,7 +66,7 @@ DECISION_OPTIONAL = ("consequences",)  # commit 12b: what follows from the choic
 DECISION_SERVER_KEYS = ("note",)  # approval links each new decision to the note it wrote
 # What Claude may put in a plan's frontmatter; the server sets the rest.
 CLAUDE_KEYS = ("spec", "decisions", "tasks", "related", "shared_refs", "project_refs")
-SERVER_KEYS = ("type", "status", "created", "source", "supersedes", "context_used")
+SERVER_KEYS = ("type", "status", "created", "source", "supersedes", "context_used", "refused_reads")
 
 
 class PlanError(ProposalError):
@@ -517,7 +517,8 @@ def _frontmatter_errors(frontmatter: Any) -> list[str]:
 
 def build(session: Session, slug: str, version: int, frontmatter: dict[str, Any], body: str, source: str,
           supersedes: str | None = None, today: dt.date | None = None,
-          context_used: list[dict[str, Any]] | None = None) -> str:
+          context_used: list[dict[str, Any]] | None = None,
+          refused_reads: list[dict[str, Any]] | None = None) -> str:
     """The plan note's text: the server's keys around Claude's, then the body under its heading."""
     given = {k: v for k, v in frontmatter.items() if k in CLAUDE_KEYS}
     related = given.get("related", [])
@@ -541,6 +542,8 @@ def build(session: Session, slug: str, version: int, frontmatter: dict[str, Any]
             fm[key] = given[key]
     if context_used is not None:  # ★ set by the server from its read log, never by Claude
         fm["context_used"] = context_used
+    if refused_reads:  # ★ server-set too: reads refused in the window, kept apart from what was read
+        fm["refused_reads"] = refused_reads
     text = body.strip() if isinstance(body, str) else ""
     if not any(line.strip() == BODY_HEADING for line in text.splitlines()):
         text = f"{BODY_HEADING}\n\n{text}".rstrip()
@@ -600,10 +603,11 @@ def read_before_plan_errors(session: Session, tasks: Any, read: set[str]) -> lis
 
 def submit(session: Session, source: str, slug: str, frontmatter: Any, body: Any,
            session_cap_usd: float | None = None, *, context_used: list[dict[str, Any]] | None = None,
-           read_paths: set[str] | None = None) -> Submitted:
+           read_paths: set[str] | None = None,
+           refused_reads: list[dict[str, Any]] | None = None) -> Submitted:
     """Validate a new plan in full and queue it as plans/<slug>-v1.md. Raises PlanInvalid with every error, queuing
-    nothing. daedalus-mcp passes ``context_used`` and ``read_paths`` from its read log: the first is written into
-    the plan, the second is what the read-before-plan rule checks against."""
+    nothing. daedalus-mcp passes ``context_used``, ``read_paths`` and ``refused_reads`` from its read log: the first
+    and last are written into the plan, the second is what the read-before-plan rule checks against."""
     tools._check_source(source)
     errors = _slug_errors(slug) + _frontmatter_errors(frontmatter)
     if not isinstance(body, str):
@@ -616,7 +620,7 @@ def submit(session: Session, source: str, slug: str, frontmatter: Any, body: Any
                           "with revise_plan, or pick another slug")
     fm = frontmatter if isinstance(frontmatter, dict) else {}
     text = build(session, slug if isinstance(slug, str) else "plan", 1, fm, body if isinstance(body, str) else "",
-                 source, context_used=context_used)
+                 source, context_used=context_used, refused_reads=refused_reads)
     errors += validate_plan(session, text, session_cap_usd=session_cap_usd)
     if read_paths is not None:
         errors += read_before_plan_errors(session, fm.get("tasks"), read_paths)
@@ -628,7 +632,8 @@ def submit(session: Session, source: str, slug: str, frontmatter: Any, body: Any
 
 def revise(session: Session, source: str, plan_ref: str, frontmatter: Any, body: Any,
            session_cap_usd: float | None = None, *, context_used: list[dict[str, Any]] | None = None,
-           read_paths: set[str] | None = None) -> Submitted:
+           read_paths: set[str] | None = None,
+           refused_reads: list[dict[str, Any]] | None = None) -> Submitted:
     """Queue plans/<slug>-v<N+1>.md superseding v<N>, the latest; v<N> is marked superseded if still pending."""
     tools._check_source(source)
     slug, named = resolve(session, plan_ref)
@@ -645,7 +650,7 @@ def revise(session: Session, source: str, plan_ref: str, frontmatter: Any, body:
     fm = frontmatter if isinstance(frontmatter, dict) else {}
     supersedes = f"[[{slug}-v{latest.version}]]"
     text = build(session, slug, n, fm, body if isinstance(body, str) else "", source, supersedes=supersedes,
-                 context_used=context_used)
+                 context_used=context_used, refused_reads=refused_reads)
     errors += validate_plan(session, text, session_cap_usd=session_cap_usd)
     if read_paths is not None:
         errors += read_before_plan_errors(session, fm.get("tasks"), read_paths)
@@ -693,6 +698,7 @@ class PlanView:
     tasks: tuple[TaskView, ...]
     body: str  # everything after the title heading
     context_used: tuple[dict[str, Any], ...] = ()  # set by the server: what Claude read in its window
+    refused_reads: tuple[dict[str, Any], ...] = ()  # set by the server: reads refused in that window
 
 
 def _strs(value: Any) -> tuple[str, ...]:
@@ -717,8 +723,9 @@ def view(text: str, rel_path: str) -> PlanView:
         lines = lines[1:]
     sup = fm.get("supersedes")
     used = tuple(u for u in fm.get("context_used") or [] if isinstance(u, dict))
+    refused = tuple(u for u in fm.get("refused_reads") or [] if isinstance(u, dict))
     return PlanView(slug, n, str(fm.get("spec", "")), sup if isinstance(sup, str) else None, decisions, tasks,
-                    "\n".join(lines).strip(), used)
+                    "\n".join(lines).strip(), used, refused)
 
 
 def _version_dict(v: Version) -> dict[str, Any]:
@@ -737,6 +744,7 @@ def status(session: Session, plan_ref: str) -> dict[str, Any]:
         "latest_version": latest.version, "latest_status": latest.status,
         "chain": [_version_dict(c) for c in chain],
         "run": planruns.summary_for(session.active, v.id) if v.status == "applied" else None,
+        "allowed_commands": context.allowed_commands(session),
     }
 
 

@@ -113,13 +113,24 @@ def _warned(warning: str | None, out: dict[str, Any]) -> dict[str, Any]:
     return {"warning": warning, **out} if warning else out
 
 
+def _refused(reader: context.Reader, s: Session, kind: str, target: str, tool: str, reason: str | None,
+             e: Exception) -> None:
+    """★ Log a refused read (no reason, rule 8, the path policy) before the refusal goes back to Claude."""
+    reader.refuse(s, kind, target, tool, reason, refusal(e) if isinstance(e, PolicyError) else str(e))
+
+
 def read_note(s: Session, ref: str, reason: str | None = None,
               reader: context.Reader | None = None) -> dict[str, Any]:
     match = tools.resolve_ref(s, ref)
     if reader is not None:  # daedalus-mcp: the soft boundary, checked before anything is read
-        auth = authorize(s.vault_root(match.vault) / match.rel_path, Op.READ, s)
-        target = f"{auth.vault}:{auth.rel}"
-        inside = reader.check(s, "note", target, reason)
+        target = f"{match.vault}:{match.rel_path}"
+        try:
+            auth = authorize(s.vault_root(match.vault) / match.rel_path, Op.READ, s)
+            target = f"{auth.vault}:{auth.rel}"
+            inside = reader.check(s, "note", target, reason)
+        except (PolicyError, context.ContextError) as e:
+            _refused(reader, s, "note", target, "read_note", reason, e)
+            raise
     note, errors = tools.read_note(s, f"{match.vault}:{match.rel_path}", strict=False)
     out = {
         "vault": match.vault,
@@ -151,8 +162,13 @@ def list_files(s: Session, subdir: str = "") -> dict[str, Any]:
 def read_code(s: Session, rel_path: str, start_line: int | None = None, end_line: int | None = None,
               reason: str | None = None, reader: context.Reader | None = None) -> dict[str, Any]:
     if reader is not None:  # daedalus-mcp: the policy first (rule 8 included), then the boundary; nothing read yet
-        target = tools._repo_target(s, rel_path, "rel_path").rel
-        inside = reader.check(s, "code", target, reason)
+        target = rel_path
+        try:
+            target = tools._repo_target(s, rel_path, "rel_path").rel
+            inside = reader.check(s, "code", target, reason)
+        except (PolicyError, context.ContextError) as e:
+            _refused(reader, s, "code", target, "read_code", reason, e)
+            raise
     chunk = tools.read_code(s, rel_path, start_line, end_line)
     out = chunk._asdict()
     if reader is None:
@@ -247,7 +263,7 @@ def _reads(s: Session, reader: context.Reader | None) -> dict[str, Any]:
     rule checks against. None for a caller with no read log (core tests, the terminal)."""
     if reader is None:
         return {}
-    return {"context_used": reader.used(s), "read_paths": reader.read_paths(s)}
+    return {"context_used": reader.used(s), "read_paths": reader.read_paths(s), "refused_reads": reader.refused(s)}
 
 
 def submit_plan(s: Session, source: str, slug: str, frontmatter: dict[str, Any], body: str,
@@ -455,8 +471,8 @@ DESCRIPTIONS = {
         "call again. If valid it's queued as plans/<slug>-v1.md; nothing touches the vault until he approves it. "
         "slug: letters, digits, '-' or '_' (no -v<N>; the server adds the version). body: markdown for the "
         "'Context and non-obvious decisions' section (the server adds the heading and title). frontmatter takes "
-        "ONLY these keys (type, status, created, source, supersedes, and context_used are set by the server; never "
-        "pass them): "
+        "ONLY these keys (type, status, created, source, supersedes, context_used, and refused_reads are set by the "
+        "server; never pass them): "
         "spec: a wikilink to the spec note in the active vault, e.g. \"[[mathx-cli-spec]]\". "
         "decisions: a list of {category, choice, basis, consequences?}, one per design choice the plan makes; "
         "consequences (optional, non-empty if given) says what follows from the choice and goes into the decision "
@@ -478,7 +494,10 @@ DESCRIPTIONS = {
         "already exists (read_context covers the set's own files): the server refuses a task that changes an existing "
         "file nobody read in this read window, and a task whose goal already holds can at best end as "
         "satisfied_at_base. The server adds context_used itself: every note and path read in the window, each with "
-        "in_set and, for outside reads, your reason."
+        "in_set and, for outside reads, your reason, and refused_reads, every read refused in the window. "
+        "Commands written in task text (done_when, a red_test_note, a verification step in the body) must use only "
+        "the programs on the project's allowed list (allowed_commands in read_context's manifest and in "
+        "plan_status), because the sandbox refuses anything else."
     ),
     "revise_plan": (
         "Submits the next version of a plan, usually after Mohamed rejected it (plan_status gives his reason). "

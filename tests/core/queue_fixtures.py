@@ -221,10 +221,65 @@ V8_TABLES = (
 )
 assert not any("CHECK (status" in d or "CHECK (stop_reason" in d for d in V8_TABLES), "the frozen v8 DDL is wrong"
 
+# v9 (commit 13), written out whole: v8 plus the context-set tables and their three reference tables.
+V9_REFERENCE = {"context_kinds": ("note", "code"), "context_read_tools": ("read_note", "read_code", "read_context"),
+                "context_window_openers": ("server_start", "read_context")}
+V9_TABLES = (
+    *V8_TABLES,
+    *(f"CREATE TABLE {t} (name TEXT PRIMARY KEY) WITHOUT ROWID" for t in V9_REFERENCE),
+    *(f"INSERT INTO {t} (name) VALUES ('{v}')" for t, vs in V9_REFERENCE.items() for v in vs),
+    """CREATE TABLE context_sets (
+        project    TEXT NOT NULL,
+        name       TEXT NOT NULL,
+        entries    TEXT NOT NULL,   -- JSON: [{"kind": "note" | "code", "path": ...}], sorted
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (project, name)
+    )""",
+    """CREATE TABLE context_active (
+        project    TEXT PRIMARY KEY,  -- one active set per project
+        entries    TEXT NOT NULL,
+        name       TEXT,              -- the saved set it was last loaded from or saved as
+        updated_at TEXT NOT NULL
+    )""",
+    """CREATE TABLE context_windows (
+        id         TEXT PRIMARY KEY,
+        project    TEXT NOT NULL,
+        opened_by  TEXT NOT NULL REFERENCES context_window_openers (name),
+        opened_at  TEXT NOT NULL,
+        pid        INTEGER NOT NULL   -- the daedalus-mcp process the window belongs to
+    )""",
+    """CREATE TABLE context_reads (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        project    TEXT NOT NULL,
+        window_id  TEXT NOT NULL REFERENCES context_windows (id),
+        kind       TEXT NOT NULL REFERENCES context_kinds (name),
+        target     TEXT NOT NULL,     -- a note as vault:rel_path, or a repo-relative code path
+        tool       TEXT NOT NULL REFERENCES context_read_tools (name),
+        in_set     INTEGER NOT NULL CHECK (in_set IN (0, 1)),
+        reason     TEXT,              -- required (non-empty) when in_set is 0
+        chars      INTEGER NOT NULL,  -- characters returned
+        read_at    TEXT NOT NULL
+    )""",
+    "CREATE INDEX context_reads_by_window ON context_reads (project, window_id)",
+    "CREATE INDEX context_windows_by_project ON context_windows (project, opened_at)",
+)
+SAMPLE_CONTEXT_ROWS_V9 = (
+    "INSERT INTO context_active VALUES ('alpha', '[{\"kind\": \"code\", \"path\": \"src/a.py\"}]', 'cli', "
+    "'2026-11-28T00:00:00+00:00')",
+    "INSERT INTO context_sets VALUES ('alpha', 'cli', '[{\"kind\": \"code\", \"path\": \"src/a.py\"}]', "
+    "'2026-11-28T00:00:00+00:00')",
+    "INSERT INTO context_windows VALUES ('w0000000000001', 'alpha', 'read_context', '2026-11-28T00:00:01+00:00', 42)",
+    "INSERT INTO context_reads VALUES (1, 'alpha', 'w0000000000001', 'code', 'src/a.py', 'read_context', 1, NULL, 12, "
+    "'2026-11-28T00:00:02+00:00')",
+    "INSERT INTO context_reads VALUES (2, 'alpha', 'w0000000000001', 'note', 'alpha:concepts/x.md', 'read_note', 0, "
+    "'the spec links it', 30, '2026-11-28T00:00:03+00:00')",
+)
+
 DDL = {3: (V3_PROPOSALS, *CHANGESETS, INDEX), 4: (V4_PROPOSALS, *CHANGESETS, INDEX),
        5: (V4_PROPOSALS, *CHANGESETS, INDEX, *V5_PLAN_RUNS), 6: (V4_PROPOSALS, *CHANGESETS, INDEX, *V6_PLAN_RUNS),
-       7: (V4_PROPOSALS, *CHANGESETS, INDEX, *V7_PLAN_RUNS), 8: V8_TABLES}
-SAMPLE_ROWS = {5: SAMPLE_PLAN_ROWS, 6: SAMPLE_PLAN_ROWS_V6, 7: SAMPLE_PLAN_ROWS_V7, 8: SAMPLE_PLAN_ROWS_V7}
+       7: (V4_PROPOSALS, *CHANGESETS, INDEX, *V7_PLAN_RUNS), 8: V8_TABLES, 9: V9_TABLES}
+SAMPLE_ROWS = {5: SAMPLE_PLAN_ROWS, 6: SAMPLE_PLAN_ROWS_V6, 7: SAMPLE_PLAN_ROWS_V7, 8: SAMPLE_PLAN_ROWS_V7,
+               9: (*SAMPLE_PLAN_ROWS_V7, *SAMPLE_CONTEXT_ROWS_V9)}
 
 COLUMNS = ("id", "vault", "rel_path", "kind", "content", "base_sha256", "base_content", "source", "summary",
            "created_at", "updated_at", "status", "status_reason", "commit_sha", "target_path", "repo_path",
