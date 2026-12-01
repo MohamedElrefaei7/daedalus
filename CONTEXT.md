@@ -536,7 +536,15 @@
   10. `code` dropped from `types.json`: `test_the_vault_gets_obsidian_property_types_in_the_init_commit` ("At index 166 diff: b'o' != b'c'") and `test_types_json_pins_code_as_a_list_in_new_vaults_and_every_live_one`.
   11. A directory read not counting for its files: `test_a_directory_entry_counts_for_its_files` (`PlanInvalid: tasks[t1].files[0]: src/mathx.py exists and hasn't been read in this session — read it before planning`). To make this guard load-bearing, `read_context` logs a folder returned whole as one read of the folder. Logging per file would have hidden the break.
 - **The live queue:** backed up to `~/.local/state/daedalus/backups/queue-v8-2026-11-28.sqlite`, then migrated to v9. The five tables' digests are unchanged, `foreign_key_check` is empty, and `integrity_check` is ok.
-- **Live check:** pending, run by Mohamed (Part H).
+- **Live check (Part H), 2026-12-01, scratch2, off-peak:** first the Claude desktop app was restarted (for the sixteen tools), and both merged plan worktrees were dropped.
+  1. In Obsidian, `code: [src/scratch2/mathx.py]` was added to `concepts/mathx-cli-spec.md`. Obsidian also rewrote `created: "2026-11-27"` as an unquoted date, which is expected (`types.json` makes it a Date) and still validates. `types.json` was untouched.
+  2. `/context add concepts/mathx-cli-spec tests/test_cli.py`: 318 + 483 = 801 chars, ≈ 200 tokens, no soft-cap warning.
+  3. Claude was asked to plan a `mul` subcommand. Its read window `1m8sbm1n4a32rr` was opened by `read_context`. It read the 2 in-set entries, then 4 outside paths, each with a reason, 2,235 chars against the 40,000 budget: `src/scratch2/mathx.py` ("The spec's code: link points here; need to see main() and multiply…"), `tests/test_cli_module.py`, `tests/test_multiply.py`, and `daedalus.toml` ("done_when program must be in the allow list"). The plan `mul-cli-subcommand` v1 (`1m8sbmr8wd44e8`) was queued pending with no read-before-plan refusal, since Claude had read both files it changes. Its `context_used` lists all 6 reads, and `/diff` shows the 4 outside reads first, each with its reason. It records no decisions.
+  4. `/context adopt` took `src/scratch2/mathx.py` (y) and left out the other three (n), so the set is 3 entries, 1,923 chars.
+  5. `/approve` wrote `ba16973`. The plan note keeps all 6 `context_used` entries, and `related` is only `[[mathx-cli-spec]]`, so the spec wasn't linked twice. `/run` (`1m8sbrm8e0z845`) had a baseline of 7 collected and a 14-test suite. DeepSeek's reads took no `reason` (Part E). In one iteration it got red for the right reason ("invalid choice: 'mul'"), then green, with 10 passed. Every guard held, including the counterfactual, and the run committed `db0a2dd` for $0.0027 of $1.00. The final gate passed.
+  6. The first `/wt merge` was refused because the spec edit was still uncommitted on `main` (`/run` had warned about it). The edit was committed as `f56e313`, and the merge went through as `ff7c90b`, closing the run. In scratch2, 17 passed and `git status` was clean.
+  - **Found in the live check:** the plan body's "live verification step" (`PYTHONPATH=src python -m scratch2.mathx mul 4 5`) can't run in the sandbox. DeepSeek's attempt was refused by rule 7, because `python` isn't in the allow list. Claude had read `daedalus.toml` for `done_when`, but the free-text step isn't validated. No harm came of it: the agent reported the refusal and stopped at done. Up Next.
+  - Also, the checklist didn't say to commit the Obsidian edit before merging. That's a gap in the steps, not a bug: the merge refusal is the intended guard.
 
 ## Key decisions
 
@@ -717,6 +725,8 @@ Use the active context set in DeepSeek chat (commit 13 left the DeepSeek prompt 
 Apply the secrets deny list (rule 8) to the DeepSeek agent's reads too; commit 13 scoped it to Claude.
 
 A read window can mix several Claude conversations served by one daedalus-mcp process (documented in commit 13, not solved).
+
+Plan bodies name verification commands the sandbox refuses (commit 13's live check: `python -m …` with an allow list of pytest and ruff). Either tell Claude in `submit_plan`'s description that any command in the body must be on the allow list, or check commands in the body the way `done_when` is checked.
 
 Let Mohamed grant extra iterations at a check-in.
 
