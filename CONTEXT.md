@@ -701,6 +701,14 @@
   7. Drop on the merged worktree: one confirmation, then "dropped … and agent/plan-ruff-line-length-v1". Mohamed's two older merged worktrees were left alone.
   - Spend: $0.0066 today across 24 DeepSeek calls, the run itself $0.0012.
 
+### 2026-12-03 — Commit 15 Part A: a stopped config check-in asks again on resume
+
+- **The problem:** since 12b, resuming a run held at a config check-in finished the task as done when the held iteration had passed. So Stop then Resume accepted a config change nobody approved with Continue, and so did a check-in declined by idle shutdown or `cancel` once someone pressed Resume. The 14c live check showed it.
+- **The fix:** held means the question is still open. `Loop.held_at_checkin` replaces `held_unchanged`: a run stopped or paused at a config check-in is asked the same check-in again on resume, with no model call. The net diff is recomputed, and if the branch moved since it was last asked, the check-in says so. Nothing finishes without an answer. Continue finishes a done iteration (or runs the next one), Stop holds it again, a decline pauses it again, and Redirect runs an iteration with the guidance. The satisfied check-in (13 A1) goes through the same helper: `go()`'s post-iteration decision is now `Loop.decide(state, last, resumed=…)`, which both a fresh iteration and a resume use. `PlanRunner` checks a held check-in before its "no iterations or budget left" stop, so the question is asked first, and the budget still stops anything that would run after it.
+- **Wording:** the REPL's pause line is now "…at a check-in, still open; /goal resume asks it again", and the Runs panel's card says "held at a check-in: Resume asks it again". 14b's decline table rows read "stop, held; resume asks again". CLAUDE.md's 12b sentence ("resuming … finishes it as done") is gone.
+- **Tests:** 5 new in `tests/terminal/test_held_checkin.py`: asked again with no model call, with the same net diff; Stop, Resume, Continue gives done; Stop, Resume, Stop is still held (and a third resume asks again); a decline (EOFError, as idle shutdown and `cancel` give), then Resume, is asked again and never done; Redirect at a held check-in runs an iteration with the guidance. Three existing tests now assert the new behaviour: 12b's `test_a_config_change_checks_in_even_when_the_iteration_is_done`, 12c's `test_budget_is_counted_across_resumes`, and 14c's `test_resume_from_the_panel_continues_a_stopped_run`.
+- **Bite:** putting back finish-on-resume fails "a held config check-in is asked again on resume" (`AssertionError: the held check-in was asked again`).
+
 ## Key decisions
 
 - ★ **One command layer, two front ends** (commit 14a). Every slash command is registered once in `daedalus.app.commands` and reaches a screen only through `emit`, `confirm` and `stream`; the REPL and the browser dispatch through the same registry, and a parity test fails if either accepts a command the other doesn't.
@@ -877,6 +885,8 @@
 ## Up Next
 
 Commit 15: lint (dangling `code:` links, unquoted wikilinks and `{{date}}`, vault templates that drift from the package's).
+
+Stop during a sandboxed check should end the sandboxed process, not wait for the next model call.
 
 Use the active context set in DeepSeek chat (commit 13 left the DeepSeek prompt alone: a set block would move the cache boundary).
 

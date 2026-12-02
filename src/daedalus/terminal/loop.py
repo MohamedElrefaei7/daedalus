@@ -429,49 +429,37 @@ class Loop:
             raise GoalError("no paused or stopped run to resume" + (f" with id {run_id}" if run_id else ""))
         return self.continue_run(candidates[-1], guidance)
 
-    def held_unchanged(self, state: dict, guidance: str | None = None) -> str | None:
-        """What a check-in held back, if resuming needs no new iteration: "done" (an honestly done iteration) or
-        "satisfied" (a verified report_already_satisfied), with no guidance and nothing changed since. Else None."""
+    def held_at_checkin(self, state: dict, guidance: str | None = None) -> str | None:
+        """What a check-in holds open, if this run stopped (or paused) at one: "config" or "satisfied". ★ Held means
+        the question is still open (commit 15 A): resuming asks it again, with no model call, and nothing finishes
+        without an answer. A satisfied claim is asked again only if nothing changed since (else a new iteration runs,
+        as in commit 13); a config check-in always is, with its net diff recomputed. Guidance on the resume is the
+        redirect's answer, so nothing is asked. Else None."""
         last = state["iterations"][-1] if state["iterations"] else None
-        held_at_checkin = state.get("pause") == "checkin" or state.get("stop_reason") == "stopped at a check-in"
-        if not held_at_checkin or last is None or guidance or not self._unchanged_since(state, last):
+        held = state.get("pause") == "checkin" or state.get("stop_reason") == "stopped at a check-in"
+        if not held or last is None or guidance:
             return None
-        if last["done"]:
-            return "done"
-        if last.get("satisfied") and last.get("claim"):
+        if last.get("config"):
+            return "config"
+        if last.get("satisfied") and last.get("claim") and self._unchanged_since(state, last):
             return "satisfied"
         return None
 
     def continue_run(self, state: dict, guidance: str | None = None) -> dict:
         """Resume a paused or stopped run from its saved state (its baseline is the one in ``state``)."""
         last = state["iterations"][-1] if state["iterations"] else None
-        held = self.held_unchanged(state, guidance)
-        if held == "done":
-            # The check-in held back an iteration that was honestly done; resuming is Mohamed's go-ahead.
+        held = self.held_at_checkin(state, guidance)
+        was = state["status"]
+        if held is not None:
+            # ★ The same check-in, asked again: the same decision as right after the iteration (decide), no model
+            # call. Continue on a done iteration finishes it; Stop holds it again; a decline pauses it again.
             state["status"], state["pause"] = "running", None
-            self.ui.say(f"Resuming {state['run_id']}: iteration {last['n']} was done and held at a check-in; "
-                        "nothing has changed since, so it finishes as done.", "bold")
-            return self.finish(state, "done")
-        if held == "satisfied":
-            # ★ The same claim, on the same head: verify it again (no model call), then ask the same check-in again.
-            # A new iteration runs only if the claim no longer verifies.
-            state["status"], state["pause"] = "running", None
-            recheck: dict[str, Any] = {"claim": last["claim"]}
-            self._check(state, recheck, claim=True)
-            if recheck.get("satisfied"):
-                self.ui.say(f"Resuming {state['run_id']}: iteration {last['n']}'s claim that the goal already holds "
-                            "was held at a check-in; nothing has changed since, and it verified again.", "bold")
-                choice = self.satisfied_checkin(state, last)
-                if choice == "accept":
-                    return self.finish(state, "satisfied_at_base")
-                if choice == "paused":
-                    return state
-                return self.finish(state, "stopped at a check-in")
-            last["satisfied"] = False
-            last["reverified"] = recheck.get("verdict")
-            save(state)
-            self.ui.say(f"Iteration {last['n']}'s claim no longer verifies ({recheck.get('verdict')}); "
-                        "a new iteration runs.", "yellow")
+            self.ui.say(f"Resuming {state['run_id']}: iteration {last['n']} was held at a check-in; asking it again.",
+                        "bold")
+            decided = self.decide(state, last, resumed=True)
+            if decided is not None:
+                return decided
+            state["status"] = was  # answered, and the run goes on: a new iteration, as any resume
         if state["status"] == "stopped" and state.get("cumulative"):
             # A plan task: its limits are totals over every batch, already set by /run; nothing is granted.
             state.setdefault("batches", [{"started": state["started"], "spent_before": 0.0}]).append(
@@ -532,35 +520,57 @@ class Loop:
             outcome = self.iterate(state)
             if outcome in ("paused", "finished"):
                 return state
-            last = state["iterations"][-1]
-            redirected = False
-            # ★ A config change checks in at once, before done is declared, so Mohamed sees every change to how
-            # tests are found or run while it happens, even in the iteration that finishes the goal.
-            if last["config"]:
-                choice = self.checkin(state, last)
-                if choice == "stop":
-                    return self.finish(state, "stopped at a check-in")
-                if choice == "paused":
-                    return state
-                redirected = choice == "redirect"
-            if last.get("satisfied") and not redirected:
-                choice = self.satisfied_checkin(state, last)
-                if choice == "accept":
-                    return self.finish(state, "satisfied_at_base")
-                if choice == "paused":
-                    return state
+            decided = self.decide(state, state["iterations"][-1])
+            if decided is not None:
+                return decided
+
+    def decide(self, state: dict, last: dict, resumed: bool = False) -> dict | None:
+        """After an iteration (or, ``resumed``, at a held check-in asked again): the check-ins it calls for and what
+        they decide. Returns the run's final (or paused) state, or None to go on with another iteration."""
+        redirected = False
+        # ★ A config change checks in at once, before done is declared, so Mohamed sees every change to how
+        # tests are found or run while it happens, even in the iteration that finishes the goal.
+        if last["config"]:
+            choice = self.checkin(state, last)
+            if choice == "stop":
                 return self.finish(state, "stopped at a check-in")
-            if last["done"] and not redirected:
-                return self.finish(state, "done")
-            if len(state["iterations"]) >= state["limit_iterations"]:
-                return self.finish(state, "max_iterations")
-            due = len(state["iterations"]) % state["checkin_every"] == 0
-            if due and not last["config"]:
-                choice = self.checkin(state, last)
-                if choice == "stop":
-                    return self.finish(state, "stopped at a check-in")
-                if choice == "paused":
-                    return state
+            if choice == "paused":
+                return state
+            redirected = choice == "redirect"
+        if last.get("satisfied") and not redirected:
+            if resumed:
+                # ★ The same claim, on the same head: verify it again (no model call) before asking again. A new
+                # iteration runs only if the claim no longer verifies.
+                recheck: dict[str, Any] = {"claim": last["claim"]}
+                self._check(state, recheck, claim=True)
+                if not recheck.get("satisfied"):
+                    last["satisfied"] = False
+                    last["reverified"] = recheck.get("verdict")
+                    save(state)
+                    self.ui.say(f"Iteration {last['n']}'s claim no longer verifies ({recheck.get('verdict')}); "
+                                "a new iteration runs.", "yellow")
+                    return None
+                self.ui.say(f"Iteration {last['n']}'s claim that the goal already holds verified again.", "bold")
+            choice = self.satisfied_checkin(state, last)
+            if choice == "accept":
+                return self.finish(state, "satisfied_at_base")
+            if choice == "paused":
+                return state
+            return self.finish(state, "stopped at a check-in")
+        if last["done"] and not redirected:
+            return self.finish(state, "done")
+        if resumed:
+            return None  # answered; the resume's own bookkeeping (a new batch, the limits) decides what runs next
+        if len(state["iterations"]) >= state["limit_iterations"]:
+            return self.finish(state, "max_iterations")
+        due = len(state["iterations"]) % state["checkin_every"] == 0
+        if due and not last["config"]:
+            choice = self.checkin(state, last)
+            if choice == "stop":
+                return self.finish(state, "stopped at a check-in")
+            if choice == "paused":
+                return state
+        return None
 
     def message(self, state: dict, n: int) -> str:
         base = state["baseline"]
@@ -794,6 +804,12 @@ class Loop:
         if state.get("cumulative"):  # a plan task's spend and budget are totals over every run
             batch, n = total, 1
         net = (_git(wt, "diff", "--no-color", state["base"], "--", *last["config"]) if last["config"] else "")
+        if last["config"] and last.get("asked_net") is not None and last["asked_net"] != net:
+            moved = "The branch changed since this was last asked: the net diff below is recomputed."
+            note = f"{moved} {note}" if note else moved
+        if last["config"]:
+            last["asked_net"] = net
+            save(state)
         info = CheckIn(len(state["iterations"]), state["limit_iterations"], batch, state["budget_usd"], last["summary"],
                        goals.diff_stat(wt, state["base"]), last["config"], config_diff, note, modified,
                        _capped(tests_diff, MAX_TESTS_DIFF_CHARS), total, n, _capped(net, MAX_TESTS_DIFF_CHARS),
@@ -803,7 +819,8 @@ class Loop:
         except (EOFError, KeyboardInterrupt):
             state["status"], state["pause"] = "paused", "checkin"
             save(state)
-            self.ui.say(f"Paused {state['run_id']} at a check-in; {_resume(state)} continues.", "yellow")
+            self.ui.say(f"Paused {state['run_id']} at a check-in, still open; {_resume(state)} asks it again.",
+                        "yellow")
             return "paused"
         if choice == "redirect" and text:
             state["redirect"] = text
@@ -820,7 +837,8 @@ class Loop:
         except (EOFError, KeyboardInterrupt):
             state["status"], state["pause"] = "paused", "checkin"
             save(state)
-            self.ui.say(f"Paused {state['run_id']} at a check-in; {_resume(state)} continues.", "yellow")
+            self.ui.say(f"Paused {state['run_id']} at a check-in, still open; {_resume(state)} asks it again.",
+                        "yellow")
             return "paused"
 
     # The end ----------------------------------------------------------------------------

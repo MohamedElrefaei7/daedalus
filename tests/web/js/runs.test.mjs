@@ -21,9 +21,10 @@ test("a check-in waiting unseen puts a ● in the title", () => {
 });
 
 test("Resume only for a resumable stop; a failure says to revise the plan", () => {
-  assert.deepEqual(runOffers({ resumable: true, resume_blocked: null }), { resume: true, blocked: null });
-  assert.deepEqual(runOffers({ resumable: true, resume_blocked: "running in another process" }),
-    { resume: true, blocked: "running in another process" });
+  assert.deepEqual(runOffers({ resumable: true, resume_blocked: null, stop_reason: "interrupted" }),
+    { resume: true, blocked: null, hint: null });
+  assert.deepEqual(runOffers({ resumable: true, resume_blocked: "running in another process", stop_reason: "checkin" }),
+    { resume: true, blocked: "running in another process", hint: "held at a check-in: Resume asks it again" });
   const failed = runOffers({ failed: true, resumable: false, stop_reason: "max_iterations" });
   assert.equal(failed.resume, false);
   assert.match(failed.note, /revise the plan to go further/);

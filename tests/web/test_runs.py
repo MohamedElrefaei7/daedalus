@@ -101,19 +101,25 @@ def test_redirect_asks_for_guidance_in_a_panel(proj, fake) -> None:
 
 
 def test_resume_from_the_panel_continues_a_stopped_run(proj, fake) -> None:
-    """Resume runs /run again: a run stopped at a config check-in whose iteration wasn't done goes on to the next
-    iteration (12b: a held iteration that was done would finish as done instead)."""
+    """Resume runs /run again: a run stopped at a config check-in is asked that check-in again (commit 15 A), and
+    Continue on an iteration that wasn't done goes on to the next one."""
     make_plan(proj, task("t1", max_iterations=2))
     fake.responses += [*turn(CONFTEST, done="tweaked conftest")]
     runner_for(proj, fake, UI(("stop", None)), Runner(RED, RED, RED)).run("mathx")  # stopped at the check-in
     fake.responses += [*turn(done="try two")]
+    model_calls = len(fake.requests)
     reg, calls = spy_registry()
     srv = server(proj, fake, Runner(RED), registry=reg)
     with client(srv) as c, tab(c) as (ws, _):
         rerun = action(ws, "run", {"plan": "mathx"}, aid="run")
         assert rerun["ok"] is False and "already has a run" in text_of([{"type": "notice", "html": rerun["html"]}])
         seen: list[dict] = []
-        done = action(ws, "resume", {"plan": "mathx"}, seen=seen)
+        ws.send_json({"v": 1, "type": "action", "id": "r1", "name": "resume", "args": {"plan": "mathx"}})
+        again = confirm_after(ws, seen)
+        assert (again["panel"], again["choices"]) == ("checkin", ["c", "r", "s"]), "the held check-in, asked again"
+        assert len(fake.requests) == model_calls, "asked again with no model call"
+        ws.send_json({"v": 1, "type": "confirm_response", "id": again["id"], "answer": "c"})
+        done = until(ws, lambda m: m["type"] == "action_done" and m["id"] == "r1", timeout=30, seen=seen)
     assert done["ok"] and calls == [("/run", "mathx")]
     assert [m["data"]["n"] for m in any_of(seen, "run_progress") if m["kind"] == "iteration_start"] == [2]
     t1 = planruns.tasks(planruns.latest("alpha").id)[0]

@@ -82,10 +82,13 @@ def test_budget_is_counted_across_resumes(proj, fake) -> None:
     calls = len(fake.bodies())
     # Scripted so a resume that wrongly resets the spend reaches the assertions.
     fake.responses += [*turn(done="should not run"), *turn(done="nor this"), *turn(done="nor this")]
-    again = runner_for(proj, fake, UI(), Runner(RED, RED, RED)).run("mathx")
+    ui = UI(("continue", None))
+    again = runner_for(proj, fake, ui, Runner(RED, RED, RED)).run("mathx")
     t1 = planruns.task(again.id, "t1")
+    # Commit 15 A: the held config check-in is asked again first; after Continue, the spent budget still stops it.
+    assert len(ui.checkins) == 1, "the held check-in was asked again"
     assert (t1.status, t1.stop_reason) == ("failed", "budget"), t1.text
-    assert "no budget left" in t1.text and len(fake.bodies()) == calls, "nothing was launched"
+    assert "budget" in t1.text and len(fake.bodies()) == calls, "nothing was launched"
 
 
 class ProcessKilled(BaseException):

@@ -217,8 +217,10 @@ def test_a_config_change_checks_in_even_when_the_iteration_is_done(proj, fake) -
     (info,) = ui.checkins
     assert info.config_changed == ["pyproject.toml"] and "+testpaths" in info.config_diff
     assert state["stop_reason"] == "stopped at a check-in" and not state["done"]
-    # Resuming with nothing changed since finishes it as done, with no new iteration.
-    again = make_loop(proj, fake, UI(), Runner()).resume()
+    # Commit 15 A: resuming asks the held check-in again (no model call); Continue finishes it as done.
+    ui2 = UI(("continue", None))
+    again = make_loop(proj, fake, ui2, Runner()).resume()
+    assert len(ui2.checkins) == 1, "asked again"
     assert again["done"] and again["stop_reason"] == "done" and len(again["iterations"]) == 1
     assert len(fake.bodies()) == 2, "no model call on the resume"
 

@@ -234,6 +234,7 @@ export function initRuns({ api, sendAction, canAct, answer, decline, stop, onChe
         const b = button("Resume", "", () => sendAction("resume", { plan: run.plan }));
         b.disabled = !canAct() || !!offer.blocked;
         if (offer.blocked) card.appendChild(el("div", "why", offer.blocked));
+        if (offer.hint) card.appendChild(el("div", "why", offer.hint));
         card.appendChild(b);
       } else if (offer.note) {
         card.appendChild(el("div", run.failed ? "why warn" : "why", offer.note));

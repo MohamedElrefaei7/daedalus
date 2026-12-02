@@ -378,9 +378,9 @@ class PlanRunner:
         if state["status"] == "running":  # its process died mid-iteration: its edits wait, uncommitted
             state["status"], state["pause"] = "paused", "interrupted"
         state["baseline"] = t.baseline  # ★ the stored baseline, never a re-measured one
-        # A check-in that held a done iteration or a verified claim, with nothing changed, needs no new iteration,
-        # so it needs no iterations or budget left either.
-        held = self.loop.held_unchanged(state)
+        # A held check-in is asked again before anything runs (commit 15 A), so it needs no iterations or budget
+        # left; what runs after the answer is checked by the loop against the same totals.
+        held = self.loop.held_at_checkin(state)
         # ★ max_iterations and budget_usd are the task's totals over every batch, from the stored counts.
         if held is None and t.iterations >= goal.max_iterations:
             return self._stop(run, t, "failed", "max_iterations",

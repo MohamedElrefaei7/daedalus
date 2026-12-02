@@ -25,7 +25,11 @@ export function runOffers(run) {
   if (run.closed) return { resume: false, note: `merged at ${String(run.merged_sha || "").slice(0, 7)}; closed` };
   if (run.failed) return { resume: false, note: `${run.stop_reason || "failed"}: revise the plan to go further` };
   if (run.elsewhere) return { resume: false, note: "running in another process (state only)" };
-  if (run.resumable) return { resume: true, blocked: run.resume_blocked || null };
+  if (run.resumable) {
+    // A held check-in is still an open question (commit 15 A): Resume asks it again before anything runs.
+    const hint = run.stop_reason === "checkin" ? "held at a check-in: Resume asks it again" : null;
+    return { resume: true, blocked: run.resume_blocked || null, hint };
+  }
   return { resume: false, note: null };
 }
 
