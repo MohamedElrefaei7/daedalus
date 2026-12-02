@@ -530,5 +530,6 @@ export function initPanels({ api, sendAction, canAct }) {
       els.setUse.disabled = els.setSave.disabled = !canAct();
     },
     openNote,
+    showTab,
   };
 }

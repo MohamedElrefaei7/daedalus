@@ -6,6 +6,8 @@ import { V, createSession } from "./boot.js";
 import { complete, matches } from "./complete.js";
 import { controls } from "./session.js";
 import { initPanels } from "./panels.js";
+import { initRuns } from "./runview.js";
+import { titleWithBadge } from "./runs.js";
 
 const $ = (id) => document.getElementById(id);
 const els = {
@@ -42,6 +44,33 @@ function sendAction(name, args) {
 }
 
 const panels = initPanels({ api, sendAction, canAct: () => controls({ role, ended, busy }).actions });
+let baseTitle = "daedalus";
+let unseen = false; // a check-in waits and this tab hasn't been seen since (the ● in the title)
+function retitle() {
+  document.title = titleWithBadge(baseTitle, unseen);
+}
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && unseen) {
+    unseen = false;
+    retitle();
+  }
+});
+for (const b of document.querySelectorAll('#tabs .tab[data-tab="runs"], #tabs .tab[data-tab="worktrees"]')) {
+  b.addEventListener("click", () => runs.refresh());
+}
+const runs = initRuns({
+  api, sendAction, canAct: () => controls({ role, ended, busy }).actions,
+  answer: (id, text) => send({ type: "confirm_response", id, answer: text }),
+  decline: () => send({ type: "cancel" }), // Escape: the prompt's safe answer (14b A2)
+  stop: () => send({ type: "cancel" }), // Stop: like Ctrl-C, metered, resumable
+  onCheckinShown: () => {
+    panels.showTab("runs");
+    if (document.hidden) {
+      unseen = true;
+      retitle();
+    }
+  },
+});
 
 function line(text, cls = "line") {
   const div = document.createElement("div");
@@ -159,12 +188,14 @@ function onHello(m) {
   role = m.role;
   commands = m.commands;
   els.project.textContent = m.project;
-  document.title = `daedalus · ${m.project}`;
+  baseTitle = `daedalus · ${m.project}`;
+  retitle();
   els.meter.textContent = m.meter.text;
   els.coding.hidden = !m.coding;
   els.coding.textContent = m.coding ? `coding on ${m.coding}` : "";
   renderProjects(m);
   panels.onHello(m, projectChanged);
+  runs.refresh();
   if (role === "readonly") {
     showBanner("Another tab has this session. This tab is read-only until you take over.");
   } else {
@@ -195,6 +226,7 @@ function setEnabled() {
 
 function onConfirm(m) {
   openConfirm = m.id;
+  if (runs.onConfirm(m)) return; // a check-in, a redirect's guidance, or a merge: a panel, not the modal
   els.prompt.textContent = m.prompt;
   els.choices.replaceChildren();
   els.text.value = "";
@@ -218,6 +250,7 @@ function answer(text) {
 }
 
 function closeConfirm(id) {
+  runs.onConfirmDone(id);
   if (openConfirm === id || id === null) {
     openConfirm = null;
     if (els.dialog.open) els.dialog.close();
@@ -227,17 +260,22 @@ function closeConfirm(id) {
 const handlers = {
   hello: onHello,
   token: onToken,
-  usage: onUsage,
+  usage: (m) => { onUsage(m); runs.onUsage(m); },
   message_done: onDone,
-  tool_call: onTool,
+  tool_call: (m) => { if (!runs.onTool(m)) onTool(m); }, // in a live run: inside its iteration
   meter: (m) => { els.meter.textContent = m.text; },
   confirm_request: onConfirm,
   confirm_done: (m) => closeConfirm(m.id),
-  status: (m) => { busy = m.busy; setEnabled(); },
+  status: (m) => { busy = m.busy; setEnabled(); runs.onBusy(m.busy); },
+  run_progress: (m) => {
+    if (m.kind === "run") panels.showTab("runs");
+    runs.onProgress(m);
+  },
+  runs_changed: () => runs.refresh(),
   context_changed: () => panels.onContextChanged(),
   reads_changed: () => panels.onReadsChanged(),
   plans_changed: (m) => panels.onPlansChanged(m),
-  action_done: (m) => panels.onActionDone(m),
+  action_done: (m) => (["run", "resume", "wt_merge", "wt_drop"].includes(m.name) ? runs.onActionDone(m) : panels.onActionDone(m)),
   error: (m) => line(m.message, "line error"),
   notice: (m) => {
     serverHtml(m.html, "notice " + m.level);

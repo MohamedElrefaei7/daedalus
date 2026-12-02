@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 JS_TESTS = sorted((Path(__file__).parent / "js").glob("*.test.mjs"))
-JS_CASES = 19  # every case must run: a file that stops loading early would otherwise pass
+JS_CASES = 24  # every case must run: a file that stops loading early would otherwise pass
 
 
 def test_the_page_logic_with_node() -> None:

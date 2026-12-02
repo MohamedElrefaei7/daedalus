@@ -111,6 +111,7 @@ class ConfirmRequest(Message):
     id: str
     prompt: str
     choices: list[str]  # empty: a free-text answer
+    panel: str = ""  # commit 14c: "checkin", "satisfied", "guidance" or "merge" shows it as a panel; "" the modal
 
 
 @dataclass(frozen=True)
@@ -177,6 +178,24 @@ class ActionDone(Message):
     html: str
 
 
+@dataclass(frozen=True)
+class RunProgress(Message):
+    """A plan run's structured progress for the live view and the check-in panels (commit 14c). ``data`` is plain
+    values; every string in it was cleaned on the server, and the page shows it as text."""
+
+    TYPE: ClassVar[str] = "run_progress"
+    kind: str  # "run", "task", "iteration_start", "iteration", "checkin", "satisfied", "merge"
+    data: dict
+
+
+@dataclass(frozen=True)
+class RunsChanged(Message):
+    """A plan run or one of its tasks changed (here, in the REPL, or another terminal): refetch /api/runs."""
+
+    TYPE: ClassVar[str] = "runs_changed"
+    project: str
+
+
 # Client → server ------------------------------------------------------------------------------------
 
 @dataclass(frozen=True)
@@ -223,7 +242,8 @@ class Action(Message):
 
 SERVER: dict[str, type[Message]] = {c.TYPE: c for c in (Hello, Token, Usage, MessageDone, ToolCall, Meter,
                                                          ConfirmRequest, ConfirmDone, Status, Error, Notice,
-                                                         ContextChanged, ReadsChanged, PlansChanged, ActionDone)}
+                                                         ContextChanged, ReadsChanged, PlansChanged, ActionDone,
+                                                         RunProgress, RunsChanged)}
 CLIENT: dict[str, type[Message]] = {c.TYPE: c for c in (Auth, Say, Command, ConfirmResponse, Cancel, Action)}
 
 

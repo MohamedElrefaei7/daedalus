@@ -165,6 +165,57 @@ def _task_fields(session: Session, rec: queue.Proposal) -> list[dict[str, Any]]:
     return [t for t in fm.get("tasks") or [] if isinstance(t, dict)]
 
 
+def launchable(session: Session, plan_ref: str) -> tuple[queue.Proposal, str, int, list[dict[str, Any]], PlanRun | None]:
+    """What /run checks before it touches anything: the plan is approved, its red tests are structured, and its run
+    (if any) isn't closed, done, or failed. Raises RunError saying why not. The browser's Run and Resume check the
+    same (``refusal``)."""
+    reconcile_merged(session)
+    rec, slug, n = approved_plan(session, plan_ref)
+    fields = _task_fields(session, rec)
+    old = [str(t.get("id")) for t in fields if not isinstance(t.get("red_test"), list)]
+    if old:
+        raise RunError(f"plan {slug} v{n}'s {', '.join(old)} {'has' if len(old) == 1 else 'have'} a text red_test: "
+                       f"{OLD_RED_TEST}")
+    run = planruns.for_plan(session.active, rec.id)
+    if run is not None and run.closed:
+        raise RunError(f"plan {slug} v{n}: branch merged at {run.merged_sha[:7]}; revise the plan for further work")
+    if run is not None and run.status == "done":
+        if run.wt_slug in worktree.records(session.active):
+            raise RunError(f"plan {slug} v{n} already ran to done on {run.branch}; /wt diff {run.wt_slug}, then "
+                           f"/wt merge {run.wt_slug}")
+        raise RunError(f"plan {slug} v{n} already ran to done, and its worktree is gone (merged or dropped); "
+                       "there's nothing more to run. /plans lists plans waiting for approval")
+    if run is not None and run.status == "failed":
+        raise RunError(f"plan {slug} v{n}'s run stopped with a failure ({run.stop_reason}: {run.stop_text}), which "
+                       "isn't resumable. Ask Claude to read the run (read_runs) and revise the plan (revise_plan); "
+                       "--retry for a failed task is Up Next.")
+    return rec, slug, n, fields, run
+
+
+def refusal(session: Session, plan_ref: str, *, resume: bool) -> str | None:
+    """Why the browser's Run (``resume=False``) or Resume (``resume=True``) can't start ``plan_ref``, or None. The
+    command layer's own rules (``launchable``), plus: Run is for a plan with no run, Resume for a run stopped for a
+    resumable reason, and neither while a plan run is running in the project (one /run at a time, across
+    processes: a running row whose process is gone is reconciled when the queue opens)."""
+    try:
+        _rec, slug, n, _fields, run = launchable(session, plan_ref)
+    except (RunError, queue.ProposalError, plans.PlanError, KeyError, ValueError) as e:
+        return str(e)
+    if not resume and run is not None:
+        return f"plan {slug} v{n} already has a run ({run.status}); resume it instead"
+    if resume:
+        if run is None:
+            return f"plan {slug} v{n} hasn't run; there's nothing to resume"
+        if run.status == "stopped" and run.stop_reason not in queue.RESUMABLE:
+            return f"plan {slug} v{n}'s run stopped for {run.stop_reason}, which isn't resumable"
+    running = [r for r in planruns.runs(session.active) if r.status == "running"]
+    if running:
+        r = running[0]
+        return (f"plan run {r.id} ({r.slug} v{r.version}) is running in another process (the REPL, or another "
+                "terminal); one /run at a time per project")
+    return None
+
+
 class PlanRunner:
     def __init__(self, session: Session, ds, cfg, session_id: str, ui, meter=None, runner=None) -> None:
         self.loop = goal_loop.Loop(session, ds, cfg, session_id, ui, meter=meter, runner=runner)
@@ -180,27 +231,8 @@ class PlanRunner:
     # The run --------------------------------------------------------------------------
 
     def run(self, plan_ref: str) -> PlanRun:
-        reconcile_merged(self.session)
-        rec, slug, n = approved_plan(self.session, plan_ref)
-        fields = _task_fields(self.session, rec)
-        old = [str(t.get("id")) for t in fields if not isinstance(t.get("red_test"), list)]
-        if old:
-            raise RunError(f"plan {slug} v{n}'s {', '.join(old)} {'has' if len(old) == 1 else 'have'} a text red_test: "
-                           f"{OLD_RED_TEST}")
+        rec, slug, n, fields, run = launchable(self.session, plan_ref)
         tasks = [goals.load(self.session, f"plan:{rec.id}#{t.get('id')}") for t in fields]  # the launch rule
-        run = planruns.for_plan(self.session.active, rec.id)
-        if run is not None and run.closed:
-            raise RunError(f"plan {slug} v{n}: branch merged at {run.merged_sha[:7]}; revise the plan for further work")
-        if run is not None and run.status == "done":
-            if run.wt_slug in worktree.records(self.session.active):
-                raise RunError(f"plan {slug} v{n} already ran to done on {run.branch}; /wt diff {run.wt_slug}, then "
-                               f"/wt merge {run.wt_slug}")
-            raise RunError(f"plan {slug} v{n} already ran to done, and its worktree is gone (merged or dropped); "
-                           "there's nothing more to run. /plans lists plans waiting for approval")
-        if run is not None and run.status == "failed":
-            raise RunError(f"plan {slug} v{n}'s run stopped with a failure ({run.stop_reason}: {run.stop_text}), which "
-                           "isn't resumable. Ask Claude to read the run (read_runs) and revise the plan (revise_plan); "
-                           "--retry for a failed task is Up Next.")
         if run is None:
             made = worktree.create(self.session, f"plan-{slug}-v{n}")
             if made.warning:
@@ -214,6 +246,7 @@ class PlanRunner:
         else:
             self.ui.say(f"Resuming plan run {run.id}: {slug} v{n} on {run.branch}.", "bold")
         with planruns.claim(self.session.active, run.id):
+            goal_loop.progress(self.ui, "run", {"run_id": run.id, "plan": f"{slug}-v{n}", "branch": run.branch})
             for i, (goal, t, f) in enumerate(zip(tasks, planruns.tasks(run.id), fields)):
                 if t.finished:
                     continue  # done (or satisfied) tasks never run again
@@ -278,6 +311,10 @@ class PlanRunner:
         """The same numbers the loop shows: iterations used of the task's total, and spend of its total budget."""
         self.ui.say(f"{t.task_id} · {t.summary} · {t.iterations} of {goal.max_iterations} iterations used · "
                     f"${t.cost_usd:.4f} of ${goal.budget_usd:.2f}", "bold cyan")
+        goal_loop.progress(self.ui, "task", {"run_id": run.id, "plan": f"{run.slug}-v{run.version}",
+                                             "task": t.task_id, "summary": t.summary, "used": t.iterations,
+                                             "max_iterations": goal.max_iterations, "cost": t.cost_usd,
+                                             "budget": goal.budget_usd})
 
     def _record_progress(self, state: dict) -> None:
         """★ After every iteration (and an interrupted one committed on resume): the task's totals, from every

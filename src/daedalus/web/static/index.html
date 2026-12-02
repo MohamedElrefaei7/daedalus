@@ -44,6 +44,8 @@
       <button type="button" class="tab active" data-tab="context">Context</button>
       <button type="button" class="tab" data-tab="reads">Reads</button>
       <button type="button" class="tab" data-tab="plans">Plans <span id="plans-badge" class="badge" hidden></span></button>
+      <button type="button" class="tab" data-tab="runs">Runs <span id="runs-badge" class="badge" hidden>●</span></button>
+      <button type="button" class="tab" data-tab="worktrees">Worktrees</button>
     </nav>
     <section id="tab-context" class="tabpane">
       <div class="toolbar">
@@ -68,6 +70,16 @@
     <section id="tab-plans" class="tabpane" hidden>
       <div id="plans-list"></div>
       <div id="plan-detail" hidden></div>
+    </section>
+    <section id="tab-runs" class="tabpane" hidden>
+      <div id="live" hidden></div>
+      <div id="runs-list"></div>
+    </section>
+    <section id="tab-worktrees" class="tabpane" hidden>
+      <div id="wt-list"></div>
+      <div id="wt-panel"></div>
+      <div id="wt-result" class="action-result"></div>
+      <div id="wt-diff"></div>
     </section>
   </aside>
 </div>

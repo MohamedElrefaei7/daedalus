@@ -375,3 +375,33 @@ table.fm th { color: var(--muted); font-weight: normal; }
   pointer-events: none;
 }
 .upload { color: var(--muted); }
+
+/* Runs, check-ins and worktrees (commit 14c) ------------------------------------------------------------ */
+
+#live { border: var(--border-width) solid var(--accent); border-radius: var(--radius); padding: var(--gap-small); margin-bottom: var(--gap); }
+.live-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--gap-small); }
+.live-title { font-weight: 600; flex: 1; }
+.live-task { width: 100%; color: var(--cyan); }
+.live-meter { width: 100%; }
+.iteration { margin-top: var(--gap-small); border-top: var(--border-width) solid var(--border); padding-top: var(--gap-tiny); }
+.iteration > summary { cursor: pointer; font-weight: 600; }
+.tools > summary { cursor: pointer; }
+.tool-list .tool { white-space: pre-wrap; overflow-wrap: anywhere; }
+pre.run-output { background: var(--code-bg); padding: var(--gap-small); border-radius: var(--radius-small); white-space: pre-wrap; overflow-wrap: anywhere; margin: var(--gap-tiny) 0; max-height: var(--dialog-width); overflow-y: auto; }
+.it-summary { font-weight: 600; margin-top: var(--gap-small); }
+.it-verdict.ok, .ok { color: var(--ok); }
+.it-verdict.warn, .warn { color: var(--warn); }
+table.guards { border-collapse: collapse; margin: var(--gap-small) 0; font-size: var(--mono-size); }
+table.guards th, table.guards td { border: var(--border-width) solid var(--border); padding: var(--gap-tiny) var(--gap-small); text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+table.guards th { color: var(--muted); font-weight: normal; white-space: nowrap; }
+table.guards tr.held td:nth-child(2) { color: var(--ok); }
+table.guards tr.failed td:nth-child(2), table.guards tr.failed td:nth-child(3) { color: var(--error); }
+.confirm-panel { margin-top: var(--gap); padding: var(--gap-small); border: var(--border-width) solid var(--magenta); border-radius: var(--radius); background: var(--panel); }
+.confirm-panel:focus { outline: var(--border-width) solid var(--accent); }
+.panel-why { font-weight: 600; color: var(--magenta); }
+.panel-buttons { display: flex; flex-wrap: wrap; gap: var(--gap-small); margin-top: var(--gap-small); }
+.panel-text { flex: 1; min-width: 0; font: inherit; color: var(--text); background: var(--bg); border: var(--border-width) solid var(--border); border-radius: var(--radius-small); padding: var(--gap-tiny) var(--gap-small); }
+.run-card, .wt-card { padding: var(--gap-small) 0; border-bottom: var(--border-width) solid var(--border); }
+.run-card .slug, .wt-card .slug { font-weight: 600; }
+.task-line { font-size: var(--mono-size); overflow-wrap: anywhere; }
+.diff-file > summary { cursor: pointer; font-weight: 600; overflow-wrap: anywhere; }

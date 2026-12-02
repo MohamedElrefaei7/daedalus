@@ -3,7 +3,8 @@
 Three methods, and nothing else reaches a screen or a keyboard:
 
 * ``emit(event)`` shows something: one of the event types below.
-* ``confirm(prompt, choices)`` asks and returns the answer as typed. ``choices`` are the answers the prompt offers
+* ``confirm(prompt, choices, panel)`` asks and returns the answer as typed. ``panel`` (commit 14c) says which
+  view a front end may show it in ("checkin", "satisfied", "guidance", "merge"; empty for the generic prompt). ``choices`` are the answers the prompt offers
   (the browser shows them as buttons); an empty tuple means free text (a reason, a commit message). The caller
   interprets the answer exactly as the REPL always has: ``"y"`` and nothing else is a yes, an empty answer takes the
   prompt's default, and anything unrecognised asks again. A front end with nobody to ask raises EOFError, which
@@ -55,7 +56,17 @@ class Table:
     rows: tuple[tuple[tuple[str, ...], str], ...] = field(default_factory=tuple)
 
 
-Event = Union[Say, Plain, Markdown, Table]
+@dataclass(frozen=True)
+class Progress:
+    """Structured progress for a front end that shows it as a view (commit 14c: the browser's live run view and
+    check-in panels). ``kind`` names it ("run", "task", "iteration_start", "iteration", "checkin", "satisfied",
+    "merge"); ``data`` is plain JSON-able values. Everything in it is also said as text, so the REPL ignores it."""
+
+    kind: str
+    data: dict = field(default_factory=dict)
+
+
+Event = Union[Say, Plain, Markdown, Table, Progress]
 
 
 class Cancelled(Exception):
@@ -69,7 +80,7 @@ class Cancelled(Exception):
 class Frontend(Protocol):
     def emit(self, event: Event) -> None: ...
 
-    def confirm(self, prompt: str, choices: tuple[str, ...] = ()) -> str: ...
+    def confirm(self, prompt: str, choices: tuple[str, ...] = (), panel: str = "") -> str: ...
 
     def stream(self) -> Events: ...
 

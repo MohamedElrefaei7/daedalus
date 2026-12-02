@@ -344,6 +344,126 @@ def plan_detail(session: Session, plan_id: str) -> dict[str, Any]:
     }
 
 
+# Runs (commit 14c) --------------------------------------------------------------------------------------
+
+def runs_view(session: Session, live_run: str | None = None) -> dict[str, Any]:
+    """What /runs and read_runs show, for every plan run in the project (newest first), plus approved plans that
+    haven't run. ``live_run`` is the run this front end is running now; another running run is in another process.
+    Run and Resume are offered by ``planrun.refusal``, the same rules the server checks."""
+    from daedalus.terminal import planrun  # the terminal side: tasks' loop state and the launch rules
+
+    planrun.reconcile_merged(session)
+    out: dict[str, Any] = {"project": session.active, "runs": [], "ready": []}
+    for run in sorted(planruns.runs(session.active), key=lambda r: (r.started_at, r.id), reverse=True):
+        limits: dict[str, dict[str, Any]] = {}
+        try:
+            for f in planrun._task_fields(session, queue.get(run.plan_change_id)):
+                limits[str(f.get("id"))] = {"max_iterations": f.get("max_iterations"), "budget_usd": f.get("budget_usd")}
+        except (queue.ProposalError, OSError):
+            pass
+        ref = f"{run.slug}-v{run.version}"
+        resumable = run.status == "stopped" and run.stop_reason in queue.RESUMABLE and not run.closed
+        why_not = planrun.refusal(session, ref, resume=True) if resumable else None
+        tasks = []
+        for t in planruns.tasks(run.id):
+            s = planrun.task_summary(session, t, limits.get(t.task_id))
+            tasks.append({k: s.get(k) for k in ("id", "summary", "status", "stop_reason", "iterations",
+                                                 "max_iterations", "cost_usd", "budget_usd", "resumed",
+                                                 "satisfied_at_base", "checkin", "question", "note", "log")})
+        out["runs"].append({
+            "id": run.id, "plan": ref, "slug": run.slug, "version": run.version, "branch": run.branch,
+            "wt_slug": run.wt_slug, "status": run.status, "stop_reason": run.stop_reason, "stop_text": run.stop_text,
+            "merged_sha": run.merged_sha, "closed": run.closed, "started_at": run.started_at,
+            "ended_at": run.ended_at, "here": run.id == live_run,
+            "elsewhere": run.status == "running" and run.id != live_run,
+            "resumable": resumable, "failed": run.status == "failed",
+            "resume_blocked": why_not, "tasks": tasks})
+    for e in plans.list_plans(session)["approved"]:
+        if e.get("run") is None and e.get("id"):
+            ref = f"{e['slug']}-v{e['version']}" if e.get("version") else e["slug"]
+            out["ready"].append({"id": e["id"], "plan": ref, "slug": e["slug"], "version": e.get("version"),
+                                 "run_blocked": planrun.refusal(session, ref, resume=False)})
+    return out
+
+
+# Worktrees (commit 14c) ---------------------------------------------------------------------------------
+
+DIFF_CAP = 200 * 1024  # characters of diff the panel shows; the rest is listed by file name
+
+
+def worktrees_view(session: Session) -> dict[str, Any]:
+    """What /wt list shows: each worktree's branch, how far it is ahead of and behind your checkout's HEAD, whether
+    it's merged, whether it has uncommitted changes, and the plan run it belongs to."""
+    from daedalus.core import worktree
+
+    repo = session.active_repo
+    rows = []
+    for w in worktree.list_worktrees(session.registry, session.active):
+        behind = merged = None
+        if w.branch and w.state == "ok":
+            try:
+                behind = int(tools.git(repo, "rev-list", "--count", f"{w.branch}..HEAD").strip())
+            except Exception:  # noqa: BLE001 - a branch git can't count: shown as unknown
+                behind = None
+            merged = w.ahead == 0
+        run = planruns.for_worktree(session.active, w.slug) if w.slug else None
+        rows.append({"slug": w.slug, "branch": w.branch, "path": w.path, "ahead": w.ahead, "behind": behind,
+                     "merged": merged, "dirty": w.dirty, "state": w.state,
+                     "needs_force": bool((w.ahead or 0) > 0 or w.dirty),
+                     "run": None if run is None else {"id": run.id, "plan": f"{run.slug}-v{run.version}",
+                                                      "status": run.status, "stop_reason": run.stop_reason,
+                                                      "closed": run.closed}})
+    return {"project": session.active, "worktrees": rows}
+
+
+def diff_files(text: str, cap: int = DIFF_CAP) -> dict[str, Any]:
+    """A unified diff split by file, each line classed (meta, hunk, add, del, same), at most ``cap`` characters
+    shown: the files past it are named, not shown. The text is raw here; the server cleans it."""
+    files: list[dict[str, Any]] = []
+    for line in text.splitlines():
+        if line.startswith("diff --git "):
+            parts = line.split(" b/", 1)
+            files.append({"path": parts[1] if len(parts) == 2 else line[11:], "lines": [], "chars": 0})
+            kind = "meta"
+        elif not files:
+            continue
+        elif line.startswith("@@"):
+            kind = "hunk"
+        elif line.startswith(("+++", "---", "index ", "new file", "deleted file", "similarity", "rename ", "Binary")):
+            kind = "meta"
+        elif line.startswith("+"):
+            kind = "add"
+        elif line.startswith("-"):
+            kind = "del"
+        else:
+            kind = "same"
+        files[-1]["lines"].append({"kind": kind, "text": line})
+        files[-1]["chars"] += len(line) + 1
+    shown, left_out, used = [], [], 0
+    for f in files:
+        if used >= cap:
+            left_out.append(f["path"])
+            continue
+        kept = []
+        for line in f["lines"]:
+            if used + len(line["text"]) + 1 > cap:
+                break
+            used += len(line["text"]) + 1
+            kept.append(line)
+        shown.append({"path": f["path"], "lines": kept, "truncated": len(kept) < len(f["lines"])})
+        if len(kept) < len(f["lines"]):
+            used = cap  # the rest are named, not shown
+    cut = bool(left_out) or any(f["truncated"] for f in shown)
+    return {"files": shown, "left_out": left_out, "cut": cut, "chars": used, "cap": cap}
+
+
+def worktree_diff(session: Session, slug: str) -> dict[str, Any]:
+    from daedalus.core import worktree
+
+    worktree.check_slug(slug)
+    return {"slug": slug, **diff_files(worktree.diff(session.registry, session.active, slug))}
+
+
 # A note, for the drawer ----------------------------------------------------------------------------------
 
 def link_target(link: str) -> str:
@@ -375,5 +495,5 @@ def note(session: Session, ref: str) -> dict[str, Any]:
             "frontmatter": fm if isinstance(fm, dict) else {}, "body": body}
 
 
-__all__ = ["ROOTS", "PanelError", "tree", "context_view", "reads_view", "plans_view", "plan_detail", "note",
+__all__ = ["ROOTS", "PanelError", "runs_view", "worktrees_view", "worktree_diff", "diff_files", "tree", "context_view", "reads_view", "plans_view", "plan_detail", "note",
            "approval_question", "canonical", "version_diff", "checkout_files"]

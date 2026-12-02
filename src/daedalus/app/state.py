@@ -57,6 +57,7 @@ class App:
         self.coded: list[str] = []
         self.carried_proposals: list[str] = []
         self.runner = None  # the goal loop's check runner; None is the real sandbox (tests inject a fake)
+        self.live_run: str | None = None  # the plan run this front end is running now (commit 14c's live view)
 
     def prompt(self) -> str:
         if self.coding is not None:
@@ -81,9 +82,13 @@ class App:
         """A line naming a file: never wrapped or cut, so the name can be copied whole at any width."""
         self.say(prefix + path, style, soft_wrap=True)
 
-    def ask_line(self, prompt: str, choices: tuple[str, ...] = frontend.FREE_TEXT) -> str:
-        """The person's answer, as typed (EOFError if nobody can answer)."""
-        return self.ui.confirm(prompt, choices)
+    def ask_line(self, prompt: str, choices: tuple[str, ...] = frontend.FREE_TEXT, panel: str = "") -> str:
+        """The person's answer, as typed (EOFError if nobody can answer). ``panel`` names the view a front end may
+        show the question in (commit 14c)."""
+        return self.ui.confirm(prompt, choices, panel)
+
+    def progress(self, kind: str, data: dict) -> None:
+        self.ui.emit(frontend.Progress(kind, data))
 
     # The chat -------------------------------------------------------------------------------
 
@@ -259,6 +264,7 @@ class App:
         try:
             done = runner.run(plan_ref)
         finally:
+            self.live_run = None
             self.carried_proposals += runner.proposals
         self.coded.append(f"Plan run {done.id} ({done.slug} v{done.version}, {done.branch}): {done.status}"
                           + (f" ({done.stop_reason})" if done.stop_reason else "") + ".")
@@ -267,10 +273,12 @@ class App:
         """/wt merge: an unfinished plan run merges only on an explicit y, after showing what isn't finished."""
         run = planruns.for_worktree(project, slug)
         if run is not None and not run.closed and run.status != "done":
-            for line in planrun.merge_summary(run):
+            summary = planrun.merge_summary(run)
+            for line in summary:
                 self.say(line, soft_wrap=True)
+            self.progress("merge", {"slug": slug, "run_id": run.id, "status": run.status, "lines": summary})
             try:
-                answer = self.ask_line("Merge an unfinished plan run? [y/N] ", frontend.YES_NO).strip().lower()
+                answer = self.ask_line("Merge an unfinished plan run? [y/N] ", frontend.YES_NO, "merge").strip().lower()
             except (EOFError, KeyboardInterrupt):
                 answer = ""
             if answer != "y":
@@ -302,14 +310,25 @@ class LoopView:
         self.events.end()
         self.app.say(text, style or "")
 
+    def progress(self, kind: str, data: dict) -> None:
+        """The loop's structured progress, for a front end with a live view (the REPL ignores it)."""
+        self.events.end()
+        if kind == "run":
+            self.app.live_run = data.get("run_id")
+        self.app.progress(kind, data)
+
     def satisfied(self, info: goal_loop.Satisfied) -> str:
         app = self.app
         self.events.end()
         app.say(f"\n── check-in ── {info.task} says the goal already holds at {info.sha12}: {info.evidence} "
                 "The red test passes there.", "bold magenta")
         app.say(info.diff_stat, "dim")
+        app.progress("satisfied", {"task": info.task, "sha12": info.sha12, "evidence": info.evidence,
+                                   "iteration": info.iteration, "diff_stat": info.diff_stat,
+                                   "guards": [{"name": g["name"], "held": bool(g["held"]), "detail": g["detail"]}
+                                              for g in info.guards]})
         while True:
-            choice = app.ask_line("[a]ccept as satisfied / [s]top? ", frontend.ACCEPT_STOP).strip().lower()
+            choice = app.ask_line("[a]ccept as satisfied / [s]top? ", frontend.ACCEPT_STOP, "satisfied").strip().lower()
             if choice in ("a", "accept"):
                 return "accept"
             if choice in ("s", "stop"):
@@ -318,12 +337,11 @@ class LoopView:
     def checkin(self, info: goal_loop.CheckIn) -> tuple[str, str | None]:
         app = self.app
         self.events.end()
-        why = ((f"config edited and restored: {', '.join(info.config_changed)}" if not info.config_diff.strip() else
-                f"config changed: {', '.join(info.config_changed)}") if info.config_changed else "scheduled")
+        why = goal_loop.checkin_why(info)  # 12b's words; the browser's panel shows the same
         total = f"; ${info.total_spent:.4f} in total across {info.batches} batches" if info.batches > 1 else ""
         app.say(f"\n── check-in ({why}) ── iteration {info.iteration} of {info.max_iterations} · spent "
                 f"${info.spent:.4f} of ${info.budget:.2f}{' this batch' if total else ''}{total}", "bold magenta")
-        app.plain(f"last: {info.last_summary}")
+        app.say(f"last: {info.last_summary}")  # the agent's text: never rich markup (it ate [tool.ruff])
         app.say(info.diff_stat, "dim")
         if info.config_diff:
             app.say(info.config_diff.rstrip(), "yellow")
@@ -332,9 +350,16 @@ class LoopView:
         if info.tests_modified:
             app.say(f"existing tests modified: {', '.join(info.tests_modified)}", "bold yellow")
             app.say(info.tests_diff.rstrip(), "yellow")
+        app.progress("checkin", {
+            "kind": "config" if info.config_changed else "scheduled", "why": why, "iteration": info.iteration,
+            "max_iterations": info.max_iterations, "spent": info.spent, "budget": info.budget,
+            "total_spent": info.total_spent, "batches": info.batches, "last_summary": info.last_summary,
+            "diff_stat": info.diff_stat, "config_changed": list(info.config_changed),
+            "net_config_diff": info.net_config_diff, "note": info.lockfile_note or "",
+            "tests_modified": list(info.tests_modified), "tests_diff": info.tests_diff})
         while True:
             choice = app.ask_line("[c]ontinue, [r]edirect, or [s]top? ",
-                                  frontend.CONTINUE_REDIRECT_STOP).strip().lower()
+                                  frontend.CONTINUE_REDIRECT_STOP, "checkin").strip().lower()
             if choice in ("c", "continue", ""):
                 return "continue", None
             if choice in ("s", "stop"):
@@ -342,7 +367,7 @@ class LoopView:
             if choice in ("r", "redirect"):
                 text = ""
                 while not text:
-                    text = app.ask_line("guidance for the next iteration: ").strip()
+                    text = app.ask_line("guidance for the next iteration: ", frontend.FREE_TEXT, "guidance").strip()
                 return "redirect", text
 
 

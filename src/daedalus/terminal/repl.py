@@ -169,6 +169,8 @@ class Repl(App):
     # The front-end interface (daedalus.app.frontend) --------------------------------------------
 
     def emit(self, event: frontend.Event) -> None:
+        if isinstance(event, frontend.Progress):
+            return  # the browser's views; everything in it is also said as text
         self.view.end()  # nothing prints over a live stream
         if isinstance(event, frontend.Say):
             self.console.print(Text(event.text, style=event.style), soft_wrap=event.soft_wrap)
@@ -186,7 +188,7 @@ class Repl(App):
         else:
             raise TypeError(f"not a front-end event: {event!r}")
 
-    def confirm(self, prompt: str, choices: tuple[str, ...] = ()) -> str:
+    def confirm(self, prompt: str, choices: tuple[str, ...] = (), panel: str = "") -> str:
         return self.read_line(prompt)
 
     def stream(self) -> Events:

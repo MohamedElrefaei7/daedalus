@@ -59,11 +59,11 @@ from python_multipart.multipart import MultipartParser, parse_options_header
 from daedalus import secrets
 from daedalus.app import commands, frontend, panels
 from daedalus.app.state import App
-from daedalus.core import queue
+from daedalus.core import queue, worktree
 from daedalus.core.ingest import MAX_INPUT_BYTES
 from daedalus.core.registry import SHARED_NAME, RegistryError, load_registry
 from daedalus.core.state import StateError, load_session, set_active
-from daedalus.terminal import ledger, obsidian
+from daedalus.terminal import ledger, obsidian, planrun
 from daedalus.terminal.agent import Events, ToolOutcome, tool_label
 from daedalus.terminal.config import Config, ConfigError, load_config
 from daedalus.terminal.deepseek import DeepSeek, Reply
@@ -138,18 +138,18 @@ class WebEvents(Events):
                                    reading.reasoning_tokens))
 
     def tool(self, outcome: ToolOutcome) -> None:
-        label = tool_label(outcome.name, outcome.args)
+        label = html_render.clean(tool_label(outcome.name, outcome.args))  # ★ untrusted: cleaned, shown as text
         out: list[str] = []
         if outcome.ok and outcome.name == "run" and outcome.result:
             r = outcome.result
             detail = ("timed out" if r.get("timed_out") else f"exit {r.get('exit_code')}") + \
                 f" in {r.get('duration_s', 0):.2f} s, sandboxed"
-            out = (r.get("stdout_tail") or "").rstrip("\n").splitlines()[-RUN_TAIL_LINES:]
+            out = html_render.clean(r.get("stdout_tail") or "").rstrip("\n").splitlines()[-RUN_TAIL_LINES:]
             ok = r.get("exit_code") == 0 and not r.get("timed_out")
         elif outcome.ok:
             detail, ok = "", True
         else:
-            detail, ok = (outcome.text.splitlines()[0] if outcome.text else "refused"), False
+            detail, ok = html_render.clean(outcome.text.splitlines()[0] if outcome.text else "refused"), False
         self.ui.send(p.ToolCall(label, ok, detail, out))
 
     def schema_errors(self, ref: str, errors: list[str]) -> None:
@@ -202,6 +202,9 @@ class WebUI:
 
     # emit, confirm, stream
     def emit(self, event: frontend.Event) -> None:
+        if isinstance(event, frontend.Progress):  # the live view's own event, never captured, never HTML
+            self.send(p.RunProgress(event.kind, html_render.clean_data(dict(event.data))))
+            return
         rendered = html_render.event(event)
         with self._lock:
             if self.capture is not None:
@@ -211,7 +214,7 @@ class WebUI:
                 return
         self.send(p.Notice(rendered))
 
-    def confirm(self, prompt: str, choices: tuple[str, ...] = ()) -> str:
+    def confirm(self, prompt: str, choices: tuple[str, ...] = (), panel: str = "") -> str:
         with self._lock:
             preset, self.preset = self.preset, None
         if preset is not None:  # ★ the panel's tick answers only the exact question it was ticked for
@@ -223,8 +226,9 @@ class WebUI:
         with self._lock:
             if self.server.closing:
                 raise EOFError("the server is stopping")
-            self.pending = {"id": rid, "prompt": prompt, "choices": list(choices), "done": done, "answer": None}
-        self.send(p.ConfirmRequest(rid, prompt, list(choices)))
+            self.pending = {"id": rid, "prompt": prompt, "choices": list(choices), "done": done, "answer": None,
+                            "panel": panel}
+        self.send(p.ConfirmRequest(rid, prompt, list(choices), panel))
         while not done.wait(0.1):
             if self.server.closing:
                 break
@@ -269,7 +273,8 @@ class WebUI:
         with self._lock:
             if self.pending is None:
                 return None
-            return p.ConfirmRequest(self.pending["id"], self.pending["prompt"], list(self.pending["choices"]))
+            return p.ConfirmRequest(self.pending["id"], self.pending["prompt"], list(self.pending["choices"]),
+                                    self.pending.get("panel", ""))
 
 
 # The server's state ----------------------------------------------------------------------------------
@@ -435,8 +440,18 @@ class Server:
 
         return self.run_job(lambda: commands.dispatch(self.app, line, self.registry), after)
 
-    def run_action(self, aid: str, name: str, line: str, preset: tuple[str, str] | None = None) -> bool:
-        """A panel action: its slash command, dispatched through the one registry; its output goes to the panel."""
+    def run_action(self, aid: str, name: str, line: str, preset: tuple[str, str] | None = None,
+                   capture: bool = True) -> bool:
+        """A panel action: its slash command, dispatched through the one registry; its output goes to the panel
+        (``capture``), or, for a plan run, to the chat and the live view as a typed /run's would."""
+        if not capture:
+            def run_live() -> tuple[str, bool]:
+                commands.dispatch(self.app, line, self.registry)
+                return "", False
+
+            return self.run_job(run_live, lambda result: self.ui.send(p.ActionDone(aid, name, result is not None,
+                                                                                    "")))
+
         def fn() -> tuple[str, bool]:
             self.ui.start_capture(preset)
             try:
@@ -457,7 +472,7 @@ class Server:
         project = self.app.session.active
         if not path.exists():  # nothing written yet: empty, so the first write is a change
             return {"project": project, "context": repr(([], [])), "reads": (0, None), "plans": repr(([], [])),
-                    "pending": []}
+                    "runs": repr(([], [])), "pending": []}
         try:
             con = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=5)
         except sqlite3.Error:
@@ -471,12 +486,14 @@ class Server:
             rows = con.execute("SELECT id, status, updated_at FROM proposals WHERE vault = ? AND rel_path LIKE "
                                "'plans/%' ORDER BY id", (project,)).fetchall()
             runs = con.execute("SELECT * FROM plan_runs WHERE project = ? ORDER BY id", (project,)).fetchall()
+            tasks = con.execute("SELECT t.* FROM plan_tasks t JOIN plan_runs r ON r.id = t.plan_run_id "
+                                "WHERE r.project = ? ORDER BY t.plan_run_id, t.idx", (project,)).fetchall()
         except sqlite3.Error:  # a schema older than this code: the next connect() migrates it
             return None
         finally:
             con.close()
         return {"project": project, "context": repr(ctx), "reads": tuple(reads), "plans": repr((rows, runs)),
-                "pending": [r[0] for r in rows if r[1] == "pending"]}
+                "runs": repr((runs, tasks)), "pending": [r[0] for r in rows if r[1] == "pending"]}
 
     def check_changes(self) -> list[str]:
         """Compare the queue with the last look; send context_changed, reads_changed, plans_changed for what moved."""
@@ -498,6 +515,9 @@ class Server:
         if moved or old["plans"] != fp["plans"]:
             self.ui.send(p.PlansChanged(fp["project"], list(fp["pending"])))
             sent.append("plans_changed")
+        if moved or old["runs"] != fp["runs"]:  # ★ plan_runs and plan_tasks: a REPL's run shows its progress here
+            self.ui.send(p.RunsChanged(fp["project"]))
+            sent.append("runs_changed")
         return sent
 
     # Idle and exit
@@ -635,7 +655,7 @@ def create_app(server: Server) -> Any:
             return JSONResponse({"error": "unauthorized"}, status_code=401)
         try:
             return JSONResponse(fn())
-        except (panels.PanelError, queue.ProposalError, KeyError, ValueError, OSError) as e:
+        except (panels.PanelError, queue.ProposalError, worktree.WorktreeError, KeyError, ValueError, OSError) as e:
             return JSONResponse({"error": str(e)}, status_code=404)
 
     @api.get("/api/tree")
@@ -670,6 +690,19 @@ def create_app(server: Server) -> Any:
                     "html": html_render.frontmatter(n["frontmatter"]) + html_render.note_markdown(n["body"]),
                     "obsidian": obsidian.open_uri(Path(n["path"]))}  # ★ the app's own button: by path, never name
         return read(request, show)
+
+    @api.get("/api/runs")
+    def api_runs(request: Request) -> Response:
+        return read(request, lambda: html_render.clean_data(panels.runs_view(server.app.session, server.app.live_run)))
+
+    @api.get("/api/worktrees")
+    def api_worktrees(request: Request) -> Response:
+        return read(request, lambda: panels.worktrees_view(server.app.session))
+
+    @api.get("/api/wt_diff")
+    def api_wt_diff(request: Request, slug: str) -> Response:
+        # ★ a diff is untrusted text: cleaned here, shown as text by the page
+        return read(request, lambda: html_render.clean_data(panels.worktree_diff(server.app.session, slug)))
 
     @api.post("/api/upload")
     async def api_upload(request: Request) -> Response:
@@ -759,7 +792,7 @@ async def _handle(server: Server, ws: WebSocket, msg: p.Message) -> None:
             await ws.send_json(p.ActionDone(msg.id[:64], msg.name[:64], False,
                                             html_render.text(str(e), "red")).to_json())
             return
-        if not server.run_action(msg.id[:64], msg.name, line, preset):
+        if not server.run_action(msg.id[:64], msg.name, line, preset, capture=msg.name not in LIVE_ACTIONS):
             await ws.send_json(p.Error("Busy: wait for the current reply or command, or press stop.").to_json())
     elif isinstance(msg, p.Auth):
         await ws.send_json(p.Error("Already authenticated.").to_json())
@@ -784,7 +817,10 @@ class ActionRefused(ValueError):
 
 _ID = re.compile(r"^[0-9a-z]{4,40}$")
 _SET = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
-ACTIONS = ("context_add", "context_rm", "context_use", "context_save", "context_clear", "approve", "reject")
+ACTIONS = ("context_add", "context_rm", "context_use", "context_save", "context_clear", "approve", "reject", "run",
+           "resume", "wt_merge", "wt_drop")
+LIVE_ACTIONS = ("run", "resume")  # their output goes to the chat and the live view, as a typed /run's does
+_REF = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,90}$")
 
 
 def _keys(args: dict, required: set[str], optional: set[str] = frozenset()) -> None:  # type: ignore[assignment]
@@ -844,6 +880,37 @@ def action_line(server: Server, name: str, args: dict) -> tuple[str, tuple[str, 
         if not isinstance(reason, str) or not reason.strip() or any(c in reason for c in "\0\r\n"):
             raise ActionRefused("A rejection needs a reason, on one line.")
         return f"/reject {plan} {reason.strip()}", None
+    if name in ("run", "resume"):
+        _keys(args, {"plan"})
+        plan = args["plan"]
+        if not isinstance(plan, str) or not _REF.match(plan):
+            raise ActionRefused("plan: a plan reference like <slug>-v<N>")
+        # ★ the command layer's own rules (planrun.refusal), checked here: a hidden button is not the check
+        why = planrun.refusal(server.app.session, plan, resume=name == "resume")
+        if why is not None:
+            if server.app.live_run is not None and "running in another process" in why:
+                why = "a plan run is already running in this session; wait for it, or press Stop"
+            raise ActionRefused(why.rstrip(".") + ". Nothing was started.")
+        return f"/run {plan}", None
+    if name in ("wt_merge", "wt_drop"):
+        _keys(args, {"slug"}, {"typed"} if name == "wt_drop" else set())
+        slug = args["slug"]
+        if not isinstance(slug, str) or not _REF.match(slug):
+            raise ActionRefused("slug: a worktree slug")
+        if name == "wt_merge":
+            return f"/wt merge {slug}", None
+        rows = {w["slug"]: w for w in panels.worktrees_view(server.app.session)["worktrees"] if w["slug"]}
+        w = rows.get(slug)
+        if w is None:
+            raise ActionRefused(f"no worktree {slug!r} in {server.app.session.active}")
+        if not w["needs_force"]:
+            return f"/wt drop {slug}", None
+        # ★ unmerged work is thrown away only when the exact branch name was typed; checked here, not only in the page
+        typed = args.get("typed")
+        if not isinstance(typed, str) or typed.strip() != w["branch"]:
+            raise ActionRefused(f"{w['branch']} has work that isn't merged: type the branch name exactly to drop it. "
+                                "Nothing was dropped.")
+        return f"/wt drop {slug} --force", None
     raise ActionRefused(f"no panel action {name!r}")
 
 

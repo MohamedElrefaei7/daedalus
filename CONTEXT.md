@@ -664,6 +664,35 @@
 - **A3:** if the server refuses the tab's token (4401, for example a bogus `#t=`), the page drops it once, stops sharing it, asks the open tabs, and connects again with a good one. With no tab to ask, it ends at the no-token banner instead of looping.
 - **Tests:** JS cases 15 → 19 (`boot.test.mjs` 4). **Bite:** making start-up dispatch `#cmd=` fails "start-up acts on nothing in the URL but the token (A1)".
 
+### 2026-12-03 — Commit 14c: runs, check-ins and worktrees in the browser
+
+- **B, the runs panel.** The list follows `/runs` and `read_runs` (`panels.runs_view`), with approved plans that haven't run. The watcher now covers `plan_tasks` too (`runs_changed`), so a REPL's run shows its state, marked "running in another process". **Run** and **Resume** are `action`s that become `/run <plan>`. The server first checks `planrun.refusal`, which shares `launchable` (split out of `PlanRunner.run`) with `/run` itself: Run only with no run, Resume only after a resumable stop, never for closed, done or failed runs, and never while a run is running in any process. **Stop** is the existing `cancel`: metered as an estimate, `interrupted`, and resumable.
+- **B3, the live view.** The loop reports structured progress through a new front-end event, `frontend.Progress` (`loop.progress`, `loop.iteration_view`, `PlanRunner`'s run and task headers). The REPL ignores it, because everything in it is also said as text, and the browser gets it as `run_progress`. Each iteration is a collapsible block with its tool calls, `run` outputs, summary, guards table and log link. ★ Run output, tool labels and diffs are cleaned on the server (`render.clean`: no ANSI, no control characters but newline and tab) and shown with `textContent`.
+- **B4, check-ins as panels.** `App.ask_line` and `confirm` take a `panel` (`checkin`, `satisfied`, `guidance`, `merge`), and `ConfirmRequest` carries it. A panel's buttons are exactly the confirm's choices (`runs.js`'s `choiceButtons`). The config check-in shows the net diff of the changed config files against the task's start (`CheckIn.net_config_diff`), and both the REPL and the panel word it through `loop.checkin_why`. The REPL's line changed from "config edited and restored: X" to 12b's "config edited and restored, no net change: X", and it is now judged on the net change against the start rather than on the iteration's own commit. A hidden tab gets a `●` in its title while a check-in waits.
+- **C, worktrees.** The list follows `/wt list` plus behind, merged, and the plan run. The diff is split by file, cleaned, and capped at 200 KB with the rest named. Merge goes through the command (12c's question is the `merge` panel). Drop needs one confirmation when merged, and the exact branch name when unmerged, which the server checks too. The REPL's `/wt drop` and `--force` are unchanged (`test_the_repl_force_path_is_unchanged`).
+- **Found and fixed:** in the demo, the REPL's check-in line "last: …" went through rich markup and lost "[tool.ruff]" from the agent's summary. It's now plain text, with a regression test.
+- **Tests:** 1245 by default, 16 new (1229 before), all in `tests/web/test_runs.py`: the live view and a config check-in, redirect and guidance, Resume, the restored wording, the satisfied panel, run output as text, the server's refusals, the lock, Stop's metering, other processes, merge, drop (typed name, merged, the REPL's force path), the diff, and the REPL's brackets. The JS cases go 19 → 24 (`runs.test.mjs` 5). 14 live sandbox tests, all passing.
+- **Proved red** (each break made, its test run, then restored byte for byte, checked by hash):
+  1. The page acts on `#cmd=`: node "start-up acts on nothing in the URL but the token (A1)" (`not ok 1`).
+  2. The handoff accepts a 10-character token: node "with no tab to answer, or only a bad answer, there's no token" (`not ok 12`).
+  3. Run output inserted as HTML: `test_run_output_is_never_live_html` (`AssertionError: no escape sequence or control character reaches the page`).
+  4. A config check-in panel offers Accept: node "check-in panels offer exactly the confirm's choices (break 4)" (`not ok 20`).
+  5. The server accepts Resume on a failed run: `test_the_server_refuses_what_the_command_layer_would` (`assert not True`: an action went through).
+  6. Stop doesn't meter: `test_a_stopped_run_is_still_metered` (`AssertionError: the stopped call's ledger row is missing`).
+  7. Drop without the typed name: `test_dropping_unmerged_work_needs_the_typed_branch_name` (`{'slug': 'plan-mathx-v1'}  assert True is False`).
+  8. The watcher ignores `plan_tasks`: `test_runs_from_other_processes_reach_the_panel` (`TimeoutError` waiting for `runs_changed`).
+  9. The UI starts a run while the REPL holds the lock: `test_the_ui_wont_start_a_run_while_another_process_holds_the_lock` (`assert (True is False)`: the server dispatched `/run`).
+  10. "changed" over an empty net diff: `test_the_config_check_in_says_restored_over_an_empty_net_diff` (`'config chang…' == 'config edite…'`).
+- **Clicked through in Chrome** against a demo world with a fake DeepSeek and a fake sandbox. The run edits `pyproject.toml`'s ruff line-length, as in Part G. Run → live view → config check-in panel with the net diff → Stop → Resume (12b: the held iteration was done, so it finished as done) → Diff → Merge (no question, run done; merge sha shown) → Drop (one confirmation).
+- **Decided here** (the prompt didn't say):
+  - **Resume after a config check-in doesn't ask it again.** Part G step 4 expects that, but 12b's rule stands: a held iteration that was done finishes as done, and one that wasn't runs the next iteration. Only a satisfied check-in re-asks (13 A1). Changing that is a loop decision for Mohamed.
+  - The check-in panel's buttons use the confirm's existing choices (`c`/`r`/`s`, `a`/`s`, `y`/`n`) with labels; the server's interpretation is untouched.
+  - Run and Resume aren't captured into `action_done`. Their output goes to the chat and the live view, as a typed `/run`'s does. Merge and drop are captured into the Worktrees tab.
+  - "Behind" is commits in your checkout's HEAD that aren't on the branch. "Merged" means nothing ahead.
+  - Stop cuts the run at the next streamed chunk. During a sandboxed check there's no stream, so the cut lands on the next model call.
+  - Part A: the handoff fix was already committed (`9f39348`, after the GitHub README rebase), so Part A's commit holds only the guards.
+- **Live check:** pending, run by Mohamed (Part G).
+
 ## Key decisions
 
 - ★ **One command layer, two front ends** (commit 14a). Every slash command is registered once in `daedalus.app.commands` and reaches a screen only through `emit`, `confirm` and `stream`; the REPL and the browser dispatch through the same registry, and a parity test fails if either accepts a command the other doesn't.
@@ -839,7 +868,7 @@
 
 ## Up Next
 
-Commit 14c: runs: a live run view with check-ins as buttons, and the worktree diff, merge and drop.
+Commit 15: lint (dangling `code:` links, unquoted wikilinks and `{{date}}`, vault templates that drift from the package's).
 
 Use the active context set in DeepSeek chat (commit 13 left the DeepSeek prompt alone: a set block would move the cache boundary).
 

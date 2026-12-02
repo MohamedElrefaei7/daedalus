@@ -129,6 +129,8 @@ def event(ev: frontend.Event) -> str:
         return f'<div class="line">{html.escape(_plain(ev.text))}</div>'
     if isinstance(ev, frontend.Markdown):
         return f'<div class="md">{markdown(ev.text)}</div>'
+    if isinstance(ev, frontend.Progress):
+        return ""  # sent as its own event (run_progress), never as HTML
     if isinstance(ev, frontend.Table):
         head = "".join(f"<th>{html.escape(c)}</th>" for c in ev.columns)
         rows = "".join(f'<tr class="{_classes(style)}">' + "".join(f"<td>{html.escape(c)}</td>" for c in cells)
@@ -136,6 +138,28 @@ def event(ev: frontend.Event) -> str:
         return (f'<table class="tbl"><caption>{html.escape(ev.title)}</caption><thead><tr>{head}</tr></thead>'
                 f"<tbody>{rows}</tbody></table>")
     raise TypeError(f"not a front-end event: {ev!r}")
+
+
+# ★ Untrusted run text (commit 14c): run output, tool arguments, diffs. Escape sequences and control characters
+# (all but newline and tab) are dropped here; the page shows the result as text, never HTML.
+_ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]|\x9b[0-?]*[ -/]*[@-~]")
+_CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
+
+
+def clean(s: str) -> str:
+    """Plain text from untrusted run output: no ANSI escape sequences, no control characters but newline and tab."""
+    return _CONTROL.sub("", _ANSI.sub("", s or ""))
+
+
+def clean_data(value):
+    """``clean`` on every string in a JSON-able value."""
+    if isinstance(value, str):
+        return clean(value)
+    if isinstance(value, list | tuple):
+        return [clean_data(v) for v in value]
+    if isinstance(value, dict):
+        return {clean(str(k)): clean_data(v) for k, v in value.items()}
+    return value
 
 
 def text(s: str, style: str = "") -> str:
