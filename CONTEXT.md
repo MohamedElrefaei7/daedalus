@@ -691,7 +691,15 @@
   - "Behind" is commits in your checkout's HEAD that aren't on the branch. "Merged" means nothing ahead.
   - Stop cuts the run at the next streamed chunk. During a sandboxed check there's no stream, so the cut lands on the next model call.
   - Part A: the handoff fix was already committed (`9f39348`, after the GitHub README rebase), so Part A's commit holds only the guards.
-- **Live check:** pending, run by Mohamed (Part G).
+- **Live check (Part G), 2026-12-02**, run by Claude at Mohamed's request, on the real scratch2, with real DeepSeek calls:
+  1. `daedalus ui scratch2`. A second tab on the bare address got the token through the handoff and showed the read-only banner with Take over, its input disabled.
+  2. Claude can't drive the desktop app from here, so it planned through daedalus-mcp's own tools over its stdio server, as the desktop app does: `read_context`, then `read_code` with reasons on `pyproject.toml`, `tests/test_pyproject_config.py` and `daedalus.toml`, then `submit_plan`. The plan `ruff-line-length` v1 (`1m8wdx121vvbz1`) has no decisions, and its spec is `[[mathx-cli-spec]]` (scratch2 has no tooling spec). The Plans badge lit up without a reload, and the detail showed Claude's outside reads with their reasons. Approved through the tick ("Approve this plan", no new decisions) in `7e9e8ca`.
+  3. Run from the Runs tab. DeepSeek wrote `tests/test_ruff_config.py`, saw it fail first ("got None"), then added `[tool.ruff] line-length = 100`. The **config check-in panel** showed the net diff of `pyproject.toml` against the task's start, with exactly Continue, Redirect and Stop. **The `●` wasn't observed:** the browser tool can't move a tab to the background (`document.hidden` stayed false), so the check-in arrived while the tab was visible. The node test covers the title function.
+  4. Stop at the panel, then Resume. The iteration had passed its check, so under 12b's rule Resume finished it as done with no second question (the prompt expected the check-in again; see the decision above). The final gate passed (22 tests).
+  5. The guards table: done_when exit 0; baseline 21 collected, exit 0; whole suite all 21 still there; collected 22 against 21; skipped and xfailed 0; protected none; red test `created_by_task`; the counterfactual red at `7e9e8ca`, as it must be. Every guard held.
+  6. Diff, then Merge: a `done` run merged with no question, as `9f0ac08` (`--no-ff`), and the run closed. Before the merge, Drop stayed disabled until the branch name was typed. In scratch2, `uv run pytest -q` gave 22 passed and `git status --short` was clean.
+  7. Drop on the merged worktree: one confirmation, then "dropped … and agent/plan-ruff-line-length-v1". Mohamed's two older merged worktrees were left alone.
+  - Spend: $0.0066 today across 24 DeepSeek calls, the run itself $0.0012.
 
 ## Key decisions
 
