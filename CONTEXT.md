@@ -588,7 +588,7 @@
   - The app state lives in `app/state.py` (`App`), beside `app/commands.py`, and the REPL is an `App`. A taking-over tab gets the settled transcript replayed (the last 2,000 events).
   - The REPL's Tab now completes command names too (it uses the shared completions).
   - The browser's ↑ shows billed input only; the live call's input joins on its final chunk.
-- **Live check:** pending, run by Mohamed (Part G).
+- **Live check (Part G), 2026-12-02:** run by Mohamed; it passed. He skipped the optional step 7 (the `ui.css` colour override). A second tab was read-only as designed. It wasn't obvious that "take over" is the button in the banner strip under the header, and a tab opened from the bare URL (after the page clears the token) has no token. It shows a "No token" banner with no button, and its input still accepts typing. Fixed in 14b, Part A1.
 
 ## Key decisions
 
