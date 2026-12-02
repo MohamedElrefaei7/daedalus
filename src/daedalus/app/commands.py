@@ -35,7 +35,7 @@ from daedalus.terminal import loop as goal_loop
 from daedalus.terminal.deepseek import DeepSeekError
 from daedalus.toolset import refusal
 
-from . import frontend
+from . import frontend, panels
 from .state import App, LoopView
 
 HELP = """\
@@ -476,6 +476,10 @@ def context_(app: App, a: Args) -> None:
         changed = context.remove(app.session, args)
         for e in changed.removed:
             app.say_path(f"  removed {e.kind}  ", e.path)
+        for e in changed.added:
+            app.say_path("  kept as its own entry  ", e.path, "dim")
+        for target in changed.expanded:
+            app.say_path("  left out (its folder entry was expanded so everything else stays)  ", target)
         for raw in changed.missing:
             app.say(f"  not in the set: {raw}", "yellow")
         show_context(app)
@@ -541,48 +545,36 @@ def show_context(app: App) -> None:
 
 
 def context_log(app: App) -> None:
-    project = app.session.active
-    w = context.latest_window(project)
+    view = panels.reads_view(app.session)  # the panel's Reads tab shows the same groups
+    project, w = view["project"], view["window"]
     if w is None:
         app.plain(f"Claude hasn't read anything in {project} through daedalus-mcp yet.")
         return
-    rows = context.reads(project, w.id)
-    refused = context.reads(project, w.id, refused=True)
-    opened = "the server starting" if w.opened_by == "server_start" else "read_context"
-    app.say(f"Claude's reads in {project} · window {w.id} (from {opened}, {w.opened_at[:19].replace('T', ' ')} UTC, "
-            f"daedalus-mcp pid {w.pid}) · {len(rows)} reads" + (f", {len(refused)} refused" if refused else ""),
-            "bold")
+    refused = view["refused"]
+    opened = "the server starting" if w["opened_by"] == "server_start" else "read_context"
+    app.say(f"Claude's reads in {project} · window {w['id']} (from {opened}, "
+            f"{w['opened_at'][:19].replace('T', ' ')} UTC, daedalus-mcp pid {w['pid']}) · {w['reads']} reads"
+            + (f", {len(refused)} refused" if refused else ""), "bold")
     if refused:  # ★ their own group, first: nothing was read, so no sizes
         app.say(f"refused: {len(refused)} (nothing was read; they don't count toward the budget or the plan rules)",
                 "bold red")
         for r in refused:
-            app.say_path(f"  {r.tool}  {r.kind}  ", r.target, "red")
-            app.say(f"      refused: {r.refusal}", "red")
-            if r.reason:
-                app.say(f"      reason given: {r.reason}", "dim")
-    if not rows:
+            app.say_path(f"  {r['tool']}  {r['kind']}  ", r["target"], "red")
+            app.say(f"      refused: {r['refusal']}", "red")
+            if r["reason"]:
+                app.say(f"      reason given: {r['reason']}", "dim")
+    if not w["reads"]:
         app.plain("  none yet in this window.")
         return
-    budget = context._budget(app.session)
     for inside in (False, True):
-        group: dict[tuple[str, str], dict[str, Any]] = {}
-        for r in rows:
-            if r.in_set != inside:
-                continue
-            g = group.setdefault((r.kind, r.target), {"chars": 0, "n": 0, "tools": [], "reasons": []})
-            g["chars"] += r.chars
-            g["n"] += 1
-            if r.tool not in g["tools"]:
-                g["tools"].append(r.tool)
-            if r.reason and r.reason not in g["reasons"]:
-                g["reasons"].append(r.reason)
-        chars = sum(g["chars"] for g in group.values())
-        title = (f"outside the set: {len(group)} paths, {chars:,} chars (exploration budget {budget:,})"
+        group = view["inside" if inside else "outside"]
+        chars = sum(g["chars"] for g in group)
+        title = (f"outside the set: {len(group)} paths, {chars:,} chars (exploration budget {view['budget']:,})"
                  if not inside else f"in the set: {len(group)} paths, {chars:,} chars")
         app.say(title, "bold yellow" if not inside and group else "bold")
-        for (kind, target), g in sorted(group.items(), key=lambda kv: (-kv[1]["chars"], kv[0][1])):
+        for g in group:
             times = f" ×{g['n']}" if g["n"] > 1 else ""
-            app.say_path(f"  {g['chars']:>9,} chars  {'/'.join(g['tools'])}{times}  {kind}  ", target,
+            app.say_path(f"  {g['chars']:>9,} chars  {'/'.join(g['tools'])}{times}  {g['kind']}  ", g["target"],
                          "yellow" if not inside else "")
             for reason in g["reasons"]:
                 app.say(f"      reason: {reason}", "yellow" if not inside else "dim")
@@ -817,8 +809,7 @@ def approve_plan(app: App, change_id: str) -> None:
             app.say(f"  {err}", "red")
         return
     n = decisions_table(app, prep.view, {d.index: d.stem for d in prep.decisions})
-    question = (f"Accept {n} new decision{'s' if n != 1 else ''} as precedent? [y/N] " if n else
-                f"Approve plan {prep.slug}-v{prep.version}? [y/N] ")
+    question = panels.approval_question(n, prep.slug, prep.version)  # the panel's tick answers this
     try:
         answer = app.ask_line(question, frontend.YES_NO).strip().lower()
     except (EOFError, KeyboardInterrupt):

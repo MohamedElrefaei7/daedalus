@@ -4,6 +4,7 @@
 import { takeToken } from "./token.js";
 import { complete, matches } from "./complete.js";
 import { controls } from "./session.js";
+import { initPanels } from "./panels.js";
 
 const V = 1;
 const $ = (id) => document.getElementById(id);
@@ -23,6 +24,25 @@ let busy = false;
 let ended = false;
 let current = null; // the model call being streamed: {box, content, reasoning, reasoningText, footer}
 let openConfirm = null;
+let project = null;
+let actionSeq = 0;
+
+async function api(path, init = {}) {
+  // The panels' reads: every /api request carries the token (the page's static files need none).
+  const r = await fetch(path, { ...init, headers: { ...(init.headers || {}), Authorization: `Bearer ${token}` } });
+  const body = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(body.error || `${r.status}`);
+  return body;
+}
+
+function sendAction(name, args) {
+  // ★ A panel never changes anything itself: the server runs this as a slash command through the registry.
+  if (!controls({ role, ended, busy }).actions) return;
+  actionSeq += 1;
+  send({ type: "action", id: `a${actionSeq}`, name, args });
+}
+
+const panels = initPanels({ api, sendAction, canAct: () => controls({ role, ended, busy }).actions });
 
 function line(text, cls = "line") {
   const div = document.createElement("div");
@@ -135,6 +155,8 @@ function renderProjects(m) {
 }
 
 function onHello(m) {
+  const projectChanged = project !== null && project !== m.project;
+  project = m.project;
   role = m.role;
   commands = m.commands;
   els.project.textContent = m.project;
@@ -143,6 +165,7 @@ function onHello(m) {
   els.coding.hidden = !m.coding;
   els.coding.textContent = m.coding ? `coding on ${m.coding}` : "";
   renderProjects(m);
+  panels.onHello(m, projectChanged);
   if (role === "readonly") {
     showBanner("Another tab has this session. This tab is read-only until you take over.");
   } else {
@@ -164,8 +187,11 @@ function setEnabled() {
   els.send.disabled = !c.send;
   els.stop.hidden = !c.stop;
   if (!c.completion) els.suggest.hidden = true;
-  for (const b of document.querySelectorAll("[data-action]")) b.disabled = !c.actions;
+  if (!c.actions) for (const b of document.querySelectorAll("[data-action], #panel input, #panel button.small")) {
+    b.disabled = true;
+  }
   for (const b of els.projects.querySelectorAll("button")) b.disabled = b.classList.contains("active") || !c.actions;
+  panels.setEnabled();
 }
 
 function onConfirm(m) {
@@ -209,6 +235,10 @@ const handlers = {
   confirm_request: onConfirm,
   confirm_done: (m) => closeConfirm(m.id),
   status: (m) => { busy = m.busy; setEnabled(); },
+  context_changed: () => panels.onContextChanged(),
+  reads_changed: () => panels.onReadsChanged(),
+  plans_changed: (m) => panels.onPlansChanged(m),
+  action_done: (m) => panels.onActionDone(m),
   error: (m) => line(m.message, "line error"),
   notice: (m) => {
     serverHtml(m.html, "notice " + m.level);
@@ -314,3 +344,53 @@ els.form.addEventListener("submit", (e) => {
 });
 
 connect(false);
+
+// Uploads (commit 14b): drop files on the chat or the panel. Each goes to /api/upload on its own, streamed, and the
+// server runs /add on it; /add's own lines arrive in the chat as for a typed /add.
+const hint = document.getElementById("drop-hint");
+let dragDepth = 0;
+
+function uploadOne(file) {
+  return new Promise((resolve) => {
+    const status = line(`uploading ${file.name} …`, "line upload mono");
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", "/api/upload");
+    xhr.setRequestHeader("Authorization", `Bearer ${token}`);
+    xhr.upload.addEventListener("progress", (e) => {
+      if (e.lengthComputable) status.textContent = `uploading ${file.name} … ${Math.round((100 * e.loaded) / e.total)}%`;
+    });
+    xhr.addEventListener("load", () => {
+      let body = {};
+      try { body = JSON.parse(xhr.responseText); } catch { /* not JSON */ }
+      status.textContent = xhr.status === 200 ? `uploaded ${file.name}` : `${file.name} wasn't added: ${body.error || xhr.status}`;
+      if (xhr.status !== 200) status.className = "line error";
+      resolve();
+    });
+    xhr.addEventListener("error", () => { status.textContent = `${file.name}: the upload failed`; status.className = "line error"; resolve(); });
+    const form = new FormData();
+    form.append("file", file, file.name);
+    xhr.send(form);
+  });
+}
+
+async function uploadAll(files) {
+  for (const f of files) {
+    if (!controls({ role, ended, busy }).actions) {
+      line(`${f.name} wasn't sent: ${role === "live" ? "wait for the current reply or command" : "this tab doesn't have the session"}`, "line error");
+      continue;
+    }
+    await uploadOne(f); // one at a time, each with its own result
+  }
+}
+
+for (const zone of [document.querySelector("main"), document.getElementById("panel")]) {
+  zone.addEventListener("dragenter", (e) => { e.preventDefault(); dragDepth += 1; hint.hidden = !controls({ role, ended, busy }).actions; });
+  zone.addEventListener("dragover", (e) => e.preventDefault());
+  zone.addEventListener("dragleave", () => { dragDepth = Math.max(0, dragDepth - 1); if (!dragDepth) hint.hidden = true; });
+  zone.addEventListener("drop", (e) => {
+    e.preventDefault();
+    dragDepth = 0;
+    hint.hidden = true;
+    if (e.dataTransfer && e.dataTransfer.files.length) uploadAll([...e.dataTransfer.files]);
+  });
+}

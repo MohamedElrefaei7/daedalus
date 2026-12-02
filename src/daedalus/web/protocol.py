@@ -6,7 +6,9 @@ the socket is closed.
 
 Server → client: ``hello`` (who's active, the projects, the commands, whether this tab is live or read-only),
 ``token``, ``usage``, ``message_done``, ``tool_call``, ``meter``, ``confirm_request``, ``confirm_done``, ``status``,
-``error``, ``notice``. Client → server: ``auth``, ``say``, ``command``, ``confirm_response``, ``cancel``.
+``error``, ``notice``, and since commit 14b ``context_changed``, ``reads_changed``, ``plans_changed`` and
+``action_done``. Client → server: ``auth``, ``say``, ``command``, ``confirm_response``, ``cancel``, and ``action``
+(a panel's button, run as a slash command).
 """
 
 from __future__ import annotations
@@ -138,6 +140,43 @@ class Notice(Message):
     level: str = "info"  # "info", "warn", or "ended" (the session ended: the server is stopping)
 
 
+@dataclass(frozen=True)
+class ContextChanged(Message):
+    """The project's active set or its saved sets changed (here, in the REPL, or anywhere): refetch /api/context."""
+
+    TYPE: ClassVar[str] = "context_changed"
+    project: str
+
+
+@dataclass(frozen=True)
+class ReadsChanged(Message):
+    """Claude's read log changed (daedalus-mcp is another process): refetch /api/reads."""
+
+    TYPE: ClassVar[str] = "reads_changed"
+    project: str
+
+
+@dataclass(frozen=True)
+class PlansChanged(Message):
+    """A plan was submitted, revised, approved, rejected or run: refetch /api/plans. ``pending`` is the pending
+    plans' ids, so the page can badge the ones it hasn't seen."""
+
+    TYPE: ClassVar[str] = "plans_changed"
+    project: str
+    pending: list[str]
+
+
+@dataclass(frozen=True)
+class ActionDone(Message):
+    """A panel action finished: what its command showed, server-rendered, for the panel (not the chat)."""
+
+    TYPE: ClassVar[str] = "action_done"
+    id: str
+    name: str
+    ok: bool
+    html: str
+
+
 # Client → server ------------------------------------------------------------------------------------
 
 @dataclass(frozen=True)
@@ -171,9 +210,21 @@ class Cancel(Message):
     TYPE: ClassVar[str] = "cancel"
 
 
+@dataclass(frozen=True)
+class Action(Message):
+    """A panel's button or checkbox: ``name`` is one of the server's ACTIONS, each a slash command run through the
+    one registry. The server checks ``args`` field by field for each action."""
+
+    TYPE: ClassVar[str] = "action"
+    id: str
+    name: str
+    args: dict
+
+
 SERVER: dict[str, type[Message]] = {c.TYPE: c for c in (Hello, Token, Usage, MessageDone, ToolCall, Meter,
-                                                         ConfirmRequest, ConfirmDone, Status, Error, Notice)}
-CLIENT: dict[str, type[Message]] = {c.TYPE: c for c in (Auth, Say, Command, ConfirmResponse, Cancel)}
+                                                         ConfirmRequest, ConfirmDone, Status, Error, Notice,
+                                                         ContextChanged, ReadsChanged, PlansChanged, ActionDone)}
+CLIENT: dict[str, type[Message]] = {c.TYPE: c for c in (Auth, Say, Command, ConfirmResponse, Cancel, Action)}
 
 
 def _ok(value: Any, hint: Any) -> bool:

@@ -609,11 +609,49 @@
   | `approve_plan#1` | `Accept N new decisions as precedent? [y/N]` / `Approve plan <slug>-v<N>? [y/N]` | no: nothing written |
 
   A check-in's decline was already a pause at the check-in (`stopped`/`checkin`, resumable), which is what "stop" means for a check-in. `test_every_confirm_site_has_a_row` fails when a call site has no row, or a row has no call site.
+- **Tests:** 1207 by default, 12 new (1195 before): the decline table's 11 and the read-only tab's 1. The JS test gained a case (6 under `node --test`).
 - **A3:** `test_a_cancelled_reply_is_still_metered` looks the cancelled call's ledger row up and fails with "the cancelled call's ledger row is missing: 1 row(s) for 2 calls" instead of a `ValueError` from unpacking.
+
+### 2026-12-02 — Commit 14b: panels for context, uploads and plans
+
+- **The panels are front ends of the command layer.** Each checkbox and button sends one `action` message (protocol v1 gains `action`, plus `context_changed`, `reads_changed`, `plans_changed`, `action_done`). The server turns it into a slash command (`ACTIONS`: `/context add|rm|use|save|clear`, `/approve`, `/reject`) and dispatches it through the one registry, so the panels add no way to change anything that typing doesn't. Their reads (`/api/tree`, `/api/context`, `/api/reads`, `/api/plans`, `/api/plan`, `/api/note`) go through the new `app/panels.py`, which `/context log` and `/approve` now share.
+- **B, the context panel.** The tree has three roots: Vault, Code (tracked files plus untracked ones that aren't ignored), and Shared (read-only). Folders load when opened. A filter box, Refresh, and ≈ tokens per row. Secrets are greyed with the reason and the server refuses them. A note's `code:` links show as child rows, with "check with code". The footer has the total, the soft-cap bar and its warning, and the saved sets (Use, Save as). The Reads tab shows `/context log`'s groups with Adopt (`/context add`). ★ **B2:** unchecking a path inside a checked folder is one `/context rm`. `context.remove` expands the folder entry into every sibling at each level down to the path, and before writing checks that the new set stands for exactly the old files minus that path. So `/context rm` in the REPL does it too. The page's logic is plain functions in `static/tree.js`, tested with `node --test`.
+- **B4, the watcher.** Every 2 s the server reads the queue database read-only (`context_active`, `context_sets`, `context_reads`, plan proposals and `plan_runs`) and sends a `*_changed` event for what moved. Every job ends with the same check. A missing database counts as empty, so the first write is a change.
+- **C, uploads.** `POST /api/upload` streams one multipart file (`python-multipart`, now a direct dependency) into a `mkdtemp` folder with a running byte count. It refuses with 413 the moment the file passes commit 9's 25 MB, and a declared Content-Length over it before reading a byte. Only the filename's basename is kept, and empty, dots-only and control-character names are refused. Then it runs `/add <temp path>` through the registry and removes the folder. The chat shows progress, then `/add`'s own lines. Several files go one at a time.
+- **D, the plans panel.** The list follows `/plans` (pending, approved with run status, rejected not yet revised, closed), with a badge for a plan the page hasn't seen. The detail view shows decisions (NEW highlighted, basis as a drawer link, consequences or "Not stated"), tasks, context used (outside reads with reasons, then refused reads, then in-set reads), and from v2 on a line diff of both versions' canonical YAML. ★ Approve needs the tick: the action carries `accept: true` and the NEW count it showed, and the server refuses otherwise. It then runs `/approve` with that one exact question pre-answered `y` (`panels.approval_question`), and any other prompt is declined. Reject takes a one-line reason. ★ **The drawer** renders notes on the server with model output's markdown-it-py settings (HTML off, http/https/mailto only), with wikilinks as drawer links and the frontmatter as an escaped table. **Open in Obsidian** is the only `obsidian:` link: `obsidian://open?path=<absolute path>`.
+- **Tests:** 1229 by default, 22 new (1207 after Part A): the context panel and watcher 10 (`test_panels.py`), the plans panel and drawer 7 (`test_plans_panel.py`), uploads 4 (`test_upload.py`), and one for a leak below. The JS cases are 13 under `node --test` (Node v25.9.0), in one pytest test: 7 new in `panels.test.mjs`. 14 live sandbox tests, all passing.
+- **A pre-existing leak, found by the full suite:** `core/planruns.py` opened its queue connections with `with queue.connect() as con`, which commits but never closes (since commit 12c). A connection left open is finalized whenever the garbage collector reaches it, and SQLite then deletes its `-shm` file. Once 14b's tests changed the timing, that happened during `test_key_never_leaks`' file walk (`FileNotFoundError: …/queue.sqlite-shm`). All eight now use `closing(...)`. `test_plan_run_reads_close_their_connections` fails without the fix (three `unclosed database` ResourceWarnings).
+- **Proved red** (each break made, its test run, then restored byte for byte, checked by hash):
+  1. A panel action changes the set directly: `test_each_panel_action_runs_its_command_through_the_registry` (`AssertionError: ('context_add', [])`: the spy saw no command).
+  2. Secrets checkable, (a) in the server's listing: `test_secrets_are_visible_but_cant_be_checked` (`assert (True is False)`); (b) in the page: `node --test` "secrets are visible but can't be checked, even inside a checked folder (break 2)".
+  3. The upload filename used as given: `test_the_upload_filename_is_never_a_path` (`'../../escape.md' == 'escape.md'`).
+  4. The upload buffered before the size check: `test_oversize_uploads_are_refused_while_streaming` (`read 4,194,438 bytes of 4,194,304 before refusing`).
+  5. Approve without the tick: `test_approval_needs_the_acceptance_tick` (`{'accept': False, ...}  assert True is False`: it approved).
+  6. The drawer renders raw HTML: `test_notes_are_never_live_html` (`'<script' is contained here`).
+  7. `obsidian:` allowed in model output: `test_only_the_apps_own_button_uses_obsidian_links` (`'href="obsidian' is contained here`).
+  8. A tab without the session can say: `test_a_tab_without_the_session_can_change_nothing` (its say reached the server and got "Busy" instead of the read-only refusal).
+  9. (a) A satisfied check-in that declines to accept: `test_declining_changes_nothing[app/state.py:LoopView.satisfied#1]` (`('satisfied_at_base', None, 1) == ('stopped', 'checkin', 1)`). (b) A new `confirm` with no row: `test_every_confirm_site_has_a_row` (`prompts without a row: ['app/state.py:App.merge_worktree#2']`).
+  10. The watcher off: `test_reads_from_other_processes_reach_the_panel` (`TimeoutError` waiting for `reads_changed`).
+  11. B2's expansion drops a sibling, (a) on the server: `test_unchecking_one_file_of_a_checked_folder_keeps_every_sibling`. The set check refused it: "unchecking src/scratch2/__init__.py would change more than it: it would drop src/scratch2/mathx.py". (b) In the page: `node --test` "B2: unchecking one file of a checked folder keeps every sibling, as explicit entries (break 11)" and "… two levels down …".
+- **Screenshots** from a throwaway demo world (a fake DeepSeek, a scratch registry and queue) show the context tree and the plans detail view. Approval was also clicked through end to end there: the tick enabled Approve, and the result showed the commit and the decision note.
+- **Decided here** (the prompt didn't say):
+  - Panel actions are a new `action` message over the socket, not POST endpoints. They get the socket's live-tab check, the busy check, and output routed to the panel (`action_done`) instead of the chat. Uploads are the one POST.
+  - Unchecking inside a folder entry is `/context rm <path>` (`context.remove` expands), not a new command, so the REPL gets it too.
+  - A vault folder isn't checkable, because a set holds notes, not note folders. It shows indeterminate when some of its notes are in.
+  - A folder entry stands for tracked files (commit 13), so an untracked file under a checked folder shows unchecked, and can be checked on its own.
+  - The upload limit is commit 9's 25 MB (`ingest.MAX_INPUT_BYTES`). Commit 9 had one, so there's no `upload_max_mb`. 64 KB on top covers multipart overhead.
+  - The approval tick also carries the NEW count the page showed, and the server refuses a mismatch.
+  - The drawer reads notes as a Claude-facing session, so rule 8 applies there too, and it needs the token like every `/api` read.
+  - The version diff leaves out `created`, `status`, `supersedes` and the body's title, which always differ.
+  - The filter narrows only what's loaded. Open a folder to search inside it.
+  - The read-only tab still loads the panels, but gets no events, and its controls are disabled.
+  - Test servers' auth timeout is now 2 s, as in production (it was 0.5 s). One take-over run failed under load waiting for its hello, and didn't reproduce in four reruns.
+- **Live check:** pending, run by Mohamed (Part H).
 
 ## Key decisions
 
 - ★ **One command layer, two front ends** (commit 14a). Every slash command is registered once in `daedalus.app.commands` and reaches a screen only through `emit`, `confirm` and `stream`; the REPL and the browser dispatch through the same registry, and a parity test fails if either accepts a command the other doesn't.
+- ★ **Panels change nothing themselves** (commit 14b): every panel action is a slash command through the one registry, and the approval tick is checked on the server.
 - ★ **The browser server trusts nothing it didn't hand out** (commit 14a): loopback only, a per-launch token, exact Host and Origin, a strict CSP with no CORS, and model output rendered to safe HTML on the server.
 - ★ **Context sets are a soft boundary, and the server keeps the record.** Claude may read past the set, but every outside read needs a reason, every read is logged by daedalus-mcp (never reported by Claude), and the budget warns rather than blocks. `context_used` and the read-before-plan rule rest on that log.
 - ★ **Secrets are a policy rule (8), not a set feature:** every Claude-facing read is refused, and the listing tools hide what can't be read.
@@ -784,8 +822,6 @@
 - `uv.lock` is committed. Since commit 2 the project builds with hatchling from a `src/` layout, and `uv sync --extra dev` installs it editable.
 
 ## Up Next
-
-Commit 14b: the panels: context-set checkboxes over a file and note tree, drag-and-drop uploads, and plans with diff and approval, including the decision confirmation.
 
 Commit 14c: runs: a live run view with check-ins as buttons, and the worktree diff, merge and drop.
 

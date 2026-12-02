@@ -271,6 +271,7 @@ class Changed:
     removed: list[Entry] = field(default_factory=list)
     missing: list[str] = field(default_factory=list)
     skipped: list[dict[str, str]] = field(default_factory=list)  # files a directory entry leaves out, and why
+    expanded: list[str] = field(default_factory=list)  # paths unchecked inside a directory entry (``remove``)
 
 
 def note_code_paths(session: Session, note_path: str) -> list[str]:
@@ -323,17 +324,93 @@ def add(session: Session, raws: Iterable[str], with_code: bool = False) -> Chang
 
 
 def remove(session: Session, raws: Iterable[str]) -> Changed:
+    """Take entries out of the set. ★ A code path that isn't an entry itself but sits under a directory entry
+    (unchecking one file of a checked folder) expands that entry: it's replaced by explicit entries for every
+    sibling at each level down to the path, so everything else stays in the set (``expand``). It's one write,
+    checked first: the files the new set stands for must be exactly the old ones minus the path's."""
     current = active(session.active)
     have = list(current.entries)
     out = Changed(current)
     for raw in raws:
         found = _match_existing(session, have, raw)
-        if found is None:
-            out.missing.append(raw)
-        else:
+        if found is not None:
             have.remove(found)
             out.removed.append(found)
-    out.active = _put(session.active, have, current.name) if out.removed else current
+            continue
+        target = _covered_code(session, have, raw)
+        if target is None:
+            out.missing.append(raw)
+            continue
+        before = covered_files(session, have)
+        have, gone, added = expand(session, have, target)
+        lost = {target.rstrip("/")} if not target.endswith("/") else set(dir_files(session, target)[0])
+        after = covered_files(session, have)
+        if after != before - lost:  # ★ the set check: an expansion never drops (or adds) anything else
+            dropped = sorted(before - lost - after)
+            raise ContextError(f"unchecking {target} would change more than it: "
+                               + (f"it would drop {', '.join(dropped)}" if dropped else "the set would grow")
+                               + ". Nothing was changed.")
+        out.removed += gone
+        out.added += added
+        out.expanded.append(target)
+    out.active = _put(session.active, have, current.name) if (out.removed or out.added) else current
+    return out
+
+
+def _covered_code(session: Session, have: list[Entry], raw: str) -> str | None:
+    """``raw`` as a checkout path a directory entry covers (a folder ends in "/"), or None."""
+    try:
+        rel = _clean_rel(raw)
+    except ContextError:
+        return None
+    is_dir = raw.strip().endswith("/") or (session.active_repo / rel).is_dir()
+    target = rel + "/" if is_dir else rel
+    return target if any(e.is_dir and target.startswith(e.path) and target != e.path for e in have) else None
+
+
+def expand(session: Session, have: list[Entry], target: str) -> tuple[list[Entry], list[Entry], list[Entry]]:
+    """Replace every directory entry covering ``target`` with its children, level by level down to ``target``,
+    leaving ``target`` itself out. Returns (the new entries, the entries removed, the entries added)."""
+    entries = list(have)
+    gone: list[Entry] = []
+    added: list[Entry] = []
+    while True:
+        cover = next((e for e in entries if e.kind == "code" and (e.path == target or
+                                                                 (e.is_dir and target.startswith(e.path)))), None)
+        if cover is None:
+            return entries, gone, added
+        entries.remove(cover)
+        gone.append(cover)
+        if cover.path == target:
+            continue
+        files, _ = dir_files(session, cover.path)
+        level = cover.path  # walk down from the covering folder to the target, keeping every sibling
+        while target.startswith(level) and target != level:
+            step = target[len(level):].split("/", 1)[0]
+            here = level + step + ("/" if target[len(level) + len(step):].startswith("/") else "")
+            kids: set[str] = set()
+            for f in files:
+                if f.startswith(level):
+                    head, slash, _ = f[len(level):].partition("/")
+                    kids.add(level + head + ("/" if slash else ""))
+            for kid in sorted(kids - {here}):
+                e = Entry("code", kid)
+                if e not in entries:
+                    entries.append(e)
+                    added.append(e)
+            if not here.endswith("/"):
+                break
+            level = here
+
+
+def covered_files(session: Session, entries: Iterable[Entry]) -> set[str]:
+    """Every file the entries stand for: notes as themselves, folders expanded to the files Claude may read."""
+    out: set[str] = set()
+    for e in entries:
+        if e.is_dir:
+            out.update(dir_files(session, e.path)[0])
+        else:
+            out.add(e.path)
     return out
 
 

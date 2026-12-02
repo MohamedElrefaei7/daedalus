@@ -264,9 +264,9 @@ def test_a_second_tab_is_read_only_until_it_takes_over(gworld, fake) -> None:
 
 
 def test_a_tab_without_the_session_can_change_nothing(gworld, fake) -> None:
-    """14b A1, break 8 target: a second tab that hasn't taken over sends say, command and confirm_response (even
-    the right answer to the live tab's open question); each gets an error, and nothing reaches DeepSeek or the
-    queue."""
+    """14b A1, break 8 target: a second tab that hasn't taken over sends say, command, confirm_response (even the
+    right answer to the live tab's open question) and a panel action; each gets an error, and nothing reaches
+    DeepSeek or the queue."""
     import sys
     from pathlib import Path
 
@@ -286,7 +286,8 @@ def test_a_tab_without_the_session_can_change_nothing(gworld, fake) -> None:
             say(second, "hello")
             command(second, "/pending")
             second.send_json({"v": 1, "type": "confirm_response", "id": asked["id"], "answer": "y"})
-            errors = [until(second, "error")["message"] for _ in range(3)]
+            second.send_json({"v": 1, "type": "action", "id": "a1", "name": "context_clear", "args": {}})
+            errors = [until(second, "error")["message"] for _ in range(4)]
         assert all(e.startswith("This tab is read-only") for e in errors), errors
         assert queue.get(v1.id).status == "pending", "the read-only tab's y answered nothing"
         live.send_json({"v": 1, "type": "cancel"})

@@ -16,6 +16,14 @@ the vault, and spends money):
   headers, ever.
 * Model output is rendered to HTML here (``render``), never by the page.
 
+* Uploads (``POST /api/upload``, commit 14b) are streamed to a private temp folder with a running byte count and
+  refused with 413 the moment the limit is passed, never after buffering. The client's filename is only ever a
+  basename; it then goes through ``/add``, the same command the input box runs.
+
+★ The panels (commit 14b) change nothing themselves: each button or checkbox is an ``action`` message that becomes a
+slash command dispatched through the one registry (``ACTIONS`` below); the panels' GET endpoints only read. A watcher
+checks the queue database every 2 seconds, so a change daedalus-mcp or the REPL makes reaches the page.
+
 One live session per server: a second tab is read-only until it takes over, which closes the first tab's socket.
 With no tab connected for ``ui_idle_minutes`` (30), and nothing running, the server exits. One server per user:
 a second ``daedalus ui`` finds the first through ``ui.lock`` in the state directory and opens its URL.
@@ -32,7 +40,11 @@ import logging
 import os
 import re
 import secrets as _stdlib_secrets
+import shlex
+import shutil
 import socket
+import sqlite3
+import tempfile
 import threading
 import time
 import webbrowser
@@ -42,14 +54,16 @@ from typing import Any, Callable
 
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse, Response
+from python_multipart.multipart import MultipartParser, parse_options_header
 
 from daedalus import secrets
-from daedalus.app import commands, frontend
+from daedalus.app import commands, frontend, panels
 from daedalus.app.state import App
 from daedalus.core import queue
+from daedalus.core.ingest import MAX_INPUT_BYTES
 from daedalus.core.registry import SHARED_NAME, RegistryError, load_registry
 from daedalus.core.state import StateError, load_session, set_active
-from daedalus.terminal import ledger
+from daedalus.terminal import ledger, obsidian
 from daedalus.terminal.agent import Events, ToolOutcome, tool_label
 from daedalus.terminal.config import Config, ConfigError, load_config
 from daedalus.terminal.deepseek import DeepSeek, Reply
@@ -78,6 +92,8 @@ AUTH_TIMEOUT_S = 2.0
 IDLE_CHECK_S = 15.0
 TRANSCRIPT = 2000  # settled events kept for a tab that takes over
 RUN_TAIL_LINES = 12
+WATCH_S = 2.0  # how often the queue database is checked for changes other processes made
+UPLOAD_OVERHEAD = 64 * 1024  # multipart headers and boundaries, on top of the file's own limit
 
 
 def loopback_socket(port: int = 0) -> socket.socket:
@@ -160,6 +176,19 @@ class WebUI:
         self.cancelled = threading.Event()
         self._lock = threading.Lock()
         self.pending: dict[str, Any] | None = None  # the open confirm: id, prompt, choices, event, answer
+        self.capture: list[str] | None = None  # a panel action's output, for its panel rather than the chat
+        self.capture_failed = False
+        self.preset: tuple[str, str] | None = None  # (the exact prompt, the answer): the approval tick, once
+
+    def start_capture(self, preset: tuple[str, str] | None = None) -> None:
+        with self._lock:
+            self.capture, self.capture_failed, self.preset = [], False, preset
+
+    def stop_capture(self) -> tuple[str, bool]:
+        with self._lock:
+            out, failed = "".join(self.capture or []), self.capture_failed
+            self.capture, self.capture_failed, self.preset = None, False, None
+        return out, failed
 
     def send(self, msg: p.Message) -> None:
         self.server.post(msg.to_json())
@@ -173,9 +202,22 @@ class WebUI:
 
     # emit, confirm, stream
     def emit(self, event: frontend.Event) -> None:
-        self.send(p.Notice(html_render.event(event)))
+        rendered = html_render.event(event)
+        with self._lock:
+            if self.capture is not None:
+                self.capture.append(rendered)
+                if isinstance(event, frontend.Say) and "red" in event.style.split():
+                    self.capture_failed = True  # dispatch shows every refusal in red
+                return
+        self.send(p.Notice(rendered))
 
     def confirm(self, prompt: str, choices: tuple[str, ...] = ()) -> str:
+        with self._lock:
+            preset, self.preset = self.preset, None
+        if preset is not None:  # ★ the panel's tick answers only the exact question it was ticked for
+            if prompt == preset[0]:
+                return preset[1]
+            raise EOFError("the panel's answer was for another question")
         rid = queue.new_id()
         done = threading.Event()
         with self._lock:
@@ -238,7 +280,9 @@ class Server:
 
     def __init__(self, make_app: Callable[[WebUI], App], *, token: str, port: int, idle_minutes: int = 30,
                  clock: Callable[[], float] = time.monotonic, user_css: Path | None = None,
-                 auth_timeout: float = AUTH_TIMEOUT_S, registry: dict | None = None) -> None:
+                 auth_timeout: float = AUTH_TIMEOUT_S, registry: dict | None = None,
+                 watch_interval: float = WATCH_S, upload_max_bytes: int = MAX_INPUT_BYTES,
+                 upload_root: Path | None = None) -> None:
         self.token = token
         self.port = port
         self.idle_s = idle_minutes * 60
@@ -262,6 +306,11 @@ class Server:
         self.early: list[dict] = []  # events posted before the loop started (startup notices)
         self.transcript: deque[dict] = deque(maxlen=TRANSCRIPT)
         self._job_lock = threading.Lock()
+        self.watch_interval = watch_interval
+        self.upload_max_bytes = upload_max_bytes  # commit 9's limit (25 MB): /add refuses anything bigger anyway
+        self.upload_root = upload_root  # None: the system's temp folder
+        self._fp: dict[str, Any] | None = None
+        self._fp_lock = threading.Lock()
 
     # Hosts and origins
     def hosts(self) -> set[str]:
@@ -363,6 +412,7 @@ class Server:
                 try:
                     self.ui.send_meter(session_snapshot(self.app.cfg, self.app.session_id))
                     self.post(self.hello("live"))
+                    self.check_changes()
                 finally:
                     self.busy = False
                     self.last_active = self.clock()
@@ -384,6 +434,71 @@ class Server:
                 self.request_exit("ended")
 
         return self.run_job(lambda: commands.dispatch(self.app, line, self.registry), after)
+
+    def run_action(self, aid: str, name: str, line: str, preset: tuple[str, str] | None = None) -> bool:
+        """A panel action: its slash command, dispatched through the one registry; its output goes to the panel."""
+        def fn() -> tuple[str, bool]:
+            self.ui.start_capture(preset)
+            try:
+                commands.dispatch(self.app, line, self.registry)
+            finally:
+                out = self.ui.stop_capture()
+            return out
+
+        def after(result: Any) -> None:
+            html, failed = result if result else ("", True)
+            self.ui.send(p.ActionDone(aid, name, not failed, html))
+
+        return self.run_job(fn, after)
+
+    # Changes other processes make (daedalus-mcp, the REPL): the queue database, every WATCH_S
+    def fingerprints(self) -> dict[str, Any] | None:
+        path = queue.queue_path()
+        project = self.app.session.active
+        if not path.exists():  # nothing written yet: empty, so the first write is a change
+            return {"project": project, "context": repr(([], [])), "reads": (0, None), "plans": repr(([], [])),
+                    "pending": []}
+        try:
+            con = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=5)
+        except sqlite3.Error:
+            return None
+        try:
+            ctx = (con.execute("SELECT entries, name, updated_at FROM context_active WHERE project = ?",
+                               (project,)).fetchall(),
+                   con.execute("SELECT name, entries, updated_at FROM context_sets WHERE project = ? ORDER BY name",
+                               (project,)).fetchall())
+            reads = con.execute("SELECT count(*), max(id) FROM context_reads WHERE project = ?", (project,)).fetchone()
+            rows = con.execute("SELECT id, status, updated_at FROM proposals WHERE vault = ? AND rel_path LIKE "
+                               "'plans/%' ORDER BY id", (project,)).fetchall()
+            runs = con.execute("SELECT * FROM plan_runs WHERE project = ? ORDER BY id", (project,)).fetchall()
+        except sqlite3.Error:  # a schema older than this code: the next connect() migrates it
+            return None
+        finally:
+            con.close()
+        return {"project": project, "context": repr(ctx), "reads": tuple(reads), "plans": repr((rows, runs)),
+                "pending": [r[0] for r in rows if r[1] == "pending"]}
+
+    def check_changes(self) -> list[str]:
+        """Compare the queue with the last look; send context_changed, reads_changed, plans_changed for what moved."""
+        with self._fp_lock:
+            fp = self.fingerprints()
+            if fp is None:
+                return []
+            old, self._fp = self._fp, fp
+        if old is None:
+            return []
+        moved = old["project"] != fp["project"]
+        sent = []
+        if moved or old["context"] != fp["context"]:
+            self.ui.send(p.ContextChanged(fp["project"]))
+            sent.append("context_changed")
+        if moved or old["reads"] != fp["reads"]:
+            self.ui.send(p.ReadsChanged(fp["project"]))
+            sent.append("reads_changed")
+        if moved or old["plans"] != fp["plans"]:
+            self.ui.send(p.PlansChanged(fp["project"], list(fp["pending"])))
+            sent.append("plans_changed")
+        return sent
 
     # Idle and exit
     def idle_due(self) -> bool:
@@ -461,10 +576,13 @@ def create_app(server: Server) -> Any:
     async def lifespan(_app):
         server.start()
         idle = asyncio.get_running_loop().create_task(_idle_watch(server))
+        watch = asyncio.get_running_loop().create_task(_change_watch(server)) if server.watch_interval > 0 else None
         try:
             yield
         finally:
             idle.cancel()
+            if watch is not None:
+                watch.cancel()
             await asyncio.get_running_loop().run_in_executor(None, server.shutdown_work)
 
     api = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
@@ -510,6 +628,54 @@ def create_app(server: Server) -> Any:
             return JSONResponse({"error": "unauthorized"}, status_code=401)
         server.request_exit("shutdown")
         return JSONResponse({"ok": True})
+
+    # The panels (commit 14b): reads only. Every change is an ``action`` over the socket, through the registry.
+    def read(request: Request, fn: Callable[[], Any]) -> Response:
+        if not bearer(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        try:
+            return JSONResponse(fn())
+        except (panels.PanelError, queue.ProposalError, KeyError, ValueError, OSError) as e:
+            return JSONResponse({"error": str(e)}, status_code=404)
+
+    @api.get("/api/tree")
+    def api_tree(request: Request, root: str = "code", dir: str = "") -> Response:  # noqa: A002
+        return read(request, lambda: panels.tree(server.app.session, root, dir))
+
+    @api.get("/api/context")
+    def api_context(request: Request) -> Response:
+        return read(request, lambda: panels.context_view(server.app.session))
+
+    @api.get("/api/reads")
+    def api_reads(request: Request) -> Response:
+        return read(request, lambda: panels.reads_view(server.app.session))
+
+    @api.get("/api/plans")
+    def api_plans(request: Request) -> Response:
+        return read(request, lambda: panels.plans_view(server.app.session))
+
+    @api.get("/api/plan")
+    def api_plan(request: Request, id: str) -> Response:  # noqa: A002
+        def detail() -> dict:
+            d = panels.plan_detail(server.app.session, id)
+            d["body_html"] = html_render.note_markdown(d.pop("body"))
+            return d
+        return read(request, detail)
+
+    @api.get("/api/note")
+    def api_note(request: Request, ref: str) -> Response:
+        def show() -> dict:
+            n = panels.note(server.app.session, ref)
+            return {"ref": n["ref"], "vault": n["vault"], "rel_path": n["rel_path"],
+                    "html": html_render.frontmatter(n["frontmatter"]) + html_render.note_markdown(n["body"]),
+                    "obsidian": obsidian.open_uri(Path(n["path"]))}  # ★ the app's own button: by path, never name
+        return read(request, show)
+
+    @api.post("/api/upload")
+    async def api_upload(request: Request) -> Response:
+        if not bearer(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        return await receive_upload(server, request)
 
     @api.websocket("/ws")
     async def ws_endpoint(ws: WebSocket) -> None:
@@ -585,8 +751,231 @@ async def _handle(server: Server, ws: WebSocket, msg: p.Message) -> None:
             await ws.send_json(p.Error("That question isn't open any more.").to_json())
     elif isinstance(msg, p.Cancel):
         server.ui.cancel()
+    elif isinstance(msg, p.Action):
+        try:
+            line, preset = action_line(server, msg.name, msg.args)
+        except ActionRefused as e:
+            await ws.send_json(p.Error(str(e)).to_json())
+            await ws.send_json(p.ActionDone(msg.id[:64], msg.name[:64], False,
+                                            html_render.text(str(e), "red")).to_json())
+            return
+        if not server.run_action(msg.id[:64], msg.name, line, preset):
+            await ws.send_json(p.Error("Busy: wait for the current reply or command, or press stop.").to_json())
     elif isinstance(msg, p.Auth):
         await ws.send_json(p.Error("Already authenticated.").to_json())
+
+
+async def _change_watch(server: Server) -> None:
+    loop = asyncio.get_running_loop()
+    await loop.run_in_executor(None, server.check_changes)  # the first look: nothing to announce yet
+    while True:
+        await asyncio.sleep(server.watch_interval)
+        try:
+            await loop.run_in_executor(None, server.check_changes)
+        except Exception:  # noqa: BLE001 - never stop watching over one bad look
+            log.exception("change watch failed")
+
+
+# Panel actions: each one a slash command through the registry ----------------------------------------------
+
+class ActionRefused(ValueError):
+    """A panel action that isn't allowed as sent; nothing ran."""
+
+
+_ID = re.compile(r"^[0-9a-z]{4,40}$")
+_SET = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
+ACTIONS = ("context_add", "context_rm", "context_use", "context_save", "context_clear", "approve", "reject")
+
+
+def _keys(args: dict, required: set[str], optional: set[str] = frozenset()) -> None:  # type: ignore[assignment]
+    missing, extra = required - set(args), set(args) - required - set(optional)
+    if missing or extra:
+        raise ActionRefused(f"action arguments: missing {sorted(missing)}, unknown {sorted(extra)}")
+
+
+def _paths(value: Any) -> list[str]:
+    if not isinstance(value, list) or not value or len(value) > 200:
+        raise ActionRefused("paths: a list of 1 to 200 paths")
+    for v in value:
+        if not isinstance(v, str) or not v.strip() or v.startswith("-") or any(c in v for c in "\0\r\n"):
+            raise ActionRefused(f"paths: {v!r} isn't a path")
+    return value
+
+
+def action_line(server: Server, name: str, args: dict) -> tuple[str, tuple[str, str] | None]:
+    """The slash command a panel action runs, and the one prompt it answers (the approval tick), if any."""
+    if name == "context_add":
+        _keys(args, {"paths"}, {"with_code"})
+        with_code = args.get("with_code", False)
+        if not isinstance(with_code, bool):
+            raise ActionRefused("with_code: true or false")
+        return "/context add " + shlex.join(_paths(args["paths"])) + (" --with-code" if with_code else ""), None
+    if name == "context_rm":
+        _keys(args, {"paths"})
+        return "/context rm " + shlex.join(_paths(args["paths"])), None
+    if name in ("context_use", "context_save"):
+        _keys(args, {"name"})
+        if not isinstance(args["name"], str) or not _SET.match(args["name"]):
+            raise ActionRefused("name: letters, digits, '-' or '_', at most 64")
+        return f"/context {name.removeprefix('context_')} {args['name']}", None
+    if name == "context_clear":
+        _keys(args, set())
+        return "/context clear", None
+    if name == "approve":
+        _keys(args, {"plan", "accept", "new_decisions"})
+        plan = args["plan"]
+        if not isinstance(plan, str) or not _ID.match(plan):
+            raise ActionRefused("plan: a proposal id")
+        if args["accept"] is not True:  # ★ the tick: a hand-crafted request can't skip it
+            raise ActionRefused("Approve needs the acceptance tick: nothing was approved.")
+        try:
+            d = panels.plan_detail(server.app.session, plan)
+        except (panels.PanelError, queue.ProposalError) as e:
+            raise ActionRefused(str(e)) from None
+        if args["new_decisions"] != d["new"] or isinstance(args["new_decisions"], bool):
+            raise ActionRefused(f"the tick was for {args['new_decisions']!r} new decisions, but the plan has "
+                                f"{d['new']}: reload it. Nothing was approved.")
+        return f"/approve {plan}", (d["question"], "y")
+    if name == "reject":
+        _keys(args, {"plan", "reason"})
+        plan, reason = args["plan"], args["reason"]
+        if not isinstance(plan, str) or not _ID.match(plan):
+            raise ActionRefused("plan: a proposal id")
+        if not isinstance(reason, str) or not reason.strip() or any(c in reason for c in "\0\r\n"):
+            raise ActionRefused("A rejection needs a reason, on one line.")
+        return f"/reject {plan} {reason.strip()}", None
+    raise ActionRefused(f"no panel action {name!r}")
+
+
+# Uploads: streamed to disk, refused the moment they pass the limit ------------------------------------------
+
+class UploadRefused(ValueError):
+    def __init__(self, message: str, status: int = 400) -> None:
+        super().__init__(message)
+        self.status = status
+
+
+def upload_name(raw: str) -> str:
+    """★ The client's filename is never a path: its basename only, and never empty, dots only, or with a control
+    character. (/add then names the note from its title, as for any file.)"""
+    base = (raw or "").replace("\\", "/").rsplit("/", 1)[-1]
+    if not base.strip() or set(base) <= {"."}:
+        raise UploadRefused(f"{raw!r} isn't a file name")
+    if any(ord(c) < 32 or ord(c) == 127 for c in base):
+        raise UploadRefused(f"{raw!r}: a file name can't hold control characters")
+    if len(base.encode("utf-8")) > 255:
+        raise UploadRefused("the file name is longer than 255 bytes")
+    return base
+
+
+def _too_big(limit: int) -> JSONResponse:
+    return JSONResponse({"error": f"the file is larger than {limit // 1024 // 1024} MB, /add's limit"},
+                        status_code=413)
+
+
+async def receive_upload(server: Server, request: Request) -> Response:
+    """Stream one multipart file to a private temp folder, counting bytes as they arrive, then run /add on it."""
+    limit = server.upload_max_bytes
+    ctype, opts = parse_options_header(request.headers.get("content-type", ""))
+    if ctype != b"multipart/form-data" or not opts.get(b"boundary"):
+        return JSONResponse({"error": "an upload is multipart/form-data with one file"}, status_code=400)
+    declared = request.headers.get("content-length", "")
+    if declared.isdigit() and int(declared) > limit + UPLOAD_OVERHEAD:
+        return _too_big(limit)  # refused before reading a byte
+    if server.upload_root is not None:
+        server.upload_root.mkdir(parents=True, exist_ok=True)
+    tmp = Path(tempfile.mkdtemp(prefix="daedalus-upload-", dir=server.upload_root))
+    st: dict[str, Any] = {"field": b"", "value": b"", "headers": {}, "fh": None, "name": None, "files": 0,
+                          "bytes": 0, "error": None}
+
+    def on_part_begin() -> None:
+        st["headers"] = {}
+
+    def on_header_field(data: bytes, start: int, end: int) -> None:
+        st["field"] += data[start:end]
+
+    def on_header_value(data: bytes, start: int, end: int) -> None:
+        st["value"] += data[start:end]
+
+    def on_header_end() -> None:
+        st["headers"][st["field"].lower()] = st["value"]
+        st["field"], st["value"] = b"", b""
+
+    def on_headers_finished() -> None:
+        _, disp = parse_options_header(st["headers"].get(b"content-disposition", b""))
+        if b"filename" not in disp:
+            return  # a plain form field: ignored
+        st["files"] += 1
+        if st["files"] > 1:
+            st["error"] = UploadRefused("one file per upload: the page sends several one at a time")
+            return
+        try:
+            st["name"] = disp[b"filename"].decode("utf-8")
+        except UnicodeDecodeError:
+            st["error"] = UploadRefused("the file name isn't UTF-8")
+            return
+        st["fh"] = open(tmp / ".upload", "wb")  # noqa: SIM115 - closed at the part's end, or below
+
+    def on_part_data(data: bytes, start: int, end: int) -> None:
+        if st["fh"] is None or st["error"] is not None:
+            return
+        st["bytes"] += end - start
+        if st["bytes"] > limit:  # ★ refused while streaming, never after buffering the body
+            st["error"] = UploadRefused("too big", 413)
+            return
+        st["fh"].write(data[start:end])
+
+    def on_part_end() -> None:
+        if st["fh"] is not None:
+            st["fh"].close()
+            st["fh"] = None
+
+    parser = MultipartParser(opts[b"boundary"], {
+        "on_part_begin": on_part_begin, "on_header_field": on_header_field, "on_header_value": on_header_value,
+        "on_header_end": on_header_end, "on_headers_finished": on_headers_finished, "on_part_data": on_part_data,
+        "on_part_end": on_part_end})
+    started = False
+    try:
+        received = 0
+        async for chunk in request.stream():
+            received += len(chunk)
+            if received > limit + UPLOAD_OVERHEAD:
+                return _too_big(limit)
+            try:
+                parser.write(chunk)
+            except ValueError:  # python-multipart's parse errors
+                return JSONResponse({"error": "a malformed multipart body"}, status_code=400)
+            if st["error"] is not None:
+                break
+        if st["error"] is not None:
+            e = st["error"]
+            return _too_big(limit) if e.status == 413 else JSONResponse({"error": str(e)}, status_code=e.status)
+        try:
+            parser.finalize()
+        except ValueError:
+            return JSONResponse({"error": "a malformed multipart body"}, status_code=400)
+        if st["name"] is None:
+            return JSONResponse({"error": "no file in the upload"}, status_code=400)
+        try:
+            name = upload_name(st["name"])
+        except UploadRefused as e:
+            return JSONResponse({"error": str(e)}, status_code=400)
+        path = tmp / name
+        os.replace(tmp / ".upload", path)
+        line = "/add " + shlex.quote(str(path))  # ★ the same command the input box runs
+        started = server.run_job(lambda: commands.dispatch(server.app, line, server.registry),
+                                 lambda _r: shutil.rmtree(tmp, ignore_errors=True))
+        if not started:
+            return JSONResponse({"error": "Busy: wait for the current reply or command."}, status_code=409)
+        worker = server.worker
+        if worker is not None:
+            await asyncio.get_running_loop().run_in_executor(None, worker.join)
+        return JSONResponse({"ok": True, "name": name})
+    finally:
+        if st["fh"] is not None:
+            st["fh"].close()
+        if not started:
+            shutil.rmtree(tmp, ignore_errors=True)
 
 
 async def _idle_watch(server: Server) -> None:

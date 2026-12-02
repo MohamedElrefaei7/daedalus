@@ -13,6 +13,15 @@ from daedalus.web import protocol as p
 
 
 def test_every_event_the_server_sends_validates(gworld, fake) -> None:
+    import sys
+    import time
+    from pathlib import Path
+
+    sys.path.insert(0, str(Path(__file__).parents[1] / "core"))
+    from test_plans import BODY, good, plan_world
+
+    from daedalus.core import plans
+
     """Every message a test receives is validated (web_helpers.recv); this session makes every kind of event."""
     from core_conftest import git_commit_all, write_raw
 
@@ -23,10 +32,18 @@ def test_every_event_the_server_sends_validates(gworld, fake) -> None:
     fake.responses += [reply_chunks(reasoning="Look first.", tool_calls=[{"name": "search", "args": {"query": "x"}}],
                                     use=usage(prompt_miss=500, completion=20, reasoning=4)),
                        reply_chunks("Found **nothing**.", use=usage(prompt_hit=400, prompt_miss=200, completion=9))]
-    srv = make_server(gworld, fake)
+    srv = make_server(gworld, fake, watch_interval=3600)  # the watcher's first look only; jobs check after
     seen: list[dict] = []
     with client(srv) as c, tab(c) as (ws, hello):
         seen.append(hello)
+        time.sleep(0.3)  # the watcher's first look is done
+        # What daedalus-mcp would do meanwhile: a read and a plan (14b's reads_changed and plans_changed).
+        context.Reader().record(Session(gworld.registry, "alpha", ("beta",)), "code", "src/app/main.py",
+                                "read_code", False, "again", 26)
+        plan_world(gworld)
+        plans.submit(gworld.session, "claude", "mathx", good(), BODY, session_cap_usd=1.0)
+        ws.send_json({"v": 1, "type": "action", "id": "a1", "name": "context_add", "args": {"paths": ["tests/test_mathx.py"]}})
+        seen.append(until(ws, "action_done", seen=seen))  # and context_changed, after the job
         say(ws, "search for x")
         idle_after_job(ws, seen)
         command(ws, "/context adopt")

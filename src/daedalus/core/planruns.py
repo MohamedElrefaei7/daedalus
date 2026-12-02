@@ -25,7 +25,7 @@ from __future__ import annotations
 import fcntl
 import json
 import os
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from typing import Any, Iterator
 
@@ -109,7 +109,7 @@ def _task(row) -> PlanTask:
 
 
 def get(run_id: str) -> PlanRun:
-    with queue.connect() as con:
+    with closing(queue.connect()) as con:
         row = con.execute(f"SELECT {', '.join(_RUN_COLS)} FROM plan_runs WHERE id = ?", (run_id,)).fetchone()
     if row is None:
         raise RunError(f"no plan run {run_id!r}")
@@ -117,14 +117,14 @@ def get(run_id: str) -> PlanRun:
 
 
 def for_plan(project: str, plan_change_id: str) -> PlanRun | None:
-    with queue.connect() as con:
+    with closing(queue.connect()) as con:
         row = con.execute(f"SELECT {', '.join(_RUN_COLS)} FROM plan_runs WHERE project = ? AND plan_change_id = ? "
                           "ORDER BY started_at DESC LIMIT 1", (project, plan_change_id)).fetchone()
     return _run(row) if row else None
 
 
 def runs(project: str) -> list[PlanRun]:
-    with queue.connect() as con:
+    with closing(queue.connect()) as con:
         rows = con.execute(f"SELECT {', '.join(_RUN_COLS)} FROM plan_runs WHERE project = ? ORDER BY started_at, id",
                            (project,)).fetchall()
     return [_run(r) for r in rows]
@@ -136,7 +136,7 @@ def latest(project: str) -> PlanRun | None:
 
 
 def tasks(run_id: str) -> list[PlanTask]:
-    with queue.connect() as con:
+    with closing(queue.connect()) as con:
         rows = con.execute(f"SELECT {', '.join(_TASK_COLS)} FROM plan_tasks WHERE plan_run_id = ? ORDER BY idx",
                            (run_id,)).fetchall()
     return [_task(r) for r in rows]
@@ -153,7 +153,7 @@ def create(*, plan_change_id: str, project: str, slug: str, version: int, branch
            wt_slug: str, task_rows: list[tuple[str, str]]) -> PlanRun:
     """A new run (pending) with every task pending, in order. ``task_rows`` is [(task_id, summary)]."""
     run_id, now = queue.new_id(), queue._now()
-    with queue.connect() as con:
+    with closing(queue.connect()) as con:
         con.execute("BEGIN IMMEDIATE")
         try:
             con.execute(f"INSERT INTO plan_runs ({', '.join(_RUN_COLS)}) VALUES ({', '.join('?' * len(_RUN_COLS))})",
@@ -172,7 +172,7 @@ def create(*, plan_change_id: str, project: str, slug: str, version: int, branch
 def set_run(run_id: str, status: str, *, reason: str | None = None, text: str | None = None,
             ended: bool = False, final_output: str | None = None) -> None:
     now = queue._now()
-    with queue.connect() as con:
+    with closing(queue.connect()) as con:
         con.execute("UPDATE plan_runs SET status = ?, stop_reason = ?, stop_text = ?, updated_at = ?, "
                     "ended_at = ?, final_output = ? WHERE id = ?",
                     (status, reason, text, now, now if ended else None, final_output, run_id))
@@ -193,14 +193,14 @@ def set_task(plan_run_id: str, task_id: str, **fields: Any) -> None:
     if unknown:
         raise ValueError(f"unknown plan_tasks columns {sorted(unknown)}")
     cols = ", ".join(f"{k} = ?" for k in fields)
-    with queue.connect() as con:
+    with closing(queue.connect()) as con:
         con.execute(f"UPDATE plan_tasks SET {cols} WHERE plan_run_id = ? AND task_id = ?",
                     (*fields.values(), plan_run_id, task_id))
 
 
 def close(run_id: str, merged_sha: str) -> None:
     """The branch was merged: the run is closed, and /run refuses it from now on."""
-    with queue.connect() as con:
+    with closing(queue.connect()) as con:
         con.execute("UPDATE plan_runs SET merged_sha = ?, updated_at = ? WHERE id = ? AND merged_sha IS NULL",
                     (merged_sha, queue._now(), run_id))
 

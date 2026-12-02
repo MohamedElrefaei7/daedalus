@@ -46,6 +46,64 @@ def markdown(text: str) -> str:
     return _MD.render(text or "")
 
 
+# Notes (commit 14b): the same settings, plus wikilinks that open in the drawer ---------------------------------
+
+def _wikilink_rule(state, silent: bool) -> bool:
+    src, pos = state.src, state.pos
+    if not src.startswith("[[", pos):
+        return False
+    end = src.find("]]", pos + 2)
+    inner = src[pos + 2:end] if end >= 0 else ""
+    if not inner.strip() or "\n" in inner or "[" in inner or "]" in inner:
+        return False
+    if not silent:
+        token = state.push("wikilink", "", 0)
+        token.meta = {"inner": inner}
+    state.pos = end + 2
+    return True
+
+
+def wikilink(inner: str) -> str:
+    """``[[target|label]]`` as a drawer link: an anchor the page handles itself, never a URL."""
+    target = inner.split("|", 1)[0].split("#", 1)[0].strip()
+    label = inner.split("|", 1)[1].strip() if "|" in inner else inner.strip()
+    return (f'<a href="#" class="wikilink" data-link="{html.escape(target, quote=True)}">'
+            f"{html.escape(label)}</a>")
+
+
+def _note_markdown() -> MarkdownIt:
+    md = _markdown()
+    md.inline.ruler.before("link", "wikilink", _wikilink_rule)
+    md.add_render_rule("wikilink", lambda renderer, tokens, idx, options, env: wikilink(tokens[idx].meta["inner"]))
+    return md
+
+
+_NOTE = _note_markdown()
+_WIKILINK = re.compile(r"^\[\[([^\[\]\n]+)\]\]$")
+
+
+def note_markdown(text: str) -> str:
+    """A vault note's body (or a plan's): ★ the same rules as model output (notes hold uploaded and agent-written
+    text, so they're untrusted too: no raw HTML, links only http, https, mailto), plus wikilinks as drawer links."""
+    return _NOTE.render(text or "")
+
+
+def _value(v) -> str:
+    if isinstance(v, list):
+        return ", ".join(_value(x) for x in v) or "[]"
+    if isinstance(v, dict):
+        return "{" + ", ".join(f"{html.escape(str(k))}: {_value(x)}" for k, x in v.items()) + "}"
+    s = str(v)
+    m = _WIKILINK.match(s.strip())
+    return wikilink(m.group(1)) if m else html.escape(s)
+
+
+def frontmatter(fm: dict) -> str:
+    """A note's frontmatter as an escaped table; wikilink values open in the drawer."""
+    rows = "".join(f"<tr><th>{html.escape(str(k))}</th><td>{_value(v)}</td></tr>" for k, v in fm.items())
+    return f'<table class="fm">{rows}</table>' if rows else ""
+
+
 _STYLE_WORD = re.compile(r"^[a-z]+$")
 
 

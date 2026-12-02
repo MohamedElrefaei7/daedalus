@@ -1,0 +1,379 @@
+"""What the browser's panels show (commit 14b): the context tree and set, Claude's reads, the plans and a plan in
+detail, and a note for the drawer. Read-only: every change a panel makes is a slash command, dispatched through the
+one registry (``commands.REGISTRY``), so the panels add no new way to change anything.
+
+The REPL's ``/context``, ``/context log`` and the plans' version diff use the same functions, so both front ends
+show the same numbers.
+"""
+
+from __future__ import annotations
+
+import difflib
+import os
+from dataclasses import replace
+from typing import Any
+
+import yaml
+
+from daedalus.core import context, index, notes, plans, planruns, queue, tools
+from daedalus.core.policy import Op, PolicyError, authorize, secret_match
+from daedalus.core.registry import SHARED_NAME
+from daedalus.core.session import Session
+
+ROOTS = ("vault", "code", "shared")
+SHARED_WHY = "the shared vault is always in scope: a context set holds the project's own notes and code"
+
+
+class PanelError(ValueError):
+    """A panel asked for something that isn't there or can't be shown; the message says which."""
+
+
+def _claude(session: Session) -> Session:
+    return session if session.deny_secrets else replace(session, deny_secrets=True)
+
+
+def _secret_why(rel: str) -> str | None:
+    hit = secret_match(rel)
+    if hit is None:
+        return None
+    return f"'{hit[0]}' matches the secrets deny list ({hit[1]}): Claude can't read it, so it can't be in a set"
+
+
+# The tree ----------------------------------------------------------------------------------------------
+
+def checkout_files(session: Session) -> dict[str, bool]:
+    """Every file in the checkout a tree may show, mapped to whether git tracks it: tracked files plus untracked
+    ones that aren't ignored. Never .git, .obsidian, or the checkout's vault/."""
+    repo = session.active_repo
+    tracked = {p for p in tools.git(repo, "ls-files", "-z", "--cached").split("\0") if p}
+    others = {p for p in tools.git(repo, "ls-files", "-z", "--others", "--exclude-standard").split("\0") if p}
+    out: dict[str, bool] = {}
+    for rel in tracked | others:
+        parts = rel.split("/")
+        if any(s.casefold() in (".git", ".obsidian") for s in parts) or context._under_vault(session, rel):
+            continue
+        out[rel] = rel in tracked
+    return out
+
+
+def _size(path) -> int:
+    try:
+        return os.stat(path).st_size
+    except OSError:
+        return 0
+
+
+def _clean_dir(rel_dir: str) -> str:
+    rel_dir = (rel_dir or "").strip().strip("/")
+    if rel_dir and (rel_dir.startswith(".") and rel_dir.split("/")[0] in (".", "..") or ".." in rel_dir.split("/")):
+        raise PanelError(f"{rel_dir!r} isn't a folder in the tree")
+    return f"{rel_dir}/" if rel_dir else ""
+
+
+def code_children(session: Session, rel_dir: str) -> list[dict[str, Any]]:
+    """One folder of the checkout: its folders, then its files, each with its size and whether it can be checked."""
+    prefix = _clean_dir(rel_dir)
+    files = checkout_files(session)
+    dirs: dict[str, dict[str, Any]] = {}
+    leaves: list[dict[str, Any]] = []
+    repo = session.active_repo
+    for rel, tracked in sorted(files.items()):
+        if not rel.startswith(prefix):
+            continue
+        head, slash, _ = rel[len(prefix):].partition("/")
+        if slash:
+            d = dirs.setdefault(head, {"name": head, "path": f"{prefix}{head}/", "kind": "dir", "chars": 0,
+                                       "files": 0, "untracked": 0})
+            d["chars"] += _size(repo / rel)
+            d["files"] += 1
+            d["untracked"] += 0 if tracked else 1
+            continue
+        why = _secret_why(rel)
+        chars = _size(repo / rel)
+        leaves.append({"name": head, "path": rel, "kind": "file", "chars": chars, "tokens": context.tokens(chars),
+                       "tracked": tracked, "checkable": why is None, "why": why})
+    out = []
+    for d in sorted(dirs.values(), key=lambda d: d["name"]):
+        why = _secret_why(d["path"].rstrip("/"))
+        if why is None:
+            if not context.dir_files(session, d["path"])[0]:
+                why = "no tracked file in it that Claude may read: a folder entry stands for tracked files only"
+        d.update(tokens=context.tokens(d["chars"]), checkable=why is None, why=why, tracked=d["untracked"] == 0)
+        out.append(d)
+    return out + leaves
+
+
+def note_children(session: Session, vault: str, rel_dir: str, checkable: bool = True) -> list[dict[str, Any]]:
+    """One folder of a vault: its folders, then its notes, each note with its size and its ``code:`` links."""
+    prefix = _clean_dir(rel_dir)
+    root = session.vault_root(vault)
+    dirs: dict[str, dict[str, Any]] = {}
+    leaves: list[dict[str, Any]] = []
+    for rel, _ in index.walk_markdown(root):
+        if not rel.startswith(prefix):
+            continue
+        head, slash, _ = rel[len(prefix):].partition("/")
+        if slash:
+            d = dirs.setdefault(head, {"name": head, "path": f"{vault}:{prefix}{head}/", "kind": "dir", "chars": 0,
+                                       "files": 0})
+            d["chars"] += _size(root / rel)
+            d["files"] += 1
+            continue
+        why = _secret_why(rel)
+        try:
+            text = (root / rel).read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            text = ""
+        links = tools.code_links(text) if why is None else []
+        leaves.append({"name": head, "path": f"{vault}:{rel}", "kind": "note", "chars": len(text),
+                       "tokens": context.tokens(len(text)), "checkable": checkable and why is None,
+                       "why": why if why else (None if checkable else SHARED_WHY),
+                       "code": [{"path": p, "exists": (session.active_repo / p).exists()} for p in links]})
+    out = []
+    for d in sorted(dirs.values(), key=lambda d: d["name"]):
+        why = _secret_why(d["path"].partition(":")[2].rstrip("/"))
+        # A set holds notes, never a note folder: a vault folder isn't checkable itself.
+        d.update(tokens=context.tokens(d["chars"]), checkable=False,
+                 why=why or ("a set holds notes, not note folders: check the notes in it" if checkable
+                             else SHARED_WHY))
+        out.append(d)
+    return out + leaves
+
+
+def tree(session: Session, root: str, rel_dir: str = "") -> dict[str, Any]:
+    """One folder of one root: ``vault`` (the active project's notes), ``code`` (the checkout), or ``shared``."""
+    if root == "code":
+        children = code_children(session, rel_dir)
+    elif root == "vault":
+        children = note_children(session, session.active, rel_dir)
+    elif root == "shared":
+        children = note_children(session, SHARED_NAME, rel_dir, checkable=False)
+    else:
+        raise PanelError(f"no tree root {root!r}: one of {', '.join(ROOTS)}")
+    return {"root": root, "dir": _clean_dir(rel_dir), "project": session.active, "children": children}
+
+
+# The set ---------------------------------------------------------------------------------------------
+
+def context_view(session: Session) -> dict[str, Any]:
+    """The active set as /context shows it: each entry's size, the total, the soft cap, and the saved sets."""
+    project = session.active
+    current = context.active(project)
+    saved = context.saved(project)
+    changed = bool(current.name) and any(n == current.name and tuple(e) != current.entries for n, e, _ in saved)
+    sizes, skipped = context.sizes(session, current.entries) if current.entries else ([], [])
+    entries = [{"kind": s.entry.kind, "path": s.entry.path, "chars": s.chars, "tokens": context.tokens(s.chars),
+                "files": s.files, "is_dir": s.entry.is_dir, "problems": list(s.problems)} for s in sizes]
+    total = sum(s.chars for s in sizes)
+    cap = context.soft_cap(session)
+    return {"project": project, "name": current.name, "changed_since": changed, "entries": entries,
+            "skipped": skipped, "total_chars": total, "total_tokens": context.tokens(total), "soft_cap": cap,
+            "over": total > cap,
+            "saved": [{"name": n, "entries": len(e), "updated": u, "active": n == current.name}
+                      for n, e, u in saved]}
+
+
+# Claude's reads ----------------------------------------------------------------------------------------
+
+def reads_view(session: Session) -> dict[str, Any]:
+    """The latest read window, as /context log shows it: refused reads, then outside reads (most characters first),
+    then reads in the set; each path with its total characters, its tools, and its reasons."""
+    project = session.active
+    w = context.latest_window(project)
+    if w is None:
+        return {"project": project, "window": None, "refused": [], "outside": [], "inside": [],
+                "budget": context._budget(session)}
+    rows = context.reads(project, w.id)
+    refused = context.reads(project, w.id, refused=True)
+    current = context.active(project).entries
+    groups: dict[bool, list[dict[str, Any]]] = {}
+    for inside in (False, True):
+        group: dict[tuple[str, str], dict[str, Any]] = {}
+        for r in rows:
+            if r.in_set != inside:
+                continue
+            g = group.setdefault((r.kind, r.target), {"kind": r.kind, "target": r.target, "chars": 0, "n": 0,
+                                                      "tools": [], "reasons": []})
+            g["chars"] += r.chars
+            g["n"] += 1
+            if r.tool not in g["tools"]:
+                g["tools"].append(r.tool)
+            if r.reason and r.reason not in g["reasons"]:
+                g["reasons"].append(r.reason)
+        ordered = sorted(group.values(), key=lambda g: (-g["chars"], g["target"]))
+        for g in ordered:
+            g["in_set_now"] = context.in_set(current, g["kind"], g["target"])
+        groups[inside] = ordered
+    return {"project": project,
+            "window": {"id": w.id, "opened_by": w.opened_by, "opened_at": w.opened_at, "pid": w.pid,
+                       "reads": len(rows), "refused": len(refused)},
+            "refused": [{"tool": r.tool, "kind": r.kind, "target": r.target, "refusal": r.refusal,
+                         "reason": r.reason} for r in refused],
+            "outside": groups[False], "inside": groups[True], "budget": context._budget(session)}
+
+
+# Plans -----------------------------------------------------------------------------------------------
+
+def _row(p: queue.Proposal | None, content: str, rel_path: str, status: str) -> dict[str, Any]:
+    pv = plans.view(content, rel_path)
+    fm = plans._fm_of(content)
+    return {"id": p.id if p else None, "slug": pv.slug, "version": pv.version, "rel_path": rel_path,
+            "status": status, "source": p.source if p else str(fm.get("source", "")), "tasks": len(pv.tasks),
+            "new": sum(d.is_new for d in pv.decisions), "decisions": len(pv.decisions),
+            "created": p.created_at if p else str(fm.get("created", ""))}
+
+
+def _note_content(session: Session, rel_path: str) -> str:
+    try:
+        return (session.active_vault / rel_path).read_text(encoding="utf-8")
+    except OSError:
+        return ""
+
+
+def plans_view(session: Session) -> dict[str, Any]:
+    """The list /plans shows: pending, then approved (with run status), then rejected and not yet revised, then
+    closed (approved plans whose run branch was merged)."""
+    listed = plans.list_plans(session)
+    out: dict[str, Any] = {"project": session.active, "pending": [], "approved": [], "rejected": [], "closed": []}
+    for e in listed["pending"]:
+        p = queue.get(e["id"])
+        out["pending"].append({**_row(p, p.content, p.rel_path, "pending"),
+                               "earlier": [{"version": v["version"], "status": v["status"], "reason": v["reason"]}
+                                           for v in e["chain"][:-1]]})
+    for e in listed["rejected"]:
+        p = queue.get(e["id"])
+        out["rejected"].append({**_row(p, p.content, p.rel_path, "rejected"), "reason": e["rejection_reason"]})
+    for e in listed["approved"]:
+        p = queue.get(e["id"]) if e["id"] else None
+        row = {**_row(p, _note_content(session, e["rel_path"]), e["rel_path"], "approved"), "run": e.get("run")}
+        closed = bool(e.get("run") and e["run"].get("merged_sha"))
+        out["closed" if closed else "approved"].append({**row, "status": "closed" if closed else "approved"})
+    return out
+
+
+def _resolve_plan(session: Session, plan_id: str) -> tuple[queue.Proposal | None, str, str]:
+    """(the proposal, its text, its rel_path) for a proposal id, or for an approved plan's rel_path."""
+    try:
+        p = queue.get(plan_id)
+    except (queue.ProposalError, KeyError):
+        p = None
+    if p is not None:
+        if p.vault != session.active or plans._parse_rel(p.rel_path) is None:
+            raise PanelError(f"{plan_id} isn't a plan in {session.active}")
+        text = _note_content(session, p.rel_path) if p.status == "applied" else p.content
+        return p, text or p.content, p.rel_path
+    if plans._parse_rel(plan_id) is not None and (session.active_vault / plan_id).is_file():
+        return None, _note_content(session, plan_id), plan_id
+    raise PanelError(f"no plan {plan_id!r} in {session.active}")
+
+
+DIFF_DROP = ("created", "status", "supersedes")  # always differ between versions; noise in the diff
+
+
+def canonical(text: str) -> str:
+    """A plan as canonical YAML, for the version diff: its frontmatter (sorted keys, the always-different ones
+    left out) and its body."""
+    raw, _ = notes.split_frontmatter(text)
+    fm = notes.load_frontmatter(raw)[0] if raw is not None else {}
+    data = {k: v for k, v in fm.items() if k not in DIFF_DROP}
+    data["body"] = plans.view(text, "plans/x-v1.md").body  # without the "# <slug> v<N>" title, which always differs
+    return yaml.safe_dump(data, sort_keys=True, allow_unicode=True, width=100, default_flow_style=False)
+
+
+def version_diff(session: Session, slug: str, version: int) -> list[dict[str, str]] | None:
+    """The line diff of v<N-1> and v<N>'s canonical YAML, or None for a first version."""
+    if version < 2:
+        return None
+    chain = {v.version: v for v in plans.versions(session, slug)}
+    prev, cur = chain.get(version - 1), chain.get(version)
+    if prev is None or cur is None:
+        return None
+
+    def text_of(v) -> str:
+        if v.id:
+            p = queue.get(v.id)
+            return _note_content(session, p.rel_path) if p.status == "applied" else p.content
+        return _note_content(session, v.rel_path)
+
+    lines = difflib.unified_diff(canonical(text_of(prev)).splitlines(), canonical(text_of(cur)).splitlines(),
+                                 f"{slug}-v{version - 1}", f"{slug}-v{version}", lineterm="", n=2)
+    out = []
+    for line in lines:
+        kind = ("head" if line.startswith(("---", "+++", "@@")) else "add" if line.startswith("+")
+                else "del" if line.startswith("-") else "same")
+        out.append({"kind": kind, "text": line})
+    return out
+
+
+def approval_question(new: int, slug: str, version: int) -> str:
+    """What /approve asks before it writes anything (and what the panel's tick answers)."""
+    return (f"Accept {new} new decision{'s' if new != 1 else ''} as precedent? [y/N] " if new else
+            f"Approve plan {slug}-v{version}? [y/N] ")
+
+
+def plan_detail(session: Session, plan_id: str) -> dict[str, Any]:
+    """One plan for the detail view: decisions (NEW first in importance, each with its basis and consequences),
+    tasks, the context it was built from, and what changed from the previous version."""
+    p, text, rel_path = _resolve_plan(session, plan_id)
+    pv = plans.view(text, rel_path)
+    status = "approved" if p is None or p.status == "applied" else p.status
+    used = list(pv.context_used)
+    new = sum(d.is_new for d in pv.decisions)
+    run = planruns.summary_for(session.active, p.id) if p is not None and p.status == "applied" else None
+    return {
+        "id": p.id if p else None, "slug": pv.slug, "version": pv.version, "rel_path": rel_path, "status": status,
+        "reason": p.status_reason if p and p.status == "rejected" else None,
+        "source": p.source if p else str(plans._fm_of(text).get("source", "")),
+        "created": p.created_at if p else None, "spec": pv.spec, "supersedes": pv.supersedes, "run": run,
+        "decisions": [{"category": d.category, "choice": d.choice, "basis": d.basis, "new": d.is_new,
+                       "consequences": d.consequences} for d in pv.decisions],
+        "new": new, "question": approval_question(new, pv.slug, pv.version),
+        "tasks": [{"id": t.id, "summary": t.summary, "files": list(t.files), "red_test": list(t.red_test),
+                   "red_test_note": t.red_test_note, "done_when": t.done_when,
+                   "max_iterations": t.max_iterations, "budget_usd": t.budget_usd, "protected": list(t.protected)}
+                  for t in pv.tasks],
+        "context_used": {
+            "outside": [{"target": str(u.get("note") or u.get("path")), "reason": u.get("reason")}
+                        for u in used if not u.get("in_set")],
+            "refused": [{"target": str(u.get("note") or u.get("path")), "tool": u.get("tool"),
+                         "refusal": u.get("refusal"), "reason": u.get("reason")} for u in pv.refused_reads],
+            "inside": [{"target": str(u.get("note") or u.get("path"))} for u in used if u.get("in_set")],
+            "recorded": bool(used)},
+        "body": pv.body,
+        "diff": version_diff(session, pv.slug, pv.version),
+    }
+
+
+# A note, for the drawer ----------------------------------------------------------------------------------
+
+def link_target(link: str) -> str:
+    """A wikilink's target, without brackets, alias, or heading."""
+    s = link.strip()
+    if s.startswith("[[") and s.endswith("]]"):
+        s = s[2:-2]
+    return s.split("|", 1)[0].split("#", 1)[0].strip()
+
+
+def note(session: Session, ref: str) -> dict[str, Any]:
+    """A note by ``vault:path`` or wikilink target, read through the path policy as a Claude-facing session
+    (so the secrets list applies here too). The text is returned raw: the server renders it safely."""
+    claude = _claude(session)
+    target = link_target(ref)
+    if not target:
+        raise PanelError("name a note")
+    try:
+        m = tools.resolve_ref(claude, target)
+        auth = authorize(session.vault_root(m.vault) / m.rel_path, Op.READ, claude)
+    except PolicyError as e:
+        raise PanelError(f"{target}: refused by rule {e.rule}: {e.reason}") from None
+    except tools.RefError as e:
+        raise PanelError(str(e)) from None
+    text = auth.path.read_text(encoding="utf-8")
+    raw, body = notes.split_frontmatter(text)
+    fm = notes.load_frontmatter(raw)[0] if raw is not None else {}
+    return {"ref": f"{m.vault}:{m.rel_path}", "vault": m.vault, "rel_path": m.rel_path, "path": str(auth.path),
+            "frontmatter": fm if isinstance(fm, dict) else {}, "body": body}
+
+
+__all__ = ["ROOTS", "PanelError", "tree", "context_view", "reads_view", "plans_view", "plan_detail", "note",
+           "approval_question", "canonical", "version_diff", "checkout_files"]

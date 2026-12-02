@@ -33,7 +33,8 @@ class Clock:
 
 
 def make_server(w, fake, *, cfg: Config | None = None, clock: Callable[[], float] | None = None,
-                idle_minutes: int = 30, user_css=None, auth_timeout: float = 0.5, registry=None) -> Server:
+                idle_minutes: int = 30, user_css=None, auth_timeout: float = 2.0, registry=None,
+                **kw) -> Server:
     state_file = w.root / "state.json"
     if not state_file.exists():
         state_file.write_text(json.dumps({"active": "alpha", "pulled": ["beta"]}))
@@ -41,7 +42,8 @@ def make_server(w, fake, *, cfg: Config | None = None, clock: Callable[[], float
     return Server(lambda ui: App(session, cfg or Config(), fake.client(), ui, registry_path=w.registry_path,
                                  state_path=state_file),
                   token=TOKEN, port=PORT, idle_minutes=idle_minutes, clock=clock or time.monotonic,
-                  user_css=user_css or (w.root / "no-ui.css"), auth_timeout=auth_timeout, registry=registry)
+                  user_css=user_css or (w.root / "no-ui.css"), auth_timeout=auth_timeout, registry=registry,
+                  **{"upload_root": w.root / "uploads", **kw})
 
 
 @contextmanager
@@ -116,6 +118,30 @@ def say(ws, text: str) -> None:
 
 def command(ws, line: str) -> None:
     ws.send_json({"v": 1, "type": "command", "line": line})
+
+
+def action(ws, name: str, args: dict, aid: str = "a1", seen: list | None = None) -> dict:
+    """A panel action; returns its action_done (sent after the job ends, or at once when it's refused)."""
+    ws.send_json({"v": 1, "type": "action", "id": aid, "name": name, "args": args})
+    return until(ws, lambda m: m["type"] == "action_done" and m["id"] == aid, seen=seen)
+
+
+def spy_registry() -> tuple[dict, list[tuple[str, str]]]:
+    """The one registry, each command wrapped to record (name, rest) before it runs."""
+    from daedalus.app import commands
+
+    calls: list[tuple[str, str]] = []
+    reg = {}
+    for name, cmd in commands.REGISTRY.items():
+        def run(app, a, _orig=cmd.run):
+            calls.append((a.name, a.rest))
+            return _orig(app, a)
+        reg[name] = commands.Command(name, run)
+    return reg, calls
+
+
+def auth_headers(**extra) -> dict:
+    return {"authorization": f"Bearer {TOKEN}", "origin": ORIGIN, **extra}
 
 
 def any_of(msgs: list[dict], kind: str) -> list[dict]:

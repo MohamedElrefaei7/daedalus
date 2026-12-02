@@ -39,7 +39,47 @@
       <button type="submit" id="send">Send</button>
     </form>
   </main>
+  <aside id="panel">
+    <nav id="tabs">
+      <button type="button" class="tab active" data-tab="context">Context</button>
+      <button type="button" class="tab" data-tab="reads">Reads</button>
+      <button type="button" class="tab" data-tab="plans">Plans <span id="plans-badge" class="badge" hidden></span></button>
+    </nav>
+    <section id="tab-context" class="tabpane">
+      <div class="toolbar">
+        <input id="tree-filter" type="search" placeholder="filter by name" autocomplete="off">
+        <button id="tree-refresh" type="button" class="quiet" title="list the vault and the checkout again">Refresh</button>
+      </div>
+      <div class="toolbar">
+        <select id="sets" title="saved context sets"></select>
+        <button id="set-use" type="button" class="quiet">Use</button>
+        <input id="set-name" type="text" placeholder="save as…" autocomplete="off">
+        <button id="set-save" type="button" class="quiet">Save</button>
+      </div>
+      <div id="tree" class="mono"></div>
+      <footer id="ctx-footer">
+        <div id="ctx-total" class="mono"></div>
+        <meter id="ctx-meter" min="0" value="0"></meter>
+        <div id="ctx-warn" hidden></div>
+        <div id="ctx-result" class="action-result"></div>
+      </footer>
+    </section>
+    <section id="tab-reads" class="tabpane" hidden><div id="reads"></div></section>
+    <section id="tab-plans" class="tabpane" hidden>
+      <div id="plans-list"></div>
+      <div id="plan-detail" hidden></div>
+    </section>
+  </aside>
 </div>
+<aside id="drawer" hidden>
+  <header>
+    <span id="drawer-title" class="mono"></span>
+    <button id="drawer-obsidian" type="button" class="quiet">Open in Obsidian</button>
+    <button id="drawer-close" type="button" class="quiet">Close</button>
+  </header>
+  <div id="drawer-body" class="md"></div>
+</aside>
+<div id="drop-hint" hidden>Drop to add to the vault's sources/ (the same as /add)</div>
 <dialog id="confirm">
   <form id="confirm-form">
     <p id="confirm-prompt" class="mono"></p>
