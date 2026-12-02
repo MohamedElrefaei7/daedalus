@@ -135,7 +135,9 @@ def test_a_cancelled_reply_is_still_metered(gworld, fake) -> None:
         again = idle_after_job(ws)
     assert not any_of(msgs, "message_done"), "the cut reply never settles"
     assert "interrupted (cancelled); recorded as an estimate" in text_of(msgs)
-    (row, second) = ledger.rows(session_id=srv.app.session_id)
+    rows = ledger.rows(session_id=srv.app.session_id)
+    assert len(rows) == 2, f"the cancelled call's ledger row is missing: {len(rows)} row(s) for 2 calls"
+    row, second = rows
     assert row["estimated"] == 1 and row["cost_usd"] > 0 and row["completion"] > 0
     assert any_of(again, "message_done"), "the next message works: the cancel was for that reply only"
     final = any_of(again, "meter")[-1]
@@ -259,6 +261,38 @@ def test_a_second_tab_is_read_only_until_it_takes_over(gworld, fake) -> None:
             command(third, "/pending")
             assert "no pending proposals" in text_of(idle_after_job(third))
     assert fake.requests == []
+
+
+def test_a_tab_without_the_session_can_change_nothing(gworld, fake) -> None:
+    """14b A1, break 8 target: a second tab that hasn't taken over sends say, command and confirm_response (even
+    the right answer to the live tab's open question); each gets an error, and nothing reaches DeepSeek or the
+    queue."""
+    import sys
+    from pathlib import Path
+
+    sys.path.insert(0, str(Path(__file__).parents[1] / "core"))
+    from test_plans import BODY, good, plan_world
+
+    from daedalus.core import plans, queue
+
+    plan_world(gworld)
+    v1 = plans.submit(gworld.session, "claude", "mathx", good(), BODY, session_cap_usd=1.0).proposal
+    srv = make_server(gworld, fake)
+    with client(srv) as c, tab(c) as (live, _):
+        command(live, f"/approve {v1.id}")
+        asked = until(live, "confirm_request")
+        with tab(c) as (second, hello):
+            assert hello["role"] == "readonly"
+            say(second, "hello")
+            command(second, "/pending")
+            second.send_json({"v": 1, "type": "confirm_response", "id": asked["id"], "answer": "y"})
+            errors = [until(second, "error")["message"] for _ in range(3)]
+        assert all(e.startswith("This tab is read-only") for e in errors), errors
+        assert queue.get(v1.id).status == "pending", "the read-only tab's y answered nothing"
+        live.send_json({"v": 1, "type": "cancel"})
+        out = idle_after_job(live)
+    assert f"not approved; {v1.id} stays pending" in text_of(out)
+    assert queue.get(v1.id).status == "pending" and fake.requests == []
 
 
 def test_the_server_exits_when_idle(gworld, fake) -> None:

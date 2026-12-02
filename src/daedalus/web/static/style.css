@@ -68,7 +68,8 @@ html, body {
 
 .mono, code, pre, kbd, samp { font-family: var(--mono); font-size: var(--mono-size); }
 
-#app { display: flex; height: 100vh; }
+body { display: flex; flex-direction: column; }
+#app { display: flex; flex: 1; min-height: 0; }
 
 #sidebar {
   width: var(--sidebar-width);
@@ -119,14 +120,18 @@ main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
 #project-name { font-weight: 600; }
 #meter { margin-left: auto; color: var(--muted); white-space: pre; }
 
+/* A tab without the session: full width, at the top, impossible to miss. */
 #banner {
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: var(--gap);
-  padding: var(--gap-small) var(--gap);
-  background: var(--user-bg);
-  border-bottom: var(--border-width) solid var(--border);
+  padding: var(--gap) var(--gap);
+  background: var(--warn);
+  color: var(--accent-text);
+  font-weight: 600;
 }
+#banner button { background: var(--bg); color: var(--text); font-weight: 600; }
 #banner[hidden] { display: none; }
 
 #log {

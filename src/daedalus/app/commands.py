@@ -601,8 +601,13 @@ def context_adopt(app: App) -> None:
     if not offered:
         app.plain(f"nothing to adopt: Claude's latest window in {project} has no reads outside the set.")
         return
-    for target in offered:
-        answer = app.ask_line(f"add {target} to {project}'s context set? [y/n] ", frontend.YES_NO).strip().lower()
+    for n, target in enumerate(offered):
+        try:
+            answer = app.ask_line(f"add {target} to {project}'s context set? [y/n] ", frontend.YES_NO).strip().lower()
+        except (EOFError, KeyboardInterrupt):  # declined: the rest are left out
+            for rest in offered[n:]:
+                app.say(f"  left out {rest}", "dim")
+            break
         if answer != "y":
             app.say(f"  left out {target}", "dim")
             continue

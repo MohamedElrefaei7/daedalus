@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 JS_TESTS = Path(__file__).parent / "js" / "frontend.test.mjs"
+JS_CASES = 6  # every case must run: a file that stops loading early would otherwise pass
 
 
 def test_the_page_logic_with_node() -> None:
@@ -19,4 +20,4 @@ def test_the_page_logic_with_node() -> None:
     proc = subprocess.run([node, "--test", "--test-reporter=tap", str(JS_TESTS)], capture_output=True, text=True,
                           timeout=120, cwd=Path(__file__).parents[2])
     assert proc.returncode == 0, proc.stdout + proc.stderr
-    assert "# pass 5" in proc.stdout and "# fail 0" in proc.stdout, proc.stdout
+    assert f"# pass {JS_CASES}" in proc.stdout and "# fail 0" in proc.stdout, proc.stdout

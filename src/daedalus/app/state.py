@@ -167,12 +167,13 @@ class App:
                 default = self.commit_message(changes)
                 try:
                     message = self.ask_line(f"message [{default}]: ").strip() or default
-                except (EOFError, KeyboardInterrupt):
-                    message = default
-                sha = worktree.commit(self.session, message)
-                committed = (sha, message)
-                self.say(f"committed {sha[:7]} on {rec.branch}: {message}", "green")
-            else:
+                except (EOFError, KeyboardInterrupt):  # declined: commit nothing (Enter takes the default)
+                    message, yes = None, False
+                if message is not None:
+                    sha = worktree.commit(self.session, message)
+                    committed = (sha, message)
+                    self.say(f"committed {sha[:7]} on {rec.branch}: {message}", "green")
+            if not yes:
                 self.plain(f"Left them uncommitted in the worktree; /code {rec.slug} picks them up again.")
         self.session = dataclasses.replace(self.session, worktree=None)
         self.agent = Agent(self.session, self.ds, self.cfg, self.session_id, meter=coder.meter)
@@ -235,8 +236,12 @@ class App:
                             after_approve(done)
                     elif choice in ("r", "reject"):
                         reason = ""
-                        while not reason:
-                            reason = self.ask_line("reason: ").strip()
+                        try:
+                            while not reason:
+                                reason = self.ask_line("reason: ").strip()
+                        except (EOFError, KeyboardInterrupt):  # declined: nothing rejected
+                            self.plain(f"not rejected; {p.id} and the rest stay pending.")
+                            return
                         self.plain(f"rejected {reject(p.id, reason).id}: {reason}")
                     elif choice in ("s", "skip", ""):
                         self.plain(f"skipped {p.id}; it stays pending (/pending lists it).")

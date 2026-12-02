@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 
 import { KEY, takeToken } from "../../../src/daedalus/web/static/token.js";
 import { commonPrefix, complete, matches } from "../../../src/daedalus/web/static/complete.js";
+import { controls } from "../../../src/daedalus/web/static/session.js";
 
 function fakes(hash) {
   const store = new Map();
@@ -57,4 +58,18 @@ test("Tab completes one match with a space, and several to their common prefix",
   assert.equal(complete("/c", COMMANDS), "/co");
   assert.equal(complete("/zzz", COMMANDS), "/zzz");
   assert.equal(commonPrefix(["/code", "/cost"]), "/co");
+});
+
+test("a tab without the session can't type, complete, send or act (14b A1)", () => {
+  for (const role of ["readonly", null, undefined]) {
+    const c = controls({ role, ended: false, busy: false });
+    assert.deepEqual([c.live, c.input, c.send, c.stop, c.completion, c.actions], [false, false, false, false, false, false],
+      String(role));
+  }
+  const ended = controls({ role: "live", ended: true, busy: false });
+  assert.equal(ended.input || ended.actions, false);
+  const live = controls({ role: "live", ended: false, busy: false });
+  assert.deepEqual([live.input, live.send, live.completion, live.actions, live.stop], [true, true, true, true, false]);
+  const busy = controls({ role: "live", ended: false, busy: true });
+  assert.deepEqual([busy.input, busy.send, busy.actions, busy.stop], [true, false, false, true]);
 });

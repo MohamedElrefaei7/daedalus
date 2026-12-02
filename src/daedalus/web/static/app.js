@@ -3,6 +3,7 @@
 // text (textContent), and the rendered HTML replaces it when the reply ends.
 import { takeToken } from "./token.js";
 import { complete, matches } from "./complete.js";
+import { controls } from "./session.js";
 
 const V = 1;
 const $ = (id) => document.getElementById(id);
@@ -126,7 +127,7 @@ function renderProjects(m) {
     btn.className = "vault" + (proj.active ? " active" : "") + (proj.pulled ? " pulled" : "");
     btn.textContent = proj.name + (proj.pulled ? "  (pulled)" : "");
     btn.title = proj.active ? "the active project" : `switch to ${proj.name} (/vault ${proj.name}: a fresh conversation)`;
-    btn.disabled = proj.active || role !== "live";
+    btn.disabled = proj.active || !controls({ role, ended, busy }).actions;
     btn.addEventListener("click", () => sendCommand(`/vault ${proj.name}`));
     li.appendChild(btn);
     els.projects.appendChild(li);
@@ -143,7 +144,7 @@ function onHello(m) {
   els.coding.textContent = m.coding ? `coding on ${m.coding}` : "";
   renderProjects(m);
   if (role === "readonly") {
-    showBanner("Another tab has this session. This one is read-only.");
+    showBanner("Another tab has this session. This tab is read-only until you take over.");
   } else {
     els.banner.hidden = true;
   }
@@ -157,10 +158,14 @@ function showBanner(text, canTakeOver = true) {
 }
 
 function setEnabled() {
-  const live = role === "live" && !ended;
-  els.input.disabled = !live;
-  els.send.disabled = !live || busy;
-  els.stop.hidden = !busy || !live;
+  // ★ A tab without the session can't act: everything is disabled here, not just refused by the server.
+  const c = controls({ role, ended, busy });
+  els.input.disabled = !c.input;
+  els.send.disabled = !c.send;
+  els.stop.hidden = !c.stop;
+  if (!c.completion) els.suggest.hidden = true;
+  for (const b of document.querySelectorAll("[data-action]")) b.disabled = !c.actions;
+  for (const b of els.projects.querySelectorAll("button")) b.disabled = b.classList.contains("active") || !c.actions;
 }
 
 function onConfirm(m) {
@@ -225,6 +230,8 @@ function sendCommand(text) {
 
 function connect(takeOver = false) {
   if (!token) {
+    role = null;
+    setEnabled();
     showBanner("No token: open the URL `daedalus ui` printed (it carries the token once).", false);
     return;
   }
@@ -264,7 +271,7 @@ els.dialog.addEventListener("cancel", (e) => {
 });
 
 function showSuggestions() {
-  const found = matches(els.input.value, commands);
+  const found = controls({ role, ended, busy }).completion ? matches(els.input.value, commands) : [];
   els.suggest.replaceChildren();
   els.suggest.hidden = found.length === 0 || found.length === commands.length;
   for (const c of found.slice(0, 12)) {
@@ -282,7 +289,7 @@ function showSuggestions() {
 
 els.input.addEventListener("input", showSuggestions);
 els.input.addEventListener("keydown", (e) => {
-  if (e.key === "Tab" && els.input.value.startsWith("/")) {
+  if (e.key === "Tab" && els.input.value.startsWith("/") && controls({ role, ended, busy }).completion) {
     e.preventDefault();
     els.input.value = complete(els.input.value, commands);
     showSuggestions();
@@ -295,7 +302,7 @@ els.input.addEventListener("keydown", (e) => {
 els.form.addEventListener("submit", (e) => {
   e.preventDefault();
   const text = els.input.value.trim();
-  if (!text || role !== "live" || busy) return;
+  if (!text || !controls({ role, ended, busy }).send) return;
   els.input.value = "";
   showSuggestions();
   if (text.startsWith("/")) {

@@ -9,6 +9,10 @@
 <script type="module" src="/static/app.js"></script>
 </head>
 <body>
+<div id="banner" role="alert" hidden>
+  <span id="banner-text"></span>
+  <button id="takeover" type="button">Take over</button>
+</div>
 <div id="app">
   <aside id="sidebar">
     <div class="brand">daedalus</div>
@@ -28,10 +32,6 @@
       <span id="meter" class="mono" title="this session's tokens and cost, and today's cost, against the caps"></span>
       <button id="stop" type="button" hidden>Stop</button>
     </header>
-    <div id="banner" hidden>
-      <span id="banner-text"></span>
-      <button id="takeover" type="button">Take over</button>
-    </div>
     <div id="log" aria-live="polite"></div>
     <form id="composer" autocomplete="off">
       <ul id="suggest" class="mono" hidden></ul>

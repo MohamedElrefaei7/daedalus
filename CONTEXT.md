@@ -590,6 +590,27 @@
   - The browser's ↑ shows billed input only; the live call's input joins on its final chunk.
 - **Live check (Part G), 2026-12-02:** run by Mohamed; it passed. He skipped the optional step 7 (the `ui.css` colour override). A second tab was read-only as designed. It wasn't obvious that "take over" is the button in the banner strip under the header, and a tab opened from the bare URL (after the page clears the token) has no token. It shows a "No token" banner with no button, and its input still accepts typing. Fixed in 14b, Part A1.
 
+### 2026-12-02 — Commit 14b Part A: 14a follow-ups (the read-only tab, safe declines, break 11's assertion)
+
+- **A1, a tab without the session can't act.** The page disables the input box, completion, the send button and every action button in any tab that isn't live (read-only, taken over, disconnected, or with no token), through `static/session.js`'s `controls()`, which has its own `node --test` case. The banner moved to the top of the page, full width, in the warning colour: "Another tab has this session. This tab is read-only until you take over." with the Take over button. The no-token tab from Mohamed's 14a live check now has its input disabled. Server test: a second authenticated socket that hasn't taken over sends `say`, `command`, and `confirm_response` (the right id and `y` for the live tab's open `/approve`). Each gets an error, the plan stays pending, and DeepSeek gets no request.
+- **A2, declining is always the safe choice.** The scan finds 10 prompt sites, and each has a row in `tests/terminal/test_declines.py` with a scenario that declines exactly there (EOFError, which is what `cancel` and idle shutdown deliver) and checks that nothing changed:
+
+  | Site | Prompt | Decline means |
+  |---|---|---|
+  | `App.leave_coding#1` | `commit them to <branch>? [Y/n]` | no: changes left in the worktree |
+  | `App.leave_coding#2` | `message [<default>]:` | nothing committed (**changed**: it used to commit with the default message; Enter still does) |
+  | `App.review#1` | `[a]pprove, [r]eject, or [s]kip?` | this proposal and the rest stay pending |
+  | `App.review#2` | `reason:` | not rejected; pending (**changed**: the EOFError used to escape the review) |
+  | `App.merge_worktree#1` | `Merge an unfinished plan run? [y/N]` | no: not merged, the run stays open |
+  | `LoopView.satisfied#1` | `[a]ccept as satisfied / [s]top?` | stop (held at the check-in), never accept |
+  | `LoopView.checkin#1` | `[c]ontinue, [r]edirect, or [s]top?` | stop (held at the check-in); scheduled and config check-ins alike |
+  | `LoopView.checkin#2` | `guidance for the next iteration:` | stop (held), no guidance stored |
+  | `context_adopt#1` | `add <path> to <project>'s context set? [y/n]` | no, for this path and every remaining one (**changed**: the EOFError used to end the command with a traceback-style error) |
+  | `approve_plan#1` | `Accept N new decisions as precedent? [y/N]` / `Approve plan <slug>-v<N>? [y/N]` | no: nothing written |
+
+  A check-in's decline was already a pause at the check-in (`stopped`/`checkin`, resumable), which is what "stop" means for a check-in. `test_every_confirm_site_has_a_row` fails when a call site has no row, or a row has no call site.
+- **A3:** `test_a_cancelled_reply_is_still_metered` looks the cancelled call's ledger row up and fails with "the cancelled call's ledger row is missing: 1 row(s) for 2 calls" instead of a `ValueError` from unpacking.
+
 ## Key decisions
 
 - ★ **One command layer, two front ends** (commit 14a). Every slash command is registered once in `daedalus.app.commands` and reaches a screen only through `emit`, `confirm` and `stream`; the REPL and the browser dispatch through the same registry, and a parity test fails if either accepts a command the other doesn't.
