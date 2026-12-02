@@ -646,11 +646,15 @@
   - The filter narrows only what's loaded. Open a folder to search inside it.
   - The read-only tab still loads the panels, but gets no events, and its controls are disabled.
   - Test servers' auth timeout is now 2 s, as in production (it was 0.5 s). One take-over run failed under load waiting for its hello, and didn't reproduce in four reruns.
-- **Live check:** pending, run by Mohamed (Part H).
+- **Live check:** Mohamed ran Part H on 2026-12-02. Everything passed except step 8, which is fixed in the next entry.
 
 ### 2026-12-02 — README.md, SPEC.md, AGENTS.md
 
 - Added three short root docs. `README.md` is one paragraph on what Daedalus is for. `SPEC.md` gives the goal, the non-goals, the parts, the rules that always hold, and the flow. `AGENTS.md` (the agents.md convention, for coding agents working on this repo) covers setup, tests, rules and commits. `CLAUDE.md` stays the full contract, and both new docs point to it. The root `AGENTS.md` isn't a vault `AGENTS.md`, and `tests/test_templates.py` doesn't read it.
+
+### 2026-12-02 — 14b live check: a second tab gets the token from the first
+
+- **Live check (Part H), 2026-12-02:** run by Mohamed. Everything passed except step 8: a new tab opened without the printed URL's `#t=` fragment showed "No token" and no Take over button. The token lives in each tab's `sessionStorage`, and the page clears it from the URL, so a tab opened from the bare address had none. **Fix:** a tab with no token asks the tabs already open over a `BroadcastChannel` (`askForToken` and `shareToken` in `static/token.js`). It keeps the answer in its own `sessionStorage`, then connects as usual (read-only, with Take over). BroadcastChannel reaches only the same origin (`127.0.0.1:<this launch's port>`), which serves only this page under a CSP that allows only its own scripts, and nothing is persisted. So the token goes nowhere a script on the page couldn't already read it. With no tab to answer within 600 ms, the banner says to open the printed URL. Two new `node --test` cases (15 in all): one gets the token from an open tab, and one gets nothing from no tab, a tab without a token, or a malformed answer. Checked in Chrome against the demo server: a tab opened on the bare address showed the read-only banner, and Take over moved the session to it.
 
 ## Key decisions
 

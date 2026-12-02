@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { KEY, takeToken } from "../../../src/daedalus/web/static/token.js";
+import { CHANNEL, KEY, askForToken, shareToken, takeToken } from "../../../src/daedalus/web/static/token.js";
 import { commonPrefix, complete, matches } from "../../../src/daedalus/web/static/complete.js";
 import { controls } from "../../../src/daedalus/web/static/session.js";
 
@@ -72,4 +72,35 @@ test("a tab without the session can't type, complete, send or act (14b A1)", () 
   assert.deepEqual([live.input, live.send, live.completion, live.actions, live.stop], [true, true, true, true, false]);
   const busy = controls({ role: "live", ended: false, busy: true });
   assert.deepEqual([busy.input, busy.send, busy.actions, busy.stop], [true, false, false, true]);
+});
+
+test("a tab opened without the token gets it from a tab already open", async () => {
+  const open = new BroadcastChannel(CHANNEL);
+  const fresh = new BroadcastChannel(CHANNEL);
+  try {
+    shareToken(open, TOKEN);
+    const f = fakes("");
+    assert.equal(await askForToken(fresh, f.storage, 2000), TOKEN);
+    assert.equal(f.store.get(KEY), TOKEN, "kept in this tab's sessionStorage");
+  } finally {
+    open.close();
+    fresh.close();
+  }
+});
+
+test("with no tab to answer, or only a bad answer, there's no token", async () => {
+  const fresh = new BroadcastChannel(CHANNEL);
+  const liar = new BroadcastChannel(CHANNEL);
+  try {
+    const f = fakes("");
+    assert.equal(await askForToken(fresh, f.storage, 100), null);
+    liar.onmessage = () => liar.postMessage({ type: "token", token: "<script>" });
+    assert.equal(await askForToken(fresh, f.storage, 200), null);
+    shareToken(liar, null);
+    assert.equal(await askForToken(fresh, f.storage, 100), null, "a tab without a token doesn't answer");
+    assert.equal(f.store.size, 0);
+  } finally {
+    fresh.close();
+    liar.close();
+  }
 });

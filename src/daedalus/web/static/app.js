@@ -1,7 +1,7 @@
 // The daedalus page (commit 14a). It shows what the server sends and sends what Mohamed types; it decides nothing.
 // ★ It inserts HTML only from the server's renderer (message_done, notice). While a reply streams, it's shown as
 // text (textContent), and the rendered HTML replaces it when the reply ends.
-import { takeToken } from "./token.js";
+import { CHANNEL, askForToken, shareToken, takeToken } from "./token.js";
 import { complete, matches } from "./complete.js";
 import { controls } from "./session.js";
 import { initPanels } from "./panels.js";
@@ -16,7 +16,8 @@ const els = {
   choices: $("confirm-choices"),
 };
 
-const token = takeToken(window.location, window.sessionStorage, window.history);
+let token = takeToken(window.location, window.sessionStorage, window.history);
+const tokenChannel = new BroadcastChannel(CHANNEL);
 let ws = null;
 let role = null;
 let commands = [];
@@ -262,7 +263,7 @@ function connect(takeOver = false) {
   if (!token) {
     role = null;
     setEnabled();
-    showBanner("No token: open the URL `daedalus ui` printed (it carries the token once).", false);
+    showBanner("No token, and no other open tab of this server shared one: open the URL `daedalus ui` printed.", false);
     return;
   }
   ws = new WebSocket(`ws://${window.location.host}/ws`);
@@ -343,7 +344,13 @@ els.form.addEventListener("submit", (e) => {
   }
 });
 
-connect(false);
+async function start() {
+  if (!token) token = await askForToken(tokenChannel, window.sessionStorage); // from a tab already open
+  shareToken(tokenChannel, token); // and this tab answers the next one
+  connect(false);
+}
+
+start();
 
 // Uploads (commit 14b): drop files on the chat or the panel. Each goes to /api/upload on its own, streamed, and the
 // server runs /add on it; /add's own lines arrive in the chat as for a typed /add.
