@@ -1,0 +1,3 @@
+# Daedalus
+
+Daedalus is my attempt at a coding assistant that remembers and stays under my control. Each project gets an Obsidian vault of plain markdown notes (goals, decisions, specs, components) that agents read before they act. A cheap model (DeepSeek) does the day-to-day chat and coding in a sandbox, and Claude writes plans from my specs. Nothing they produce lands until I approve it: notes go through a queue, plans become binding decisions only when I accept them, and code only reaches my branch when I merge it. The aim is to build projects faster without losing track of why things were decided, and without handing an agent the keys to my machine or my wallet.

@@ -648,6 +648,10 @@
   - Test servers' auth timeout is now 2 s, as in production (it was 0.5 s). One take-over run failed under load waiting for its hello, and didn't reproduce in four reruns.
 - **Live check:** pending, run by Mohamed (Part H).
 
+### 2026-12-02 — README.md, SPEC.md, AGENTS.md
+
+- Added three short root docs. `README.md` is one paragraph on what Daedalus is for. `SPEC.md` gives the goal, the non-goals, the parts, the rules that always hold, and the flow. `AGENTS.md` (the agents.md convention, for coding agents working on this repo) covers setup, tests, rules and commits. `CLAUDE.md` stays the full contract, and both new docs point to it. The root `AGENTS.md` isn't a vault `AGENTS.md`, and `tests/test_templates.py` doesn't read it.
+
 ## Key decisions
 
 - ★ **One command layer, two front ends** (commit 14a). Every slash command is registered once in `daedalus.app.commands` and reaches a screen only through `emit`, `confirm` and `stream`; the REPL and the browser dispatch through the same registry, and a parity test fails if either accepts a command the other doesn't.
