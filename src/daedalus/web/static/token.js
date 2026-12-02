@@ -2,8 +2,15 @@
 // never sends to the server. It moves to sessionStorage (this tab only) and the URL is cleared at once.
 export const KEY = "daedalus-token";
 export const CHANNEL = "daedalus-token";
-const FRAGMENT = /^#t=([A-Za-z0-9_-]{16,})$/;
-const TOKEN = /^[A-Za-z0-9_-]{16,}$/;
+// The launch token is 32 bytes from `secrets`, base64url: exactly 43 characters. Nothing else is a token (14c A2).
+const FRAGMENT = /^#t=([A-Za-z0-9_-]{43})$/;
+const TOKEN = /^[A-Za-z0-9_-]{43}$/;
+
+// An answer counts only with exactly the expected shape: {type: "token", token: <43 base64url characters>}.
+export function validAnswer(data) {
+  return !!data && typeof data === "object" && !Array.isArray(data) && Object.keys(data).sort().join() === "token,type" &&
+    data.type === "token" && typeof data.token === "string" && TOKEN.test(data.token);
+}
 
 export function takeToken(loc, storage, history) {
   const m = FRAGMENT.exec(loc.hash || "");
@@ -32,7 +39,7 @@ export function askForToken(channel, storage, ms = 600) {
   return new Promise((resolve) => {
     const timer = setTimeout(() => { channel.onmessage = null; resolve(null); }, ms);
     channel.onmessage = (e) => {
-      if (!e.data || e.data.type !== "token" || !TOKEN.test(e.data.token || "")) return;
+      if (!validAnswer(e.data)) return; // anything else is ignored, the same as no answer
       clearTimeout(timer);
       channel.onmessage = null;
       storage.setItem(KEY, e.data.token);

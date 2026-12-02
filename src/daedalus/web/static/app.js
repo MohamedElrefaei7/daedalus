@@ -1,12 +1,12 @@
 // The daedalus page (commit 14a). It shows what the server sends and sends what Mohamed types; it decides nothing.
 // ★ It inserts HTML only from the server's renderer (message_done, notice). While a reply streams, it's shown as
 // text (textContent), and the rendered HTML replaces it when the reply ends.
-import { CHANNEL, askForToken, shareToken, takeToken } from "./token.js";
+import { CHANNEL } from "./token.js";
+import { V, createSession } from "./boot.js";
 import { complete, matches } from "./complete.js";
 import { controls } from "./session.js";
 import { initPanels } from "./panels.js";
 
-const V = 1;
 const $ = (id) => document.getElementById(id);
 const els = {
   log: $("log"), input: $("input"), form: $("composer"), send: $("send"), stop: $("stop"), meter: $("meter"),
@@ -16,8 +16,6 @@ const els = {
   choices: $("confirm-choices"),
 };
 
-let token = takeToken(window.location, window.sessionStorage, window.history);
-const tokenChannel = new BroadcastChannel(CHANNEL);
 let ws = null;
 let role = null;
 let commands = [];
@@ -30,7 +28,7 @@ let actionSeq = 0;
 
 async function api(path, init = {}) {
   // The panels' reads: every /api request carries the token (the page's static files need none).
-  const r = await fetch(path, { ...init, headers: { ...(init.headers || {}), Authorization: `Bearer ${token}` } });
+  const r = await fetch(path, { ...init, headers: { ...(init.headers || {}), Authorization: `Bearer ${session.token()}` } });
   const body = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(body.error || `${r.status}`);
   return body;
@@ -259,35 +257,36 @@ function sendCommand(text) {
   send({ type: "command", line: text });
 }
 
-function connect(takeOver = false) {
-  if (!token) {
-    role = null;
-    setEnabled();
-    showBanner("No token, and no other open tab of this server shared one: open the URL `daedalus ui` printed.", false);
-    return;
-  }
-  ws = new WebSocket(`ws://${window.location.host}/ws`);
-  ws.addEventListener("open", () => ws.send(JSON.stringify({ v: V, type: "auth", token, take_over: takeOver })));
-  ws.addEventListener("message", (e) => {
+function noToken() {
+  role = null;
+  setEnabled();
+  showBanner("No token, and no other open tab of this server shared one: open the URL `daedalus ui` printed.", false);
+}
+
+function attach(sock) {
+  // The socket's handlers. Start-up and authentication are boot.js's (createSession), which sends only auth.
+  ws = sock;
+  sock.addEventListener("message", (e) => {
     const m = JSON.parse(e.data);
     if (m.v !== V) return;
     const h = handlers[m.type];
     if (h) h(m);
   });
-  ws.addEventListener("close", (e) => {
+  sock.addEventListener("close", (e) => {
+    if (sock !== ws) return; // a socket this tab already replaced
     role = null;
     closeConfirm(null);
     setEnabled();
     if (e.code === 4409) showBanner("Another tab took over this session.");
-    else if (e.code === 4401) showBanner("Not authorized: open the URL `daedalus ui` printed.", false);
+    else if (e.code === 4401) showBanner("Not authorized: asking the other open tabs for the token…", false);
     else if (!ended) showBanner("Disconnected from the daedalus server.", true);
   });
 }
 
-els.takeover.addEventListener("click", () => {
-  if (ws) ws.close();
+els.takeover.addEventListener("click", (e) => {
+  if (!e.isTrusted) return; // ★ take_over only from a real click
   els.log.replaceChildren();
-  connect(true);
+  session.takeOver(e);
 });
 
 els.stop.addEventListener("click", () => send({ type: "cancel" }));
@@ -344,13 +343,11 @@ els.form.addEventListener("submit", (e) => {
   }
 });
 
-async function start() {
-  if (!token) token = await askForToken(tokenChannel, window.sessionStorage); // from a tab already open
-  shareToken(tokenChannel, token); // and this tab answers the next one
-  connect(false);
-}
-
-start();
+const session = createSession({
+  loc: window.location, storage: window.sessionStorage, history: window.history, channel: new BroadcastChannel(CHANNEL),
+  makeSocket: () => new WebSocket(`ws://${window.location.host}/ws`), onSocket: attach, onNoToken: noToken,
+});
+session.start();
 
 // Uploads (commit 14b): drop files on the chat or the panel. Each goes to /api/upload on its own, streamed, and the
 // server runs /add on it; /add's own lines arrive in the chat as for a typed /add.
@@ -362,7 +359,7 @@ function uploadOne(file) {
     const status = line(`uploading ${file.name} …`, "line upload mono");
     const xhr = new XMLHttpRequest();
     xhr.open("POST", "/api/upload");
-    xhr.setRequestHeader("Authorization", `Bearer ${token}`);
+    xhr.setRequestHeader("Authorization", `Bearer ${session.token()}`);
     xhr.upload.addEventListener("progress", (e) => {
       if (e.lengthComputable) status.textContent = `uploading ${file.name} … ${Math.round((100 * e.loaded) / e.total)}%`;
     });

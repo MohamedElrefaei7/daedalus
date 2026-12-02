@@ -94,8 +94,12 @@ test("with no tab to answer, or only a bad answer, there's no token", async () =
   try {
     const f = fakes("");
     assert.equal(await askForToken(fresh, f.storage, 100), null);
-    liar.onmessage = () => liar.postMessage({ type: "token", token: "<script>" });
-    assert.equal(await askForToken(fresh, f.storage, 200), null);
+    for (const bad of [{ type: "token", token: "<script>" }, { type: "token", token: "x".repeat(10) },
+      { type: "token", token: "x".repeat(44) }, { type: "token", token: TOKEN, extra: 1 }, { type: "tok", token: TOKEN },
+      [TOKEN], TOKEN]) {
+      liar.onmessage = () => liar.postMessage(bad);
+      assert.equal(await askForToken(fresh, f.storage, 150), null, JSON.stringify(bad)); // A2: ignored, as no answer
+    }
     shareToken(liar, null);
     assert.equal(await askForToken(fresh, f.storage, 100), null, "a tab without a token doesn't answer");
     assert.equal(f.store.size, 0);
