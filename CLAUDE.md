@@ -29,6 +29,7 @@ daedalus/
 │   └── smoke_read.py         # live read-layer smoke test against the real registry
 ├── src/daedalus/
 │   ├── mcp_server.py         # daedalus-mcp: the stdio MCP server for the Claude desktop app
+│   ├── lint_cli.py           # `daedalus lint [project] [--all] [--json]` (commit 15): read-only; exit 1 on errors
 │   ├── toolset.py            # the agent tools: daedalus-mcp (sixteen), the terminal agent (twelve; fifteen in coder mode)
 │   ├── secrets.py            # API keys in the macOS Keychain (`python -m daedalus.secrets set|status`)
 │   ├── queue_cli.py          # debug CLI for the queue (list/diff/apply/reject); the REPL replaces it
@@ -49,7 +50,7 @@ daedalus/
 │   │   ├── server.py         # FastAPI + uvicorn on 127.0.0.1, the guard, the WebSocket, idle exit, ui.lock; panel ACTIONS, uploads, the watcher
 │   │   ├── protocol.py       # the WebSocket events (v1) as dataclasses, and their validator
 │   │   ├── render.py         # server-side HTML: markdown-it-py with HTML off, links http/https/mailto only
-│   │   └── static/           # index.html, style.css (all variables), app.js, boot.js, panels.js, tree.js, runview.js, runs.js, session.js, token.js, complete.js; no build
+│   │   └── static/           # index.html, style.css (all variables), app.js, boot.js, panels.js, tree.js, runview.js, runs.js, lintview.js, session.js, token.js, complete.js; no build
 │   ├── terminal/             # `daedalus`: the REPL (commit 5), now one front end over app/ (commit 14a)
 │   │   ├── repl.py           # Repl: the front-end interface with rich and prompt_toolkit; main() is the script
 │   │   ├── agent.py          # tool specs, the 12-round tool loop, reasoning_content kept in history
@@ -84,6 +85,7 @@ daedalus/
 │       ├── plans.py          # plans from Claude: validate_plan (every error at once), submit, revise, status, list, approve_plan
 │       ├── planruns.py       # plan run state in the queue (schema v5): runs, tasks, stored baselines, the run lock
 │       ├── context.py        # context sets (commit 13): entries, the store, read_context, where_is, the read log, read windows
+│       ├── lint.py           # lint (commit 15): every check, read-only; Finding(check, severity, path, line, message, fix)
 │       └── tools.py          # note read tools; list_files/read_code; propose_*; write_log; edit/write/delete_code
 ├── templates/
 │   ├── project-vault/        # copied wholesale to create a project vault
@@ -216,7 +218,7 @@ The desktop app's entry, merged into `~/Library/Application Support/Claude/claud
 - `/wt new <slug>`, `/wt list`, `/wt diff <slug>`, `/wt merge <slug>`, `/wt drop <slug> [--force]`, `/code <slug>`, `/code off`;
 - `/goal <note>`, `/goal resume [guidance]`, `/goal list`, `/review lessons`;
 - `/context`, `/context add <entry>… [--with-code]`, `/context rm <entry>…`, `/context clear`, `/context save <name>`, `/context use <name>`, `/context list`, `/context log`, `/context adopt` (commit 13; below);
-- `/cost`, `/pending`, `/plans`, `/diff <id>`, `/approve <id>`, `/reject <id> <reason>`, `/run <plan>`, `/runs [plan]`, `/help`, `/quit`.
+- `/cost`, `/pending`, `/plans`, `/diff <id>`, `/approve <id>`, `/reject <id> <reason>`, `/run <plan>`, `/runs [plan]`, `/lint [project] [--all]`, `/help`, `/quit`.
 
 `daedalus` isn't on your PATH: run it as `uv run --directory ~/code/daedalus daedalus [project]`, or `… daedalus ui [project]` for the browser (below). Since commit 14a the commands are the command layer's (`daedalus.app`), shared with the browser.
 
@@ -353,6 +355,32 @@ Two more tabs: **Runs** and **Worktrees**. As with 14b's panels, every button is
 ★ **Check-ins are panels.** Each prompt the coding loop reaches carries a `panel` (`App.ask_line(prompt, choices, panel)`): `checkin` (Continue, Redirect, Stop), `satisfied` (Accept as satisfied, Stop), `guidance` (the redirect's text box), and `merge` (12c's unfinished-run question, with the task states). **The panel's buttons are exactly the confirm's choices** (`static/runs.js`, `choiceButtons`); the answer is the same `confirm_response`; Escape and a closed tab still decline (14b A2). A config check-in shows the **net diff** of the changed config files against the task's start commit, and says "config edited and restored, no net change" when it's empty (`loop.checkin_why`, which the REPL's line uses too). While a check-in waits in a hidden tab, the title gets a `●` until the tab is seen (no browser notifications).
 
 **Worktrees** follow `/wt list` (`app.panels.worktrees_view`): branch, commits ahead of and behind your checkout's HEAD, merged or not, uncommitted changes, and the plan run it belongs to. **Diff** is `/wt diff`, split by file with collapsible headers, lines classed added, removed or context, cleaned like run output, and capped at 200 KB (`panels.DIFF_CAP`): past that, the remaining files are named, not shown. **Merge** goes through the command, so an unfinished run's question appears as the `merge` panel, and a `done` run merges without one; the result shows the merge's sha. ★ **Drop:** a merged worktree needs one confirmation. **Unmerged work** (commits not in HEAD, or uncommitted changes) needs the branch name **typed exactly** before Drop is enabled, and the server checks the typed name too before it runs `/wt drop <slug> --force`. The REPL's `/wt drop` and `--force` are unchanged.
+
+## Lint (commit 15)
+
+`daedalus.core.lint` checks the active project's vault, the shared vault, and the project's checkout where `code:` links point. ★ **It only reads**: no file is written, no proposal made, nothing committed (`test_lint_never_writes` digests every file before and after). ★ **Every note is in scope, however it got there**: through a proposal, or written by hand in Obsidian (hand-written notes are why lint exists; `test_hand_written_notes_are_linted`). Notes on the secrets deny list are linted too, for links and frontmatter, since lint is local and nothing goes to a model. `sources/` (converted documents) is skipped for links; `templates/` isn't notes.
+
+Each finding has a check id, a severity, the vault and path, a line where there is one, a message, and a suggested fix as plain text. **No automatic fixes**: a fix needs a `source`, and lint is neither Claude nor DeepSeek, so each fix is Mohamed's, in Obsidian.
+
+| Id | Severity | Check |
+|---|---|---|
+| `link-dangling` | error | A wikilink (body or `related`/`shared_refs`/`project_refs`, in each key's own scope) that resolves to nothing. |
+| `link-ambiguous` | error | A wikilink matching more than one note in its scope. |
+| `link-root` | error | A wikilink to `AGENTS.md`, `CONTEXT.md` or a template. |
+| `fm-list` | error | A list key (`schema.LIST_KEYS`) that isn't a YAML list, or has a non-string or stringified-list item. |
+| `fm-required` | error | A typed note missing a key its type's package template has. |
+| `fm-value` | error | `created` isn't a date; `status` or `source` isn't allowed; `type` disagrees with the folder. |
+| `name-question` | error | A question note without the `q-` prefix. |
+| `name-plan` | error | A file in `plans/` not named `<slug>-v<N>.md`, or whose title isn't `# <slug> v<N>`. |
+| `precedent` | error | An accepted plan whose `spec` or a decision's `note:` doesn't resolve, or that cites a decision that doesn't resolve or isn't accepted. |
+| `code-forbidden` | error | A `code:` path that's absolute, has `..`, is under `.git`, `.obsidian` or the checkout's `vault/`, or matches the secrets list. |
+| `code-dangling` | warning | A `code:` path not tracked on the checkout's HEAD (a file, or a folder holding one). |
+| `section-empty` | warning | An empty `##` section in a decision note. |
+| `types-json` | error / info | `created` or a list property missing from `.obsidian/types.json` or of the wrong type (error); extra properties Mohamed added in Obsidian (info). **Never byte-exact**: Obsidian rewrites the file whenever a property is added. |
+| `template-drift` | info | A vault template that differs from (or is missing beside) the package's, with `+n −m` lines. |
+| `vault-shape` | error | `.obsidian` at the checkout's root, a symlink anywhere in a vault, or a `.git` inside a vault (the shared vault's own root `.git` excepted). |
+
+Each check is a generator registered with `@check(id, severity)` over one parsed `Context` (every note read once, every registered vault's link catalog, each checkout's files on HEAD); 1,000 notes lint in well under 3 seconds. **Where it shows up:** `daedalus lint [project] [--all] [--json]` prints findings grouped by severity, then by file, and exits 1 if any is an error (0 otherwise; 2 for a bad project); `--all` lints every registered project and the shared vault once; `--json` is for scripts. `/lint [project] [--all]` is in the command registry, so the REPL and the browser's input box run it. The browser's **Lint** tab reads `/api/lint` (lint is read-only, so a GET), filters by severity and check, and opens each finding's note in the drawer, or in Obsidian through the app's own link; Re-run runs it again.
 
 ## The Obsidian bridge: `/open`, `/here`
 

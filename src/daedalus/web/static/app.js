@@ -8,6 +8,7 @@ import { controls } from "./session.js";
 import { initPanels } from "./panels.js";
 import { initRuns } from "./runview.js";
 import { titleWithBadge } from "./runs.js";
+import { initLint } from "./lintview.js";
 
 const $ = (id) => document.getElementById(id);
 const els = {
@@ -55,6 +56,8 @@ document.addEventListener("visibilitychange", () => {
     retitle();
   }
 });
+const lintTab = initLint({ api, openNote: (ref) => panels.openNote(ref) });
+document.querySelector('#tabs .tab[data-tab="lint"]').addEventListener("click", () => lintTab.load().catch(() => {}));
 for (const b of document.querySelectorAll('#tabs .tab[data-tab="runs"], #tabs .tab[data-tab="worktrees"]')) {
   b.addEventListener("click", () => runs.refresh());
 }

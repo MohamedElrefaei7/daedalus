@@ -704,6 +704,26 @@ def create_app(server: Server) -> Any:
         # ★ a diff is untrusted text: cleaned here, shown as text by the page
         return read(request, lambda: html_render.clean_data(panels.worktree_diff(server.app.session, slug)))
 
+    @api.get("/api/lint")
+    def api_lint(request: Request, all: int = 0) -> Response:  # noqa: A002
+        """Lint (commit 15): read-only, so a GET. Each finding carries its note's drawer ref (a .md note) and the
+        app's own Open in Obsidian link, by path."""
+        def run() -> dict:
+            from daedalus.core import lint
+
+            registry = server.app.session.registry
+            found = lint.lint(registry, server.app.session.active, everything=bool(all))
+            out = []
+            for f in found:
+                root = registry.shared if f.vault == "shared" else registry.projects.get(f.vault)
+                path = (root / f.path).resolve() if root is not None else None
+                is_note = f.path.endswith(".md") and not f.path.startswith(("templates/", "../"))
+                out.append({**f.as_dict(), "ref": f"{f.vault}:{f.path}" if is_note else None,
+                            "obsidian": obsidian.open_uri(path) if path is not None and path.is_file() else None})
+            return {"project": server.app.session.active, "all": bool(all), "findings": out,
+                    "summary": lint.summary(found)}
+        return read(request, run)
+
     @api.post("/api/upload")
     async def api_upload(request: Request) -> Response:
         if not bearer(request):

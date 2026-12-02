@@ -46,7 +46,7 @@ HELP = """\
 /open <note>           show a note in Obsidian (vault:path/to/note.md, or a wikilink target)
 /here                  attach the note open in Obsidian to your next message
 /add <file>            convert a local .pdf/.docx/.pptx/.xlsx (or .md/.txt) into sources/ and commit it
-/upload <file>         the same as /add (the browser's drag-and-drop comes in commit 14b)
+/upload <file>         the same as /add (in the browser, drag files onto the chat)
 /answer <id> <n|text>  answer a design question: its option number, or your own answer in quotes
 /promote <note> [dir]  accept an inbox draft into the folder its type maps to (e.g. components/)
 /wt new <slug>         a git worktree for the agent, on branch agent/<slug>, from your checkout's HEAD
@@ -77,6 +77,7 @@ HELP = """\
 /run <plan>            run an approved plan's tasks in order on agent/plan-<slug>-v<N>; again to resume a stop
 /runs [plan]           how a plan run went: each task's status, iterations, cost, checks, and stop
 /reject <id> <reason>  reject a proposal
+/lint [project] [--all]  lint the vaults and their code: links (read-only; fixes are yours, in Obsidian)
 /help                  this list
 /quit                  exit without /end (Ctrl-D works too)
 Ctrl-C stops a streaming answer; the call is recorded as an estimate."""
@@ -639,6 +640,27 @@ def completions(app: App, text: str, registry: dict[str, Command] | None = None)
     if text.startswith("/") and " " not in text:
         return [n for n in names(registry) if n.startswith(text)], text
     return context_completions(app, text)
+
+
+# Lint (commit 15) ---------------------------------------------------------------------------------------------
+
+@command("/lint")
+def lint_(app: App, a: Args) -> None:
+    """/lint [project] [--all]: lint the vaults and their code links. It only reads; fixes are yours, in Obsidian."""
+    from daedalus.core import lint
+
+    words = a.words
+    everything = "--all" in words
+    rest = [w for w in words if w != "--all"]
+    if len(rest) > 1 or any(w.startswith("-") for w in rest):
+        raise ValueError("usage: /lint [project] [--all]")
+    project = rest[0] if rest else app.session.active
+    if project not in app.session.registry.projects:
+        raise ValueError(f"no project {project!r} in the registry")
+    findings = lint.lint(app.session.registry, project, everything=everything)
+    styles = {"error": "red", "warning": "yellow", "info": "dim"}
+    for text, sev in lint.report(findings):
+        app.say(text, styles.get(sev, "bold" if not text.startswith(" ") else ""), soft_wrap=True)
 
 
 # Proposals and plans --------------------------------------------------------------------------------------

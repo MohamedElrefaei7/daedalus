@@ -1,0 +1,302 @@
+"""Lint (commit 15): one clean world that must give no findings, and one violation per check that must give exactly
+that check's one finding. Lint reads, never writes; it covers hand-written notes; it's fast."""
+
+from __future__ import annotations
+
+import json
+import os
+import time
+from pathlib import Path
+
+import pytest
+from conftest import git, git_commit_all, git_init, make_project, make_shared, tree_hash, write_note, write_raw
+
+from daedalus.core import lint
+from daedalus.core.lifecycle import obsidian_types_json
+from daedalus.core.registry import load_registry
+
+SPEC = "# Spec\n\nThe app adds numbers.\n"
+DECISION = "# Storage\n\n## Context\n\nWe need one file.\n\n## Decision\n\nSQLite.\n\n## Consequences\n\nOne file to back up.\n"
+TASK = {"id": "t1", "summary": "add", "files": ["src/app.py"], "red_test": ["tests/test_app.py"],
+        "done_when": "pytest -q", "max_iterations": 2, "budget_usd": 0.2}
+
+
+class World:
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        self.shared = make_shared(root, real_git=True)
+        self.vault = make_project(root, "alpha", real_git=True)
+        self.repo = self.vault.parent
+        self.registry_path = root / "vaults.toml"
+
+    @property
+    def registry(self):
+        from conftest import write_registry
+
+        write_registry(self.registry_path, self.shared, {"alpha": self.vault})
+        return load_registry(self.registry_path)
+
+    def lint(self, **kw):
+        return lint.lint(self.registry, "alpha", **kw)
+
+
+def clean_world(root: Path) -> World:
+    w = World(root)
+    for v in (w.shared, w.vault):
+        write_raw(v, ".obsidian/types.json", obsidian_types_json().decode())
+    write_raw(w.repo, "src/app.py", "def add(a, b):\n    return a + b\n")
+    write_note(w.vault, "concepts/spec.md", "concept", SPEC, related=["[[app-component]]"])
+    write_note(w.vault, "components/app-component.md", "component", "# App\n\nBuilt to [[spec]].\n",
+               related=["[[spec]]"], code=["src/app.py"])
+    write_note(w.vault, "decisions/storage.md", "decision", DECISION, related=["[[spec]]"])
+    write_note(w.vault, "questions/q-storage.md", "question", "# Storage?\n\nWhich engine?\n", related=["[[spec]]"],
+               options=["sqlite", "files"], answered=True)
+    write_note(w.vault, "plans/app-v1.md", "plan", "# app v1\n\n## Context and non-obvious decisions\n\nSmall.\n",
+               related=["[[spec]]"], spec="[[spec]]", tasks=[TASK],
+               decisions=[{"category": "data_source", "choice": "SQLite", "basis": "[[storage]]"}])
+    write_note(w.shared, "practices/red-first.md", "practice", "# Red first\n\nWrite the failing test first.\n",
+               applies_to=["testing"])
+    git_commit_all(w.repo)
+    git_commit_all(w.shared)
+    return w
+
+
+@pytest.fixture
+def world(tmp_path) -> World:
+    return clean_world(tmp_path / "w")
+
+
+def checks(found) -> list[tuple[str, str]]:
+    return [(f.check, f.severity) for f in found]
+
+
+def test_a_clean_world_has_no_findings(world) -> None:
+    """Break 6 target: no false positives on a correct vault."""
+    assert world.lint() == []
+
+
+# One violation per check ---------------------------------------------------------------------------------
+
+def _raw_note(vault: Path, rel: str, fm_lines: list[str], body: str) -> None:
+    write_raw(vault, rel, "---\n" + "\n".join(fm_lines) + "\n---\n\n" + body)
+
+
+BASE = ['type: concept', 'status: accepted', 'created: "2026-11-25"', 'related: ["[[spec]]"]', 'shared_refs: []',
+        'project_refs: []', 'source: human']
+
+
+def v_link_dangling(w):
+    write_note(w.vault, "concepts/extra.md", "concept", "# Extra\n\nSee [[nowhere]].\n", related=["[[spec]]"])
+
+
+def v_link_ambiguous(w):
+    write_note(w.vault, "concepts/dup.md", "concept", "# Dup\n", related=["[[spec]]"])
+    write_note(w.vault, "experiments/dup.md", "experiment", "# Dup\n", related=["[[spec]]"])
+    write_note(w.vault, "concepts/extra.md", "concept", "# Extra\n\nSee [[dup]].\n", related=["[[spec]]"])
+
+
+def v_link_root(w):
+    write_note(w.vault, "concepts/extra.md", "concept", "# Extra\n\nSee [[CONTEXT]].\n", related=["[[spec]]"])
+
+
+def v_fm_list(w):
+    _raw_note(w.vault, "concepts/extra.md", [*BASE[:3], 'related: "[[spec]]"', *BASE[4:]], "# Extra\n")
+
+
+def v_fm_required(w):
+    _raw_note(w.vault, "concepts/extra.md", BASE[:-1], "# Extra\n")  # no source
+
+
+def v_fm_value(w):
+    _raw_note(w.vault, "concepts/extra.md", [BASE[0], "status: done", *BASE[2:]], "# Extra\n")
+
+
+def v_name_question(w):
+    write_note(w.vault, "questions/engine.md", "question", "# Engine?\n", related=["[[spec]]"], options=["a", "b"],
+               answered=False)
+
+
+def v_name_plan(w):
+    p = w.vault / "plans/app-v1.md"
+    p.write_text(p.read_text().replace("# app v1", "# app version one"))
+
+
+def v_precedent(w):
+    p = w.vault / "decisions/storage.md"
+    p.write_text(p.read_text().replace("status: accepted", "status: proposed"))
+
+
+def v_code_forbidden(w):
+    write_note(w.vault, "components/vault-reader.md", "component", "# Reader\n", related=["[[spec]]"],
+               code=["vault/AGENTS.md"])
+
+
+def v_code_dangling(w):
+    write_note(w.vault, "components/later.md", "component", "# Later\n", related=["[[spec]]"], code=["src/later.py"])
+
+
+def v_section_empty(w):
+    write_note(w.vault, "decisions/cache.md", "decision", DECISION.replace("One file to back up.\n", ""),
+               related=["[[spec]]"])
+
+
+def v_types_json(w):
+    types = json.loads(obsidian_types_json())
+    del types["types"]["code"]
+    write_raw(w.vault, ".obsidian/types.json", json.dumps(types, indent=2))
+
+
+def v_template_drift(w):
+    p = w.vault / "templates/concept.md"
+    p.write_text(p.read_text() + "\n## My own section\n")
+
+
+def v_vault_shape(w):
+    os.symlink(w.repo / "src/app.py", w.vault / "inbox/app-link.py")
+
+
+VIOLATIONS = {
+    "link-dangling": v_link_dangling, "link-ambiguous": v_link_ambiguous, "link-root": v_link_root,
+    "fm-list": v_fm_list, "fm-required": v_fm_required, "fm-value": v_fm_value, "name-question": v_name_question,
+    "name-plan": v_name_plan, "precedent": v_precedent, "code-forbidden": v_code_forbidden,
+    "code-dangling": v_code_dangling, "section-empty": v_section_empty, "types-json": v_types_json,
+    "template-drift": v_template_drift, "vault-shape": v_vault_shape,
+}
+
+
+def test_every_check_has_a_violation_fixture() -> None:
+    assert sorted(VIOLATIONS) == sorted(lint.CHECKS)
+
+
+@pytest.mark.parametrize("check_id", list(VIOLATIONS))
+def test_each_check_finds_its_one_violation(check_id, world) -> None:
+    """Break 1 target: disable a check, and its fixture finds nothing."""
+    VIOLATIONS[check_id](world)
+    found = world.lint()
+    assert [f.check for f in found] == [check_id], [(f.check, f.path, f.message) for f in found]
+    f = found[0]
+    assert f.severity == lint.CHECKS[check_id][0] and f.message and f.fix and f.vault == "alpha"
+
+
+# The guarantees ------------------------------------------------------------------------------------------
+
+def test_lint_never_writes(world) -> None:
+    """Break 3 target: every file in the vaults and the checkout is digested before and after, with every
+    violation in place."""
+    extra = world.vault / "concepts/extra.md"
+    for n, violate in enumerate(VIOLATIONS.values()):
+        violate(world)
+        if extra.exists():  # several violations write this one file: keep each under its own name
+            extra.rename(world.vault / f"concepts/extra-{n}.md")
+    before = (tree_hash(world.repo), tree_hash(world.shared))
+    found = world.lint()
+    assert {f.check for f in found} == set(VIOLATIONS), "every violation is in place, each found"
+    assert (tree_hash(world.repo), tree_hash(world.shared)) == before
+
+
+def test_hand_written_notes_are_linted(world) -> None:
+    """Break 4 target: a note Mohamed wrote in Obsidian and committed by hand (no Daedalus-Change trailer) is
+    linted like one that came through a proposal."""
+    write_note(world.vault, "concepts/by-hand.md", "concept", "# By hand\n\nSee [[not-written-yet]].\n",
+               related=["[[spec]]"])
+    git(world.repo, "add", "-A")
+    git(world.repo, "commit", "-q", "-m", "a note written in Obsidian")
+    found = world.lint()
+    assert [(f.check, f.path) for f in found] == [("link-dangling", "concepts/by-hand.md")]
+
+
+def test_an_extra_obsidian_property_is_info_not_an_error(world) -> None:
+    """Break 2 target: types.json isn't byte-exact; Obsidian rewrites it whenever a property is added."""
+    types = json.loads(obsidian_types_json())
+    types["types"] = {"aliases": "aliases", "tags": "tags", **types["types"], "mood": "text"}
+    write_raw(world.vault, ".obsidian/types.json", json.dumps(types))  # reordered, not indented: still fine
+    found = world.lint()
+    assert checks(found) == [("types-json", "info")] and "aliases, mood, tags" in found[0].message
+
+
+def test_notes_on_the_secrets_list_are_linted_too(world) -> None:
+    write_note(world.vault, "concepts/api-secret-notes.md", "concept", "# Notes\n\nSee [[gone]].\n",
+               related=["[[spec]]"])
+    assert [(f.check, f.path) for f in world.lint()] == [("link-dangling", "concepts/api-secret-notes.md")]
+
+
+def test_findings_carry_lines_and_the_shared_vault_is_linted(world) -> None:
+    write_note(world.shared, "practices/second.md", "practice", "# Second\n\nAfter [[red-first]] and [[missing]].\n",
+               applies_to=["testing"])
+    (f,) = world.lint()
+    text = (world.shared / "practices/second.md").read_text().splitlines()
+    line = next(i for i, ln in enumerate(text, 1) if "[[missing]]" in ln)
+    assert (f.vault, f.path, f.check, f.line) == ("shared", "practices/second.md", "link-dangling", line)
+
+
+def test_lint_is_fast_over_a_thousand_notes(world) -> None:
+    for i in range(1000):
+        write_note(world.vault, f"concepts/n{i:04d}.md", "concept",
+                   f"# Note {i}\n\nAfter [[n{(i + 1) % 1000:04d}]] and [[spec]].\n", related=["[[spec]]"])
+    t0 = time.perf_counter()
+    found = world.lint()
+    elapsed = time.perf_counter() - t0
+    assert found == [] and elapsed < 3.0, f"{elapsed:.2f}s"
+
+
+def test_lint_all_covers_every_project_once_and_the_shared_vault(world) -> None:
+    beta = make_project(world.root, "beta", real_git=False)
+    write_raw(beta, ".obsidian/types.json", obsidian_types_json().decode())
+    write_note(beta, "concepts/b.md", "concept", "# B\n\n[[nowhere]]\n", related=["[[b]]"])
+    from conftest import write_registry
+
+    write_registry(world.registry_path, world.shared, {"alpha": world.vault, "beta": beta})
+    found = lint.lint(load_registry(world.registry_path), None, everything=True)
+    assert [(f.vault, f.check) for f in found] == [("beta", "link-dangling")]
+
+
+__all__ = ["git_init"]
+
+
+# The CLI -------------------------------------------------------------------------------------------------
+
+def _cli(world, *args):
+    from daedalus.lint_cli import main
+
+    lines: list[str] = []
+    world.registry  # writes the registry file
+    code = main([*args, "--registry", str(world.registry_path)], out=lines.append)
+    return code, "\n".join(lines)
+
+
+def test_the_cli_exits_1_with_errors_and_0_without(world) -> None:
+    """Break 5 target."""
+    code, out = _cli(world, "alpha")
+    assert code == 0 and "0 errors, 0 warnings, 0 info · lint only reads: nothing was written" in out
+    v_section_empty(world)  # a warning only: still 0
+    code, out = _cli(world, "alpha")
+    assert code == 0 and out.startswith("warnings (1)")
+    v_link_dangling(world)
+    code, out = _cli(world, "alpha")
+    assert code == 1
+    assert out.index("errors (1)") < out.index("warnings (1)"), "grouped by severity, errors first"
+    assert "  alpha:concepts/extra.md\n" in out and "link-dangling  [[nowhere]] in the body resolves to no note in its scope" in out
+    code, out = _cli(world, "alpha", "--json")
+    data = json.loads(out)
+    assert code == 1 and [f["check"] for f in data["findings"]] == ["link-dangling", "section-empty"]
+    assert data["summary"] == "1 error, 1 warning, 0 info"
+    code, out = _cli(world, "--all")
+    assert code == 1 and "1 error, 1 warning" in out
+    assert _cli(world, "nope")[0] == 2
+
+
+def test_daedalus_lint_is_routed_from_the_main_command(world, monkeypatch) -> None:
+    from daedalus import lint_cli
+    from daedalus.terminal import repl
+
+    seen = []
+    monkeypatch.setattr(lint_cli, "main", lambda argv: seen.append(argv) or 0)
+    assert repl.main(["lint", "--all", "--json"]) == 0 and seen == [["--all", "--json"]]
+
+
+def test_a_link_into_another_vault_says_where_the_note_is(world) -> None:
+    """Found in the live run: scratch2 notes linked shared practices from the body and related."""
+    write_note(world.vault, "concepts/extra.md", "concept", "# Extra\n\nFollow [[red-first]].\n", related=["[[spec]]"])
+    (f,) = world.lint()
+    assert f.check == "link-dangling" and "in its scope" in f.message
+    assert f.fix == 'it\'s shared:practices/red-first.md, which the body can\'t reach: link it from shared_refs instead ("[[red-first]]")'

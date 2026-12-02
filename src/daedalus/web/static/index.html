@@ -46,6 +46,7 @@
       <button type="button" class="tab" data-tab="plans">Plans <span id="plans-badge" class="badge" hidden></span></button>
       <button type="button" class="tab" data-tab="runs">Runs <span id="runs-badge" class="badge" hidden>●</span></button>
       <button type="button" class="tab" data-tab="worktrees">Worktrees</button>
+      <button type="button" class="tab" data-tab="lint">Lint</button>
     </nav>
     <section id="tab-context" class="tabpane">
       <div class="toolbar">
@@ -74,6 +75,16 @@
     <section id="tab-runs" class="tabpane" hidden>
       <div id="live" hidden></div>
       <div id="runs-list"></div>
+    </section>
+    <section id="tab-lint" class="tabpane" hidden>
+      <div class="toolbar">
+        <select id="lint-severity" title="severity"><option value="">all severities</option><option>error</option><option>warning</option><option>info</option></select>
+        <select id="lint-check" title="check"><option value="">all checks</option></select>
+        <label class="mono"><input id="lint-all" type="checkbox"> --all</label>
+        <button id="lint-rerun" type="button" class="quiet">Re-run</button>
+      </div>
+      <div id="lint-summary" class="muted"></div>
+      <div id="lint-list"></div>
     </section>
     <section id="tab-worktrees" class="tabpane" hidden>
       <div id="wt-list"></div>

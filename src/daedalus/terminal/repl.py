@@ -292,6 +292,10 @@ def main(argv: list[str] | None = None, *, transport=None, read_line: Callable[.
         from daedalus.web.server import main as ui_main
 
         return ui_main(argv[1:], transport=transport)
+    if argv[:1] == ["lint"]:  # `daedalus lint [project] [--all] [--json]` (commit 15): read-only
+        from daedalus.lint_cli import main as lint_main
+
+        return lint_main(argv[1:])
     parser = argparse.ArgumentParser(prog="daedalus", description="The Daedalus terminal.")
     parser.add_argument("project", nargs="?", help="make this the active project first")
     parser.add_argument("--registry", help=argparse.SUPPRESS)

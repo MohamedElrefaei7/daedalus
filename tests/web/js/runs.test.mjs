@@ -56,3 +56,14 @@ test("the guards table names every guard, an empty baseline included", () => {
   assert.equal(byName.protected[0], "unchanged: tests/test_mathx.py");
   assert.equal(byName.counterfactual[0], "not run");
 });
+
+import { filterFindings } from "../../../src/daedalus/web/static/lintview.js";
+
+test("the Lint tab's filters: by severity and by check", () => {
+  const all = [{ severity: "error", check: "link-dangling" }, { severity: "warning", check: "section-empty" },
+    { severity: "error", check: "fm-list" }];
+  assert.equal(filterFindings(all, "", "").length, 3);
+  assert.deepEqual(filterFindings(all, "error", "").map((f) => f.check), ["link-dangling", "fm-list"]);
+  assert.deepEqual(filterFindings(all, "", "section-empty").map((f) => f.severity), ["warning"]);
+  assert.deepEqual(filterFindings(all, "warning", "fm-list"), []);
+});

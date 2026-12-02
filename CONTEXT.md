@@ -709,6 +709,33 @@
 - **Tests:** 5 new in `tests/terminal/test_held_checkin.py`: asked again with no model call, with the same net diff; Stop, Resume, Continue gives done; Stop, Resume, Stop is still held (and a third resume asks again); a decline (EOFError, as idle shutdown and `cancel` give), then Resume, is asked again and never done; Redirect at a held check-in runs an iteration with the guidance. Three existing tests now assert the new behaviour: 12b's `test_a_config_change_checks_in_even_when_the_iteration_is_done`, 12c's `test_budget_is_counted_across_resumes`, and 14c's `test_resume_from_the_panel_continues_a_stopped_run`.
 - **Bite:** putting back finish-on-resume fails "a held config check-in is asked again on resume" (`AssertionError: the held check-in was asked again`).
 
+### 2026-12-03 — Commit 15: lint
+
+- **`core/lint.py`, read-only.** It has 15 checks, each a generator registered with `@check(id, severity)` over one parsed context: the active project's vault, the shared vault, and the checkout's files on HEAD, plus every registered vault's link catalog so `project_refs` resolve. It covers every note, hand-written ones included, and notes on the secrets list too. `sources/` is skipped for links, because converted documents aren't notes. The table and rules are in CLAUDE.md's Lint section. 1,000 generated notes lint in well under 3 s, and the real registry in 0.06 s.
+- **Where:** `daedalus lint [project] [--all] [--json]` (`lint_cli.py`, routed from `daedalus`'s main like `ui`) exits 1 on errors, 0 otherwise, and 2 for an unknown project. There's `/lint [project] [--all]` in the registry, and a **Lint** tab in the browser (`/api/lint`, a GET; filters by severity and check; each finding opens in the drawer or in Obsidian; Re-run). No automatic fixes.
+- **Tests:** 1279 by default, 29 new (1250 after Part A): `tests/core/test_lint.py` 27 (a clean world with no findings; one fixture per check, each giving exactly that check's one finding; lint never writes, digested with every violation in place, each in its own file; hand-written notes; an extra Obsidian property is info; secrets-listed notes; lines and the shared vault; speed; `--all`; the CLI's exit codes, grouping and JSON; routing from `daedalus`; a link into another vault names where the note is), and `tests/web/test_lint_web.py` 2 (`/lint` through the registry, writing nothing, and the API's drawer and Obsidian links; `/lint` in the REPL). One JS case: the Lint tab's filters (25 in all). 14 live sandbox tests, all passing.
+- **Proved red** (each break made, its test run, then restored byte for byte, checked by hash):
+  1. Each check disabled in turn (an immediate `return` in its generator) fails its own fixture, `test_each_check_finds_its_one_violation[<id>]`, with `AssertionError: []`. That held for all 15: link-dangling, link-ambiguous, link-root, fm-list, fm-required, fm-value, name-question, name-plan, precedent, code-forbidden, code-dangling, section-empty, types-json, template-drift, vault-shape. No check went without a red test. ★ The first run showed 7 of them green. That was the break runner's fault, not the tests': every break adds the same bytes, so two consecutive broken versions had the same size in the same second, and Python reused the previous break's stale `.pyc`. The runner now deletes `__pycache__` and sets `PYTHONDONTWRITEBYTECODE` before each run. Earlier break runs used edits of different sizes, so they weren't affected.
+  2. `types-json` byte-exact: `test_an_extra_obsidian_property_is_info_not_an_error` (an error before the info).
+  3. Lint "fixes" a stringified list in place: `test_lint_never_writes` (the checkout's digest changed).
+  4. Only notes with a `Daedalus-Change` trailer in their history: `test_hand_written_notes_are_linted` (`assert [] == [('link-dangling', 'concepts/by-hand.md')]`).
+  5. Exit 0 with errors: `test_the_cli_exits_1_with_errors_and_0_without` (`assert 0 == 1`).
+  6. A false positive (every question flagged): `test_a_clean_world_has_no_findings`.
+- **Decided here** (the prompt didn't say):
+  - The prompt counts "ten list fields". The schema has nine (`LIST_KEYS`), and lint uses those.
+  - Decision notes have no `basis` field: where a decision came from is in its `related` links, which `link-dangling` covers. `precedent` covers plans (spec, each decision's `note:`, and the decisions they cite, which must resolve and be accepted), so one broken link gives one finding.
+  - `link-root` also catches a link to a template. A link to a template stem that names no note is `link-root`, not `link-dangling`.
+  - `code-dangling` is judged against the checkout's tracked files on HEAD ("on main"). A folder counts if it holds a tracked file.
+  - `fm-value` also flags a `type` that disagrees with the note's folder.
+  - `template-drift` also reports a template missing beside the package's.
+  - The Lint tab is a GET, because lint only reads. `/lint` and the CLI print the same report (`lint.report`).
+- **`daedalus lint --all` over the real registry** (Claude ran step 1, read-only, before Mohamed's live check): 6 errors, 4 warnings, 3 info, exit 1, and `git status` clean in scratch2 and the shared vault afterwards.
+  - The 6 errors are `link-dangling` in two scratch2 notes (`components/storage-layer.md`, `questions/q-should-scratch2-s-storage-layer-use-sqlite-embedded-file.md`). They link the shared practices `red-test-first` and `one-commit-one-change` from the body and `related`, which reach only scratch2's own notes, so these are real.
+  - That run showed the generic fix text ("fix the link's name") was wrong for them. A dangling link whose target exists in another vault now names it and says to use `shared_refs` (or `project_refs`), with a test.
+  - The 4 warnings are 3 empty `Consequences` sections (the prompt expected two) and `components/storage-layer.md`'s `code: src/storage/`, not on HEAD.
+  - The 3 infos are the extra Obsidian properties (`aliases`, `cssclasses`, `tags`) in each `types.json`. There's no template drift.
+- **Live check:** steps 2 to 4 pending, run by Mohamed (Part F).
+
 ## Key decisions
 
 - ★ **One command layer, two front ends** (commit 14a). Every slash command is registered once in `daedalus.app.commands` and reaches a screen only through `emit`, `confirm` and `stream`; the REPL and the browser dispatch through the same registry, and a parity test fails if either accepts a command the other doesn't.
@@ -884,7 +911,9 @@
 
 ## Up Next
 
-Commit 15: lint (dangling `code:` links, unquoted wikilinks and `{{date}}`, vault templates that drift from the package's).
+The build plan is complete; review Up Next.
+
+Lint fix proposals, with a source of their own (lint finds; today Mohamed fixes by hand in Obsidian).
 
 Stop during a sandboxed check should end the sandboxed process, not wait for the next model call.
 
@@ -897,8 +926,6 @@ A read window can mix several Claude conversations served by one daedalus-mcp pr
 Let Mohamed grant extra iterations at a check-in.
 
 `--retry` for failed plan tasks.
-
-lint: warn on vault templates that drift from package templates.
 
 validate_plan could check that a red_test names a test file (`/run`'s preflight does, at the task's start).
 

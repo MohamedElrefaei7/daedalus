@@ -405,3 +405,12 @@ table.guards tr.failed td:nth-child(2), table.guards tr.failed td:nth-child(3) {
 .run-card .slug, .wt-card .slug { font-weight: 600; }
 .task-line { font-size: var(--mono-size); overflow-wrap: anywhere; }
 .diff-file > summary { cursor: pointer; font-weight: 600; overflow-wrap: anywhere; }
+
+/* Lint (commit 15) ----------------------------------------------------------------------------------------- */
+
+.lint-file { font-weight: 600; margin-top: var(--gap-small); overflow-wrap: anywhere; }
+.lint-row { padding: var(--gap-tiny) 0 var(--gap-tiny) var(--gap); border-bottom: var(--border-width) solid var(--border); }
+.lint-sev { font-size: var(--mono-size); font-weight: 600; }
+.lint-sev.error { color: var(--error); }
+.lint-sev.warning { color: var(--warn); }
+.lint-sev.info { color: var(--muted); }
