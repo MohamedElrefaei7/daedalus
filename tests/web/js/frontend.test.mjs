@@ -1,10 +1,9 @@
-// The page's own logic (commit 14a): the token handoff and slash-command completion. Run by tests/web/test_js.py
+// The page's own logic (commit 14a): the token handoff and the read-only tab. Run by tests/web/test_js.py
 // with `node --test`, only when Node is already installed.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { CHANNEL, KEY, askForToken, shareToken, takeToken } from "../../../src/daedalus/web/static/token.js";
-import { commonPrefix, complete, matches } from "../../../src/daedalus/web/static/complete.js";
 import { controls } from "../../../src/daedalus/web/static/session.js";
 
 function fakes(hash) {
@@ -42,34 +41,16 @@ test("a malformed fragment is not a token", () => {
   }
 });
 
-const COMMANDS = ["/code", "/context", "/cost", "/diff", "/plans", "/pull"];
-
-test("completion matches command names only, before any argument", () => {
-  assert.deepEqual(matches("/co", COMMANDS), ["/code", "/context", "/cost"]);
-  assert.deepEqual(matches("/co x", COMMANDS), []);
-  assert.deepEqual(matches("co", COMMANDS), []);
-});
-
-test("Tab completes one match with a space, and several to their common prefix", () => {
-  assert.equal(complete("/di", COMMANDS), "/diff ");
-  assert.equal(complete("/p", COMMANDS), "/p");
-  assert.equal(complete("/pl", COMMANDS), "/plans ");
-  assert.equal(complete("/cont", COMMANDS), "/context ");
-  assert.equal(complete("/c", COMMANDS), "/co");
-  assert.equal(complete("/zzz", COMMANDS), "/zzz");
-  assert.equal(commonPrefix(["/code", "/cost"]), "/co");
-});
-
-test("a tab without the session can't type, complete, send or act (14b A1)", () => {
+test("a tab without the session can't type, send or act (14b A1)", () => {
   for (const role of ["readonly", null, undefined]) {
     const c = controls({ role, ended: false, busy: false });
-    assert.deepEqual([c.live, c.input, c.send, c.stop, c.completion, c.actions], [false, false, false, false, false, false],
-      String(role));
+    assert.deepEqual([c.live, c.input, c.send, c.stop, c.actions], [false, false, false, false, false], String(role));
   }
   const ended = controls({ role: "live", ended: true, busy: false });
   assert.equal(ended.input || ended.actions, false);
   const live = controls({ role: "live", ended: false, busy: false });
-  assert.deepEqual([live.input, live.send, live.completion, live.actions, live.stop], [true, true, true, true, false]);
+  assert.deepEqual([live.input, live.send, live.actions, live.stop], [true, true, true, false]);
+  assert.equal("completion" in live, false, "commit 16a: the browser completes no command");
   const busy = controls({ role: "live", ended: false, busy: true });
   assert.deepEqual([busy.input, busy.send, busy.actions, busy.stop], [true, false, false, true]);
 });

@@ -132,7 +132,7 @@ def test_draft_missing_related_refused_naming_related(gworld) -> None:
     assert exc.value.errors[0] == "missing base key 'related'"
     assert exc.value.errors[1:] == [  # and with no related, it links nothing
         "no links: a note must link at least one other note, in related, shared_refs, or project_refs, or in "
-        "the body (AGENTS.md and CONTEXT.md don't count)"]
+        "the body (AGENTS.md, CONTEXT.md and PLAYBOOK.md don't count)"]
     assert "related" in str(exc.value)
     assert queue.statuses() == {}
 

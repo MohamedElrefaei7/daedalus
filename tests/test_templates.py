@@ -36,7 +36,7 @@ VAULTS = {
     },
     "shared-vault": {
         "folders": ["practices", "lessons", "inbox", "templates"],
-        "files": ["AGENTS.md", ".gitignore"],
+        "files": ["AGENTS.md", "PLAYBOOK.md", ".gitignore"],
         "types": ["practice", "lesson"],
         "gitignore": [".obsidian/workspace.json", ".obsidian/workspace-mobile.json", ".daedalus/"],
     },

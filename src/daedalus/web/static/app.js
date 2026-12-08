@@ -3,7 +3,7 @@
 // text (textContent), and the rendered HTML replaces it when the reply ends.
 import { CHANNEL } from "./token.js";
 import { V, createSession } from "./boot.js";
-import { complete, matches } from "./complete.js";
+import { buildCard, statusLabel } from "./cards.js";
 import { controls } from "./session.js";
 import { initPanels } from "./panels.js";
 import { initRuns } from "./runview.js";
@@ -14,14 +14,14 @@ const $ = (id) => document.getElementById(id);
 const els = {
   log: $("log"), input: $("input"), form: $("composer"), send: $("send"), stop: $("stop"), meter: $("meter"),
   project: $("project-name"), shared: $("shared"), projects: $("projects"), coding: $("coding"),
-  banner: $("banner"), bannerText: $("banner-text"), takeover: $("takeover"), suggest: $("suggest"),
+  banner: $("banner"), bannerText: $("banner-text"), takeover: $("takeover"),
   dialog: $("confirm"), dialogForm: $("confirm-form"), prompt: $("confirm-prompt"), text: $("confirm-text"),
   choices: $("confirm-choices"),
 };
 
 let ws = null;
 let role = null;
-let commands = [];
+const cards = new Map(); // action cards in the chat, by id: their views, until they're settled
 let busy = false;
 let ended = false;
 let current = null; // the model call being streamed: {box, content, reasoning, reasoningText, footer}
@@ -84,11 +84,16 @@ function line(text, cls = "line") {
   return div;
 }
 
-function serverHtml(html, cls) {
+function htmlDiv(html, cls) {
   // Only ever HTML the server rendered and escaped (web/render.py).
   const div = document.createElement("div");
   div.className = cls;
   div.innerHTML = html;
+  return div;
+}
+
+function serverHtml(html, cls) {
+  const div = htmlDiv(html, cls);
   els.log.appendChild(div);
   scroll();
   return div;
@@ -189,7 +194,6 @@ function onHello(m) {
   const projectChanged = project !== null && project !== m.project;
   project = m.project;
   role = m.role;
-  commands = m.commands;
   els.project.textContent = m.project;
   baseTitle = `daedalus · ${m.project}`;
   retitle();
@@ -219,7 +223,11 @@ function setEnabled() {
   els.input.disabled = !c.input;
   els.send.disabled = !c.send;
   els.stop.hidden = !c.stop;
-  if (!c.completion) els.suggest.hidden = true;
+  for (const v of cards.values()) {
+    v.cancel.disabled = !c.actions;
+    if (c.actions) v.refresh();
+    else v.doIt.disabled = true;
+  }
   if (!c.actions) for (const b of document.querySelectorAll("[data-action], #panel input, #panel button.small")) {
     b.disabled = true;
   }
@@ -279,6 +287,8 @@ const handlers = {
   reads_changed: () => panels.onReadsChanged(),
   plans_changed: (m) => panels.onPlansChanged(m),
   action_done: (m) => (["run", "resume", "wt_merge", "wt_drop"].includes(m.name) ? runs.onActionDone(m) : panels.onActionDone(m)),
+  card: onCard,
+  card_done: onCardDone,
   error: (m) => line(m.message, "line error"),
   notice: (m) => {
     serverHtml(m.html, "notice " + m.level);
@@ -288,6 +298,32 @@ const handlers = {
     }
   },
 };
+
+// Action cards (commit 16a): only Mohamed's click here completes one; typing "yes" is just a message to DeepSeek.
+function onCard(m) {
+  const view = buildCard(document, m, (msg) => {
+    if (controls({ role, ended, busy }).actions) send(msg);
+  });
+  cards.set(m.id, view);
+  els.log.appendChild(view.box);
+  setEnabled();
+  scroll();
+}
+
+function onCardDone(m) {
+  const view = cards.get(m.id);
+  if (!view) return;
+  cards.delete(m.id);
+  view.box.classList.remove("open");
+  view.box.classList.add("settled", m.status);
+  for (const b of view.box.querySelectorAll("button, input")) b.disabled = true;
+  view.result.hidden = false;
+  const label = document.createElement("div");
+  label.className = "card-status";
+  label.textContent = statusLabel(m.status);
+  view.result.replaceChildren(label, htmlDiv(m.html, "card-output")); // server-rendered, like a notice
+  scroll();
+}
 
 function send(obj) {
   if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ v: V, ...obj }));
@@ -341,30 +377,10 @@ els.dialog.addEventListener("cancel", (e) => {
   send({ type: "cancel" });
 });
 
-function showSuggestions() {
-  const found = controls({ role, ended, busy }).completion ? matches(els.input.value, commands) : [];
-  els.suggest.replaceChildren();
-  els.suggest.hidden = found.length === 0 || found.length === commands.length;
-  for (const c of found.slice(0, 12)) {
-    const li = document.createElement("li");
-    li.textContent = c;
-    li.addEventListener("mousedown", (e) => {
-      e.preventDefault();
-      els.input.value = c + " ";
-      showSuggestions();
-      els.input.focus();
-    });
-    els.suggest.appendChild(li);
-  }
-}
-
-els.input.addEventListener("input", showSuggestions);
+// ★ Commit 16a: Mohamed talks, DeepSeek acts. The box completes nothing and suggests no command; a line that starts
+// with / is still sent as a command (the REPL's fallback, undocumented here).
 els.input.addEventListener("keydown", (e) => {
-  if (e.key === "Tab" && els.input.value.startsWith("/") && controls({ role, ended, busy }).completion) {
-    e.preventDefault();
-    els.input.value = complete(els.input.value, commands);
-    showSuggestions();
-  } else if (e.key === "Enter" && !e.shiftKey) {
+  if (e.key === "Enter" && !e.shiftKey) {
     e.preventDefault();
     els.form.requestSubmit();
   }
@@ -375,7 +391,6 @@ els.form.addEventListener("submit", (e) => {
   const text = els.input.value.trim();
   if (!text || !controls({ role, ended, busy }).send) return;
   els.input.value = "";
-  showSuggestions();
   if (text.startsWith("/")) {
     sendCommand(text);
   } else {

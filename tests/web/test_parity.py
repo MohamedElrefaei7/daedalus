@@ -63,11 +63,13 @@ def test_both_front_ends_accept_exactly_the_registry(gworld, fake, monkeypatch) 
     assert reached["repl"] == reached["web"] == set(commands.names()), "every command reaches the one registry"
 
 
-def test_completion_offers_the_registry_in_both_front_ends(gworld, fake) -> None:
+def test_the_repl_completes_the_registry_and_the_page_completes_nothing(gworld, fake) -> None:
     r, _ = make_repl(gworld, fake)
     from prompt_toolkit.document import Document
 
     got = [c.text for c in repl_mod._completer(r).get_completions(Document("/co"), None)]
     assert got == [n for n in commands.names() if n.startswith("/co")] == ["/code", "/context", "/cost"]
-    js = (APP.parent / "web" / "static" / "app.js").read_text()
-    assert "commands = m.commands;" in js, "the page completes from the hello's registry list"
+    static = APP.parent / "web" / "static"
+    js = (static / "app.js").read_text()
+    # Commit 16a: the page completes nothing (Mohamed talks, DeepSeek acts); a / line is still dispatched.
+    assert "complete.js" not in js and not (static / "complete.js").exists() and "m.commands" not in js

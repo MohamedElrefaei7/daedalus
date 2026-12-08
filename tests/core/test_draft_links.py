@@ -1,7 +1,7 @@
 """The link rule at propose time: a typed draft links at least one note, and never a root file.
 
 The rule is satisfied by any of related, shared_refs, project_refs, or a body
-link. AGENTS.md and CONTEXT.md are never valid link targets. Typed drafts are
+link. The root files (AGENTS.md, CONTEXT.md, PLAYBOOK.md) are never valid link targets. Typed drafts are
 the ones validated against a type: drafts for a typed folder, and drafts that
 declare a type anywhere else (an inbox/ draft headed for concepts/).
 """

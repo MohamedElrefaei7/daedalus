@@ -28,7 +28,7 @@ from daedalus.core import gate  # noqa: E402
 from daedalus.terminal import agent, loop, prompts  # noqa: E402
 from daedalus.terminal.repl import COMMANDS  # noqa: E402
 
-AGENT_ONLY = set(agent.PROFILES["chat"]) | set(agent.PROFILES["coder"])
+AGENT_ONLY = set().union(*agent.PROFILES.values())  # chat, coder, and the browser's ui (act)
 ALL_TOOLS = set(toolset.MCP_NAMES) | AGENT_ONLY
 WORDY = {"run"}  # tool names that are also words
 
@@ -167,7 +167,14 @@ def test_a_slash_command_not_addressed_to_mohamed_is_caught() -> None:
 
 def deepseek_texts(profile: str) -> list[str]:
     texts = [prompts.PREAMBLES[profile], toolset.NO_PRECEDENT["agent"], agent.NOT_RUN]
-    for spec in agent.TOOLSETS[profile]:
+    specs = list(agent.TOOLSETS[profile])
+    if profile == "ui":  # commit 16a: act, its description generated from the acts, and the playbook's template
+        from daedalus.app import acts
+        from daedalus.core import playbook
+
+        specs.append(acts.tool_spec())
+        texts += [agent.NOT_RUN_CARD, playbook.template_text(), acts.STALE]
+    for spec in specs:
         fn = spec["function"]
         texts.append(fn["description"])
         texts += [p.get("description", "") for p in fn["parameters"].get("properties", {}).values()]
@@ -178,11 +185,18 @@ def deepseek_texts(profile: str) -> list[str]:
 
 
 def test_each_deepseek_profile_hears_only_about_its_own_tools() -> None:
-    for profile in ("chat", "coder"):
+    for profile in ("chat", "coder", "ui"):
         texts = deepseek_texts(profile)
         assert len(texts) > 10
         problems = leaks(f"deepseek-{profile}", texts, set(agent.PROFILES[profile]))
         assert not problems, "\n".join(problems)
+
+
+def test_the_browser_agent_is_never_told_a_slash_command() -> None:
+    """Commit 16a: in the browser, Mohamed talks and DeepSeek acts. Nothing DeepSeek reads there names a command for
+    anyone to type: not its preamble, its tools, act's generated description, or the playbook."""
+    found = [f"{m.group(1)} in {text[:200]!r}" for text in deepseek_texts("ui") for m in COMMAND_RE.finditer(text)]
+    assert not found, "\n".join(found)
 
 
 def test_every_command_the_repl_dispatches_is_listed() -> None:

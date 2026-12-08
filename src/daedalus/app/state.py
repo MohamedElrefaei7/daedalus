@@ -47,6 +47,9 @@ class App:
         self.session_id = session_id or _stdlib_secrets.token_hex(8)
         self.registry_path = registry_path
         self.state_path = state_path
+        # The browser's chat (commit 16a) runs act through an actor (web.server's cards): its agents use the ui
+        # profile. The REPL has none and keeps the chat profile and its slash commands.
+        self.actor = None
         self.agent = Agent(session, ds, cfg, self.session_id)
         self.bridge = bridge or obsidian.Bridge()
         # /here's note, waiting for your next message. Never the system prompt: that would break the stable
@@ -58,6 +61,20 @@ class App:
         self.carried_proposals: list[str] = []
         self.runner = None  # the goal loop's check runner; None is the real sandbox (tests inject a fake)
         self.live_run: str | None = None  # the plan run this front end is running now (commit 14c's live view)
+        # Action cards settled since DeepSeek's last turn (commit 16a): what Mohamed's click did, or that he
+        # cancelled, or that one expired or went stale. DeepSeek gets them at the top of its next message.
+        self.card_results: list[str] = []
+
+    def chat_agent(self, meter=None) -> Agent:
+        """A fresh chat conversation: the ui profile when there's an actor, else the chat profile."""
+        return Agent(self.session, self.ds, self.cfg, self.session_id, meter=meter or self.agent.meter,
+                     profile="ui" if self.actor is not None else "chat", actor=self.actor)
+
+    def use_actor(self, actor) -> None:
+        """Give this front end's chat act (the browser, at startup): a fresh conversation in the ui profile."""
+        self.actor = actor
+        if self.coding is None:
+            self.agent = self.chat_agent()
 
     def prompt(self) -> str:
         if self.coding is not None:
@@ -97,11 +114,16 @@ class App:
         sent = self.attached if attach else None
         if sent is not None:
             text = f"{obsidian.attachment(sent)}\n\n{text}"
+        results = list(self.card_results)
+        if results:
+            text = ("[Action cards settled since your last turn, by Mohamed's click or by expiring]\n"
+                    + "\n".join(f"- {r}" for r in results) + f"\n\n{text}")
         view = self.ui.stream()
         try:
             self.agent.turn(text, view)
             if sent is not None and self.attached is sent:
                 self.attached = None  # delivered; a failed turn keeps it for the retry
+            del self.card_results[:len(results)]  # delivered, the same way
         except CapExceeded as e:
             view.end()
             self.say(str(e), "bold red")
@@ -128,7 +150,7 @@ class App:
         self.session = set_active(name, self.registry_path, self.state_path)
         # A fresh conversation: history about the old project mustn't carry into this one. Same session id,
         # so the session spend cap carries over: it belongs to this front end, not to a project.
-        self.agent = Agent(self.session, self.ds, self.cfg, self.session_id, meter=self.agent.meter)
+        self.agent = self.chat_agent(self.agent.meter)
         self.attached = None  # a fresh conversation starts with nothing attached
         self.say(f"Switched to {name}. Fresh conversation: history cleared, system prompt rebuilt "
                  f"from {name}'s AGENTS.md and CONTEXT.md.", "bold")
@@ -181,7 +203,7 @@ class App:
             if not yes:
                 self.plain(f"Left them uncommitted in the worktree; /code {rec.slug} picks them up again.")
         self.session = dataclasses.replace(self.session, worktree=None)
-        self.agent = Agent(self.session, self.ds, self.cfg, self.session_id, meter=coder.meter)
+        self.agent = self.chat_agent(coder.meter)
         self.coding = None
         self.carried_proposals += coder.proposals
         runs = "; ".join(f"{' '.join(r['argv'] or [])} → exit {r['exit_code']}" for r in coder.runs) or "none"

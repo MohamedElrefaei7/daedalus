@@ -23,7 +23,7 @@ from __future__ import annotations
 import json
 import logging
 from dataclasses import dataclass, field
-from typing import Any, Callable
+from typing import Any, Callable, Protocol
 
 from daedalus import toolset
 from daedalus.core import tools
@@ -123,7 +123,11 @@ PARAMETERS: dict[str, dict[str, Any]] = {
 for _schema in PARAMETERS.values():
     _schema["additionalProperties"] = False
 
-PROFILES: dict[str, tuple[str, ...]] = {"chat": toolset.AGENT_NAMES, "coder": toolset.CODER_NAMES}
+# The browser chat (commit 16a): the chat tools plus act, which the front end's actor runs (``Actor``): free acts
+# at once, card acts as an action card that ends the turn. The REPL keeps the chat profile and its slash commands.
+PROFILES: dict[str, tuple[str, ...]] = {"chat": toolset.AGENT_NAMES, "coder": toolset.CODER_NAMES,
+                                        "ui": toolset.AGENT_NAMES + ("act",)}
+ACTOR_TOOLS = ("act",)  # their spec and their running come from the actor, never from toolset
 
 
 def tools_for(profile: str) -> list[dict[str, Any]]:
@@ -131,7 +135,7 @@ def tools_for(profile: str) -> list[dict[str, Any]]:
         {"type": "function", "function": {
             "name": name, "description": toolset.description(name, SOURCE, profile), "parameters": PARAMETERS[name],
         }}
-        for name in PROFILES[profile]
+        for name in PROFILES[profile] if name not in ACTOR_TOOLS
     ]
 
 
@@ -142,6 +146,15 @@ PROPOSING = ("propose_note", "propose_edit", "propose_lesson", "ask_user")
 ENDS_TURN = ("ask_user", "report_already_satisfied")
 NOT_RUN = "Not run: ask_user ended this turn. Wait for Mohamed's answer."
 NOT_RUN_CLAIM = "Not run: report_already_satisfied ended this turn. The loop verifies the claim now."
+NOT_RUN_CARD = "Not run: an action card ended this turn (one card per turn). Wait for Mohamed's click."
+AWAITING = "awaiting_mohamed"
+
+
+class Actor(Protocol):
+    """What runs act for the ui profile: the front end, which owns the cards (``app.acts``)."""
+
+    def spec(self) -> dict[str, Any]: ...  # act's tool spec, its description generated from the acts
+    def run(self, raw_args: str) -> "ToolOutcome": ...  # a card act's result is {"status": AWAITING, "card": id}
 
 
 def call_tool(session: Session, name: str, args: dict[str, Any],
@@ -229,6 +242,8 @@ def tool_label(name: str, args: dict[str, Any]) -> str:
         return f"→ {name} {target}"
     if name == "propose_lesson":
         return f"→ propose_lesson shared:inbox/{args.get('rel_path', '')}"
+    if name == "act":
+        return f"→ act {args.get('command', '')}".rstrip()
     value = args.get(main) if main else None
     return f"→ {name} {value}" if value else f"→ {name}"
 
@@ -254,6 +269,7 @@ class TurnResult:
     stopped: bool  # hit MAX_TOOL_ROUNDS
     asked: dict[str, Any] | None = None  # ask_user's result, when it ended the turn
     claimed: dict[str, Any] | None = None  # report_already_satisfied's result, when it ended the turn
+    card: dict[str, Any] | None = None  # act's result, when a card ended the turn
 
 
 class Agent:
@@ -261,9 +277,11 @@ class Agent:
 
     def __init__(self, session: Session, ds: DeepSeek, cfg: Config, session_id: str,
                  meter: Meter | None = None, profile: str = "chat", run_id: str | None = None,
-                 run_cap: float | None = None, claims: bool = False) -> None:
+                 run_cap: float | None = None, claims: bool = False, actor: Actor | None = None) -> None:
         if profile not in PROFILES:
             raise ValueError(f"unknown agent profile {profile!r}")
+        if (profile == "ui") != (actor is not None):
+            raise ValueError("the ui profile, and only it, runs act through an actor")
         if profile == "coder" and session.worktree is None:
             raise ValueError("the coder profile needs a session with a worktree")
         self.session = session
@@ -274,7 +292,8 @@ class Agent:
         self.profile = profile
         self.run_id, self.run_cap = run_id, run_cap  # a goal run's tag and budget, checked before every call
         self.claims = claims  # report_already_satisfied works only in a plan task's run
-        self.tools = TOOLSETS[profile]
+        self.actor = actor
+        self.tools = TOOLSETS[profile] + ([actor.spec()] if actor is not None else [])
         self.system = system_prompt(session, profile)
         self.history: list[dict[str, Any]] = []
         self.tool_calls = 0  # tools run this conversation
@@ -323,13 +342,19 @@ class Agent:
                     return TurnResult(reply.content, rounds, False)
                 asked: dict[str, Any] | None = None
                 claimed: dict[str, Any] | None = None
+                carded: dict[str, Any] | None = None
                 for call in calls:
-                    if asked is not None or claimed is not None:  # the turn ended; every call still needs a result
+                    if asked is not None or claimed is not None or carded is not None:
+                        # the turn ended; every call still needs a result
                         self.history.append({"role": "tool", "tool_call_id": call.id,
-                                             "content": NOT_RUN if asked is not None else NOT_RUN_CLAIM})
+                                             "content": NOT_RUN if asked is not None else
+                                             NOT_RUN_CLAIM if claimed is not None else NOT_RUN_CARD})
                         continue
-                    outcome = run_tool(self.session, call.name, call.arguments, self.profile, self.edit_log,
-                                       self.claims)
+                    if call.name in ACTOR_TOOLS and self.actor is not None:
+                        outcome = self.actor.run(call.arguments)
+                    else:
+                        outcome = run_tool(self.session, call.name, call.arguments, self.profile, self.edit_log,
+                                           self.claims)
                     if outcome.ok and outcome.name == "run" and outcome.result:
                         self.runs.append({k: outcome.result[k] for k in ("exit_code", "duration_s", "timed_out")}
                                          | {"argv": outcome.args.get("argv")})
@@ -346,12 +371,16 @@ class Agent:
                         asked = outcome.result
                     elif outcome.ok and outcome.name == "report_already_satisfied":
                         claimed = outcome.result
+                    elif outcome.ok and outcome.name == "act" and (outcome.result or {}).get("status") == AWAITING:
+                        carded = outcome.result  # ★ a card: no further model call this turn, one card at most
                 rounds += 1
                 if asked is not None:  # no further model call this turn
                     ev.asked(asked)
                     return TurnResult(reply.content, rounds, False, asked)
                 if claimed is not None:
                     return TurnResult(reply.content, rounds, False, None, claimed)
+                if carded is not None:
+                    return TurnResult(reply.content, rounds, False, card=carded)
                 if rounds >= MAX_TOOL_ROUNDS:
                     message = (f"Stopped after {MAX_TOOL_ROUNDS} tool rounds without an answer. Ask again more "
                                "narrowly, or say what to look at.")

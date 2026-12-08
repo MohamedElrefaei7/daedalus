@@ -212,19 +212,29 @@ button {
   cursor: pointer;
 }
 button:disabled { opacity: 0.5; cursor: default; }
-#suggest {
-  position: absolute;
-  bottom: 100%;
-  left: var(--gap);
-  list-style: none;
-  margin: 0;
-  padding: var(--gap-small);
-  background: var(--panel);
-  border: var(--border-width) solid var(--border);
+/* Action cards (commit 16a): the server's heading and facts; DeepSeek's note below, smaller. */
+.card {
+  border: var(--border-width) solid var(--accent);
   border-radius: var(--radius);
+  background: var(--panel);
+  padding: var(--gap);
+  margin: var(--gap-small) 0;
+  max-width: var(--content-width);
 }
-#suggest li { padding: var(--gap-tiny) var(--gap-small); cursor: pointer; }
-#suggest li:hover { background: var(--user-bg); }
+.card.settled { border-color: var(--border); }
+.card-heading { font-weight: 600; }
+.card-facts { margin: var(--gap-small) 0; padding-left: calc(var(--gap) * 1.5); font-size: var(--mono-size); }
+.card-facts li { white-space: pre-wrap; overflow-wrap: anywhere; }
+.card-control { display: flex; gap: var(--gap-small); align-items: center; margin: var(--gap-small) 0; }
+.card-buttons { display: flex; gap: var(--gap-small); margin-top: var(--gap-small); }
+.card-do { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+.card-says { margin-top: var(--gap-small); font-size: 0.85em; color: var(--muted); }
+.card-says-label { font-style: italic; }
+.card-result { margin-top: var(--gap-small); border-top: var(--border-width) solid var(--border); padding-top: var(--gap-small); }
+.card-status { font-weight: 600; }
+.card.done .card-status { color: var(--ok); }
+.card.failed .card-status, .card.stale .card-status { color: var(--error); }
+.card.cancelled .card-status, .card.expired .card-status { color: var(--muted); }
 
 dialog {
   background: var(--panel);

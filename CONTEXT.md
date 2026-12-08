@@ -759,6 +759,25 @@
   3. `note-stray` with its own list: `test_link_root_and_note_stray_read_one_list_of_root_files` (`Left contains one more item: ('note-stray', 'GUIDE.md')`).
   4. `code` out of the list keys: `test_a_stringified_code_list_is_fm_list` (`assert [] == [('fm-list', …)]`).
 
+### 2026-12-08 — Commit 16a: actions through chat
+
+- **The tier model** (`app/acts.py`). Every registry command is covered by acts: 43 of them, 24 `free` and 19 `card`, each with an argument schema, the line it runs through the one registry, and `describe(args, app)`, the server's sentence for a card's heading. `acts.uncovered()` lists commands with no act, and the registry walk fails on one. `/end`, `/quit`, `/code` and `/review lessons` are cards (they end or replace the conversation, or walk Mohamed through prompts); `/help` and `/here` are free.
+- **`act`**, in a new `ui` agent profile (the chat tools plus `act`) that only the browser uses: `App.use_actor` gives the browser's chat an actor (`web/cards.py`), and every Agent the App makes after that (switching project, leaving coder mode) keeps it. The REPL keeps `chat` and its slash commands. A free act runs at once and DeepSeek gets its output as text; a card act returns `{"status": "awaiting_mohamed", "card": id}` and ends the turn, like `ask_user`.
+- **Action cards.** The server's heading and facts (merge: branch, commits ahead, uncommitted changes, run status; run or goal: each task and the worst case against both caps; approve: NEW decisions, then cited ones, then tasks; apply: the diff), then Do it and Cancel, then "DeepSeek says" in smaller text. Approve cards hold the acceptance tick and drop cards for unmerged work the typed branch name, checked on the server through the panels' own `action_line`. A card is bound to a hash of what it acts on and refuses with "this changed since DeepSeek suggested it — ask again". Settled only by `card_response` from the live tab, 30 minutes, `/end` or idle shutdown; the result shows on the card and goes to DeepSeek at the top of its next message.
+- **The playbook**: `PLAYBOOK.md` at the shared vault's root, a root file, seeded from `templates/shared-vault/PLAYBOOK.md` in its own commit when the browser starts without one. It's in the `ui` prompt's stable block after the shared `AGENTS.md`, capped at 8,000 characters: over the cap, the prompt keeps the head and says how much was left out, and the tab gets a warning.
+- **No completion in the browser.** `complete.js`, the suggestion list and Tab completion are gone, and the placeholder says "Tell DeepSeek what you want done". A `/` line is still dispatched. The question notice no longer says to type `/answer`: Mohamed tells DeepSeek, which makes an answer card.
+- **Decisions the prompt didn't specify:** `act` takes an optional `note` (what DeepSeek says under the card, at most 600 characters, whitespace collapsed). The context set's acts are free, and Mohamed sees DeepSeek's changes in the Context tab (Undo for them comes with 16b's picker). A free act that would prompt is declined (`EOFError`), the safe answer. A missing tick or a mistyped branch name leaves the card open with an error, rather than settling it. Run and `/end` cards show their output live in the chat as well as on the card. One card per turn is enforced by ending the turn; cards from earlier turns can be open at once.
+- **Tests:** 1303 by default (1286 before; 15 in `tests/web/test_cards.py`, the ui leak test, and the card events in the protocol test). JS: 27 cases (25 before; the two completion cases went, `cards.test.mjs` brings four).
+- **Proved red** (each break made, its test run, then restored byte for byte):
+  1. A tool that resolves cards (`act("confirm_card")`): `test_deepseek_cant_complete_a_card` (`assert [True, False, False, False] == [False, False, False, False]`).
+  2. DeepSeek's note as the heading: `test_the_card_says_what_the_command_does` (`assert 'tidy up a branch' == 'Merge agent/...files change.'`).
+  3. Card commands run without a card: `test_the_tiers_hold_end_to_end` (`apply_proposal ran without Mohamed's click`).
+  4. "yes" resolves the newest card: `test_typing_yes_never_resolves_a_card` (`'done' == 'open'`).
+  5. The binding check skipped: `test_a_card_refuses_if_its_target_changed` (`'failed' == 'stale'`).
+  6. A free `continue_run` act that answers a waiting check-in: `test_check_ins_are_never_deepseeks` (`the check-in still waits for Mohamed`).
+  7. The playbook cut at the cap with no note: `test_the_playbook_is_in_the_stable_prompt_and_never_cut_silently`.
+  8. The worst case left off a run card: `test_a_run_card_shows_the_worst_case_cost` (`'Task t1: ...' == 'Worst case: ...'`).
+
 ## Key decisions
 
 - ★ **One command layer, two front ends** (commit 14a). Every slash command is registered once in `daedalus.app.commands` and reaches a screen only through `emit`, `confirm` and `stream`; the REPL and the browser dispatch through the same registry, and a parity test fails if either accepts a command the other doesn't.

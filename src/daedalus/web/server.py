@@ -57,9 +57,9 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from python_multipart.multipart import MultipartParser, parse_options_header
 
 from daedalus import secrets
-from daedalus.app import commands, frontend, panels
+from daedalus.app import acts, commands, frontend, panels
 from daedalus.app.state import App
-from daedalus.core import queue, worktree
+from daedalus.core import playbook, queue, worktree
 from daedalus.core.ingest import MAX_INPUT_BYTES
 from daedalus.core.registry import SHARED_NAME, RegistryError, load_registry
 from daedalus.core.state import StateError, load_session, set_active
@@ -69,6 +69,7 @@ from daedalus.terminal.config import Config, ConfigError, load_config
 from daedalus.terminal.deepseek import DeepSeek, Reply
 from daedalus.terminal.meter import Reading, render, render_session, session_meter, session_snapshot
 
+from . import cards
 from . import protocol as p
 from . import render as html_render
 
@@ -162,8 +163,8 @@ class WebEvents(Events):
         lines = [f"? {result.get('question', '')}",
                  f"  {result['category']} · {result['vault']}:{result['rel_path']} · proposal {result['id']}",
                  *(f"  {n}. {o}" for n, o in enumerate(result.get("options", []), 1)),
-                 f"  Answer with /answer {result['id']} <number>, or /answer {result['id']} \"your own answer\". "
-                 "The agent waits."]
+                 "  Tell DeepSeek your answer: an option's number, or your own words. It puts it on a card for "
+                 "you to confirm."]
         self.ui.notice("\n".join(lines), "info")
 
 
@@ -178,17 +179,24 @@ class WebUI:
         self.pending: dict[str, Any] | None = None  # the open confirm: id, prompt, choices, event, answer
         self.capture: list[str] | None = None  # a panel action's output, for its panel rather than the chat
         self.capture_failed = False
+        self.capture_text: list[str] = []  # the same output as plain text: an action card's result, for DeepSeek
+        self.tee = False  # captured and still shown in the chat (a card that runs live: a plan run, /end)
         self.preset: tuple[str, str] | None = None  # (the exact prompt, the answer): the approval tick, once
 
-    def start_capture(self, preset: tuple[str, str] | None = None) -> None:
+    def start_capture(self, preset: tuple[str, str] | None = None, tee: bool = False) -> None:
         with self._lock:
             self.capture, self.capture_failed, self.preset = [], False, preset
+            self.capture_text, self.tee = [], tee
 
     def stop_capture(self) -> tuple[str, bool]:
         with self._lock:
             out, failed = "".join(self.capture or []), self.capture_failed
-            self.capture, self.capture_failed, self.preset = None, False, None
+            self.capture, self.capture_failed, self.preset, self.tee = None, False, None, False
         return out, failed
+
+    def captured_text(self) -> str:
+        """What the last capture showed, as plain text (read after stop_capture)."""
+        return "\n".join(self.capture_text).strip()
 
     def send(self, msg: p.Message) -> None:
         self.server.post(msg.to_json())
@@ -209,9 +217,11 @@ class WebUI:
         with self._lock:
             if self.capture is not None:
                 self.capture.append(rendered)
+                self.capture_text.append(frontend.plain_text(event))
                 if isinstance(event, frontend.Say) and "red" in event.style.split():
                     self.capture_failed = True  # dispatch shows every refusal in red
-                return
+                if not self.tee:
+                    return
         self.send(p.Notice(rendered))
 
     def confirm(self, prompt: str, choices: tuple[str, ...] = (), panel: str = "") -> str:
@@ -297,6 +307,14 @@ class Server:
         self.registry = commands.REGISTRY if registry is None else registry  # ★ the one registry
         self.ui = WebUI(self)
         self.app = make_app(self.ui)
+        # ★ The chat acts through cards (commit 16a): the ui profile, whose act this server's Actor runs, and the
+        # Desk that holds the cards only Mohamed's click completes. The playbook is seeded the first time.
+        self.desk = cards.Desk(self)
+        try:
+            playbook.seed(self.app.session.registry)
+        except Exception as e:  # noqa: BLE001 - the prompt says there's no playbook; the chat still works
+            log.warning("couldn't seed %s: %s", playbook.NAME, e)
+        self.app.use_actor(cards.Actor(self))
         self.live: WebSocket | None = None
         self.tabs: set[WebSocket] = set()
         self.last_active = clock()
@@ -350,7 +368,7 @@ class Server:
         assert self.outbox is not None
         while True:
             msg = await self.outbox.get()
-            if msg["type"] in ("notice", "message_done", "tool_call", "error"):
+            if msg["type"] in ("notice", "message_done", "tool_call", "error", "card", "card_done"):
                 self.transcript.append(msg)
             ws = self.live
             if ws is None:
@@ -466,6 +484,26 @@ class Server:
 
         return self.run_job(fn, after)
 
+    def run_card(self, card, line: str, preset: tuple[str, str] | None) -> bool:
+        """An action card's Do it, after the Desk's checks: its command through the one registry, its output on the
+        card (or, for a run or /end, in the chat as well), and its result for DeepSeek's next turn."""
+        live = acts.ACTS[card.act].live
+
+        def fn() -> tuple[Any, str, bool, str]:
+            self.ui.start_capture(preset, tee=live)
+            result = None
+            try:
+                result = commands.dispatch(self.app, line, self.registry)
+            finally:
+                html, failed = self.ui.stop_capture()
+            return result, html, failed, self.ui.captured_text()
+
+        def after(out: Any) -> None:
+            result, html, failed, text = out if out else (None, "", True, "it raised an error; see the chat")
+            self.desk.ran(card, result, html, failed, text)
+
+        return self.run_job(fn, after)
+
     # Changes other processes make (daedalus-mcp, the REPL): the queue database, every WATCH_S
     def fingerprints(self) -> dict[str, Any] | None:
         path = queue.queue_path()
@@ -535,6 +573,8 @@ class Server:
         if self.exit_reason is None:
             self.exit_reason = reason
             log.info("exit requested: %s", reason)
+            # ★ Unanswered cards expire when the session ends or idles out: expiring is Cancel.
+            self.desk.close_all("the session ended" if reason == "ended" else f"the server stopped ({reason})")
         self.on_exit()
 
     def shutdown_work(self, timeout: float = 15.0) -> None:
@@ -753,6 +793,9 @@ def create_app(server: Server) -> Any:
                 req = server.ui.pending_request()
                 if req is not None:
                     await ws.send_json(req.to_json())
+                warn = playbook.warning(server.app.session.registry)
+                if warn is not None:  # ★ never cut silently: Mohamed sees it every time a tab takes the session
+                    await ws.send_json(p.Notice(html_render.text(warn, "yellow"), "warn").to_json())
             while True:
                 text = await ws.receive_text()
                 try:
@@ -814,6 +857,11 @@ async def _handle(server: Server, ws: WebSocket, msg: p.Message) -> None:
             return
         if not server.run_action(msg.id[:64], msg.name, line, preset, capture=msg.name not in LIVE_ACTIONS):
             await ws.send_json(p.Error("Busy: wait for the current reply or command, or press stop.").to_json())
+    elif isinstance(msg, p.CardResponse):
+        # ★ The only way a card is completed: Mohamed's click, from the tab holding the session (checked above).
+        why = server.desk.respond(msg)
+        if why is not None:
+            await ws.send_json(p.Error(why).to_json())
     elif isinstance(msg, p.Auth):
         await ws.send_json(p.Error("Already authenticated.").to_json())
 
@@ -824,6 +872,7 @@ async def _change_watch(server: Server) -> None:
     while True:
         await asyncio.sleep(server.watch_interval)
         try:
+            server.desk.expire_due()
             await loop.run_in_executor(None, server.check_changes)
         except Exception:  # noqa: BLE001 - never stop watching over one bad look
             log.exception("change watch failed")

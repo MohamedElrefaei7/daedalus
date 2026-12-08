@@ -69,6 +69,15 @@ class Progress:
 Event = Union[Say, Plain, Markdown, Table, Progress]
 
 
+def plain_text(event: "Event") -> str:
+    """An event as plain text: what a capture hands DeepSeek (an act's output, an action card's result)."""
+    if isinstance(event, Progress):
+        return ""
+    if isinstance(event, Table):
+        return "\n".join([event.title, "  ".join(event.columns), *("  ".join(cells) for cells, _ in event.rows)])
+    return getattr(event, "text", "")
+
+
 class Cancelled(Exception):
     """The person cancelled the reply that was streaming (the browser's stop button). Raised from inside the stream,
     so the call is metered and recorded as an estimate like any interrupted one."""

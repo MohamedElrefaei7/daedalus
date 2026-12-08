@@ -7,8 +7,9 @@ the socket is closed.
 Server → client: ``hello`` (who's active, the projects, the commands, whether this tab is live or read-only),
 ``token``, ``usage``, ``message_done``, ``tool_call``, ``meter``, ``confirm_request``, ``confirm_done``, ``status``,
 ``error``, ``notice``, and since commit 14b ``context_changed``, ``reads_changed``, ``plans_changed`` and
-``action_done``. Client → server: ``auth``, ``say``, ``command``, ``confirm_response``, ``cancel``, and ``action``
-(a panel's button, run as a slash command).
+``action_done``, since 16a ``card`` and ``card_done``. Client → server: ``auth``, ``say``, ``command``,
+``confirm_response``, ``cancel``, ``action`` (a panel's button, run as a slash command), and since 16a
+``card_response`` (Mohamed's click on an action card).
 """
 
 from __future__ import annotations
@@ -196,6 +197,34 @@ class RunsChanged(Message):
     project: str
 
 
+@dataclass(frozen=True)
+class Card(Message):
+    """An action card (commit 16a): DeepSeek asked for something only Mohamed's click completes. ★ ``heading`` and
+    ``facts`` are the server's words, written from the real command and arguments; ``note`` is what DeepSeek said
+    about it, shown below in smaller text. All plain text, shown with textContent. ``control`` is the exact control
+    the matching panel action needs: {"kind": "tick", "label", "n"} or {"kind": "typed", "branch", "label"}."""
+
+    TYPE: ClassVar[str] = "card"
+    id: str
+    act: str
+    heading: str
+    facts: list[str]
+    note: str
+    control: dict | None
+    expires_in_s: int
+
+
+@dataclass(frozen=True)
+class CardDone(Message):
+    """A card is settled: done, failed, cancelled, expired, or stale (it changed since DeepSeek suggested it). ``html``
+    is what the command showed, server-rendered and escaped."""
+
+    TYPE: ClassVar[str] = "card_done"
+    id: str
+    status: str
+    html: str
+
+
 # Client → server ------------------------------------------------------------------------------------
 
 @dataclass(frozen=True)
@@ -240,11 +269,24 @@ class Action(Message):
     args: dict
 
 
+@dataclass(frozen=True)
+class CardResponse(Message):
+    """Mohamed's click on an action card: ``do`` or ``cancel``, with the card's control (the tick, the typed branch
+    name), checked again on the server. Only from the tab holding the session."""
+
+    TYPE: ClassVar[str] = "card_response"
+    id: str
+    choice: str
+    tick: bool = False
+    typed: str = ""
+
+
 SERVER: dict[str, type[Message]] = {c.TYPE: c for c in (Hello, Token, Usage, MessageDone, ToolCall, Meter,
                                                          ConfirmRequest, ConfirmDone, Status, Error, Notice,
                                                          ContextChanged, ReadsChanged, PlansChanged, ActionDone,
-                                                         RunProgress, RunsChanged)}
-CLIENT: dict[str, type[Message]] = {c.TYPE: c for c in (Auth, Say, Command, ConfirmResponse, Cancel, Action)}
+                                                         RunProgress, RunsChanged, Card, CardDone)}
+CLIENT: dict[str, type[Message]] = {c.TYPE: c for c in (Auth, Say, Command, ConfirmResponse, Cancel, Action,
+                                                         CardResponse)}
 
 
 def _ok(value: Any, hint: Any) -> bool:

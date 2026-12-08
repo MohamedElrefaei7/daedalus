@@ -54,7 +54,7 @@ def test_ask_user_proposes_a_typed_linked_question(gworld) -> None:
 
 @pytest.mark.parametrize("kwargs,match", [
     ({"refs": ()}, "context_refs must name"),
-    ({"refs": ("[[CONTEXT]]",)}, "AGENTS.md and CONTEXT.md are never link targets"),
+    ({"refs": ("[[CONTEXT]]",)}, "AGENTS.md, CONTEXT.md and PLAYBOOK.md are never link targets"),
     ({"options": ("only one",)}, "at least two distinct"),
     ({"options": ("a", "a")}, "at least two distinct"),
     ({"question": "  "}, "needs the question"),

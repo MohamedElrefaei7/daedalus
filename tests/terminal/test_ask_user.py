@@ -94,7 +94,7 @@ def test_a_refused_ask_user_does_not_end_the_turn(gworld, fake) -> None:
     repl.run(script("decide the database"))
     assert len(fake.bodies()) == 2  # the refusal went back; the second ask_user ended the turn
     refusal = [m for m in fake.bodies()[1]["messages"] if m["role"] == "tool"][0]["content"]
-    assert "AGENTS.md and CONTEXT.md are never link targets" in refusal
+    assert "AGENTS.md, CONTEXT.md and PLAYBOOK.md are never link targets" in refusal
 
 
 def test_answer_then_promote_from_the_repl(gworld, fake) -> None:

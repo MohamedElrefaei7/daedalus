@@ -51,6 +51,14 @@ def test_every_event_the_server_sends_validates(gworld, fake) -> None:
         seen.append(until(ws, "action_done", seen=seen))  # and context_changed, after the job
         say(ws, "search for x")
         idle_after_job(ws, seen)
+        # 16a's card and card_done: DeepSeek asks to reject the plan; Mohamed cancels the card.
+        fake.responses.append(reply_chunks(tool_calls=[{"name": "act", "args": {
+            "command": "reject_plan", "args": {"id": plan.id, "reason": "too big"}}}]))
+        say(ws, "reject that plan")
+        card = until(ws, "card", seen=seen)
+        idle_after_job(ws, seen)
+        ws.send_json({"v": 1, "type": "card_response", "id": card["id"], "choice": "cancel"})
+        seen.append(until(ws, "card_done", seen=seen))
         command(ws, "/context adopt")
         req = until(ws, "confirm_request", seen=seen)
         ws.send_json({"v": 1, "type": "confirm_response", "id": req["id"], "answer": "n"})
