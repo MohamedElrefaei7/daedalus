@@ -24,7 +24,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Iterator
 
-from . import index, links
+from . import index, links, schema
 from .lifecycle import OBSIDIAN_TYPES, OBSIDIAN_TYPES_FILE, TEMPLATES
 from .notes import load_frontmatter, split_frontmatter
 from .policy import secret_match
@@ -32,7 +32,7 @@ from .registry import SHARED_NAME, Registry
 from .schema import LINK_KEYS, LIST_KEYS, PROJECT_TYPED_FOLDERS, SCHEMA, SHARED_TYPED_FOLDERS, STRING_LIST_KEYS
 
 SEVERITIES = ("error", "warning", "info")
-ROOT_FILES = ("AGENTS.md", "CONTEXT.md")
+LINK_CHECKS = ("link-dangling", "link-ambiguous", "link-root")  # also run by apply on the note it writes (16.0)
 PLAN_NAME = re.compile(r"^([a-z0-9][a-z0-9_-]*)-v(\d+)\.md$")
 DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
@@ -261,7 +261,7 @@ def link_ambiguous(ctx: Context) -> Iterator[Finding]:
 @check("link-root", "error")
 def link_root(ctx: Context) -> Iterator[Finding]:
     for d, target, line, _key, res in _links(ctx):
-        roots = [m for m in res.matches if m.rel_path in ROOT_FILES]
+        roots = [m for m in res.matches if m.rel_path in schema.ROOT_FILES]
         if roots or (not res.matches and _template_target(ctx, d, target)):
             what = roots[0].rel_path if roots else "a template"
             yield _f("link-root", d, d.rel, line, f"[[{target}]] links {what}, which is never a link target",
@@ -558,9 +558,11 @@ def vault_shape(ctx: Context) -> Iterator[Finding]:
 
 @check("note-stray", "error")
 def note_stray(ctx: Context) -> Iterator[Finding]:
-    """An empty note anywhere (error), or a note at the vault's root beside AGENTS.md and CONTEXT.md (warning).
-    Found live: clicking a link that leads nowhere in Obsidian creates an empty note of that name at the root,
-    and the link then resolves to it, so a dangling link stops being reported without being fixed."""
+    """An empty note (zero bytes, or whitespace only) that a link resolves to (error), or that nothing links to
+    (warning); and a written note at the vault's root beside its root files (warning). A note with only
+    frontmatter isn't empty: it's a note started from a template. Found live: clicking a link that leads nowhere in
+    Obsidian creates an empty note of that name at the root, and the link then resolves to it, so a dangling link
+    stops being reported without being fixed."""
     linked: dict[tuple[str, str], int] = {}
     for d, _target, _line, _key, res in _links(ctx):
         for m in res.matches:
@@ -569,16 +571,52 @@ def note_stray(ctx: Context) -> Iterator[Finding]:
     for d in ctx.docs:
         n = linked.get((d.vault, d.rel), 0)
         if not d.text.strip():
-            hides = f"; {n} link{'s' if n != 1 else ''} resolve{'s' if n == 1 else ''} to it" if n else ""
-            fix = ("delete it: Obsidian makes an empty note when you click a link that leads nowhere. Then lint "
-                   "again to see the links it was hiding" if n else "delete it, or write it")
-            yield _f("note-stray", d, d.rel, None, f"the note is empty{hides}", fix)
-        elif d.folder == "" and d.rel not in ROOT_FILES:
+            if n:
+                yield _f("note-stray", d, d.rel, None,
+                         f"the note is empty; {n} link{'s' if n != 1 else ''} resolve{'s' if n == 1 else ''} to it",
+                         "delete it: Obsidian makes an empty note when you click a link that leads nowhere. Then "
+                         "lint again to see the links it was hiding")
+            else:
+                yield _f("note-stray", d, d.rel, None, "the note is empty, and nothing links to it",
+                         "delete it, or write it", severity="warning")
+        elif d.folder == "" and d.rel not in schema.ROOT_FILES:
             yield _f("note-stray", d, d.rel, None, "a note at the vault's root, outside every folder",
                      "move it into the folder for its type, or into inbox/", severity="warning")
 
 
-__all__ = ["Finding", "CHECKS", "SEVERITIES", "lint", "run", "context"]
+def note_link_findings(registry: Registry, vault: str, rel_path: str, content: str) -> list[Finding]:
+    """Lint's link checks (``LINK_CHECKS``) on one note as it's about to be written: ``content`` at
+    ``vault:rel_path``, resolved against every registered vault as it is now, plus this note itself. Apply uses it,
+    so the link checker is one, used in two places (commit 16.0)."""
+    roots = {SHARED_NAME: registry.shared, **registry.projects}
+    if vault not in roots or not rel_path.endswith(".md"):
+        return []
+    catalogs = {}
+    for name, root in roots.items():
+        rels = {r for r, _ in index.walk_markdown(root)}
+        if name == vault:
+            rels.add(rel_path)
+        catalogs[name] = links.Catalog.build(name, rels)
+    raw, body = split_frontmatter(content)
+    fm, error = (load_frontmatter(raw) if raw is not None else ({}, None))
+    body_line = content.count("\n", 0, len(content) - len(body)) + 1 if raw is not None else 1
+    doc = Doc(vault, roots[vault], rel_path, content, raw, fm if isinstance(fm, dict) else {}, error, body, body_line)
+    tdir = roots[vault] / "templates"
+    template_rels = {vault: {f"templates/{p.name}" for p in tdir.glob("*.md")} if tdir.is_dir() else set()}
+    kind = "shared" if vault == SHARED_NAME else "project"
+    ctx = Context(registry, [Vault(vault, roots[vault], registry.repos.get(vault), kind)], [doc], catalogs,
+                  template_rels)
+    return [f for f in run(ctx, only=set(LINK_CHECKS)) if f.severity == "error"]
+
+
+def note_link_errors(registry: Registry, vault: str, rel_path: str, content: str) -> list[str]:
+    """The same findings as text for a refusal: each with its line and lint's own fix."""
+    return [f"{'line ' + str(f.line) + ': ' if f.line else ''}{f.check}: {f.message}; fix: {f.fix}"
+            for f in note_link_findings(registry, vault, rel_path, content)]
+
+
+__all__ = ["Finding", "CHECKS", "SEVERITIES", "LINK_CHECKS", "lint", "run", "context", "note_link_findings",
+           "note_link_errors"]
 
 
 # Reporting -----------------------------------------------------------------------------------------------

@@ -42,7 +42,7 @@ from typing import Any
 
 import yaml
 
-from . import context, gate, notes, planruns, queue, tools
+from . import context, gate, notes, planruns, queue, schema, tools
 from .apply import repo_for
 from .errors import DraftInvalid, ProposalError
 from .policy import Authorized, Op, PolicyError, authorize, check_argv
@@ -913,7 +913,7 @@ def context_links(session: Session, context_used: Any) -> dict[str, list[str]]:
         if not isinstance(note, str) or ":" not in note:
             continue
         vault, _, rel = note.partition(":")
-        if rel in tools.ROOT_FILES or not rel.casefold().endswith(".md"):
+        if rel in schema.ROOT_FILES or not rel.casefold().endswith(".md"):
             continue
         key = "related" if vault == session.active else ("shared_refs" if vault == SHARED_NAME else "project_refs")
         link = f"[[{rel[:-3]}]]"

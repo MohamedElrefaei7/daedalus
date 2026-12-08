@@ -157,6 +157,7 @@ def v_vault_shape(w):
 
 def v_note_stray(w):
     write_raw(w.vault, "blank.md", "")  # what Obsidian leaves when a click on a link that leads nowhere makes it
+    write_note(w.vault, "concepts/extra.md", "concept", "# Extra\n\nSee [[blank]].\n", related=["[[spec]]"])
 
 
 VIOLATIONS = {
@@ -319,8 +320,52 @@ def test_an_empty_stub_that_hides_a_dangling_link_is_found(world) -> None:
     assert [f.check for f in world.lint()] == ["link-dangling"]
 
 
-def test_an_empty_note_in_a_folder_is_an_error_and_a_written_root_note_a_warning(world) -> None:
+def test_an_empty_note_is_an_error_only_when_a_link_resolves_to_it(world) -> None:
+    """16.0: empty (zero bytes, or whitespace only) and linked is an error; empty and unlinked a warning; a written
+    note at the root a warning."""
     write_raw(world.vault, "concepts/blank.md", " \n\n")
+    write_raw(world.vault, "concepts/hidden.md", "")
+    write_note(world.vault, "concepts/extra.md", "concept", "# Extra\n\nSee [[hidden]].\n", related=["[[spec]]"])
     write_note(world.vault, "loose.md", "concept", "# Loose\n", related=["[[spec]]"])
     found = sorted((f.path, f.check, f.severity) for f in world.lint())
-    assert found == [("concepts/blank.md", "note-stray", "error"), ("loose.md", "note-stray", "warning")]
+    assert found == [("concepts/blank.md", "note-stray", "warning"), ("concepts/hidden.md", "note-stray", "error"),
+                     ("loose.md", "note-stray", "warning")]
+
+
+def test_a_note_started_from_a_template_is_not_stray(world) -> None:
+    """16.0 bite: a note with only frontmatter (a template just started, its body still empty) is a note, not a
+    stray: only zero bytes or whitespace is empty."""
+    write_raw(world.vault, "concepts/started.md",
+              "---\ntype: concept\nstatus: draft\ncreated: \"2026-12-08\"\nrelated: [\"[[spec]]\"]\nshared_refs: []\n"
+              "project_refs: []\nsource: human\n---\n")
+    write_raw(world.vault, "started-at-root.md", "---\ntype: concept\n---\n\n")
+    found = [(f.path, f.check, f.severity) for f in world.lint() if f.check == "note-stray"]
+    assert found == [("started-at-root.md", "note-stray", "warning")], found
+    assert "outside every folder" in next(f.message for f in world.lint() if f.path == "started-at-root.md")
+
+
+def test_link_root_and_note_stray_read_one_list_of_root_files(world, monkeypatch) -> None:
+    """16.0 bite: one constant (schema.ROOT_FILES). A file added to it is a link-root target and no longer a stray
+    root note, in the same run; a check with its own list would disagree."""
+    from daedalus.core import schema
+
+    write_raw(world.vault, "GUIDE.md", "# The vault's guide\n")
+    write_note(world.vault, "concepts/uses-guide.md", "concept", "# Uses\n\nSee [[GUIDE]].\n", related=["[[spec]]"])
+    before = sorted((f.check, f.path) for f in world.lint())
+    assert before == [("note-stray", "GUIDE.md")], "not a root file yet: a stray root note, and a fine link"
+    monkeypatch.setattr(schema, "ROOT_FILES", (*schema.ROOT_FILES, "GUIDE.md"))
+    after = sorted((f.check, f.path) for f in world.lint())
+    assert after == [("link-root", "concepts/uses-guide.md")], after
+
+
+def test_a_stringified_code_list_is_fm_list(world) -> None:
+    """16.0: code is one of lint's list keys, so code: "src/app.py" (what Obsidian writes for a Text property) is
+    fm-list, like any other list key."""
+    _raw_note(world.vault, "components/strung.md", ["type: component", *BASE[1:], 'code: "src/app.py"'], "# Strung\n")
+    _raw_note(world.vault, "components/typed-in.md", ["type: component", *BASE[1:], 'code: ["[\\"src/app.py\\"]"]'],
+              "# Typed in\n")
+    found = sorted((f.check, f.path) for f in world.lint() if f.check == "fm-list")
+    assert found == [("fm-list", "components/strung.md"), ("fm-list", "components/typed-in.md")], found
+    from daedalus.core import schema
+
+    assert "code" in schema.LIST_KEYS

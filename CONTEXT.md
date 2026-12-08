@@ -744,6 +744,21 @@
 - **Tests:** 3 new in `tests/core/test_lint.py`: the check's fixture (an empty root note, `test_each_check_finds_its_one_violation[note-stray]`); the live case (a body link into the shared vault, with an empty stub of the same name at the root: the stub is one error, "1 link resolves to it", and deleting it brings back the `link-dangling`); an empty note in a folder is an error and a written root note a warning.
 - **Proved red** (made, run, restored): the check disabled fails its fixture, the live case, the folder test, and `test_lint_never_writes`; an empty note flagged only at the root fails the folder test; `AGENTS.md` and `CONTEXT.md` not excepted fails the clean world and every fixture (27 tests).
 
+### 2026-12-08 — Commit 16.0: lint and apply follow-ups
+
+- **Apply refuses links lint would call errors.** `apply.apply` runs lint's link checks (`link-dangling`, `link-ambiguous`, `link-root`) on the note it's about to write (`lint.note_link_findings`: one parsed note, resolved against every registered vault plus itself), and refuses on any error with lint's own fix text. The proposal stays pending and nothing is written. One link checker, used in two places. This goes first because 16a lets DeepSeek write more.
+- **What `git log` shows for the six `shared_refs` errors in scratch2:** all six came through DeepSeek's proposals, none by hand. `components/storage-layer.md`'s body `[[red-test-first]]` came in `498876d` (`agent(deepseek)`, `Daedalus-Change: 1m8che823j401m`, an inbox draft) and moved by `/promote` in `f7506bd`; Mohamed's uncommitted Obsidian edit since then makes it plain text. The question note's five (two in `related`, three in the body) came in `5b7731e` (`agent(deepseek)`, `1m8chavq3632ny`, an `ask_user` question) and stayed through `/answer` (`0afe779`) and the `q-` rename (`0e8cdda`). Three of the five are written by `ask_user` itself: it puts `context_refs` in `related` and lists them in the body, and its "Why no precedent applied" line links whatever `find_precedent` found, so a shared practice there can never resolve. With 16.0, such a question can no longer be applied; `ask_user` still writes them (Up Next).
+- **Found by the new check:** the coding loop's lessons repeated the run's log link in their body (`From run … ([[logs/…]])`), which can't reach a project from the shared vault, so every loop lesson would now be refused at apply. The link stays in `project_refs` and the body names it in plain text. Two `/promote` test drafts in the shared inbox linked a project decision from `related`; they use `project_refs` now.
+- **`note-stray` severity:** an empty note (zero bytes, or whitespace only) is an error only when a link resolves to it, else a warning. A note with only frontmatter isn't stray.
+- **One list of root files:** `schema.ROOT_FILES`, read at call time by `link-root`, `note-stray`, the propose-time link rule (its messages name the files from it), context sets and plan approval. `tools.ROOT_FILES` and `lint.ROOT_FILES` are gone.
+- **`code` is a list key:** it already was (`schema.LIST_KEYS`); a test now checks that a stringified `code:` gives `fm-list`.
+- **Tests:** 1286 by default (1282 before; 4 new, 1 renamed and changed: an unlinked empty note is now a warning, and the `note-stray` fixture links its empty note).
+- **Proved red** (each break made, its test run, then restored byte for byte, checked by hash):
+  1. Skip apply's link check: `test_apply_refuses_a_link_lint_would_call_an_error` (`Failed: DID NOT RAISE ProposalError`).
+  2. Flag frontmatter-only notes: `test_a_note_started_from_a_template_is_not_stray` (`[('concepts/started.md', 'note-stray', 'warning'), …]`).
+  3. `note-stray` with its own list: `test_link_root_and_note_stray_read_one_list_of_root_files` (`Left contains one more item: ('note-stray', 'GUIDE.md')`).
+  4. `code` out of the list keys: `test_a_stringified_code_list_is_fm_list` (`assert [] == [('fm-list', …)]`).
+
 ## Key decisions
 
 - ★ **One command layer, two front ends** (commit 14a). Every slash command is registered once in `daedalus.app.commands` and reaches a screen only through `emit`, `confirm` and `stream`; the REPL and the browser dispatch through the same registry, and a parity test fails if either accepts a command the other doesn't.
@@ -944,3 +959,5 @@ garbage-collect old venvs.
 run output is sent to DeepSeek; the read denial, not the network denial, is what protects file contents.
 
 When accepted practices exceed the 12,000-char cap, filter by project tags (registry `tags = [...]`).
+
+`ask_user` writes `context_refs` into `related` and links `find_precedent`'s hits from the body, so a question citing a shared practice can't be applied since 16.0: put shared refs in `shared_refs` and name them in plain text.

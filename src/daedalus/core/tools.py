@@ -434,9 +434,15 @@ def code_link_problems(session: Session, vault: str, content: str) -> tuple[list
     return errors, warnings
 
 
-# Root files describe a vault; they aren't notes, so nothing links to them.
-ROOT_FILES = ("AGENTS.md", "CONTEXT.md")
-_ROOT_STEMS = frozenset(name[:-3].casefold() for name in ROOT_FILES)
+# Root files describe a vault; they aren't notes, so nothing links to them (schema.ROOT_FILES, read at call time).
+def _root_files() -> tuple[str, ...]:
+    from . import schema
+
+    return tuple(schema.ROOT_FILES)
+
+
+def _names(files: tuple[str, ...]) -> str:
+    return files[0] if len(files) == 1 else ", ".join(files[:-1]) + " and " + files[-1]
 
 
 def link_errors(session: Session, auth, content: str) -> list[str]:
@@ -456,17 +462,19 @@ def link_errors(session: Session, auth, content: str) -> list[str]:
     root_links = 0
     catalogs = _catalogs(session)
     projects = [session.active, *session.pulled]
+    root_files = _root_files()
+    root_stems = {name[:-3].casefold() for name in root_files}
     for link in links:
         where = "the body" if link.key == "body" else f"'{link.key}'"
         name = link.target.rsplit("/", 1)[-1]
         stem = name[:-3] if name.casefold().endswith(".md") else name
         scope = [v for v in link_scope(link.key, auth.vault, projects, SHARED_NAME) if v in catalogs]
         res = resolve(link.target, (catalogs[v] for v in scope))
-        roots = [m for m in res.matches if m.rel_path in ROOT_FILES]
-        if roots or stem.casefold() in _ROOT_STEMS:
+        roots = [m for m in res.matches if m.rel_path in root_files]
+        if roots or stem.casefold() in root_stems:
             root_links += 1
             target = f" (resolves to {roots[0].vault}:{roots[0].rel_path})" if roots else ""
-            errors.append(f"[[{link.target}]] in {where}{target}: AGENTS.md and CONTEXT.md are never link "
+            errors.append(f"[[{link.target}]] in {where}{target}: {_names(root_files)} are never link "
                           "targets; link a note instead")
         elif res.ambiguous:  # a link that doesn't resolve yet is fine; one that resolves to several isn't
             names = ", ".join(f"{m.vault}:{m.rel_path}" for m in res.matches)
@@ -475,7 +483,7 @@ def link_errors(session: Session, auth, content: str) -> list[str]:
                           f"e.g. {qualified}")
     if not links:
         errors.append("no links: a note must link at least one other note, in related, shared_refs, or "
-                      "project_refs, or in the body (AGENTS.md and CONTEXT.md don't count)")
+                      f"project_refs, or in the body ({_names(root_files)} don't count)")
     elif root_links == len(links):
         errors.append("every link here is to a root file, so the note links no other note")
     return errors

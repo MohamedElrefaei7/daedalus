@@ -268,3 +268,25 @@ def test_edit_of_untracked_draft_commit_failure_unstages(gworld) -> None:
         apply(gworld.session, p.id)
     assert (gworld.alpha / "inbox" / "draft.md").read_text() == "v1\n"
     assert git(repo, "status", "--porcelain").strip() == "?? vault/inbox/draft.md"  # untracked again, not staged
+
+
+def test_apply_refuses_a_link_lint_would_call_an_error(gworld) -> None:
+    """16.0 bite: apply runs lint's link checks on the note it's about to write. A body link to a shared practice
+    can't resolve from the body (the link rule allows it at propose time: the note may not be written yet), so the
+    apply is refused with lint's own fix, and nothing changes. Moved to shared_refs, the same note applies."""
+    repo = gworld.alpha_repo
+    base, digest = head(repo), vault_digest(gworld.alpha)
+    body = "# Fetch first\n\nEvery fetch gets a red test first, per [[red-test-first]].\n"
+    draft = note_text("concept", body, related=["[[usgs-fetcher]]"], source="deepseek")
+    p = propose_note(gworld.session, "alpha", "inbox/fetch-first.md", draft, "deepseek", "a draft")
+    with pytest.raises(queue.ProposalError) as e:
+        apply(gworld.session, p.id)
+    text = str(e.value)
+    assert "link-dangling" in text and "[[red-test-first]] in the body resolves to no note in its scope" in text
+    assert "link it from shared_refs instead" in text, "lint's fix text, not a new one"
+    assert queue.get(p.id).status == "pending" and head(repo) == base and vault_digest(gworld.alpha) == digest
+
+    fixed = note_text("concept", body.replace("[[red-test-first]]", "red-test-first (see shared_refs)"),
+                      related=["[[usgs-fetcher]]"], shared_refs=["[[red-test-first]]"], source="deepseek")
+    q = propose_note(gworld.session, "alpha", "inbox/fetch-first-2.md", fixed, "deepseek", "the draft, fixed")
+    assert apply(gworld.session, q.id).status == "applied"

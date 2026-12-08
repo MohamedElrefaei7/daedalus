@@ -220,8 +220,9 @@ def test_user_action_may_update_questions_but_agents_cant_write_decisions(gworld
 def approved_draft(w, rel="inbox/fetch-store.md", note_type="component", vault="alpha", **fm_):
     root = w.alpha if vault == "alpha" else w.shared
     extra = {"applies_to": ["db"]} if note_type in ("practice", "lesson") else {}
-    content = note_text(note_type, "# Fetch store\n", **{"status": "draft", "source": "deepseek",
-                                                          "related": ["[[storage-engine]]"], **extra, **fm_})
+    links = {"related": ["[[storage-engine]]"]} if vault == "alpha" else {"project_refs": ["[[storage-engine]]"]}
+    content = note_text(note_type, "# Fetch store\n", **{"status": "draft", "source": "deepseek", **links, **extra,
+                                                          **fm_})
     p = propose_note(w.session, vault, rel, content, "deepseek", "draft")
     apply(w.session, p.id)
     return root / rel

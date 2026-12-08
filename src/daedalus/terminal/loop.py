@@ -955,5 +955,5 @@ def lesson_note(lesson: dict, state: dict) -> tuple[str, str]:
           f"project_refs: [\"{log_link}\"]\nsource: deepseek\napplies_to: {json.dumps(tags or ['coding'])}\n---\n\n")
     body = (f"# {lesson['title'].strip()}\n\n## What broke\n\n{lesson['broke'].strip()}\n\n## Why\n\n"
             f"{lesson['why'].strip()}\n\n## The fix\n\n{lesson['fix'].strip()}\n\nFrom run {state['run_id']} in "
-            f"{state['project']} ({log_link}).\n")
+            f"{state['project']}: its last log is in project_refs.\n")  # a body link can't reach another vault (16.0)
     return fm + body, f"{name or 'lesson'}.md"

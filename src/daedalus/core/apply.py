@@ -104,6 +104,13 @@ def apply(session: Session, change_id: str) -> Proposal:
         code_errors, _ = code_link_problems(session, rec.vault, rec.content)
         if code_errors:
             raise DraftInvalid(f"{rec.vault}:{rec.rel_path}", code_errors)
+        # ★ Lint's link checks on the note about to be written (16.0): one link checker, used here and by lint. A
+        # link lint would call an error (dangling, ambiguous, or to a root file) refuses the apply, with lint's fix.
+        from .lint import note_link_errors  # lint imports lifecycle, which imports from here
+
+        link_errors = note_link_errors(session.registry, rec.vault, rec.rel_path, rec.content)
+        if link_errors:
+            raise DraftInvalid(f"{rec.vault}:{rec.rel_path}", link_errors)
         repo = repo_for(session.registry, rec.vault)
         rel_to_repo = os.path.relpath(auth.path, repo)
         name = auth.path.name

@@ -32,6 +32,10 @@ DESIGN_CATEGORIES = ("schema", "dependency", "interface", "data_source")
 # (a source is a converted document, not a note an agent writes), but ingest must write exactly these keys.
 SOURCE_KEYS = ("title", "original_name", "original_sha256", "original_bytes", "converter", "added", "source")
 
+# The files at a vault's root that describe it and aren't notes: never a link target (the link rule, lint's
+# link-root), and never a stray note (lint's note-stray). One list, read by all of them (commit 16.0).
+ROOT_FILES = ("AGENTS.md", "CONTEXT.md")
+
 # Frontmatter keys that hold lists of quoted wikilinks.
 LINK_KEYS = ("related", "shared_refs", "project_refs")
 # Every list-valued key: each must be a YAML list, never a string (Obsidian writes a Text property as one).

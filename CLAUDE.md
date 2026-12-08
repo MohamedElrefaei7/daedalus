@@ -169,6 +169,7 @@ Agents never write a vault directly. `propose_note`, `propose_edit`, and `propos
 
 1. Load the record; refuse unless it is `pending`, so a second apply is refused.
 2. Re-authorize against the session passed in now, not the propose-time check.
+   ★ Then lint's link checks (`link-dangling`, `link-ambiguous`, `link-root`) run on the note about to be written (`lint.note_link_errors`, commit 16.0), and any error refuses the apply with lint's own fix text, the proposal left pending. One link checker, used by lint and by apply. Propose-time still allows a dangling link (the note may not be written yet); apply doesn't.
 3. Stale check. An edit's target must still hash to `base_sha256`; a create's target must still not exist. Otherwise mark it `stale` and refuse.
 4. Mark the proposal `applying`, recording the target, its repo, and HEAD. Then write atomically, relative to a directory fd opened with `O_NOFOLLOW`: temp file, `fsync`, `os.replace`. Confirm `realpath(target)` is still the authorized path, or restore and refuse.
 5. Commit exactly that path with `git commit --only -- <path>`. Never `-a`, never `git add .`.
@@ -379,7 +380,9 @@ Each finding has a check id, a severity, the vault and path, a line where there 
 | `types-json` | error / info | `created` or a list property missing from `.obsidian/types.json` or of the wrong type (error); extra properties Mohamed added in Obsidian (info). **Never byte-exact**: Obsidian rewrites the file whenever a property is added. |
 | `template-drift` | info | A vault template that differs from (or is missing beside) the package's, with `+n −m` lines. |
 | `vault-shape` | error | `.obsidian` at the checkout's root, a symlink anywhere in a vault, or a `.git` inside a vault (the shared vault's own root `.git` excepted). |
-| `note-stray` | error / warning | An empty note anywhere, with how many links resolve to it (error): clicking a link that leads nowhere in Obsidian creates one at the vault's root, and the dangling link then resolves to it and stops being reported. A written note at the vault's root beside `AGENTS.md` and `CONTEXT.md` (warning). |
+| `note-stray` | error / warning | An empty note (zero bytes, or whitespace only) that a link resolves to (error, with how many): clicking a link that leads nowhere in Obsidian creates one at the vault's root, and the dangling link then resolves to it and stops being reported. An empty note nothing links to (warning). A note with only frontmatter isn't empty: it's a note started from a template. A written note at the vault's root beside the root files (warning). |
+
+★ **One list of root files** (`schema.ROOT_FILES`, commit 16.0): `link-root`, `note-stray` and the propose-time link rule all read it at call time, and a test adds a file to it and checks that both checks agree.
 
 Each check is a generator registered with `@check(id, severity)` over one parsed `Context` (every note read once, every registered vault's link catalog, each checkout's files on HEAD); 1,000 notes lint in well under 3 seconds. **Where it shows up:** `daedalus lint [project] [--all] [--json]` prints findings grouped by severity, then by file, and exits 1 if any is an error (0 otherwise; 2 for a bad project); `--all` lints every registered project and the shared vault once; `--json` is for scripts. `/lint [project] [--all]` is in the command registry, so the REPL and the browser's input box run it. The browser's **Lint** tab reads `/api/lint` (lint is read-only, so a GET), filters by severity and check, and opens each finding's note in the drawer, or in Obsidian through the app's own link; Re-run runs it again.
 

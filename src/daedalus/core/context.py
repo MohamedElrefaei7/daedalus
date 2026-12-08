@@ -28,7 +28,7 @@ from contextlib import closing
 from dataclasses import dataclass, field, replace
 from typing import Any, Iterable
 
-from . import index, notes, queue, tools
+from . import index, notes, queue, schema, tools
 from .links import link_scope, resolve
 from .policy import Op, PolicyError, authorize, hidden, secret_match
 from .registry import SHARED_NAME
@@ -812,7 +812,7 @@ def manifest(session: Session, entries: Iterable[Entry]) -> dict[str, Any]:
             res = resolve(link.target, (catalogs[v] for v in scope))
             for m in res.matches:
                 target = f"{m.vault}:{m.rel_path}"
-                if m.rel_path in tools.ROOT_FILES or in_set(entries, "note", target):
+                if m.rel_path in schema.ROOT_FILES or in_set(entries, "note", target):
                     continue
                 item = {"from": e.path, "link": f"[[{link.target}]]", "note": target}
                 if item not in links:
@@ -1003,7 +1003,7 @@ def completions(session: Session) -> list[str]:
             stems[stem] = stems.get(stem, 0) + 1
     for vault, cat in catalogs.items():
         for rel in cat.rels:
-            if rel in tools.ROOT_FILES:
+            if rel in schema.ROOT_FILES:
                 continue
             no_md = rel[:-3] if rel.casefold().endswith(".md") else rel
             if vault == claude.active:
