@@ -20,6 +20,8 @@ from daedalus.core.policy import Op, PolicyError, authorize, secret_match
 from daedalus.core.registry import SHARED_NAME
 from daedalus.core.session import Session
 
+from . import describe
+
 ROOTS = ("vault", "code", "shared")
 SHARED_WHY = "the shared vault is always in scope: a context set holds the project's own notes and code"
 
@@ -192,7 +194,8 @@ def reads_view(session: Session) -> dict[str, Any]:
     w = context.latest_window(project)
     if w is None:
         return {"project": project, "window": None, "refused": [], "outside": [], "inside": [],
-                "budget": context._budget(session)}
+                "budget": context._budget(session), "windows": [], "empty_text": describe.reads_empty(project),
+                "inside_title": describe.INSIDE_TITLE}
     rows = context.reads(project, w.id)
     refused = context.reads(project, w.id, refused=True)
     current = context.active(project).entries
@@ -215,6 +218,8 @@ def reads_view(session: Session) -> dict[str, Any]:
             g["in_set_now"] = context.in_set(current, g["kind"], g["target"])
         groups[inside] = ordered
     return {"project": project,
+            "windows": read_windows(session),  # commit 16c: every recent window, in sentences
+            "empty_text": describe.reads_empty(project), "inside_title": describe.INSIDE_TITLE,
             "window": {"id": w.id, "opened_by": w.opened_by, "opened_at": w.opened_at, "pid": w.pid,
                        "reads": len(rows), "refused": len(refused)},
             "refused": [{"tool": r.tool, "kind": r.kind, "target": r.target, "refusal": r.refusal,
@@ -222,15 +227,71 @@ def reads_view(session: Session) -> dict[str, Any]:
             "outside": groups[False], "inside": groups[True], "budget": context._budget(session)}
 
 
+WINDOWS_SHOWN = 8
+
+
+def _plan_in_window(project: str, start: str, end: str | None) -> str | None:
+    """The title of the plan Claude built from this window's reads: of the plans submitted while it was open, the
+    latest that recorded its reads (``context_used``), else the latest; None if there's none."""
+    found: list[queue.Proposal] = []
+    for p in queue.select(vault=project):
+        if plans._parse_rel(p.rel_path) is None or p.source != "claude":
+            continue
+        if p.created_at >= start and (end is None or p.created_at < end):
+            found.append(p)
+    if not found:
+        return None
+    built = [p for p in found if plans.view(p.content, p.rel_path).context_used]
+    best = max(built or found, key=lambda p: p.created_at)
+    return plans.view(best.content, best.rel_path).title
+
+
+def read_windows(session: Session) -> list[dict[str, Any]]:
+    """Claude's reads grouped by read window, newest first (commit 16c): a heading sentence ("While planning
+    “Add div command”, Claude read 4 files outside your set"), the refused reads first, then each outside read
+    with its reasons, then what it read from the set."""
+    project = session.active
+    wins = context.windows(project, WINDOWS_SHOWN)
+    current = context.active(project).entries
+    out = []
+    for i, w in enumerate(wins):
+        end = wins[i - 1].opened_at if i > 0 else None
+        rows = context.reads(project, w.id)
+        refused = context.reads(project, w.id, refused=True)
+        groups: dict[bool, dict[tuple[str, str], dict[str, Any]]] = {False: {}, True: {}}
+        for r in rows:
+            g = groups[r.in_set].setdefault((r.kind, r.target), {"target": r.target, "n": 0, "reasons": []})
+            g["n"] += 1
+            if r.reason and r.reason not in g["reasons"]:
+                g["reasons"].append(r.reason)
+        title = _plan_in_window(project, w.opened_at, end)
+        out.append({
+            "id": w.id, "opened_at": w.opened_at,
+            "heading": describe.read_window_heading(title, len(groups[False]), len(refused), len(groups[True])),
+            "refused": [describe.refused_sentence({"target": r.target, "refusal": r.refusal, "reason": r.reason})
+                        for r in refused],
+            "outside": [{"text": describe.read_group_sentence(g), "target": g["target"],
+                         "in_set_now": context.in_set(current, kind, g["target"])}
+                        for (kind, _t), g in groups[False].items()],
+            "inside": [describe.read_group_sentence(g) for g in groups[True].values()],
+            "count": len(groups[False]) + len(refused)})
+    return out
+
+
 # Plans -----------------------------------------------------------------------------------------------
 
-def _row(p: queue.Proposal | None, content: str, rel_path: str, status: str) -> dict[str, Any]:
+def _row(p: queue.Proposal | None, content: str, rel_path: str, status: str,
+         run: dict[str, Any] | None = None) -> dict[str, Any]:
     pv = plans.view(content, rel_path)
     fm = plans._fm_of(content)
+    new = sum(d.is_new for d in pv.decisions)
     return {"id": p.id if p else None, "slug": pv.slug, "version": pv.version, "rel_path": rel_path,
             "status": status, "source": p.source if p else str(fm.get("source", "")), "tasks": len(pv.tasks),
-            "new": sum(d.is_new for d in pv.decisions), "decisions": len(pv.decisions),
-            "created": p.created_at if p else str(fm.get("created", ""))}
+            "new": new, "decisions": len(pv.decisions),
+            "created": p.created_at if p else str(fm.get("created", "")),
+            # commit 16c: the collapsed card, every word of it the server's (app/describe.py)
+            "title": pv.title, "summary": pv.summary, "derived": pv.derived,
+            "card": describe.plan_card(pv.title, pv.summary, status, pv.derived, len(pv.tasks), new, pv.version, run)}
 
 
 def _note_content(session: Session, rel_path: str) -> str:
@@ -255,9 +316,11 @@ def plans_view(session: Session) -> dict[str, Any]:
         out["rejected"].append({**_row(p, p.content, p.rel_path, "rejected"), "reason": e["rejection_reason"]})
     for e in listed["approved"]:
         p = queue.get(e["id"]) if e["id"] else None
-        row = {**_row(p, _note_content(session, e["rel_path"]), e["rel_path"], "approved"), "run": e.get("run")}
         closed = bool(e.get("run") and e["run"].get("merged_sha"))
-        out["closed" if closed else "approved"].append({**row, "status": "closed" if closed else "approved"})
+        status = "closed" if closed else "approved"
+        row = {**_row(p, _note_content(session, e["rel_path"]), e["rel_path"], status, e.get("run")),
+               "run": e.get("run")}
+        out[status].append(row)
     return out
 
 
@@ -290,8 +353,8 @@ def canonical(text: str) -> str:
     return yaml.safe_dump(data, sort_keys=True, allow_unicode=True, width=100, default_flow_style=False)
 
 
-def version_diff(session: Session, slug: str, version: int) -> list[dict[str, str]] | None:
-    """The line diff of v<N-1> and v<N>'s canonical YAML, or None for a first version."""
+def _version_texts(session: Session, slug: str, version: int) -> tuple[str, str] | None:
+    """The texts of v<N-1> and v<N>, or None for a first version (or a chain with a gap)."""
     if version < 2:
         return None
     chain = {v.version: v for v in plans.versions(session, slug)}
@@ -305,7 +368,33 @@ def version_diff(session: Session, slug: str, version: int) -> list[dict[str, st
             return _note_content(session, p.rel_path) if p.status == "applied" else p.content
         return _note_content(session, v.rel_path)
 
-    lines = difflib.unified_diff(canonical(text_of(prev)).splitlines(), canonical(text_of(cur)).splitlines(),
+    return text_of(prev), text_of(cur)
+
+
+def _plan_dict(text: str, rel_path: str) -> dict[str, Any]:
+    pv = plans.view(text, rel_path)
+    return {"title": pv.title, "summary": pv.summary,
+            "tasks": [{"id": t.id, "summary": t.summary, "files": t.files, "red_test": t.red_test,
+                       "done_when": t.done_when, "max_iterations": t.max_iterations, "budget_usd": t.budget_usd,
+                       "protected": t.protected} for t in pv.tasks],
+            "decisions": [{"category": d.category, "choice": d.choice, "basis": d.basis} for d in pv.decisions]}
+
+
+def version_changes(session: Session, slug: str, version: int) -> list[str]:
+    """What changed from the previous version, in sentences (commit 16c); [] for a first version."""
+    texts = _version_texts(session, slug, version)
+    if texts is None:
+        return []
+    return describe.version_changes(_plan_dict(texts[0], f"plans/{slug}-v{version - 1}.md"),
+                                    _plan_dict(texts[1], f"plans/{slug}-v{version}.md"))
+
+
+def version_diff(session: Session, slug: str, version: int) -> list[dict[str, str]] | None:
+    """The line diff of v<N-1> and v<N>'s canonical YAML, or None for a first version."""
+    texts = _version_texts(session, slug, version)
+    if texts is None:
+        return None
+    lines = difflib.unified_diff(canonical(texts[0]).splitlines(), canonical(texts[1]).splitlines(),
                                  f"{slug}-v{version - 1}", f"{slug}-v{version}", lineterm="", n=2)
     out = []
     for line in lines:
@@ -351,10 +440,46 @@ def plan_detail(session: Session, plan_id: str) -> dict[str, Any]:
             "recorded": bool(used)},
         "body": pv.body,
         "diff": version_diff(session, pv.slug, pv.version),
+        # Commit 16c: the readable view. Every sentence is app/describe.py's; the raw plan is behind View source.
+        "title": pv.title, "summary": pv.summary, "derived": pv.derived,
+        "card": describe.plan_card(pv.title, pv.summary, status, pv.derived, len(pv.tasks), new, pv.version, run),
+        "decision_sentences": [{"new": d.is_new, "text": describe.decision_sentence(
+            {"choice": d.choice, "basis": d.basis, "consequences": d.consequences})}
+            for d in sorted(pv.decisions, key=lambda d: not d.is_new)],
+        "task_sentences": [{"id": t.id, "text": describe.task_sentence({"summary": t.summary,
+                                                                        "done_when": t.done_when}),
+                            "facts": describe.task_facts({"files": t.files, "red_test": t.red_test,
+                                                          "red_test_note": t.red_test_note,
+                                                          "max_iterations": t.max_iterations,
+                                                          "budget_usd": t.budget_usd, "protected": t.protected})}
+                           for t in pv.tasks],
+        "reads_text": {
+            "heading": describe.plan_reads_heading(sum(1 for u in used if not u.get("in_set")),
+                                                   len(pv.refused_reads), bool(used)),
+            "refused": [describe.refused_sentence({"target": u.get("note") or u.get("path"),
+                                                   "refusal": u.get("refusal"), "reason": u.get("reason")})
+                        for u in pv.refused_reads],
+            "outside": [describe.read_sentence(str(u.get("note") or u.get("path")), u.get("reason"))
+                        for u in used if not u.get("in_set")],
+            "inside": [str(u.get("note") or u.get("path")) for u in used if u.get("in_set")],
+            "inside_text": describe.inside_reads(sum(1 for u in used if u.get("in_set")))},
+        "reason_text": describe.rejected_line(p.status_reason) if p and p.status == "rejected" else None,
+        "question_text": describe.approval_tick(new),
+        "spec_text": describe.SPEC_LABEL, "supersedes_text": describe.SUPERSEDES_LABEL,
+        "changes": version_changes(session, pv.slug, pv.version),
+        "source": text,
     }
 
 
 # Runs (commit 14c) --------------------------------------------------------------------------------------
+
+def _plan_title(change_id: str | None, slug: str) -> str:
+    try:
+        p = queue.get(change_id) if change_id else None
+    except (queue.ProposalError, KeyError):
+        p = None
+    return plans.view(p.content, p.rel_path).title if p is not None else plans.derived_title(slug)
+
 
 def runs_view(session: Session, live_run: str | None = None) -> dict[str, Any]:
     """What /runs and read_runs show, for every plan run in the project (newest first), plus approved plans that
@@ -363,7 +488,8 @@ def runs_view(session: Session, live_run: str | None = None) -> dict[str, Any]:
     from daedalus.terminal import planrun  # the terminal side: tasks' loop state and the launch rules
 
     planrun.reconcile_merged(session)
-    out: dict[str, Any] = {"project": session.active, "runs": [], "ready": []}
+    out: dict[str, Any] = {"project": session.active, "runs": [], "ready": [],
+                           "ready_title": "Approved, not run yet", "runs_title": "Runs"}
     for run in sorted(planruns.runs(session.active), key=lambda r: (r.started_at, r.id), reverse=True):
         limits: dict[str, dict[str, Any]] = {}
         try:
@@ -377,9 +503,14 @@ def runs_view(session: Session, live_run: str | None = None) -> dict[str, Any]:
         tasks = []
         for t in planruns.tasks(run.id):
             s = planrun.task_summary(session, t, limits.get(t.task_id))
-            tasks.append({k: s.get(k) for k in ("id", "summary", "status", "stop_reason", "iterations",
-                                                 "max_iterations", "cost_usd", "budget_usd", "resumed",
-                                                 "satisfied_at_base", "checkin", "question", "note", "log")})
+            row = {k: s.get(k) for k in ("id", "summary", "status", "stop_reason", "iterations",
+                                          "max_iterations", "cost_usd", "budget_usd", "resumed",
+                                          "satisfied_at_base", "checkin", "question", "note", "log")}
+            # commit 16c: the task, its iterations and its guards as sentences (app/describe.py)
+            row["sentence"] = describe.task_run_sentence(row)
+            row["iteration_sentences"] = [describe.iteration_sentence(i) for i in s.get("iteration_summaries") or []]
+            row["guards"] = describe.guard_checklist(s.get("guards") or [])
+            tasks.append(row)
         out["runs"].append({
             "id": run.id, "plan": ref, "slug": run.slug, "version": run.version, "branch": run.branch,
             "wt_slug": run.wt_slug, "status": run.status, "stop_reason": run.stop_reason, "stop_text": run.stop_text,
@@ -388,11 +519,37 @@ def runs_view(session: Session, live_run: str | None = None) -> dict[str, Any]:
             "elsewhere": run.status == "running" and run.id != live_run,
             "resumable": resumable, "failed": run.status == "failed",
             "resume_blocked": why_not, "tasks": tasks})
+        r = out["runs"][-1]
+        r["title"] = _plan_title(run.plan_change_id, run.slug)
+        r["line"] = describe.run_line(r["title"], r)
+        r["note"] = describe.run_note(r)
     for e in plans.list_plans(session)["approved"]:
         if e.get("run") is None and e.get("id"):
             ref = f"{e['slug']}-v{e['version']}" if e.get("version") else e["slug"]
+            title = _plan_title(e["id"], e["slug"])
             out["ready"].append({"id": e["id"], "plan": ref, "slug": e["slug"], "version": e.get("version"),
-                                 "run_blocked": planrun.refusal(session, ref, resume=False)})
+                                 "run_blocked": planrun.refusal(session, ref, resume=False), "title": title,
+                                 "line": f"{title}: approved, not run yet"})
+    return out
+
+
+SEVERITY_RANK = {"error": 0, "warning": 1, "info": 2}
+
+
+def lint_groups(findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Lint's findings grouped by note, not by check (commit 16c): one line per note ("storage-layer.md: 1 broken
+    link, 1 code path that doesn't exist yet"), each finding a sentence with its fix. Worst notes first."""
+    groups: dict[str, dict[str, Any]] = {}
+    for f in findings:
+        where = f"{f['vault']}:{f['path']}"
+        g = groups.setdefault(where, {"where": where, "ref": f.get("ref"), "obsidian": f.get("obsidian"),
+                                      "findings": [], "worst": "info"})
+        g["findings"].append({**f, "sentence": describe.lint_finding_sentence(f)})
+        if SEVERITY_RANK.get(f["severity"], 2) < SEVERITY_RANK[g["worst"]]:
+            g["worst"] = f["severity"]
+    out = sorted(groups.values(), key=lambda g: (SEVERITY_RANK[g["worst"]], g["where"]))
+    for g in out:
+        g["line"] = describe.lint_group_line(g["where"].split(":", 1)[1], g["findings"])
     return out
 
 
@@ -423,7 +580,8 @@ def worktrees_view(session: Session) -> dict[str, Any]:
                      "run": None if run is None else {"id": run.id, "plan": f"{run.slug}-v{run.version}",
                                                       "status": run.status, "stop_reason": run.stop_reason,
                                                       "closed": run.closed}})
-    return {"project": session.active, "worktrees": rows}
+        rows[-1]["line"] = describe.worktree_line(rows[-1])  # commit 16c
+    return {"project": session.active, "worktrees": rows, "empty_text": "No worktrees."}
 
 
 def diff_files(text: str, cap: int = DIFF_CAP) -> dict[str, Any]:

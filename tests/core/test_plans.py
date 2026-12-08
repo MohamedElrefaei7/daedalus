@@ -35,6 +35,8 @@ def pw(gworld):
 
 def good() -> dict:
     return {
+        "title": "Multiply, and a tiny CLI",
+        "summary": "mathx can multiply, and you can add two numbers from the command line.",
         "spec": "[[mathx-cli-spec]]",
         "decisions": [
             {"category": "data_source", "choice": "keep results in SQLite", "basis": "[[storage-engine]]"},

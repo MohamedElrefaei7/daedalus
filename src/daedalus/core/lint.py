@@ -371,7 +371,10 @@ def name_plan(ctx: Context) -> Iterator[Finding]:
                      "plans are written by approval as plans/<slug>-v<N>.md; rename it to that form")
             continue
         title = next((ln for ln in d.body.splitlines() if ln.startswith("# ")), None)
-        want = f"# {m.group(1)} v{m.group(2)}"
+        own = d.fm.get("title") if isinstance(d.fm, dict) else None
+        # Commit 16c: a plan with its own title has it as its H1; one from before keeps "# <slug> v<N>".
+        want = (f"# {' '.join(own.split())}" if isinstance(own, str) and own.strip() and "\n" not in own.strip()
+                else f"# {m.group(1)} v{m.group(2)}")
         if title is None or title.strip() != want:
             line = d.body_line_of(d.body.find(title)) if title else None
             yield _f("name-plan", d, d.rel, line, f"the title is {title!r}, not {want!r}", f"make the title {want}")

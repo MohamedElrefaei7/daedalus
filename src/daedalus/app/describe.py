@@ -1,0 +1,382 @@
+"""Every human sentence the panels show (commit 16c).
+
+The page renders strings; it never builds a sentence. Plans, reads, runs, worktrees and lint all go through here,
+so one module decides how Daedalus talks to Mohamed about them.
+
+★ What these functions return is plain text. Titles, summaries, reasons, choices and output come from Claude,
+DeepSeek, notes and runs, so they're untrusted: the page sets every string with ``textContent``, and nothing here
+returns markup.
+"""
+
+from __future__ import annotations
+
+import shlex
+from typing import Any, Iterable
+
+MAX_LINE = 160  # a collapsed card's summary line
+
+
+def plural(n: int, one: str, many: str | None = None) -> str:
+    return f"{n} {one if n == 1 else (many or one + 's')}"
+
+
+def one_line(text: Any, limit: int = MAX_LINE) -> str:
+    """Whitespace collapsed to single spaces, cut at ``limit`` with an ellipsis."""
+    s = " ".join(str(text or "").split())
+    return s if len(s) <= limit else s[: limit - 1].rstrip() + "…"
+
+
+def money(x: Any) -> str:
+    v = float(x or 0)
+    return f"${v:.3f}".rstrip("0").rstrip(".") if v >= 0.01 else f"${v:.4f}".rstrip("0").rstrip(".") if v else "$0"
+
+
+# Plans -------------------------------------------------------------------------------------------------------
+
+def plan_counts(tasks: int, new: int) -> str:
+    """"2 tasks · 1 new decision"."""
+    parts = [plural(tasks, "task")]
+    if new:
+        parts.append(plural(new, "new decision"))
+    return " · ".join(parts)
+
+
+STATUS_PILLS = {"pending": "pending", "approved": "approved", "rejected": "rejected", "closed": "closed",
+                "superseded": "superseded"}
+
+
+def plan_card(title: str, summary: str, status: str, derived: bool, tasks: int, new: int,
+              version: int | None = None, run: dict[str, Any] | None = None) -> dict[str, Any]:
+    """A plan collapsed: its title and one-line summary, a status pill, "2 tasks · 1 new decision", and its version,
+    run and "derived" pills where they apply. Nothing else."""
+    pills = [STATUS_PILLS.get(status, status), plan_counts(tasks, new)]
+    if version and version > 1:
+        pills.append(f"v{version}")
+    if run:
+        pills.append("run " + run_status_phrase(run))
+    if derived:
+        pills.append("derived")
+    return {"title": one_line(title, 80), "summary": one_line(summary), "pills": pills}
+
+
+def decision_sentence(d: dict[str, Any]) -> str:
+    """"New decision: the CLI parses each operand as an int, so non-numbers fail with a clear error"."""
+    choice = one_line(d.get("choice"), 400).rstrip(".")
+    then = one_line(d.get("consequences"), 400).rstrip(".") if d.get("consequences") else ""
+    tail = f", so {then[:1].lower() + then[1:]}" if then else ""
+    basis = str(d.get("basis") or "").strip()
+    if basis == "new":
+        return f"New decision: {choice}{tail}"
+    return f"Follows {basis.removeprefix('[[').removesuffix(']]')}: {choice}{tail}"
+
+
+def done_when_phrase(cmd: str) -> str:
+    """What a task's done_when means in words: "the tests in `tests/test_cli.py` pass", or "`make check` succeeds"."""
+    try:
+        argv = shlex.split(str(cmd))
+    except ValueError:
+        argv = str(cmd).split()
+    if "pytest" in argv or any(a.endswith("/pytest") for a in argv):
+        at = next(i for i, a in enumerate(argv) if a == "pytest" or a.endswith("/pytest"))
+        targets = [a for a in argv[at + 1:] if not a.startswith("-")]
+        if not targets:
+            return "the whole test suite passes"
+        if len(targets) == 1:
+            t = targets[0]
+            return f"`{t.split('::')[-1]}` passes" if "::" in t else f"the tests in `{t}` pass"
+        return "the tests in " + ", ".join(f"`{t}`" for t in targets) + " pass"
+    return f"`{one_line(cmd, 120)}` succeeds"
+
+
+def task_sentence(t: dict[str, Any]) -> str:
+    """"Add a `div` subcommand. Done when: the tests in `tests/test_cli.py` pass"."""
+    summary = one_line(t.get("summary"), 300).rstrip(".")
+    return f"{summary}. Done when: {done_when_phrase(t.get('done_when') or '')}"
+
+
+def task_facts(t: dict[str, Any]) -> list[str]:
+    out = []
+    files = list(t.get("files") or [])
+    if files:
+        out.append("Changes " + ", ".join(files) + ".")
+    red = list(t.get("red_test") or [])
+    if red:
+        out.append("Red test first: " + ", ".join(red) + ".")
+    if t.get("red_test_note"):
+        out.append(f"About the red test: {one_line(t['red_test_note'], 300)}")
+    limits = []
+    if t.get("max_iterations") is not None:
+        limits.append(f"at most {plural(int(t['max_iterations']), 'iteration')}")
+    if t.get("budget_usd") is not None:
+        limits.append(f"{money(t['budget_usd'])} budget")
+    if limits:
+        out.append(("Limits: " + ", ".join(limits)) + ".")
+    prot = list(t.get("protected") or [])
+    if prot:
+        out.append("Protected: " + ", ".join(prot) + ".")
+    return out
+
+
+def approval_tick(new: int) -> str:
+    """The approval tick's label: what Mohamed accepts by approving."""
+    if not new:
+        return "Approve this plan"
+    return f"I accept {'this' if new == 1 else 'these'} {plural(new, 'new decision')} as precedent"
+
+
+def rejected_line(reason: str | None) -> str:
+    return f"Rejected: {one_line(reason, 600)}" if reason else "Rejected."
+
+
+def inside_reads(n: int) -> str:
+    return f"It also read {plural(n, 'entry', 'entries')} from your set." if n else ""
+
+
+def reads_empty(project: str) -> str:
+    return f"Claude hasn't read anything in {project} through daedalus-mcp yet."
+
+
+INSIDE_TITLE = "From your set"
+SPEC_LABEL = "Written to the spec"
+SUPERSEDES_LABEL = "replaces"
+
+
+def read_sentence(target: str, reason: str | None) -> str:
+    return f"{target}: {one_line(reason, 300)}" if reason else f"{target} (no reason given)"
+
+
+def refused_sentence(r: dict[str, Any]) -> str:
+    asked = f" (asked because: {one_line(r['reason'], 200)})" if r.get("reason") else ""
+    return f"Refused {r.get('target')}: {one_line(r.get('refusal'), 300)}{asked}"
+
+
+def plan_reads_heading(outside: int, refused: int, recorded: bool) -> str:
+    if not recorded and not refused:
+        return "What Claude read wasn't recorded for this plan."
+    parts = [f"Claude read {plural(outside, 'file')} outside your set" if outside else
+             "Claude read nothing outside your set"]
+    if refused:
+        parts.append(f"{plural(refused, 'read was', 'reads were')} refused")
+    return "; ".join(parts) + "."
+
+
+def version_changes(prev: dict[str, Any] | None, cur: dict[str, Any]) -> list[str]:
+    """What changed from the previous version, in sentences (the raw diff is behind View source)."""
+    if prev is None:
+        return []
+    out = []
+    if prev.get("title") != cur.get("title"):
+        out.append(f"Renamed from “{prev.get('title')}”.")
+    if prev.get("summary") != cur.get("summary"):
+        out.append("The summary changed.")
+    pt = {t["id"]: t for t in prev.get("tasks", [])}
+    ct = {t["id"]: t for t in cur.get("tasks", [])}
+    for tid in ct:
+        if tid not in pt:
+            out.append(f"Added task {tid}: {one_line(ct[tid].get('summary'), 120)}")
+        elif ct[tid] != pt[tid]:
+            out.append(f"Changed task {tid}: {one_line(ct[tid].get('summary'), 120)}")
+    for tid in pt:
+        if tid not in ct:
+            out.append(f"Removed task {tid}: {one_line(pt[tid].get('summary'), 120)}")
+    pd = {d.get("choice") for d in prev.get("decisions", [])}
+    cd = {d.get("choice") for d in cur.get("decisions", [])}
+    for c in sorted(cd - pd, key=str):
+        out.append(f"New choice: {one_line(c, 160)}")
+    for c in sorted(pd - cd, key=str):
+        out.append(f"Dropped choice: {one_line(c, 160)}")
+    if not out:
+        out.append("Only wording outside the title, tasks and decisions changed.")
+    return out
+
+
+# Reads ---------------------------------------------------------------------------------------------------------
+
+def read_window_heading(plan_title: str | None, outside: int, refused: int, inside: int) -> str:
+    """"While planning *Add div command*, Claude read 4 files outside your set"."""
+    lead = f"While planning “{plan_title}”, Claude" if plan_title else "Claude"
+    if outside:
+        s = f"{lead} read {plural(outside, 'file')} outside your set"
+    elif inside:
+        s = f"{lead} read only what's in your set"
+    else:
+        s = f"{lead} read nothing yet"
+    if refused:
+        s += f", and {plural(refused, 'read was', 'reads were')} refused"
+    return s
+
+
+def read_group_sentence(g: dict[str, Any]) -> str:
+    reasons = "; ".join(one_line(r, 200) for r in g.get("reasons") or [])
+    times = f" ({plural(g['n'], 'read')})" if g.get("n", 1) > 1 else ""
+    return f"{g['target']}{times}: {reasons}" if reasons else f"{g['target']}{times}"
+
+
+# Runs ----------------------------------------------------------------------------------------------------------
+
+# ★ Every guard, held and failed, as the sentence the checklist shows. A guard the table doesn't know still gets
+# its mark from ``held``: the mark is never looked up by name.
+GUARDS: dict[str, tuple[str, str]] = {
+    "exit": ("The check passed.", "The check failed."),
+    "baseline": ("Counts start from zero: nothing was measured at the start.",
+                 "The starting counts couldn't be measured."),
+    "collected": ("No fewer tests were collected than at the start.", "Fewer tests were collected than at the start."),
+    "skipped": ("No more tests were skipped than at the start.", "More tests were skipped than at the start."),
+    "xfailed": ("No more tests were marked xfail than at the start.",
+                "More tests were marked xfail than at the start."),
+    "node_ids": ("No existing tests were removed.", "Tests that existed at the start are gone."),
+    "test_files": ("No test files were removed.", "Test files that existed at the start are gone."),
+    "suite": ("Every test in the whole suite is still there.",
+              "Tests in the whole suite are gone, or no longer collect."),
+    "protected": ("Your protected files weren't touched.", "Your protected files were changed."),
+    "counterfactual": ("The new test fails without the change.", "The new test doesn't fail without the change."),
+    "red_test_exists": ("The red test exists.", "The red test doesn't exist."),
+    "passes_at_base": ("The goal already held before any change.", "The goal didn't hold before any change."),
+    "satisfied": ("It can be reported as already satisfied.", "It can't be reported as already satisfied."),
+    "only_tests_changed": ("Only the red test's files changed.", "Files besides the red test's changed too."),
+}
+
+
+def guard_item(g: dict[str, Any]) -> dict[str, Any]:
+    """One checklist line: ✓ or ✗ from ``held`` alone, the guard's sentence, and its detail."""
+    held = g.get("held") is True
+    name = str(g.get("name", ""))
+    words = name.replace("_", " ")
+    sentences = GUARDS.get(name, (f"The {words} guard held.", f"The {words} guard failed."))
+    return {"mark": "✓" if held else "✗", "held": held, "text": sentences[0 if held else 1],
+            "detail": one_line(g.get("detail"), 400)}
+
+
+def guard_checklist(guards: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [guard_item(g) for g in guards]
+
+
+STOP_PHRASES = {"checkin": "stopped at a check-in", "question": "waiting on a question",
+                "daily_cap": "stopped at the daily cap", "interrupted": "interrupted", "preflight": "stopped before it began",
+                "max_iterations": "out of iterations", "budget": "out of budget",
+                "honest_done_refused": "stopped: a guard failed", "final_suite": "stopped: the whole suite failed"}
+
+
+def run_status_phrase(run: dict[str, Any]) -> str:
+    if run.get("closed") or run.get("merged_sha"):
+        return "merged"
+    status, reason = run.get("status"), run.get("stop_reason")
+    if status == "running":
+        return "running"
+    if status == "done":
+        return "done"
+    if status == "failed":
+        return "failed: " + STOP_PHRASES.get(reason, reason or "see the tasks").removeprefix("stopped: ")
+    if status == "stopped":
+        return STOP_PHRASES.get(reason, f"stopped ({reason})" if reason else "stopped")
+    return str(status or "not run")
+
+
+def run_line(title: str, run: dict[str, Any]) -> str:
+    """"Add div command: done in 1 iteration, $0.002"."""
+    tasks = run.get("tasks") or []
+    its = sum(int(t.get("iterations") or 0) for t in tasks)
+    cost = sum(float(t.get("cost_usd") or 0) for t in tasks)
+    phrase = run_status_phrase(run)
+    return f"{title}: {phrase}" + (f" in {plural(its, 'iteration')}" if its else "") + f", {money(cost)}"
+
+
+def run_note(run: dict[str, Any]) -> str | None:
+    """The one line under a run that says what Mohamed can do with it, if anything."""
+    if run.get("closed"):
+        return f"Merged at {str(run.get('merged_sha') or '')[:7]}; closed."
+    if run.get("failed"):
+        return f"It failed ({run_status_phrase(run).removeprefix('failed: ')}): revise the plan to go further."
+    if run.get("elsewhere"):
+        return "Running in another process: this page only shows its state."
+    if run.get("resumable") and run.get("stop_reason") == "checkin":
+        return "Held at a check-in: Resume asks it again."
+    return None
+
+
+def task_run_sentence(t: dict[str, Any]) -> str:
+    st = t.get("status")
+    what = one_line(t.get("summary"), 200).rstrip(".")
+    its = int(t.get("iterations") or 0)
+    if st == "done":
+        how = f"done in {plural(its, 'iteration')}"
+    elif st == "satisfied_at_base":
+        how = "already true at the start"
+    elif st == "running":
+        how = f"running, {plural(its, 'iteration')} so far"
+    elif st == "pending":
+        how = "not started"
+    else:
+        how = STOP_PHRASES.get(t.get("stop_reason"), st or "stopped") + (f" after {plural(its, 'iteration')}" if its else "")
+    return f"{t.get('id')}: {what}. {how[:1].upper() + how[1:]}, {money(t.get('cost_usd'))}."
+
+
+def iteration_sentence(i: dict[str, Any]) -> str:
+    verdict = f" {one_line(i['verdict'], 200)}" if i.get("verdict") else ""
+    return f"Iteration {i.get('n')}: {one_line(i.get('summary'), 200) or 'no summary'}.{verdict}".replace("..", ".")
+
+
+# Worktrees -----------------------------------------------------------------------------------------------------
+
+def worktree_line(w: dict[str, Any]) -> str:
+    """"plan-ruff-line-length-v1: merged, safe to remove" or "3 commits not merged; its run is stopped at a
+    check-in"."""
+    name = w.get("slug") or w.get("branch") or w.get("path")
+    if w.get("state") not in (None, "ok"):
+        return f"{name}: {w.get('state')}; Daedalus can't read it"
+    parts = []
+    ahead = w.get("ahead") or 0
+    if ahead:
+        parts.append(f"{plural(ahead, 'commit')} not merged")
+    if w.get("dirty"):
+        parts.append("uncommitted changes")
+    run = w.get("run")
+    if not parts:
+        head = "merged" + (", safe to remove" if not (run and run.get("status") == "running") else "")
+    else:
+        head = ", ".join(parts)
+    if run:
+        head += f"; its run is {run_status_phrase(run)}"
+    return f"{name}: {head}"
+
+
+# Lint ----------------------------------------------------------------------------------------------------------
+
+# What one finding of each check is, as a noun phrase: "1 broken link", "2 code paths that don't exist yet".
+LINT_NOUNS: dict[str, tuple[str, str]] = {
+    "link-dangling": ("broken link", "broken links"),
+    "link-ambiguous": ("ambiguous link", "ambiguous links"),
+    "link-root": ("link to a root file", "links to root files"),
+    "code-dangling": ("code path that doesn't exist yet", "code paths that don't exist yet"),
+    "code-forbidden": ("code path outside the checkout", "code paths outside the checkout"),
+    "fm-required": ("missing property", "missing properties"),
+    "fm-list": ("property that should be a list", "properties that should be lists"),
+    "fm-value": ("property with a wrong value", "properties with wrong values"),
+    "name-plan": ("misnamed plan", "misnamed plans"),
+    "name-question": ("misnamed question", "misnamed questions"),
+    "note-stray": ("note outside the typed folders", "notes outside the typed folders"),
+    "precedent": ("decision without precedent", "decisions without precedent"),
+    "section-empty": ("empty section", "empty sections"),
+    "template-drift": ("template that drifted", "templates that drifted"),
+    "types-json": ("Obsidian property-type problem", "Obsidian property-type problems"),
+    "vault-shape": ("vault-layout problem", "vault-layout problems"),
+}
+
+
+def lint_group_line(path: str, findings: list[dict[str, Any]]) -> str:
+    """"storage-layer.md: 1 broken link, 1 code path that doesn't exist yet"."""
+    counts: dict[str, int] = {}
+    for f in findings:
+        counts[f["check"]] = counts.get(f["check"], 0) + 1
+    parts = []
+    for check, n in counts.items():
+        one, many = LINT_NOUNS.get(check, (f"{check} finding", f"{check} findings"))
+        parts.append(f"{n} {one if n == 1 else many}")
+    return f"{path.rsplit('/', 1)[-1]}: " + ", ".join(parts)
+
+
+def lint_finding_sentence(f: dict[str, Any]) -> str:
+    where = f" (line {f['line']})" if f.get("line") else ""
+    msg = one_line(f.get("message"), 400).rstrip(".")
+    fix = one_line(f.get("fix"), 400).rstrip(".")
+    return f"{msg[:1].upper() + msg[1:]}{where}. Fix: {fix}."

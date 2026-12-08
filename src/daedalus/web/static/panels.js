@@ -4,6 +4,7 @@
 // an action's output).
 import { approx, expand, nodeState, toggle, visible } from "./tree.js";
 import { changeLine, pickButton, pickMarks, pickTotals } from "./pick.js";
+import { card, section, sentences, viewSource } from "./fold.js";
 
 const $ = (id) => document.getElementById(id);
 const ROOTS = [
@@ -27,23 +28,13 @@ function noteLink(target, label) {
   return a;
 }
 
-function age(iso) {
-  if (!iso) return "";
-  const s = (Date.now() - Date.parse(iso)) / 1000;
-  if (!Number.isFinite(s)) return "";
-  if (s < 90) return "just now";
-  if (s < 5400) return `${Math.round(s / 60)} min ago`;
-  if (s < 129600) return `${Math.round(s / 3600)} h ago`;
-  return `${Math.round(s / 86400)} d ago`;
-}
-
 export function initPanels({ api, sendAction, canAct, askPicker }) {
   const els = {
     tabs: document.querySelectorAll("#tabs .tab"), badge: $("plans-badge"),
     tree: $("tree"), filter: $("tree-filter"), refresh: $("tree-refresh"),
     sets: $("sets"), setUse: $("set-use"), setName: $("set-name"), setSave: $("set-save"),
     total: $("ctx-total"), meter: $("ctx-meter"), warn: $("ctx-warn"), ctxResult: $("ctx-result"),
-    reads: $("reads"), plansList: $("plans-list"), detail: $("plan-detail"),
+    reads: $("reads"), plansList: $("plans-list"),
     drawer: $("drawer"), drawerTitle: $("drawer-title"), drawerBody: $("drawer-body"),
     drawerObsidian: $("drawer-obsidian"), drawerClose: $("drawer-close"),
     picker: $("picker"), pickerInput: $("picker-input"), pickerAsk: $("picker-ask"), pickerLive: $("picker-live"),
@@ -58,7 +49,6 @@ export function initPanels({ api, sendAction, canAct, askPicker }) {
   const open = new Set(); // "root:dir" of the opened folders, roots included
   let plansSeen = new Set(JSON.parse(sessionStorage.getItem("daedalus-plans-seen") || "[]"));
   let pendingIds = [];
-  let currentPlan = null;
   let tab = "context";
   let obsidianUrl = null;
   let lastCan = null;
@@ -321,174 +311,130 @@ export function initPanels({ api, sendAction, canAct, askPicker }) {
     renderTree();
   }
 
-  // Reads ------------------------------------------------------------------------------------------------
+  // Reads (commit 16c): grouped by read window, every sentence the server's ---------------------------------
   async function loadReads() {
     const r = await api("/api/reads");
     els.reads.replaceChildren();
-    if (!r.window) {
-      els.reads.appendChild(el("p", "muted", `Claude hasn't read anything in ${r.project} through daedalus-mcp yet.`));
+    if (!r.windows.length) {
+      els.reads.appendChild(el("p", "muted", r.empty_text));
       return;
     }
-    const w = r.window;
-    els.reads.appendChild(el("p", "muted", `window ${w.id} · from ${w.opened_by === "server_start" ? "the server starting" : "read_context"}, ${w.opened_at.slice(0, 19).replace("T", " ")} UTC · ${w.reads} reads${w.refused ? `, ${w.refused} refused` : ""}`));
-    if (r.refused.length) {
-      els.reads.appendChild(el("h3", "refused", `Refused (${r.refused.length}): nothing was read`));
-      for (const x of r.refused) {
-        const d = el("div", "read refused");
-        d.append(el("div", "mono", `${x.tool} · ${x.target}`), el("div", "why", `refused: ${x.refusal}`));
-        if (x.reason) d.appendChild(el("div", "muted", `reason given: ${x.reason}`));
-        els.reads.appendChild(d);
-      }
+    for (const [i, w] of r.windows.entries()) {
+      const c = card(document, { title: w.heading, summary: w.opened_at.slice(0, 16).replace("T", " ") + " UTC",
+        pills: w.refused.length ? [`${w.refused.length} refused`] : [], ref: { kind: "reads", id: w.id } }, (body) => {
+        if (w.refused.length) body.append(sentences(document, w.refused, "warn")); // refused first, as a warning
+        for (const o of w.outside) {
+          const row = el("div", "read outside", o.text);
+          row.dataset.refKind = "read";
+          row.dataset.refId = o.target;
+          if (!o.in_set_now) {
+            const b = el("button", "small", "Adopt");
+            b.type = "button";
+            b.dataset.action = "";
+            b.disabled = !canAct();
+            b.title = `add ${o.target} to the context set`;
+            b.addEventListener("click", () => sendAction("context_add", { paths: [o.target] }));
+            row.append(" ", b);
+          }
+          body.append(row);
+        }
+        if (w.inside.length) {
+          const s = section(document, { title: r.inside_title, count: w.inside.length });
+          s.body.append(sentences(document, w.inside, "mono"));
+          body.append(s.box);
+        }
+      });
+      els.reads.appendChild(c.box);
+      if (i === 0) c.toggle();
     }
-    const outsideChars = r.outside.reduce((s, g) => s + g.chars, 0);
-    els.reads.appendChild(el("h3", "outside", `Outside the set: ${r.outside.length} paths, ${outsideChars.toLocaleString("en-US")} chars (budget ${r.budget.toLocaleString("en-US")})`));
-    for (const g of r.outside) {
-      const d = el("div", "read outside");
-      const head = el("div", "mono", `${g.chars.toLocaleString("en-US")} chars · ${g.tools.join("/")}${g.n > 1 ? ` ×${g.n}` : ""} · ${g.target}`);
-      d.appendChild(head);
-      for (const reason of g.reasons) d.appendChild(el("div", "why", `reason: ${reason}`));
-      if (!g.in_set_now) {
-        const b = el("button", "small", "Adopt");
-        b.type = "button";
-        b.dataset.action = "";
-        b.disabled = !canAct();
-        b.title = `add ${g.target} to the context set`;
-        b.addEventListener("click", () => sendAction("context_add", { paths: [g.target] }));
-        d.appendChild(b);
-      } else {
-        d.appendChild(el("span", "muted", " in the set now"));
-      }
-      els.reads.appendChild(d);
-    }
-    els.reads.appendChild(el("h3", "", `In the set: ${r.inside.length} paths`));
-    for (const g of r.inside) els.reads.appendChild(el("div", "read mono", `${g.chars.toLocaleString("en-US")} chars · ${g.tools.join("/")} · ${g.target}`));
   }
 
-  // Plans ------------------------------------------------------------------------------------------------
+  // Plans (commit 16c): sections with counts; cards with a title, a summary and pills; the rest on ▾ ---------
+  const PLAN_SECTIONS = [["pending", "Pending", true], ["approved", "Approved", false],
+    ["rejected", "Rejected (not revised)", false], ["closed", "Closed", false]];
+  const openPlans = new Set(); // plan ids whose cards are open: kept across reloads
+  const openSections = new Set(["pending"]);
+  let planResult = null; // where the last Approve or Reject shows its result
+
   async function loadPlans() {
     const all = await api("/api/plans");
     pendingIds = all.pending.map((p) => p.id);
     badge();
     els.plansList.replaceChildren();
-    const groups = [["pending", "Pending"], ["approved", "Approved"], ["rejected", "Rejected, not yet revised"], ["closed", "Closed"]];
-    for (const [key, title] of groups) {
-      els.plansList.appendChild(el("h3", "", `${title} (${all[key].length})`));
+    for (const [key, title] of PLAN_SECTIONS) {
+      const s = section(document, { title, count: all[key].length, open: openSections.has(key), key });
+      s.head.addEventListener("click", () => {
+        if (s.body.hidden) openSections.delete(key);
+        else openSections.add(key);
+      });
       for (const p of all[key]) {
-        const b = el("button", `plan-row status-${p.status}${currentPlan === (p.id || p.rel_path) ? " current" : ""}`);
-        b.type = "button";
-        const fresh = p.status === "pending" && !plansSeen.has(p.id);
-        b.append(el("span", "slug", `${p.slug} v${p.version}`), el("span", "muted", ` ${p.source} · ${p.tasks} task${p.tasks === 1 ? "" : "s"} · `),
-          el("span", p.new ? "new" : "muted", `${p.new} NEW`), el("span", "muted", ` · ${age(p.created)}`));
-        if (fresh) b.appendChild(el("span", "badge", "new"));
-        if (p.run) b.appendChild(el("span", "muted", ` · run ${p.run.status}${p.run.stop_reason ? ` (${p.run.stop_reason})` : ""}`));
-        if (p.reason) b.appendChild(el("div", "why", `rejected: ${p.reason}`));
-        b.addEventListener("click", () => showPlan(p.id || p.rel_path));
-        els.plansList.appendChild(b);
+        const id = p.id || p.rel_path;
+        const c = card(document, { ...p.card, ref: { kind: "plan", id },
+          cls: p.status === "pending" && !plansSeen.has(p.id) ? "fresh" : "" }, (body) => fillPlan(body, id));
+        c.box.querySelector?.(".chev")?.addEventListener("click", () => {
+          if (openPlans.has(id)) openPlans.delete(id);
+          else openPlans.add(id);
+        });
+        s.body.appendChild(c.box);
+        if (openPlans.has(id)) c.toggle();
       }
+      els.plansList.appendChild(s.box);
     }
-    if (currentPlan) showPlan(currentPlan, true);
   }
 
-  function section(title) {
-    const s = el("section", "plan-section");
-    s.appendChild(el("h3", "", title));
-    els.detail.appendChild(s);
-    return s;
-  }
-
-  async function showPlan(id, keepResult = false) {
-    currentPlan = id;
+  async function fillPlan(body, id) {
     const d = await api(`/api/plan?id=${encodeURIComponent(id)}`);
-    const result = keepResult ? els.detail.querySelector(".action-result") : null;
-    els.detail.hidden = false;
-    els.detail.replaceChildren();
-    const head = el("div", "plan-head");
-    head.append(el("h2", "", `${d.slug} v${d.version}`), el("span", `status status-${d.status}`, d.status),
-      el("span", "muted", ` ${d.source}${d.created ? ` · ${age(d.created)}` : ""}${d.id ? ` · ${d.id}` : ""}`));
-    els.detail.appendChild(head);
-    const spec = el("div", "spec");
-    spec.append("spec: ", noteLink(d.spec));
-    if (d.supersedes) spec.append(" · supersedes ", noteLink(d.supersedes));
-    els.detail.appendChild(spec);
-    if (d.reason) els.detail.appendChild(el("div", "why", `rejected: ${d.reason}`));
-
-    // 1. Decisions, NEW highlighted
-    const dec = section(`Decisions (${d.decisions.length}; ${d.new} new)`);
-    for (const x of d.decisions) {
-      const card = el("div", `decision${x.new ? " new" : ""}`);
-      const top = el("div", "");
-      top.append(el("span", "category", x.category), el("span", "choice", ` ${x.choice}`));
-      card.appendChild(top);
-      const basis = el("div", "basis");
-      if (x.new) basis.append(el("strong", "", "NEW"), " · binding once approved");
-      else basis.append("cited ", noteLink(x.basis));
-      card.appendChild(basis);
-      card.appendChild(el("div", x.consequences ? "consequences" : "consequences muted", `Consequences: ${x.consequences || "Not stated"}`));
-      dec.appendChild(card);
-    }
-    // 2. Tasks
-    const tasks = section(`Tasks (${d.tasks.length})`);
-    for (const t of d.tasks) {
-      const card = el("div", "task");
-      card.appendChild(el("div", "task-title", `${t.id}  ${t.summary}`));
-      const dl = el("dl", "mono");
-      const item = (k, v) => { if (v !== null && v !== undefined && v !== "") dl.append(el("dt", "", k), el("dd", "", v)); };
-      item("files", t.files.join(", "));
-      item("red test", t.red_test.join(", "));
-      item("red note", t.red_test_note);
-      item("done when", t.done_when);
-      item("limits", `${t.max_iterations} iterations, $${Number(t.budget_usd).toFixed(2)}`);
-      item("protected", t.protected.join(", "));
-      card.appendChild(dl);
-      tasks.appendChild(card);
-    }
-    // 3. Context used: outside first, then refused, then in the set
-    const cu = d.context_used;
-    const ctx = section("Context used");
-    if (!cu.recorded && !cu.refused.length) ctx.appendChild(el("div", "muted", "none recorded"));
-    for (const u of cu.outside) {
-      const r = el("div", "read outside");
-      r.append(el("div", "mono", `outside · ${u.target}`), el("div", "why", `reason: ${u.reason || "(none recorded)"}`));
-      ctx.appendChild(r);
-    }
-    for (const u of cu.refused) {
-      const r = el("div", "read refused");
-      r.append(el("div", "mono", `refused · ${u.tool || "?"} · ${u.target}`), el("div", "why", `refused: ${u.refusal}`));
-      ctx.appendChild(r);
-    }
-    for (const u of cu.inside) ctx.appendChild(el("div", "read mono", `in set · ${u.target}`));
-    // 4. Changes from the previous version
-    if (d.diff) {
-      const ch = section(`Changes from v${d.version - 1}`);
-      const pre = el("pre", "diff mono");
-      for (const line of d.diff) pre.appendChild(el("div", `diff-${line.kind}`, line.text));
-      ch.appendChild(pre);
-    }
-    // The body, rendered on the server
-    if (d.body_html) {
-      const body = el("section", "plan-section"); // the body brings its own heading
-      els.detail.appendChild(body);
+    const block = (title, count, open, fill) => {
+      const s = section(document, { title, count, open });
+      fill(s.body);
+      body.appendChild(s.box);
+    };
+    if (d.reason) body.appendChild(el("div", "why", d.reason_text));
+    const spec = el("div", "spec", d.spec_text);
+    spec.append(" ", noteLink(d.spec));
+    if (d.supersedes) spec.append(` · ${d.supersedes_text} `, noteLink(d.supersedes));
+    body.appendChild(spec);
+    block("Decisions", d.decision_sentences.length, true, (b) => {
+      for (const x of d.decision_sentences) b.appendChild(el("div", `decision${x.new ? " new" : ""}`, x.text));
+    });
+    block("Tasks", d.task_sentences.length, true, (b) => {
+      for (const t of d.task_sentences) {
+        const c = card(document, { title: t.text, summary: "", pills: [t.id] }, (tb) => tb.append(sentences(document, t.facts)));
+        b.appendChild(c.box);
+      }
+    });
+    block("What Claude read", d.reads_text.outside.length + d.reads_text.refused.length, false, (b) => {
+      b.appendChild(el("div", "", d.reads_text.heading));
+      if (d.reads_text.refused.length) b.append(sentences(document, d.reads_text.refused, "warn"));
+      b.append(sentences(document, d.reads_text.outside));
+      if (d.reads_text.inside.length) b.append(el("div", "muted", d.reads_text.inside_text));
+    });
+    if (d.changes.length) block("Changes from the previous version", d.changes.length, false, (b) => {
+      b.append(sentences(document, d.changes));
+      if (d.diff) b.append(viewSource(document, d.diff.map((l) => l.text).join("\n"), "View the diff"));
+    });
+    if (d.body_html) block("Context", "", false, (b) => {
       const md = el("div", "md");
       md.innerHTML = d.body_html; // server-rendered: HTML off, links http/https/mailto, wikilinks for the drawer
-      body.appendChild(md);
-    }
-    // Approve and reject
+      b.appendChild(md);
+    });
+    body.appendChild(viewSource(document, d.source));
     if (d.status === "pending" && d.id) {
       const box = el("div", "approval");
       const label = el("label", "tick");
       const tick = document.createElement("input");
       tick.type = "checkbox";
-      tick.id = "accept-tick";
-      label.append(tick, d.new === 1 ? " I accept this 1 new decision as precedent"
-        : d.new ? ` I accept these ${d.new} new decisions as precedent` : " Approve this plan");
+      label.append(tick, ` ${d.question_text}`);
       const approve = el("button", "", "Approve");
       approve.type = "button";
       approve.dataset.action = "";
       const sync = () => { approve.disabled = !tick.checked || !canAct(); };
       tick.addEventListener("change", sync);
       sync();
+      const result = el("div", "action-result");
       approve.addEventListener("click", () => {
         if (!tick.checked) return;
+        planResult = result;
         sendAction("approve", { plan: d.id, accept: true, new_decisions: d.new });
       });
       const reason = document.createElement("input");
@@ -500,13 +446,15 @@ export function initPanels({ api, sendAction, canAct, askPicker }) {
       reject.dataset.action = "";
       reject.disabled = !canAct();
       reject.addEventListener("click", () => {
-        if (reason.value.trim()) sendAction("reject", { plan: d.id, reason: reason.value.trim() });
+        if (!reason.value.trim()) return;
+        planResult = result;
+        sendAction("reject", { plan: d.id, reason: reason.value.trim() });
       });
-      box.append(label, approve, el("div", "reject-row"));
-      box.lastChild.append(reason, reject);
-      els.detail.appendChild(box);
+      const row = el("div", "reject-row");
+      row.append(reason, reject);
+      box.append(label, approve, row, result);
+      body.appendChild(box);
     }
-    els.detail.appendChild(result || el("div", "action-result"));
   }
 
   // The drawer: a note, read-only ---------------------------------------------------------------------
@@ -549,8 +497,7 @@ export function initPanels({ api, sendAction, canAct, askPicker }) {
       if (projectChanged) {
         cache.clear();
         open.clear();
-        currentPlan = null;
-        els.detail.hidden = true;
+        openPlans.clear();
       }
       for (const r of await Promise.allSettled([loadContext(), loadPlans(), loadPicks()])) {
         if (r.status === "rejected") console.error("daedalus panel:", r.reason);
@@ -583,7 +530,7 @@ export function initPanels({ api, sendAction, canAct, askPicker }) {
     },
     onActionDone(m) {
       if (m.name === "approve" || m.name === "reject") {
-        resultInto(els.detail.querySelector(".action-result"), m);
+        resultInto(planResult, m);
         loadPlans();
       } else {
         resultInto(els.ctxResult, m);
@@ -598,7 +545,7 @@ export function initPanels({ api, sendAction, canAct, askPicker }) {
       if (can === lastCan) return;
       lastCan = can;
       renderTree();
-      if (currentPlan && !els.detail.hidden) showPlan(currentPlan, true).catch(() => {});
+      if (tab === "plans") loadPlans().catch(() => {});
       if (tab === "reads") loadReads().catch(() => {});
       els.setUse.disabled = els.setSave.disabled = !canAct();
       els.pickerAsk.disabled = !canAct() || pickerBusy;

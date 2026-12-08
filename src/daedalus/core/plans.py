@@ -3,6 +3,9 @@
 A plan is a typed ``plan`` note, ``plans/<slug>-v<N>.md`` in the active
 project's vault. Its frontmatter carries the base keys plus:
 
+  title      (commit 16c) one line, at most 80 characters: what the plan is called in the panels and the H1
+  summary    (commit 16c) 1 to 400 characters, plain language about what changes for Mohamed, not how; the
+             note's first paragraph
   spec       a wikilink that resolves, unambiguously, to a note in the active vault
   decisions  a list of {category, choice, basis}: category one of DESIGN_CATEGORIES;
              basis "new", or a wikilink gate.check_basis returns OK for
@@ -65,7 +68,12 @@ DECISION_KEYS = ("category", "choice", "basis")
 DECISION_OPTIONAL = ("consequences",)  # commit 12b: what follows from the choice; written into the note
 DECISION_SERVER_KEYS = ("note",)  # approval links each new decision to the note it wrote
 # What Claude may put in a plan's frontmatter; the server sets the rest.
-CLAUDE_KEYS = ("spec", "decisions", "tasks", "related", "shared_refs", "project_refs")
+CLAUDE_KEYS = ("title", "summary", "spec", "decisions", "tasks", "related", "shared_refs", "project_refs")
+# Commit 16c: what a plan is called and what it changes for Mohamed. Required of every new version; a plan from
+# before 16c gets a derived title and summary for display (``view``), and its note is never rewritten.
+HEAD_KEYS = ("title", "summary")
+MAX_TITLE = 80
+MAX_SUMMARY = 400
 SERVER_KEYS = ("type", "status", "created", "source", "supersedes", "context_used", "refused_reads")
 
 
@@ -358,6 +366,62 @@ def _protected_errors(session: Session, where: str, raw: Any, earlier_files: set
             if not os.path.lexists(session.active_repo / p.rstrip("/")) and not _created_earlier(p, earlier_files)]
 
 
+def _head_errors(fm: dict[str, Any]) -> list[str]:
+    errors = []
+    title, summary = fm.get("title"), fm.get("summary")
+    if title is None:
+        errors.append(f"title: missing; one line of at most {MAX_TITLE} characters, what the plan is called, e.g. "
+                      "\"Add a div command\"")
+    elif not isinstance(title, str) or not title.strip():
+        errors.append("title: must be a non-empty string")
+    elif "\n" in title.strip() or "\r" in title:
+        errors.append("title: must be one line")
+    elif len(title.strip()) > MAX_TITLE:
+        errors.append(f"title: {len(title.strip())} characters; at most {MAX_TITLE}")
+    if summary is None:
+        errors.append(f"summary: missing; 1 to {MAX_SUMMARY} characters in plain language about what changes for "
+                      "Mohamed, not how, e.g. \"You can divide two numbers from the CLI; dividing by zero says so.\"")
+    elif not isinstance(summary, str) or not summary.strip():
+        errors.append("summary: must be a non-empty string")
+    elif len(summary.strip()) > MAX_SUMMARY:
+        errors.append(f"summary: {len(summary.strip())} characters; at most {MAX_SUMMARY}")
+    return errors
+
+
+def head_ok(fm: dict[str, Any]) -> bool:
+    return not _head_errors(fm)
+
+
+def derived_title(slug: str) -> str:
+    """``ruff-line-length`` → ``Ruff line length``: the title shown for a plan from before 16c."""
+    words = re.sub(r"[-_]+", " ", str(slug)).strip()
+    return (words[:1].upper() + words[1:]) if words else str(slug)
+
+
+def derived_summary(body: str) -> str:
+    """The first paragraph of ``## Context and non-obvious decisions``, as one line: the summary shown for a plan
+    from before 16c."""
+    lines = str(body or "").splitlines()
+    at = next((i for i, line in enumerate(lines) if line.strip() == BODY_HEADING), None)
+    para: list[str] = []
+    for line in lines[at + 1:] if at is not None else []:
+        if not line.strip() or line.startswith("#"):
+            if para:
+                break
+            continue
+        para.append(line.strip())
+    return " ".join(para)
+
+
+def with_head(title: str, summary: str, body: str) -> str:
+    """The body with ``# <title>`` as its H1 and the summary as its first paragraph, whatever H1 and leading
+    paragraph it had before the Context section (approval writes this; submit queues it already so)."""
+    lines = str(body or "").strip().splitlines()
+    at = next((i for i, line in enumerate(lines) if line.strip() == BODY_HEADING), len(lines))
+    rest = "\n".join(lines[at:]).strip()
+    return f"# {' '.join(title.split())}\n\n{summary.strip()}\n\n{rest}".rstrip()
+
+
 def _body_errors(body: str) -> list[str]:
     lines = body.splitlines()
     at = next((i for i, line in enumerate(lines) if line.strip() == BODY_HEADING), None)
@@ -380,6 +444,7 @@ def validate_plan(session: Session, text: str, *, session_cap_usd: float | None 
         return [f"frontmatter: {error}"]
     cap = default_session_cap() if session_cap_usd is None else session_cap_usd
     errors = notes.validate(fm, "plan", FOLDER)
+    errors += _head_errors(fm)
     if "spec" in fm:
         errors += _spec_errors(session, fm["spec"])
     errors += _decision_errors(session, fm.get("decisions"))
@@ -537,9 +602,9 @@ def build(session: Session, slug: str, version: int, frontmatter: dict[str, Any]
     }
     if supersedes is not None:
         fm["supersedes"] = supersedes
-    for key in SCHEMA["extra"]["plan"]:
+    for key in (*HEAD_KEYS, *SCHEMA["extra"]["plan"]):
         if key in given:
-            fm[key] = given[key]
+            fm[key] = given[key].strip() if key in HEAD_KEYS and isinstance(given[key], str) else given[key]
     if context_used is not None:  # ★ set by the server from its read log, never by Claude
         fm["context_used"] = context_used
     if refused_reads:  # ★ server-set too: reads refused in the window, kept apart from what was read
@@ -548,6 +613,8 @@ def build(session: Session, slug: str, version: int, frontmatter: dict[str, Any]
     if not any(line.strip() == BODY_HEADING for line in text.splitlines()):
         text = f"{BODY_HEADING}\n\n{text}".rstrip()
     dumped = yaml.safe_dump(fm, sort_keys=False, default_flow_style=None, allow_unicode=True, width=1000)
+    if head_ok(fm):  # commit 16c: the title is the H1 and the summary the first paragraph
+        return f"---\n{dumped}---\n\n{with_head(fm['title'], fm['summary'], text)}\n"
     return f"---\n{dumped}---\n\n# {slug} v{version}\n\n{text}\n"
 
 
@@ -699,6 +766,9 @@ class PlanView:
     body: str  # everything after the title heading
     context_used: tuple[dict[str, Any], ...] = ()  # set by the server: what Claude read in its window
     refused_reads: tuple[dict[str, Any], ...] = ()  # set by the server: reads refused in that window
+    title: str = ""  # commit 16c: the plan's title, or one derived from the slug for a plan from before 16c
+    summary: str = ""  # its summary, or the first paragraph of Context for a plan from before 16c
+    derived: bool = False  # the title and summary were derived: the plan has none of its own
 
 
 def _strs(value: Any) -> tuple[str, ...]:
@@ -724,8 +794,13 @@ def view(text: str, rel_path: str) -> PlanView:
     sup = fm.get("supersedes")
     used = tuple(u for u in fm.get("context_used") or [] if isinstance(u, dict))
     refused = tuple(u for u in fm.get("refused_reads") or [] if isinstance(u, dict))
+    rest = "\n".join(lines).strip()
+    if head_ok(fm):
+        title, summary, derived = " ".join(fm["title"].split()), fm["summary"].strip(), False
+    else:  # ★ a plan from before 16c (or a broken one): derived for display, the note left as it is
+        title, summary, derived = derived_title(slug), derived_summary(rest), True
     return PlanView(slug, n, str(fm.get("spec", "")), sup if isinstance(sup, str) else None, decisions, tasks,
-                    "\n".join(lines).strip(), used, refused)
+                    rest, used, refused, title, summary, derived)
 
 
 def _version_dict(v: Version) -> dict[str, Any]:
@@ -941,7 +1016,8 @@ def _accepted_plan_text(session: Session, text: str, notes_by_index: dict[int, s
                 have.append(link)
         fm[key] = have
     dumped = yaml.safe_dump(fm, sort_keys=False, default_flow_style=None, allow_unicode=True, width=1000)
-    return f"---\n{dumped}---\n{body if body.startswith(chr(10)) else chr(10) + body}"
+    body = with_head(fm["title"], fm["summary"], body)  # ★ commit 16c: the H1 and first paragraph, from the plan
+    return f"---\n{dumped}---\n\n{body}\n"
 
 
 def _refuse_unless_approvable(session: Session, rec: queue.Proposal) -> tuple[str, int]:

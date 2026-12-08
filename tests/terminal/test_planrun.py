@@ -32,7 +32,8 @@ def make_plan(w, *tasks_, slug="mathx", approve=True):
     write_note(w.alpha, "concepts/spec.md", "concept", "# spec\n", related=["[[usgs-fetcher]]"])
     git(w.alpha_repo, "add", "-A")
     git(w.alpha_repo, "commit", "-q", "-m", "spec")
-    fm = {"spec": "[[spec]]", "decisions": [{"category": "interface", "choice": "a tiny CLI", "basis": "new"}],
+    fm = {"title": f"{slug} plan", "summary": "A tiny CLI you can run.", "spec": "[[spec]]",
+          "decisions": [{"category": "interface", "choice": "a tiny CLI", "basis": "new"}],
           "tasks": list(tasks_) or [task()]}
     p = plans.submit(plain(w), "claude", slug, fm, "Why it's shaped this way.", session_cap_usd=1.0).proposal
     if approve:

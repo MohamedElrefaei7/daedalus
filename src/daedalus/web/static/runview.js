@@ -3,6 +3,7 @@
 // registry; ★ everything from a run (output, tool arguments, diffs) is inserted as text (textContent), never HTML.
 // The only HTML inserted is an action's server-rendered output.
 import { choiceButtons, dropEnabled, guardRows, runOffers } from "./runs.js";
+import { card, checklist, section, sentences, viewSource } from "./fold.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -205,82 +206,89 @@ export function initRuns({ api, sendAction, canAct, answer, decline, stop, onChe
   async function loadRuns() {
     const r = await api("/api/runs");
     els.runs.replaceChildren();
-    if (r.ready.length) els.runs.appendChild(el("h3", "", "Approved, not run yet"));
-    for (const p of r.ready) {
-      const card = el("div", "run-card");
-      card.appendChild(el("div", "slug", p.plan));
-      const run = button("Run", "", () => sendAction("run", { plan: p.plan }));
-      run.disabled = !canAct() || !!p.run_blocked;
-      if (p.run_blocked) card.appendChild(el("div", "why", p.run_blocked));
-      card.appendChild(run);
-      els.runs.appendChild(card);
+    if (r.ready.length) {
+      const s = section(document, { title: r.ready_title, count: r.ready.length, open: true });
+      for (const p of r.ready) {
+        const c = card(document, { title: p.line, summary: p.run_blocked || "", pills: [], ref: { kind: "plan", id: p.id } },
+          (body) => {
+            const run = button("Run", "", () => sendAction("run", { plan: p.plan }));
+            run.disabled = !canAct() || !!p.run_blocked;
+            body.append(run, viewSource(document, JSON.stringify(p, null, 2)));
+          });
+        s.body.appendChild(c.box);
+      }
+      els.runs.appendChild(s.box);
     }
-    els.runs.appendChild(el("h3", "", `Runs (${r.runs.length})`));
+    const s = section(document, { title: r.runs_title, count: r.runs.length, open: true });
     for (const run of r.runs) {
-      const card = el("div", `run-card status-${run.status}`);
-      card.appendChild(el("div", "slug", `${run.plan} · ${run.status}${run.stop_reason ? ` (${run.stop_reason})` : ""}` +
-        `${run.here ? " · live here" : ""}`));
-      card.appendChild(el("div", "muted mono", run.branch + (run.merged_sha ? ` · merged at ${run.merged_sha.slice(0, 7)}` : "")));
-      if (run.stop_text) card.appendChild(el("div", "why", run.stop_text));
-      for (const t of run.tasks) {
-        const line = `${t.id} · ${t.summary} · ${t.status}${t.stop_reason ? ` (${t.stop_reason})` : ""} · ` +
-          `${t.iterations} of ${t.max_iterations ?? "?"} iterations · ${money(t.cost_usd)} of $${Number(t.budget_usd || 0).toFixed(2)}` +
-          (t.resumed ? ` · resumed ${t.resumed}×` : "") +
-          (t.satisfied_at_base ? ` · satisfied at ${String(t.satisfied_at_base.sha || "").slice(0, 12)}` : "");
-        card.appendChild(el("div", "task-line mono", line));
-      }
       const offer = runOffers(run);
-      if (offer.resume) {
-        const b = button("Resume", "", () => sendAction("resume", { plan: run.plan }));
-        b.disabled = !canAct() || !!offer.blocked;
-        if (offer.blocked) card.appendChild(el("div", "why", offer.blocked));
-        if (offer.hint) card.appendChild(el("div", "why", offer.hint));
-        card.appendChild(b);
-      } else if (offer.note) {
-        card.appendChild(el("div", run.failed ? "why warn" : "why", offer.note));
-      }
-      els.runs.appendChild(card);
+      const c = card(document, { title: run.line, summary: run.stop_text || offer.note || offer.hint || run.branch,
+        pills: run.here ? ["live here"] : [], cls: `status-${run.status}`, ref: { kind: "run", id: run.id } }, (body) => {
+        for (const t of run.tasks) {
+          const tc = card(document, { title: t.sentence, summary: "", pills: [] }, (tb) => {
+            if (t.iteration_sentences.length) tb.append(sentences(document, t.iteration_sentences));
+            if (t.guards.length) tb.append(checklist(document, t.guards));
+            if (t.log) {
+              const log = el("a", "wikilink", t.log); // opens in the drawer
+              log.href = "#";
+              log.dataset.link = t.log;
+              tb.append(log);
+            }
+          });
+          body.appendChild(tc.box);
+        }
+        if (offer.resume) {
+          const b = button("Resume", "", () => sendAction("resume", { plan: run.plan }));
+          b.disabled = !canAct() || !!offer.blocked;
+          if (offer.blocked) body.appendChild(el("div", "why", offer.blocked));
+          if (offer.hint) body.appendChild(el("div", "why", offer.hint));
+          body.appendChild(b);
+        } else if (offer.note) {
+          body.appendChild(el("div", run.failed ? "why warn" : "why", offer.note));
+        }
+        body.appendChild(viewSource(document, JSON.stringify(run, null, 2)));
+      });
+      s.body.appendChild(c.box);
     }
+    els.runs.appendChild(s.box);
   }
 
   // Worktrees -------------------------------------------------------------------------------------------
   async function loadWorktrees() {
     const r = await api("/api/worktrees");
     els.wtList.replaceChildren();
-    if (!r.worktrees.length) els.wtList.appendChild(el("p", "muted", "no worktrees"));
+    if (!r.worktrees.length) els.wtList.appendChild(el("p", "muted", r.empty_text));
     for (const w of r.worktrees) {
-      const card = el("div", "wt-card");
-      card.appendChild(el("div", "slug mono", w.branch || w.path));
-      const facts = [w.state !== "ok" ? w.state : null, w.ahead !== null ? `${w.ahead} ahead` : null,
-        w.behind !== null ? `${w.behind} behind` : null, w.merged === true ? "merged" : w.merged === false ? "not merged" : null,
-        w.dirty ? "uncommitted changes" : null, w.run ? `run ${w.run.plan}: ${w.run.status}${w.run.closed ? ", closed" : ""}` : null];
-      card.appendChild(el("div", "muted", facts.filter(Boolean).join(" · ")));
-      if (w.slug && w.state === "ok") {
-        const row = el("div", "panel-buttons");
-        row.appendChild(button("Diff", "quiet", () => showDiff(w.slug)));
-        const merge = button("Merge", "", () => sendAction("wt_merge", { slug: w.slug }));
-        merge.disabled = !canAct() || !w.ahead;
-        row.appendChild(merge);
-        if (w.needs_force) {
-          const input = el("input", "panel-text mono");
-          input.placeholder = `type ${w.branch} to drop unmerged work`;
-          input.value = dropTyped.get(w.slug) || "";
-          const drop = button("Drop", "danger", () => sendAction("wt_drop", { slug: w.slug, typed: input.value }));
-          const sync = () => { dropTyped.set(w.slug, input.value); drop.disabled = !canAct() || !dropEnabled(w, input.value); };
-          input.addEventListener("input", sync);
-          sync();
-          row.append(input, drop);
-        } else {
-          const drop = button("Drop", "danger", () => {
-            if (drop.dataset.armed) sendAction("wt_drop", { slug: w.slug });
-            else { drop.dataset.armed = "1"; drop.textContent = `Drop ${w.branch}?`; }
-          });
-          drop.disabled = !canAct();
-          row.appendChild(drop);
-        }
-        card.appendChild(row);
-      }
-      els.wtList.appendChild(card);
+      const c = card(document, { title: w.line, summary: w.branch || w.path, pills: [], ref: { kind: "worktree", id: w.slug || w.path } },
+        (body) => {
+          if (w.slug && w.state === "ok") {
+            const row = el("div", "panel-buttons");
+            row.appendChild(button("Diff", "quiet", () => showDiff(w.slug)));
+            const merge = button("Merge", "", () => sendAction("wt_merge", { slug: w.slug }));
+            merge.disabled = !canAct() || !w.ahead;
+            row.appendChild(merge);
+            if (w.needs_force) {
+              const input = el("input", "panel-text mono");
+              input.placeholder = `type ${w.branch} to drop unmerged work`;
+              input.value = dropTyped.get(w.slug) || "";
+              const drop = button("Drop", "danger", () => sendAction("wt_drop", { slug: w.slug, typed: input.value }));
+              const sync = () => { dropTyped.set(w.slug, input.value); drop.disabled = !canAct() || !dropEnabled(w, input.value); };
+              input.addEventListener("input", sync);
+              sync();
+              row.append(input, drop);
+            } else {
+              const drop = button("Drop", "danger", () => {
+                if (drop.dataset.armed) sendAction("wt_drop", { slug: w.slug });
+                else { drop.dataset.armed = "1"; drop.textContent = `Drop ${w.branch}?`; }
+              });
+              drop.disabled = !canAct();
+              row.appendChild(drop);
+            }
+            body.appendChild(row);
+          }
+          body.appendChild(viewSource(document, JSON.stringify(w, null, 2)));
+        });
+      els.wtList.appendChild(c.box);
     }
   }
 

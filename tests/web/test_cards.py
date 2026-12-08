@@ -57,7 +57,8 @@ def idea(w) -> str:
 
 
 def pending_plan(w, slug="other"):
-    fm = {"spec": "[[spec]]", "decisions": [{"category": "interface", "choice": f"{slug} CLI", "basis": "new"}],
+    fm = {"title": f"{slug} plan", "summary": f"The {slug} CLI.", "spec": "[[spec]]",
+          "decisions": [{"category": "interface", "choice": f"{slug} CLI", "basis": "new"}],
           "tasks": [task("t1")]}
     return plans.submit(plain(w), "claude", slug, fm, "Why.", session_cap_usd=1.0).proposal
 
@@ -219,8 +220,9 @@ def test_a_card_refuses_if_its_target_changed(proj, fake) -> None:  # noqa: F811
     with client(srv) as c, tab(c) as (ws, _):
         (card,) = of(ask(fake, ws, "approve it", act_call("approve_plan", {"id": plan.id})), "card")
         assert card["control"] == {"kind": "tick", "label": "I accept this 1 new decision as precedent", "n": 1}
-        assert card["facts"][0] == "New decision (interface): other CLI"
-        fm = {"spec": "[[spec]]", "decisions": [{"category": "interface", "choice": "other CLI, smaller",
+        assert card["facts"][:2] == ["What changes for you: The other CLI.", "New decision (interface): other CLI"]
+        fm = {"title": "other plan", "summary": "A smaller other CLI.", "spec": "[[spec]]",
+              "decisions": [{"category": "interface", "choice": "other CLI, smaller",
                                                  "basis": "new"}], "tasks": [task("t1")]}
         plans.revise(plain(proj), "claude", plan.id, fm, "Smaller.", session_cap_usd=1.0)
         ws.send_json({"v": 1, "type": "card_response", "id": card["id"], "choice": "do", "tick": True})

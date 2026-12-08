@@ -324,13 +324,16 @@ def _d_approve_plan(a: dict[str, Any], app: "App") -> str:
     pv = _plan_view(p)
     new = sum(d.is_new for d in pv.decisions)
     tail = (f" and make {new} new decision{'s' if new != 1 else ''} binding precedent" if new else "")
-    return (f"Approve plan {pv.slug} v{pv.version}: write it to {p.vault}:{p.rel_path}{tail}, in one commit.")
+    # commit 16c: the plan's title (derived, for a plan from before 16c), from the plan itself, never DeepSeek
+    return (f"Approve plan “{pv.title}” ({pv.slug} v{pv.version}): write it to {p.vault}:{p.rel_path}{tail}, "
+            "in one commit.")
 
 
 def _f_approve_plan(a: dict[str, Any], app: "App") -> list[str]:
     p = _pending_proposal(a, app, plan=True)
     pv = _plan_view(p)
-    out = [f"New decision ({d.category}): {d.choice}" for d in pv.decisions if d.is_new]
+    out = [f"What changes for you: {pv.summary}"] if pv.summary else []
+    out += [f"New decision ({d.category}): {d.choice}" for d in pv.decisions if d.is_new]
     out += [f"Cites {d.basis} ({d.category}): {d.choice}" for d in pv.decisions if not d.is_new]
     if not pv.decisions:
         out.append("It makes no decisions.")

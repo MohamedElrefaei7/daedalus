@@ -641,6 +641,16 @@ class Window:
     pid: int
 
 
+def windows(project: str, limit: int = 8) -> list[Window]:
+    """The project's windows with at least one read (or refused read), latest activity first (commit 16c)."""
+    with closing(queue.connect()) as con:
+        rows = con.execute(
+            "SELECT w.id, w.project, w.opened_by, w.opened_at, w.pid FROM context_windows w "
+            "JOIN context_reads r ON r.window_id = w.id AND r.project = w.project WHERE w.project = ? "
+            "GROUP BY w.id ORDER BY MAX(r.read_at) DESC, w.rowid DESC LIMIT ?", (project, limit)).fetchall()
+    return [Window(*r) for r in rows]
+
+
 def latest_window(project: str) -> Window | None:
     """The window with the latest read (or refused read) in it, else the latest opened: what /context log and
     adopt show."""

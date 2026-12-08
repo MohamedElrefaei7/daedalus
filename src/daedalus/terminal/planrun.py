@@ -701,6 +701,8 @@ def task_summary(session: Session, t: PlanTask, limits: dict[str, Any] | None = 
         it = state["iterations"][-1]
         out["last_iteration"] = _log_last_summary(session, state, it)
         out["log"] = f"[[logs/{state['goal_slug']}-{it['nn']:02d}]]"
+    out["guards"] = [] if last is None else [{"name": g["name"], "held": bool(g["held"]), "detail": g["detail"]}
+                                             for g in last["guards"]]
     out["iteration_summaries"] = [{"n": i["n"], "summary": i.get("summary", ""),
                                    "verdict": i.get("verdict") or ("asked " + i["asked"] if i.get("asked") else None)}
                                   for i in state["iterations"]]

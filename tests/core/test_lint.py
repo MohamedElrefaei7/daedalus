@@ -369,3 +369,16 @@ def test_a_stringified_code_list_is_fm_list(world) -> None:
     from daedalus.core import schema
 
     assert "code" in schema.LIST_KEYS
+
+
+def test_a_plan_with_its_own_title_has_it_as_its_h1(world) -> None:
+    """Commit 16c: approval writes a plan's title as its H1, so lint takes that as the plan's name; a plan from
+    before 16c (no title in its frontmatter) keeps "# <slug> v<N>"."""
+    p = world.vault / "plans/app-v1.md"
+    old = p.read_text()
+    p.write_text(old.replace("source:", "title: Ship the app\nsummary: The app ships.\nsource:", 1)
+                 .replace("# app v1", "# Ship the app"))
+    assert world.lint() == []
+    p.write_text(old.replace("source:", "title: Ship the app\nsummary: The app ships.\nsource:", 1))
+    (f,) = world.lint()
+    assert (f.check, f.message) == ("name-plan", "the title is '# app v1', not '# Ship the app'")

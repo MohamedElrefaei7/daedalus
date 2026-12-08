@@ -253,7 +253,7 @@ def test_approve_never_cuts_a_file_name_at_80_columns(proj, fake) -> None:
     p = make_plan(proj, task("t1"), approve=False)
     fm = plans._fm_of(p.content)
     fm["decisions"] = [{"category": "interface", "choice": LONG, "basis": "new"}]
-    fm = {k: fm[k] for k in ("spec", "decisions", "tasks")}
+    fm = {k: fm[k] for k in ("title", "summary", "spec", "decisions", "tasks")}
     v2 = plans.revise(plain(proj), "claude", "mathx", fm, "Why.", session_cap_usd=1.0).proposal
     state_file = proj.root / "state.json"
     state_file.write_text(json.dumps({"active": "alpha", "pulled": []}))
@@ -282,7 +282,7 @@ def test_stems_drop_trailing_stop_words() -> None:
 
 def test_consequences_are_written_or_said_to_be_missing(proj) -> None:
     p = make_plan(proj, task("t1"), approve=False)
-    fm = {k: plans._fm_of(p.content)[k] for k in ("spec", "decisions", "tasks")}
+    fm = {k: plans._fm_of(p.content)[k] for k in ("title", "summary", "spec", "decisions", "tasks")}
     fm["decisions"] = [{"category": "interface", "choice": "a tiny CLI", "basis": "new",
                         "consequences": "Every subcommand is another argparse parser."},
                        {"category": "schema", "choice": "results are JSON lines", "basis": "new"},

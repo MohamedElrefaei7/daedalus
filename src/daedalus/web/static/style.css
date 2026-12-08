@@ -436,3 +436,31 @@ table.guards tr.failed td:nth-child(2), table.guards tr.failed td:nth-child(3) {
 .pick-add { background: var(--diff-add); }
 .pick-remove { text-decoration: line-through; color: var(--muted); }
 .pick.status-undone { opacity: 0.6; }
+
+/* One pattern for every panel (commit 16c): sections with counts, cards that open in place, View source. */
+.fold-section { margin: var(--gap-small) 0; }
+.fold-head { display: flex; gap: var(--gap-small); align-items: baseline; width: 100%; text-align: left; background: transparent; color: var(--text); font-weight: 600; padding: var(--gap-tiny) 0; }
+.fold-head .count { color: var(--muted); font-weight: 400; }
+.fold-head .chev { width: var(--indent); color: var(--muted); }
+.fold-body { padding-left: var(--indent); }
+.fold-card { border: var(--border-width) solid var(--border); border-radius: var(--radius); padding: var(--gap-small); margin: var(--gap-small) 0; background: var(--bg); }
+.fold-card.fresh { background: var(--new-bg); }
+.card-head { display: flex; gap: var(--gap-small); align-items: baseline; flex-wrap: wrap; }
+.card-head .chev { background: transparent; color: var(--muted); padding: 0 var(--gap-tiny); }
+.card-title { font-weight: 600; flex: 1 1 60%; }
+.pills { display: inline-flex; gap: var(--gap-tiny); flex-wrap: wrap; }
+.pill { font-size: var(--mono-size); color: var(--muted); border: var(--border-width) solid var(--border); border-radius: var(--radius-small); padding: 0 var(--gap-small); }
+.pill-pending, .pill-derived { color: var(--warn); border-color: var(--warn); }
+.pill-approved, .pill-closed { color: var(--ok); border-color: var(--ok); }
+.pill-rejected, .pill-error { color: var(--error); border-color: var(--error); }
+.pill-warning { color: var(--warn); border-color: var(--warn); }
+.card-summary { color: var(--muted); padding-left: calc(var(--indent) + var(--gap-small)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.card-body { padding: var(--gap-small) 0 0 calc(var(--indent) + var(--gap-small)); }
+.view-source summary { color: var(--muted); cursor: pointer; }
+.view-source pre { background: var(--code-bg); padding: var(--gap-small); border-radius: var(--radius-small); overflow-x: auto; white-space: pre-wrap; }
+.sentences { margin: var(--gap-tiny) 0; padding-left: var(--indent); }
+.sentences.warn li { color: var(--warn); }
+.checklist { list-style: none; margin: var(--gap-tiny) 0; padding: 0; }
+.checklist .held .mark { color: var(--ok); }
+.checklist .failed { color: var(--error); }
+.decision.new { background: var(--new-bg); border-radius: var(--radius-small); padding: var(--gap-tiny) var(--gap-small); }

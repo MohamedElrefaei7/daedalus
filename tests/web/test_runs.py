@@ -31,7 +31,8 @@ def second_plan(w, slug):
 
     from daedalus.core import plans
 
-    fm = {"spec": "[[spec]]", "decisions": [{"category": "interface", "choice": f"{slug} CLI", "basis": "new"}],
+    fm = {"title": f"{slug} plan", "summary": f"The {slug} CLI.", "spec": "[[spec]]",
+          "decisions": [{"category": "interface", "choice": f"{slug} CLI", "basis": "new"}],
           "tasks": [task("t1")]}
     p = plans.submit(plain(w), "claude", slug, fm, "Why.", session_cap_usd=1.0).proposal
     plans.approve_plan(plain(w), p.id, session_cap_usd=1.0)

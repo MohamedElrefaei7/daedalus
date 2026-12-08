@@ -826,7 +826,7 @@ def create_app(server: Server) -> Any:
                 out.append({**f.as_dict(), "ref": f"{f.vault}:{f.path}" if is_note else None,
                             "obsidian": obsidian.open_uri(path) if path is not None and path.is_file() else None})
             return {"project": server.app.session.active, "all": bool(all), "findings": out,
-                    "summary": lint.summary(found)}
+                    "groups": panels.lint_groups(out), "summary": lint.summary(found)}
         return read(request, run)
 
     @api.post("/api/upload")
