@@ -45,6 +45,7 @@ export function card(doc, c, expand) {
   if (c.ref) {
     box.dataset.refKind = c.ref.kind; // commit 16d: what a highlighted quote refers to
     box.dataset.refId = c.ref.id;
+    box.dataset.refTitle = c.ref.title || c.title;
   }
   const head = make(doc, "div", "card-head");
   const chev = make(doc, "button", "chev", "▾");
@@ -85,9 +86,15 @@ export function viewSource(doc, raw, label = "View source") {
 }
 
 // A list of plain sentences (the server's).
-export function sentences(doc, items, cls = "") {
+export function sentences(doc, items, cls = "", ref = null) {
+  // ``ref(i)``, if given: each item is a reference container (commit 16d), e.g. one iteration of a task.
   const ul = make(doc, "ul", `sentences${cls ? ` ${cls}` : ""}`);
-  for (const s of items) ul.append(make(doc, "li", "", s));
+  items.forEach((s, i) => {
+    const li = make(doc, "li", "", s);
+    const r = ref ? ref(i) : null;
+    if (r) Object.assign(li.dataset, { refKind: r.kind, refId: r.id, refTitle: r.title || s });
+    ul.append(li);
+  });
   return ul;
 }
 

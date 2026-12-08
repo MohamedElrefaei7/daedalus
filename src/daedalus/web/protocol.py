@@ -262,6 +262,7 @@ class Auth(Message):
 class Say(Message):
     TYPE: ClassVar[str] = "say"
     text: str
+    ref: dict | None = None  # commit 16d: highlight-to-ask's {kind, id, title}; checked by app.refs
 
 
 @dataclass(frozen=True)

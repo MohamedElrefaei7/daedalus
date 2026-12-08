@@ -26,18 +26,26 @@
     </section>
     <div id="coding" class="mono" hidden></div>
   </aside>
+  <div id="resize-left" class="resize" role="separator" aria-orientation="vertical" title="drag to resize; double-click to reset"></div>
   <main>
     <header id="header">
+      <button id="toggle-left" type="button" class="quiet toggle" aria-controls="sidebar">☰</button>
       <span id="project-name"></span>
       <span id="meter" class="mono" title="this session's tokens and cost, and today's cost, against the caps"></span>
       <button id="stop" type="button" hidden>Stop</button>
+      <button id="toggle-right" type="button" class="quiet toggle" aria-controls="panel">▤</button>
     </header>
     <div id="log" aria-live="polite"></div>
+    <div id="ref-chip" class="ref-chip" hidden>
+      <span id="ref-chip-text"></span>
+      <button id="ref-chip-remove" type="button" class="quiet" title="remove the reference">×</button>
+    </div>
     <form id="composer" autocomplete="off">
       <textarea id="input" rows="2" placeholder="Tell DeepSeek what you want done"></textarea>
       <button type="submit" id="send">Send</button>
     </form>
   </main>
+  <div id="resize-right" class="resize" role="separator" aria-orientation="vertical" title="drag to resize; double-click to reset"></div>
   <aside id="panel">
     <nav id="tabs">
       <button type="button" class="tab active" data-tab="context">Context</button>
@@ -114,5 +122,6 @@
     <div id="confirm-choices"></div>
   </form>
 </dialog>
+<button id="ask-float" type="button" hidden>Ask</button>
 </body>
 </html>

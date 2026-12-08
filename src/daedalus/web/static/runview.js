@@ -225,8 +225,11 @@ export function initRuns({ api, sendAction, canAct, answer, decline, stop, onChe
       const c = card(document, { title: run.line, summary: run.stop_text || offer.note || offer.hint || run.branch,
         pills: run.here ? ["live here"] : [], cls: `status-${run.status}`, ref: { kind: "run", id: run.id } }, (body) => {
         for (const t of run.tasks) {
-          const tc = card(document, { title: t.sentence, summary: "", pills: [] }, (tb) => {
-            if (t.iteration_sentences.length) tb.append(sentences(document, t.iteration_sentences));
+          const tc = card(document, { title: t.sentence, summary: "", pills: [], ref: { kind: "task", id: `${run.id}/${t.id}` } }, (tb) => {
+            if (t.iteration_sentences.length) {
+              tb.append(sentences(document, t.iteration_sentences, "",
+                (i) => ({ kind: "iteration", id: `${run.id}/${t.id}/${i + 1}`, title: `${t.id} iteration ${i + 1}` })));
+            }
             if (t.guards.length) tb.append(checklist(document, t.guards));
             if (t.log) {
               const log = el("a", "wikilink", t.log); // opens in the drawer

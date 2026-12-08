@@ -809,6 +809,19 @@
   5. A plan with no title crashes the panel (`plans.view` reads `fm["title"]`): `test_plans_from_before_16c_get_derived_titles_and_the_panel_still_works` (`{"error":"'title'"} … assert 404 == 200`).
   - A first run of breaks 2 and 4 handed `test_js.py` to `node` and went red on a SyntaxError, and break 1 went red only because approval crashed later; all three were redone so each fails on its own assertion.
 
+### 2026-12-08 — Commit 16d: highlight-to-ask, and sidebars
+
+- **Highlight-to-ask.** Every panel card (plan, task, run, iteration, read window, worktree, lint note), the note drawer and every chat message is a reference container (`data-ref-kind`, `data-ref-id`, `data-ref-title`). Selecting text inside one shows a floating **Ask**; across containers it takes the nearest common one, and with none there's no Ask. Ask sends nothing: it fills the input with the quote, attaches a removable chip ("plan · Add a div command") and focuses the input. On send, `say` carries `ref`; the server checks it (`app.refs`) and frames the message for DeepSeek: which object, how to fetch it with its own tools, the quote fenced as untrusted data, then the question. A bad reference is an error and nothing is sent.
+- **Sidebars.** Both collapse (header toggles, ⌘\ and ⌘.) and resize (drag, 200 px to half the window, double-click resets); the chat takes the rest; below 900 px opening one closes the other. Kept in `localStorage`, every access in try/catch.
+- **Found on the way:** with the right toggle in the header, the cost meter (`white-space: pre`) pushed the page 55 px wider than a 914 px window. The meter now shrinks with an ellipsis and the toggles don't. Seen in the browser against the demo, not in a test.
+- **Decisions the prompt didn't specify:** the kind for a read window is `read`; a lint card's id is its note. A chat message's id is a page-side counter (`m1`, `m2`, …) and DeepSeek is told it's earlier in the conversation. The quote is cut at 2,000 characters; on the server every quoted line goes behind `| `, so no quoted line can stand on its own in the prompt. The reference's id and title are folded to one line of at most 200 characters. A line starting with `/` drops the chip (it's a command). The Ask button and the widths are placed through one constructed stylesheet each, since the CSP forbids inline style and page JS never touches `.style`. On a narrow window with both sidebars remembered open, the panels give way. The input grows to show the quote (up to 8 rows) and goes back to 2 on send.
+- **Tests:** 1329 by default (1321 before; `tests/web/test_ask.py` 8). JS: 37 cases (`ask.test.mjs` 2, `layout.test.mjs` 3).
+- **Proved red** (each break made, its test run, then restored byte for byte):
+  1. Ask sends a message by itself (`fillAsk` calls `composer.submit()`): `ask.test.mjs` "Ask only fills the input: the quote, the chip, the focus, and nothing sent" (`AssertionError: Ask never sends … actual: [ 'submit' ]`).
+  2. A selection across two plans attaches one of them (`commonContainer` falls back to the first): `ask.test.mjs` "a selection inside one container takes it; across containers, their nearest common one; else none" (`two plans have no common container: no Ask … expected: null`).
+  3. `localStorage` throws on load, uncaught (`getItem` moved out of the try): `layout.test.mjs` "when localStorage throws, the layout still renders with the defaults" (`Error: SecurityError: storage is disabled`).
+  4. A sidebar can be dragged past its limits (`clampWidth` returns the raw width): `layout.test.mjs` "a sidebar can't be dragged past 200 px or half the window" (`actual: 40, expected: 200`).
+
 ## Key decisions
 
 - ★ **One command layer, two front ends** (commit 14a). Every slash command is registered once in `daedalus.app.commands` and reaches a screen only through `emit`, `confirm` and `stream`; the REPL and the browser dispatch through the same registry, and a parity test fails if either accepts a command the other doesn't.
@@ -1013,3 +1026,7 @@ When accepted practices exceed the 12,000-char cap, filter by project tags (regi
 `ask_user` writes `context_refs` into `related` and links `find_precedent`'s hits from the body, so a question citing a shared practice can't be applied since 16.0: put shared refs in `shared_refs` and name them in plain text.
 
 Undo for the chat's own context acts (16a's free `context_add`, `context_rm` and friends through `act`): today only the Context tab's picks (16b) can be undone.
+
+Touch ID on card actions (optional): Do it on a card that writes, merges or spends would also ask for Touch ID.
+
+A real project: use Daedalus on real work, past the mathx test worlds and scratch2.

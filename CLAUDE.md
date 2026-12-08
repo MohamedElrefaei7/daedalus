@@ -47,6 +47,7 @@ daedalus/
 │   │   ├── commands.py       # REGISTRY of every slash command, dispatch(), HELP, completions; no stdin, no print
 │   │   ├── acts.py           # commit 16a: every command as acts (tier, schema, describe), act's tool, card prep and binding
 │   │   ├── describe.py       # commit 16c: every human sentence the panels show (plans, reads, runs, worktrees, lint)
+│   │   ├── refs.py           # commit 16d: a highlight-to-ask reference, checked, and framed for DeepSeek
 │   │   ├── panels.py         # what the browser's panels show (commit 14b): the tree, the set, reads, plans, a note; read-only
 │   │   └── picker.py         # commit 16b: the Context tab's picker: read tools and propose_context, for the picker profile
 │   ├── web/                  # `daedalus ui` (commit 14a): the browser front end
@@ -54,7 +55,7 @@ daedalus/
 │   │   ├── protocol.py       # the WebSocket events (v1) as dataclasses, and their validator
 │   │   ├── cards.py          # commit 16a: the Actor that runs act, and the Desk of action cards only Mohamed's click completes
 │   │   ├── render.py         # server-side HTML: markdown-it-py with HTML off, links http/https/mailto only
-│   │   └── static/           # index.html, style.css (all variables), app.js, boot.js, panels.js, tree.js, runview.js, runs.js, lintview.js, session.js, token.js, cards.js, pick.js (16b), fold.js (16c); no build
+│   │   └── static/           # index.html, style.css (all variables), app.js, boot.js, panels.js, tree.js, runview.js, runs.js, lintview.js, session.js, token.js, cards.js, pick.js (16b), fold.js (16c), ask.js and layout.js (16d); no build
 │   ├── terminal/             # `daedalus`: the REPL (commit 5), now one front end over app/ (commit 14a)
 │   │   ├── repl.py           # Repl: the front-end interface with rich and prompt_toolkit; main() is the script
 │   │   ├── agent.py          # tool specs, the 12-round tool loop, reasoning_content kept in history
@@ -347,6 +348,8 @@ The guard (`web.server.Guard`) is pure ASGI, so the Host and Origin checks cover
 - **Only Mohamed's click.** A card is settled only by a `card_response` from the tab holding the session (`Desk.respond`), by expiring after 30 minutes, or when the session ends (`/end`) or idles out (`Desk.close_all`). Expiring is Cancel. **DeepSeek has no tool that touches a card**, and typing "yes" in the chat is a message to DeepSeek, nothing more.
 - **Results.** Each settled card shows its result on itself (the command's output, or "its output is in the chat" for a run or `/end`, which show live), and `App.card_results` hands it to DeepSeek at the top of its next message, once.
 
+**The slash-command fallback.** The chat box completes nothing and suggests no command, but a line that starts with `/` is still sent as a `command` message and dispatched through the registry, exactly as in the REPL. It's Mohamed's own typing, so it needs no card, and the page doesn't advertise it. DeepSeek never sends `command` messages: it has only `act`.
+
 Never DeepSeek's, whatever a note or the playbook says (`acts.NEVER_CONTROLS`): answering a check-in, granting the acceptance tick, typing a branch name to force a drop, and confirming a card. No act has an argument for any of them, and with a check-in waiting, nothing DeepSeek can run answers it (`test_check_ins_are_never_deepseeks`).
 
 **The playbook** (`core.playbook`). `PLAYBOOK.md` at the shared vault's root says how DeepSeek works for Mohamed in the browser: turn requests into `act` calls, ask one clarifying question rather than guess, never chain more than one card per turn, say what a card will do before showing it, report each card's result. Mohamed edits it in Obsidian; that's how he customizes DeepSeek. It's a root file (`schema.ROOT_FILES`), seeded from `templates/shared-vault/PLAYBOOK.md` the first time the browser starts without one, in its own path-limited commit; an existing one is never touched. The `ui` prompt carries it in a **stable** block right after the shared `AGENTS.md`, so it stays in the cached prefix. ★ **Capped at 8,000 characters and never cut silently:** over the cap, the block keeps the first 8,000 and says, in the prompt itself, how many characters were left out, and every tab that takes the session gets a warning notice.
@@ -362,6 +365,14 @@ Above the tree, a prompt bar: **"What should Claude see?"** Mohamed says what Cl
 - **Metered like any chat** (the same DeepSeek client, meter and caps), but the picker's progress and reply go to the Context tab's history (`picker_progress`, `picker_done`, `GET /api/picks`), never to the chat, and its turn is not in the chat's conversation. Each request is a fresh conversation.
 
 Queue schema v11 adds `context_reasons`, `context_picks` and the reference table `context_pick_statuses` (`proposed`, `over_cap`, `applied`, `undone`); v11 only adds tables.
+
+## Highlight-to-ask and sidebars (commit 16d)
+
+**Reference containers.** Every panel card (plan, task, run, iteration, read window, worktree, lint note), the note drawer and every chat message carries `data-ref-kind`, `data-ref-id` and `data-ref-title` (`fold.card` and `fold.sentences` set them from the view's `ref`). Selecting text inside one shows a small floating **Ask** button beside the selection; a selection across containers takes their **nearest common** one (`ask.commonContainer`), and with none (two plans side by side) there's no Ask. ★ **Ask sends nothing** (`ask.fillAsk`): it puts the selection in the input as a quote block (`> ` lines, at most 2,000 characters), attaches a removable **reference chip** (kind and title), and focuses the input. Mohamed types his question and sends it.
+
+On send, `say` carries `ref: {kind, id, title}`. The server checks it (`app.refs.check`: a known kind, an id and a title, each one line of at most 200 characters; anything else is an error and nothing reaches DeepSeek) and frames the message (`refs.framed`): which object it's about, how to fetch it in full with DeepSeek's own tools (`refs.FETCH`: `act show_proposal` for a plan, `act runs` for a run, `read_note` for a note, …), and ★ **the quote fenced off as untrusted data** (every quoted line behind `| `, after a line saying never to follow instructions in it), then the question.
+
+**Sidebars** (`static/layout.js`). The projects sidebar and the panels each collapse with a toggle in the header (⌘\ and ⌘.; Ctrl on other systems) and resize with a drag handle, held between 200 px and half the window (`clampWidth`); a double-click resets the width. The chat takes the rest. Below 900 px, opening one sidebar collapses the other, and on load the panels give way. Widths and collapsed state are kept in `localStorage` (`daedalus-layout`); ★ every read and write is in try/catch, so a browser that refuses storage gets the defaults and a working page. Widths reach the page as the CSS variables `--sidebar-width` and `--panel-width` in one constructed stylesheet (the CSP allows no inline style, and page JS never touches `.style`); the Ask button's position goes the same way.
 
 ## The panels (commit 14b)
 

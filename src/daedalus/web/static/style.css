@@ -33,6 +33,8 @@
   --sidebar-width: 220px;
   --content-width: 920px;
   --panel-width: 440px;
+  --sidebar-min: 200px; /* commit 16d: layout.js holds widths between this and half the window */
+  --resize-width: 5px;
   --drawer-width: 560px;
   --indent: 14px;
   --badge-size: 18px;
@@ -130,7 +132,7 @@ main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
   background: var(--panel);
 }
 #project-name { font-weight: 600; }
-#meter { margin-left: auto; color: var(--muted); white-space: pre; }
+#meter { margin-left: auto; color: var(--muted); white-space: pre; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 
 /* A tab without the session: full width, at the top, impossible to miss. */
 #banner {
@@ -464,3 +466,44 @@ table.guards tr.failed td:nth-child(2), table.guards tr.failed td:nth-child(3) {
 .checklist .held .mark { color: var(--ok); }
 .checklist .failed { color: var(--error); }
 .decision.new { background: var(--new-bg); border-radius: var(--radius-small); padding: var(--gap-tiny) var(--gap-small); }
+
+/* Highlight-to-ask and sidebars (commit 16d) ---------------------------------------------------------------- */
+
+.resize {
+  flex: none;
+  width: var(--resize-width);
+  cursor: col-resize;
+  background: transparent;
+  touch-action: none;
+}
+.resize:hover, .resize:active { background: var(--accent); opacity: 0.4; }
+#app.left-closed #sidebar, #app.left-closed #resize-left { display: none; }
+#app.right-closed #panel, #app.right-closed #resize-right { display: none; }
+#sidebar, #panel { min-width: var(--sidebar-min); }
+.toggle { flex: none; padding: 0 var(--gap-small); }
+#app { overflow: hidden; }
+#toggle-left[aria-expanded="true"], #toggle-right[aria-expanded="true"] { color: var(--accent); }
+
+#ask-float {
+  position: fixed;
+  z-index: 20;
+  padding: var(--gap-tiny) var(--gap-small);
+  font-size: var(--mono-size);
+  box-shadow: 0 0 var(--gap-small) var(--shadow);
+}
+.ref-chip {
+  display: flex;
+  align-items: center;
+  gap: var(--gap-small);
+  margin: 0 var(--gap);
+  padding: var(--gap-tiny) var(--gap-small);
+  width: fit-content;
+  max-width: calc(100% - 2 * var(--gap));
+  font-size: var(--mono-size);
+  border: var(--border-width) solid var(--accent);
+  border-radius: var(--radius);
+  background: var(--panel);
+}
+.ref-chip[hidden] { display: none; }
+#ref-chip-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.msg .ref-line { font-size: var(--mono-size); color: var(--muted); }

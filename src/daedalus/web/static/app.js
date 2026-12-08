@@ -9,6 +9,8 @@ import { initPanels } from "./panels.js";
 import { initRuns } from "./runview.js";
 import { titleWithBadge } from "./runs.js";
 import { initLint } from "./lintview.js";
+import { chipLabel, commonContainer, fillAsk, refOf, sayMessage } from "./ask.js";
+import { initLayout } from "./layout.js";
 
 const $ = (id) => document.getElementById(id);
 const els = {
@@ -17,6 +19,7 @@ const els = {
   banner: $("banner"), bannerText: $("banner-text"), takeover: $("takeover"),
   dialog: $("confirm"), dialogForm: $("confirm-form"), prompt: $("confirm-prompt"), text: $("confirm-text"),
   choices: $("confirm-choices"),
+  chip: $("ref-chip"), chipText: $("ref-chip-text"), chipRemove: $("ref-chip-remove"), askFloat: $("ask-float"),
 };
 
 let ws = null;
@@ -81,10 +84,21 @@ const runs = initRuns({
   },
 });
 
+let messageSeq = 0;
+function asMessage(div, title) {
+  // Commit 16d: every chat message is a reference container, for highlight-to-ask.
+  messageSeq += 1;
+  div.dataset.refKind = "message";
+  div.dataset.refId = `m${messageSeq}`;
+  div.dataset.refTitle = title;
+  return div;
+}
+
 function line(text, cls = "line") {
   const div = document.createElement("div");
   div.className = cls;
   div.textContent = text;
+  if (cls.startsWith("msg")) asMessage(div, `your message: ${text.slice(0, 60)}`);
   els.log.appendChild(div);
   scroll();
   return div;
@@ -112,6 +126,7 @@ function scroll() {
 function startCall() {
   const box = document.createElement("div");
   box.className = "msg assistant";
+  asMessage(box, "DeepSeek's reply");
   const reasoning = document.createElement("details");
   reasoning.className = "reasoning";
   const summary = document.createElement("summary");
@@ -402,10 +417,68 @@ els.form.addEventListener("submit", (e) => {
   if (text.startsWith("/")) {
     sendCommand(text);
   } else {
-    line(text, "msg user");
-    send({ type: "say", text });
+    const box = line(text, "msg user");
+    if (composer.ref) {
+      const about = document.createElement("div");
+      about.className = "ref-line";
+      about.textContent = `about ${chipLabel(composer.ref)}`;
+      box.append(about);
+    }
+    send(sayMessage(text, composer.ref));
   }
+  composer.setRef(null);
+  els.input.rows = 2;
 });
+
+// Highlight-to-ask (commit 16d). ★ Ask sends nothing: it fills the input and attaches the chip (ask.js).
+const composer = {
+  input: els.input,
+  ref: null,
+  submit: () => els.form.requestSubmit(), // what Send does; ★ Ask never calls it (ask.test.mjs)
+  setRef(ref) {
+    this.ref = ref;
+    els.chip.hidden = !ref;
+    els.chipText.textContent = ref ? chipLabel(ref) : "";
+  },
+};
+els.chipRemove.addEventListener("click", () => composer.setRef(null));
+
+const askSheet = new CSSStyleSheet(); // the Ask button's position: numbers only, in a constructed sheet (the CSP)
+document.adoptedStyleSheets = [...document.adoptedStyleSheets, askSheet];
+let asking = null; // {text, ref} while the Ask button shows
+
+function hideAsk() {
+  asking = null;
+  els.askFloat.hidden = true;
+}
+
+function selectionAsk() {
+  const sel = document.getSelection();
+  const text = sel && !sel.isCollapsed ? sel.toString().trim() : "";
+  const box = text ? commonContainer(sel.anchorNode, sel.focusNode) : null;
+  if (!box || !sel.rangeCount) return hideAsk();
+  const r = sel.getRangeAt(sel.rangeCount - 1).getBoundingClientRect();
+  const x = Math.round(Math.min(window.innerWidth - 60, Math.max(0, r.right + 4)));
+  const y = Math.round(Math.min(window.innerHeight - 30, Math.max(0, r.bottom + 4)));
+  askSheet.replaceSync(`#ask-float { left: ${x}px; top: ${y}px; }`);
+  asking = { text, ref: refOf(box) };
+  els.askFloat.hidden = false;
+}
+
+document.addEventListener("selectionchange", () => {
+  if (!asking && document.getSelection()?.isCollapsed) return;
+  selectionAsk();
+});
+els.askFloat.addEventListener("mousedown", (e) => e.preventDefault()); // keep the selection
+els.askFloat.addEventListener("click", () => {
+  if (!asking) return;
+  fillAsk(composer, asking.text, asking.ref);
+  els.input.rows = Math.min(8, els.input.value.split("\n").length); // the quote in view, the caret after it
+  document.getSelection()?.removeAllRanges();
+  hideAsk();
+});
+
+initLayout({ doc: document, win: window });
 
 const session = createSession({
   loc: window.location, storage: window.sessionStorage, history: window.history, channel: new BroadcastChannel(CHANNEL),

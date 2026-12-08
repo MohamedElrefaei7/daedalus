@@ -57,7 +57,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from python_multipart.multipart import MultipartParser, parse_options_header
 
 from daedalus import secrets
-from daedalus.app import acts, commands, frontend, panels, picker
+from daedalus.app import acts, commands, frontend, panels, picker, refs
 from daedalus.app.state import App
 from daedalus.core import context, playbook, queue, worktree
 from daedalus.core.ingest import MAX_INPUT_BYTES
@@ -899,6 +899,12 @@ async def _close(ws: WebSocket, code: int, reason: str) -> None:
 async def _handle(server: Server, ws: WebSocket, msg: p.Message) -> None:
     if isinstance(msg, p.Say):
         text = msg.text.strip()
+        if msg.ref is not None:
+            try:
+                text = refs.framed(text, refs.check(msg.ref)) if text else ""
+            except refs.BadReference as e:
+                await ws.send_json(p.Error(str(e)).to_json())
+                return
         if text and not server.say(text):
             await ws.send_json(p.Error("Busy: wait for the current reply or command, or press stop.").to_json())
     elif isinstance(msg, p.Command):

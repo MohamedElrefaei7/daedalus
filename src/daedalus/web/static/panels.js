@@ -321,7 +321,7 @@ export function initPanels({ api, sendAction, canAct, askPicker }) {
     }
     for (const [i, w] of r.windows.entries()) {
       const c = card(document, { title: w.heading, summary: w.opened_at.slice(0, 16).replace("T", " ") + " UTC",
-        pills: w.refused.length ? [`${w.refused.length} refused`] : [], ref: { kind: "reads", id: w.id } }, (body) => {
+        pills: w.refused.length ? [`${w.refused.length} refused`] : [], ref: { kind: "read", id: w.id } }, (body) => {
         if (w.refused.length) body.append(sentences(document, w.refused, "warn")); // refused first, as a warning
         for (const o of w.outside) {
           const row = el("div", "read outside", o.text);
@@ -399,7 +399,8 @@ export function initPanels({ api, sendAction, canAct, askPicker }) {
     });
     block("Tasks", d.task_sentences.length, true, (b) => {
       for (const t of d.task_sentences) {
-        const c = card(document, { title: t.text, summary: "", pills: [t.id] }, (tb) => tb.append(sentences(document, t.facts)));
+        const c = card(document, { title: t.text, summary: "", pills: [t.id], ref: { kind: "task", id: `${id}/${t.id}` } },
+          (tb) => tb.append(sentences(document, t.facts)));
         b.appendChild(c.box);
       }
     });
@@ -466,6 +467,8 @@ export function initPanels({ api, sendAction, canAct, askPicker }) {
     try {
       const n = await api(`/api/note?ref=${encodeURIComponent(ref)}`);
       els.drawerTitle.textContent = n.ref;
+      // Commit 16d: the open note is a reference container; DeepSeek fetches it with read_note.
+      Object.assign(els.drawerBody.dataset, { refKind: "note", refId: n.ref, refTitle: n.ref });
       els.drawerBody.innerHTML = n.html; // server-rendered, like model output: no raw HTML, safe links only
       obsidianUrl = n.obsidian;
     } catch (e) {
