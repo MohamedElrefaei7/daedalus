@@ -155,12 +155,16 @@ def v_vault_shape(w):
     os.symlink(w.repo / "src/app.py", w.vault / "inbox/app-link.py")
 
 
+def v_note_stray(w):
+    write_raw(w.vault, "blank.md", "")  # what Obsidian leaves when a click on a link that leads nowhere makes it
+
+
 VIOLATIONS = {
     "link-dangling": v_link_dangling, "link-ambiguous": v_link_ambiguous, "link-root": v_link_root,
     "fm-list": v_fm_list, "fm-required": v_fm_required, "fm-value": v_fm_value, "name-question": v_name_question,
     "name-plan": v_name_plan, "precedent": v_precedent, "code-forbidden": v_code_forbidden,
     "code-dangling": v_code_dangling, "section-empty": v_section_empty, "types-json": v_types_json,
-    "template-drift": v_template_drift, "vault-shape": v_vault_shape,
+    "template-drift": v_template_drift, "vault-shape": v_vault_shape, "note-stray": v_note_stray,
 }
 
 
@@ -300,3 +304,23 @@ def test_a_link_into_another_vault_says_where_the_note_is(world) -> None:
     (f,) = world.lint()
     assert f.check == "link-dangling" and "in its scope" in f.message
     assert f.fix == 'it\'s shared:practices/red-first.md, which the body can\'t reach: link it from shared_refs instead ("[[red-first]]")'
+
+
+def test_an_empty_stub_that_hides_a_dangling_link_is_found(world) -> None:
+    """Found in the live run: clicking [[red-test-first]] in Obsidian made an empty red-test-first.md at the vault's
+    root, the dangling link then resolved to it, and lint went quiet about it. The stub itself is an error, and says
+    how many links it hides."""
+    write_note(world.vault, "concepts/extra.md", "concept", "# Extra\n\nFollow [[red-first]].\n", related=["[[spec]]"])
+    write_raw(world.vault, "red-first.md", "")
+    (f,) = world.lint()
+    assert (f.check, f.severity, f.path) == ("note-stray", "error", "red-first.md")
+    assert f.message == "the note is empty; 1 link resolves to it" and "links it was hiding" in f.fix
+    (world.vault / "red-first.md").unlink()
+    assert [f.check for f in world.lint()] == ["link-dangling"]
+
+
+def test_an_empty_note_in_a_folder_is_an_error_and_a_written_root_note_a_warning(world) -> None:
+    write_raw(world.vault, "concepts/blank.md", " \n\n")
+    write_note(world.vault, "loose.md", "concept", "# Loose\n", related=["[[spec]]"])
+    found = sorted((f.path, f.check, f.severity) for f in world.lint())
+    assert found == [("concepts/blank.md", "note-stray", "error"), ("loose.md", "note-stray", "warning")]

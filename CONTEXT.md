@@ -736,6 +736,14 @@
   - The 3 infos are the extra Obsidian properties (`aliases`, `cssclasses`, `tags`) in each `types.json`. There's no template drift.
 - **Live check:** steps 2 to 4 pending, run by Mohamed (Part F).
 
+### 2026-12-08 — Commit 15 live check, and lint's 16th check: `note-stray`
+
+- **Live check (Part F), by Mohamed:** all good. He fixed `components/storage-layer.md`'s body link by hand in Obsidian (plain text, with the link left in `shared_refs`), and Obsidian rewrote that note's frontmatter into block lists with an unquoted `created`, which lint accepts. The browser Lint tab worked: the filters, the drawer, Obsidian, `--all` and Re-run. `git status` showed only his edit. The one surprise: lint said 3 errors, not the 5 expected.
+- **Why 3:** clicking `[[red-test-first]]` in Obsidian had created an empty `red-test-first.md` at scratch2's vault root (0 bytes, untracked). The two dangling `[[red-test-first]]` links in the question note (line 5's `related`, line 26's body) then resolved to it, and none of the 15 checks noticed. Lint went quiet about two real errors.
+- **`note-stray`** (the 16th check): an empty note anywhere is an error, and it says how many links resolve to it. The fix text says Obsidian makes such a note when you click a link that leads nowhere: delete it and lint again to see the links it was hiding. A written note at a vault's root, beside `AGENTS.md` and `CONTEXT.md`, is a warning.
+- **Tests:** 3 new in `tests/core/test_lint.py`: the check's fixture (an empty root note, `test_each_check_finds_its_one_violation[note-stray]`); the live case (a body link into the shared vault, with an empty stub of the same name at the root: the stub is one error, "1 link resolves to it", and deleting it brings back the `link-dangling`); an empty note in a folder is an error and a written root note a warning.
+- **Proved red** (made, run, restored): the check disabled fails its fixture, the live case, the folder test, and `test_lint_never_writes`; an empty note flagged only at the root fails the folder test; `AGENTS.md` and `CONTEXT.md` not excepted fails the clean world and every fixture (27 tests).
+
 ## Key decisions
 
 - ★ **One command layer, two front ends** (commit 14a). Every slash command is registered once in `daedalus.app.commands` and reaches a screen only through `emit`, `confirm` and `stream`; the REPL and the browser dispatch through the same registry, and a parity test fails if either accepts a command the other doesn't.

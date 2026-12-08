@@ -556,6 +556,28 @@ def vault_shape(ctx: Context) -> Iterator[Finding]:
             dirnames[:] = [n for n in dirnames if n != ".git" and not (here / n).is_symlink()]
 
 
+@check("note-stray", "error")
+def note_stray(ctx: Context) -> Iterator[Finding]:
+    """An empty note anywhere (error), or a note at the vault's root beside AGENTS.md and CONTEXT.md (warning).
+    Found live: clicking a link that leads nowhere in Obsidian creates an empty note of that name at the root,
+    and the link then resolves to it, so a dangling link stops being reported without being fixed."""
+    linked: dict[tuple[str, str], int] = {}
+    for d, _target, _line, _key, res in _links(ctx):
+        for m in res.matches:
+            if (m.vault, m.rel_path) != (d.vault, d.rel):
+                linked[(m.vault, m.rel_path)] = linked.get((m.vault, m.rel_path), 0) + 1
+    for d in ctx.docs:
+        n = linked.get((d.vault, d.rel), 0)
+        if not d.text.strip():
+            hides = f"; {n} link{'s' if n != 1 else ''} resolve{'s' if n == 1 else ''} to it" if n else ""
+            fix = ("delete it: Obsidian makes an empty note when you click a link that leads nowhere. Then lint "
+                   "again to see the links it was hiding" if n else "delete it, or write it")
+            yield _f("note-stray", d, d.rel, None, f"the note is empty{hides}", fix)
+        elif d.folder == "" and d.rel not in ROOT_FILES:
+            yield _f("note-stray", d, d.rel, None, "a note at the vault's root, outside every folder",
+                     "move it into the folder for its type, or into inbox/", severity="warning")
+
+
 __all__ = ["Finding", "CHECKS", "SEVERITIES", "lint", "run", "context"]
 
 
