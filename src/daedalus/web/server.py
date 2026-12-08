@@ -57,14 +57,17 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from python_multipart.multipart import MultipartParser, parse_options_header
 
 from daedalus import secrets
-from daedalus.app import acts, commands, frontend, panels
+from daedalus.app import acts, commands, frontend, panels, picker
 from daedalus.app.state import App
-from daedalus.core import playbook, queue, worktree
+from daedalus.core import context, playbook, queue, worktree
 from daedalus.core.ingest import MAX_INPUT_BYTES
 from daedalus.core.registry import SHARED_NAME, RegistryError, load_registry
 from daedalus.core.state import StateError, load_session, set_active
 from daedalus.terminal import ledger, obsidian, planrun
-from daedalus.terminal.agent import Events, ToolOutcome, tool_label
+from daedalus.terminal.agent import Agent, Events, ToolOutcome, tool_label
+from daedalus.terminal.deepseek import DeepSeekError
+from daedalus.terminal.ledger import CapExceeded
+from daedalus.terminal.meter import Interrupted
 from daedalus.terminal.config import Config, ConfigError, load_config
 from daedalus.terminal.deepseek import DeepSeek, Reply
 from daedalus.terminal.meter import Reading, render, render_session, session_meter, session_snapshot
@@ -166,6 +169,35 @@ class WebEvents(Events):
                  "  Tell DeepSeek your answer: an option's number, or your own words. It puts it on a card for "
                  "you to confirm."]
         self.ui.notice("\n".join(lines), "info")
+
+
+class PickerEvents(WebEvents):
+    """A picker turn (commit 16b): metered like any chat (the header's session meter moves), but its tokens, tool
+    calls and reply go to the Context tab's history, never to the chat."""
+
+    def __init__(self, ui: "WebUI", rid: str) -> None:
+        super().__init__(ui)
+        self.rid = rid
+
+    def delta(self, kind: str, text: str) -> None:
+        self.ui.check_cancel()
+
+    def reading(self, reading: Reading) -> None:
+        self.ui.send_meter(session_meter(self.ui.server.app.cfg, self.base, self.today_before, reading))
+
+    def call_done(self, reply: Reply, reading: Reading) -> None:
+        pass
+
+    def tool(self, outcome: ToolOutcome) -> None:
+        label = html_render.clean(tool_label(outcome.name, outcome.args))
+        detail = "" if outcome.ok else html_render.clean(outcome.text.splitlines()[0] if outcome.text else "refused")
+        self.ui.send(p.PickerProgress(self.rid, label, outcome.ok, detail))
+
+    def stopped(self, message: str) -> None:
+        self.ui.send(p.PickerProgress(self.rid, message, False, ""))
+
+    def asked(self, result: dict[str, Any]) -> None:
+        pass
 
 
 class WebUI:
@@ -484,6 +516,35 @@ class Server:
 
         return self.run_job(fn, after)
 
+    def run_picker(self, rid: str, text: str) -> bool:
+        """The Context tab's prompt bar (commit 16b): a picker turn, metered like any chat, its progress to the tab and
+        never to the chat. A pick it makes is applied through the one registry: ``/context pick <id>``, which applies
+        it at once or, past the soft cap, leaves it for Apply anyway."""
+
+        def fn() -> None:
+            pk = picker.Picker(self.app, text)
+            ag = Agent(self.app.session, self.app.ds, self.app.cfg, self.app.session_id, meter=self.app.agent.meter,
+                       profile="picker", actor=pk)
+            try:
+                result = ag.turn(pk.message(), PickerEvents(self.ui, rid))
+            except (CapExceeded, DeepSeekError, Interrupted, frontend.Cancelled, KeyboardInterrupt) as e:
+                msg = "stopped." if isinstance(e, (frontend.Cancelled, KeyboardInterrupt)) else str(e)
+                self.ui.send(p.PickerDone(rid, False, msg, pk.pick.id if pk.pick else None))
+                return
+            answer = result.answer.strip()
+            if pk.pick is None:
+                self.ui.send(p.PickerDone(rid, True, answer or "DeepSeek proposed no change.", None))
+                return
+            context.set_pick_reply(pk.pick.id, answer)
+            self.ui.start_capture()
+            try:
+                commands.dispatch(self.app, f"/context pick {pk.pick.id}", self.registry)  # ★ the command layer
+            finally:
+                _html, failed = self.ui.stop_capture()
+            self.ui.send(p.PickerDone(rid, not failed, answer, pk.pick.id))
+
+        return self.run_job(fn)
+
     def run_card(self, card, line: str, preset: tuple[str, str] | None) -> bool:
         """An action card's Do it, after the Desk's checks: its command through the one registry, its output on the
         card (or, for a run or /end, in the chat as well), and its result for DeepSeek's next turn."""
@@ -706,6 +767,10 @@ def create_app(server: Server) -> Any:
     def api_context(request: Request) -> Response:
         return read(request, lambda: panels.context_view(server.app.session))
 
+    @api.get("/api/picks")
+    def api_picks(request: Request) -> Response:
+        return read(request, lambda: panels.picks_view(server.app.session))
+
     @api.get("/api/reads")
     def api_reads(request: Request) -> Response:
         return read(request, lambda: panels.reads_view(server.app.session))
@@ -857,6 +922,10 @@ async def _handle(server: Server, ws: WebSocket, msg: p.Message) -> None:
             return
         if not server.run_action(msg.id[:64], msg.name, line, preset, capture=msg.name not in LIVE_ACTIONS):
             await ws.send_json(p.Error("Busy: wait for the current reply or command, or press stop.").to_json())
+    elif isinstance(msg, p.PickerAsk):
+        text = msg.text.strip()
+        if text and not server.run_picker(msg.id[:64], text[:2000]):
+            await ws.send_json(p.Error("Busy: wait for the current reply or command, or press stop.").to_json())
     elif isinstance(msg, p.CardResponse):
         # ★ The only way a card is completed: Mohamed's click, from the tab holding the session (checked above).
         why = server.desk.respond(msg)
@@ -886,8 +955,8 @@ class ActionRefused(ValueError):
 
 _ID = re.compile(r"^[0-9a-z]{4,40}$")
 _SET = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
-ACTIONS = ("context_add", "context_rm", "context_use", "context_save", "context_clear", "approve", "reject", "run",
-           "resume", "wt_merge", "wt_drop")
+ACTIONS = ("context_add", "context_rm", "context_use", "context_save", "context_clear", "context_pick",
+           "context_undo", "approve", "reject", "run", "resume", "wt_merge", "wt_drop")
 LIVE_ACTIONS = ("run", "resume")  # their output goes to the chat and the live view, as a typed /run's does
 _REF = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,90}$")
 
@@ -926,6 +995,16 @@ def action_line(server: Server, name: str, args: dict) -> tuple[str, tuple[str, 
     if name == "context_clear":
         _keys(args, set())
         return "/context clear", None
+    if name in ("context_pick", "context_undo"):  # commit 16b: the picker's Apply anyway and Undo
+        _keys(args, {"id"}, {"anyway"} if name == "context_pick" else set())
+        if not isinstance(args["id"], str) or not _ID.match(args["id"]):
+            raise ActionRefused("id: a pick id")
+        if name == "context_undo":
+            return f"/context undo {args['id']}", None
+        anyway = args.get("anyway", False)
+        if not isinstance(anyway, bool):
+            raise ActionRefused("anyway: true or false")
+        return f"/context pick {args['id']}" + (" --anyway" if anyway else ""), None
     if name == "approve":
         _keys(args, {"plan", "accept", "new_decisions"})
         plan = args["plan"]

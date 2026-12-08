@@ -166,7 +166,9 @@ def test_a_slash_command_not_addressed_to_mohamed_is_caught() -> None:
 # DeepSeek -------------------------------------------------------------------------------
 
 def deepseek_texts(profile: str) -> list[str]:
-    texts = [prompts.PREAMBLES[profile], toolset.NO_PRECEDENT["agent"], agent.NOT_RUN]
+    texts = [prompts.PREAMBLES[profile]]
+    if profile != "picker":  # the picker has no find_precedent and no ask_user, so it never gets these
+        texts += [toolset.NO_PRECEDENT["agent"], agent.NOT_RUN]
     specs = list(agent.TOOLSETS[profile])
     if profile == "ui":  # commit 16a: act, its description generated from the acts, and the playbook's template
         from daedalus.app import acts
@@ -174,21 +176,30 @@ def deepseek_texts(profile: str) -> list[str]:
 
         specs.append(acts.tool_spec())
         texts += [agent.NOT_RUN_CARD, playbook.template_text(), acts.STALE]
+    if profile == "picker":  # commit 16b: every tool is the picker's own
+        from daedalus.app import picker
+
+        specs += picker.Picker(None, "").specs()  # type: ignore[arg-type]
+        texts.append(agent.NOT_RUN_PICK)
     for spec in specs:
         fn = spec["function"]
         texts.append(fn["description"])
         texts += [p.get("description", "") for p in fn["parameters"].get("properties", {}).values()]
     if profile == "coder":
         texts += [v for k, v in vars(loop).items() if k.isupper() and isinstance(v, str)]
-    texts.append(gate._valid_basis_hint())
+    if profile != "picker":
+        texts.append(gate._valid_basis_hint())
     return texts
 
 
 def test_each_deepseek_profile_hears_only_about_its_own_tools() -> None:
-    for profile in ("chat", "coder", "ui"):
+    from daedalus.app import picker
+
+    own = {**{p: set(agent.PROFILES[p]) for p in agent.PROFILES}, "picker": set(picker.SPECS)}
+    for profile in ("chat", "coder", "ui", "picker"):
         texts = deepseek_texts(profile)
-        assert len(texts) > 10
-        problems = leaks(f"deepseek-{profile}", texts, set(agent.PROFILES[profile]))
+        assert len(texts) > 7
+        problems = leaks(f"deepseek-{profile}", texts, own[profile])
         assert not problems, "\n".join(problems)
 
 

@@ -48,6 +48,12 @@
       <button type="button" class="tab" data-tab="lint">Lint</button>
     </nav>
     <section id="tab-context" class="tabpane">
+      <form id="picker" class="toolbar">
+        <input id="picker-input" type="text" placeholder="What should Claude see?" autocomplete="off" maxlength="2000">
+        <button id="picker-ask" type="submit">Ask</button>
+      </form>
+      <div id="picker-live" class="mono" hidden></div>
+      <div id="picker-history"></div>
       <div class="toolbar">
         <input id="tree-filter" type="search" placeholder="filter by name" autocomplete="off">
         <button id="tree-refresh" type="button" class="quiet" title="list the vault and the checkout again">Refresh</button>

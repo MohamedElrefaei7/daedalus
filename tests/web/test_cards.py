@@ -279,7 +279,7 @@ def test_check_ins_are_never_deepseeks(proj, fake) -> None:  # noqa: F811
         until_pending(srv)
         for name, a in acts.ACTS.items():
             if a.tier == "free":
-                srv.app.agent.actor.run(json.dumps({"command": name, "args": _free_sample(name)}))
+                srv.app.agent.actor.run("act", json.dumps({"command": name, "args": _free_sample(name)}))
         assert srv.ui.pending is not None and srv.ui.pending["answer"] is None, "the check-in still waits for Mohamed"
     finally:
         srv.ui.decline()
@@ -411,6 +411,6 @@ def test_the_repl_keeps_its_commands_and_no_act(gworld, fake) -> None:
 
     app = App(gworld.session, Config(), fake.client())
     assert app.agent.profile == "chat" and "act" not in [t["function"]["name"] for t in app.agent.tools]
-    with pytest.raises(ValueError, match="only it, runs act"):
+    with pytest.raises(ValueError, match="only they, run tools through an actor"):
         agent.Agent(gworld.session, fake.client(), Config(), "s", profile="ui")
     assert p.CardResponse.TYPE in p.CLIENT and {p.Card.TYPE, p.CardDone.TYPE} <= set(p.SERVER)

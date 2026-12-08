@@ -275,11 +275,27 @@ SAMPLE_CONTEXT_ROWS_V9 = (
     "'the spec links it', 30, '2026-11-28T00:00:03+00:00')",
 )
 
+# v10 (commit 13 follow-ups), frozen: v9 plus the two refusal columns on context_reads.
+V10_TABLES = (
+    *V9_TABLES,
+    "ALTER TABLE context_reads ADD COLUMN refused INTEGER NOT NULL DEFAULT 0 "
+    "CHECK (refused IN (0, 1) AND (refused = 0 OR chars = 0))",
+    "ALTER TABLE context_reads ADD COLUMN refusal TEXT CHECK ((refused = 1) = (refusal IS NOT NULL))",
+)
+_V9_READ_COLUMNS = "(id, project, window_id, kind, target, tool, in_set, reason, chars, read_at)"
+SAMPLE_CONTEXT_ROWS_V10 = (
+    *(r.replace("INSERT INTO context_reads VALUES", f"INSERT INTO context_reads {_V9_READ_COLUMNS} VALUES")
+      for r in SAMPLE_CONTEXT_ROWS_V9),
+    "INSERT INTO context_reads VALUES (3, 'alpha', 'w0000000000001', 'code', 'config/.env', 'read_code', 0, NULL, 0, "
+    "'2026-11-28T00:00:04+00:00', 1, 'Refused by rule 8')",
+)
+
 DDL = {3: (V3_PROPOSALS, *CHANGESETS, INDEX), 4: (V4_PROPOSALS, *CHANGESETS, INDEX),
        5: (V4_PROPOSALS, *CHANGESETS, INDEX, *V5_PLAN_RUNS), 6: (V4_PROPOSALS, *CHANGESETS, INDEX, *V6_PLAN_RUNS),
-       7: (V4_PROPOSALS, *CHANGESETS, INDEX, *V7_PLAN_RUNS), 8: V8_TABLES, 9: V9_TABLES}
+       7: (V4_PROPOSALS, *CHANGESETS, INDEX, *V7_PLAN_RUNS), 8: V8_TABLES, 9: V9_TABLES, 10: V10_TABLES}
 SAMPLE_ROWS = {5: SAMPLE_PLAN_ROWS, 6: SAMPLE_PLAN_ROWS_V6, 7: SAMPLE_PLAN_ROWS_V7, 8: SAMPLE_PLAN_ROWS_V7,
-               9: (*SAMPLE_PLAN_ROWS_V7, *SAMPLE_CONTEXT_ROWS_V9)}
+               9: (*SAMPLE_PLAN_ROWS_V7, *SAMPLE_CONTEXT_ROWS_V9),
+               10: (*SAMPLE_PLAN_ROWS_V7, *SAMPLE_CONTEXT_ROWS_V10)}
 
 COLUMNS = ("id", "vault", "rel_path", "kind", "content", "base_sha256", "base_content", "source", "summary",
            "created_at", "updated_at", "status", "status_reason", "commit_sha", "target_path", "repo_path",

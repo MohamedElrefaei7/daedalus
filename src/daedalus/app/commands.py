@@ -68,6 +68,8 @@ HELP = """\
 /context list          saved sets
 /context log           what Claude read in its latest read window: refused reads, then outside the set, with reasons
 /context adopt         offer each path Claude read outside the set for adding to it, one at a time (y/n)
+/context pick <id>     apply a pick from the browser's Context tab (--anyway: past the soft cap)
+/context undo <id>     put the set back exactly as it was before that pick
 /end                   propose a CONTEXT.md log entry for this session, review proposals, exit
 /cost                  calls, tokens, and dollars for this session and today, plus the DeepSeek balance
 /pending               proposals waiting for you
@@ -447,8 +449,8 @@ def review_lessons(app: App, a: Args) -> None:
 # Context sets (commit 13) -------------------------------------------------------------------------------
 
 CONTEXT_USAGE = ("usage: /context [add <entry>… [--with-code] | rm <entry>… | clear | save <name> | use <name> | "
-                 "list | log | adopt]")
-CONTEXT_SUBCOMMANDS = ("add", "rm", "clear", "save", "use", "list", "log", "adopt")
+                 "list | log | adopt | pick <id> [--anyway] | undo <id>]")
+CONTEXT_SUBCOMMANDS = ("add", "rm", "clear", "save", "use", "list", "log", "adopt", "pick", "undo")
 
 
 @command("/context")
@@ -510,6 +512,28 @@ def context_(app: App, a: Args) -> None:
         context_log(app)
     elif sub == "adopt":
         context_adopt(app)
+    elif sub == "pick":  # commit 16b: the Context tab's picker, applied (or Apply anyway) through the registry
+        ids = [x for x in args if x != "--anyway"]
+        if len(ids) != 1:
+            raise ValueError("usage: /context pick <id> [--anyway]")
+        done = context.apply_pick(app.session, ids[0], anyway="--anyway" in args)
+        pk = done.pick
+        for c in pk.changes:
+            app.say_path(f"  {'added' if c['op'] == 'add' else 'removed'} {c['kind']}  ", c["path"],
+                         "green" if c["op"] == "add" and done.applied else "")
+        line = (f"≈{context.tokens(pk.chars_before):,} → ≈{context.tokens(pk.chars_after):,} tokens "
+                f"(soft cap ≈{context.tokens(done.soft_cap):,})")
+        if done.applied:
+            app.plain(f"applied pick {pk.id}: {line}. /context undo {pk.id} puts the set back.")
+        else:
+            app.say(f"not applied: pick {pk.id} would put the set over its soft cap, {line}. "
+                    f"/context pick {pk.id} --anyway applies it.", "yellow")
+    elif sub == "undo":
+        if len(args) != 1:
+            raise ValueError("usage: /context undo <id>")
+        pk = context.undo_pick(app.session, args[0])
+        app.plain(f"undid pick {pk.id}: {project}'s set is back as it was before it.")
+        show_context(app)
     else:
         raise ValueError(CONTEXT_USAGE)
 

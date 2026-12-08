@@ -125,9 +125,11 @@ for _schema in PARAMETERS.values():
 
 # The browser chat (commit 16a): the chat tools plus act, which the front end's actor runs (``Actor``): free acts
 # at once, card acts as an action card that ends the turn. The REPL keeps the chat profile and its slash commands.
+# The Context tab's picker (commit 16b): no toolset tools at all; every tool it has is its actor's (app.picker).
 PROFILES: dict[str, tuple[str, ...]] = {"chat": toolset.AGENT_NAMES, "coder": toolset.CODER_NAMES,
-                                        "ui": toolset.AGENT_NAMES + ("act",)}
+                                        "ui": toolset.AGENT_NAMES + ("act",), "picker": ()}
 ACTOR_TOOLS = ("act",)  # their spec and their running come from the actor, never from toolset
+ACTOR_PROFILES = ("ui", "picker")  # the profiles that run tools through a front end's actor, and only they
 
 
 def tools_for(profile: str) -> list[dict[str, Any]]:
@@ -147,14 +149,19 @@ ENDS_TURN = ("ask_user", "report_already_satisfied")
 NOT_RUN = "Not run: ask_user ended this turn. Wait for Mohamed's answer."
 NOT_RUN_CLAIM = "Not run: report_already_satisfied ended this turn. The loop verifies the claim now."
 NOT_RUN_CARD = "Not run: an action card ended this turn (one card per turn). Wait for Mohamed's click."
+NOT_RUN_PICK = "Not run: propose_context ended this turn."
 AWAITING = "awaiting_mohamed"
+PROPOSED = "proposed"
+ENDS_TURN_STATUSES = (AWAITING, PROPOSED)  # an actor's result with one of these ends the turn
 
 
 class Actor(Protocol):
-    """What runs act for the ui profile: the front end, which owns the cards (``app.acts``)."""
+    """What runs the actor's tools for the ui and picker profiles: the front end, which owns the cards (``app.acts``)
+    or the picks (``app.picker``)."""
 
-    def spec(self) -> dict[str, Any]: ...  # act's tool spec, its description generated from the acts
-    def run(self, raw_args: str) -> "ToolOutcome": ...  # a card act's result is {"status": AWAITING, "card": id}
+    def specs(self) -> list[dict[str, Any]]: ...  # the tools' specs, after the profile's own, in a fixed order
+    def names(self) -> tuple[str, ...]: ...
+    def run(self, name: str, raw_args: str) -> "ToolOutcome": ...  # a result whose status ends the turn, ends it
 
 
 def call_tool(session: Session, name: str, args: dict[str, Any],
@@ -280,8 +287,8 @@ class Agent:
                  run_cap: float | None = None, claims: bool = False, actor: Actor | None = None) -> None:
         if profile not in PROFILES:
             raise ValueError(f"unknown agent profile {profile!r}")
-        if (profile == "ui") != (actor is not None):
-            raise ValueError("the ui profile, and only it, runs act through an actor")
+        if (profile in ACTOR_PROFILES) != (actor is not None):
+            raise ValueError("the ui and picker profiles, and only they, run tools through an actor")
         if profile == "coder" and session.worktree is None:
             raise ValueError("the coder profile needs a session with a worktree")
         self.session = session
@@ -293,7 +300,7 @@ class Agent:
         self.run_id, self.run_cap = run_id, run_cap  # a goal run's tag and budget, checked before every call
         self.claims = claims  # report_already_satisfied works only in a plan task's run
         self.actor = actor
-        self.tools = TOOLSETS[profile] + ([actor.spec()] if actor is not None else [])
+        self.tools = TOOLSETS[profile] + (actor.specs() if actor is not None else [])
         self.system = system_prompt(session, profile)
         self.history: list[dict[str, Any]] = []
         self.tool_calls = 0  # tools run this conversation
@@ -348,10 +355,11 @@ class Agent:
                         # the turn ended; every call still needs a result
                         self.history.append({"role": "tool", "tool_call_id": call.id,
                                              "content": NOT_RUN if asked is not None else
-                                             NOT_RUN_CLAIM if claimed is not None else NOT_RUN_CARD})
+                                             NOT_RUN_CLAIM if claimed is not None else
+                                             NOT_RUN_CARD if carded.get("status") == AWAITING else NOT_RUN_PICK})
                         continue
-                    if call.name in ACTOR_TOOLS and self.actor is not None:
-                        outcome = self.actor.run(call.arguments)
+                    if self.actor is not None and call.name in self.actor.names():
+                        outcome = self.actor.run(call.name, call.arguments)
                     else:
                         outcome = run_tool(self.session, call.name, call.arguments, self.profile, self.edit_log,
                                            self.claims)
@@ -371,8 +379,9 @@ class Agent:
                         asked = outcome.result
                     elif outcome.ok and outcome.name == "report_already_satisfied":
                         claimed = outcome.result
-                    elif outcome.ok and outcome.name == "act" and (outcome.result or {}).get("status") == AWAITING:
-                        carded = outcome.result  # ★ a card: no further model call this turn, one card at most
+                    elif (outcome.ok and self.actor is not None and outcome.name in self.actor.names()
+                          and (outcome.result or {}).get("status") in ENDS_TURN_STATUSES):
+                        carded = outcome.result  # ★ a card or a pick: no further model call this turn, one at most
                 rounds += 1
                 if asked is not None:  # no further model call this turn
                     ev.asked(asked)

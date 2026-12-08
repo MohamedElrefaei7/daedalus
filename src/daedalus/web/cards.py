@@ -47,10 +47,13 @@ class Actor:
     def __init__(self, server: "Server") -> None:
         self.server = server
 
-    def spec(self) -> dict[str, Any]:
-        return acts.tool_spec()
+    def specs(self) -> list[dict[str, Any]]:
+        return [acts.tool_spec()]
 
-    def run(self, raw_args: str) -> ToolOutcome:
+    def names(self) -> tuple[str, ...]:
+        return ("act",)
+
+    def run(self, name: str, raw_args: str) -> ToolOutcome:
         try:
             data = json.loads(raw_args or "{}")
             if not isinstance(data, dict):

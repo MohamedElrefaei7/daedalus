@@ -44,7 +44,13 @@ function sendAction(name, args) {
   send({ type: "action", id: `a${actionSeq}`, name, args });
 }
 
-const panels = initPanels({ api, sendAction, canAct: () => controls({ role, ended, busy }).actions });
+let pickerSeq = 0;
+function askPicker(text) {
+  // The Context tab's prompt bar (commit 16b): its own message, answered in the tab, never in the chat.
+  pickerSeq += 1;
+  send({ type: "picker_ask", id: `p${pickerSeq}`, text });
+}
+const panels = initPanels({ api, sendAction, askPicker, canAct: () => controls({ role, ended, busy }).actions });
 let baseTitle = "daedalus";
 let unseen = false; // a check-in waits and this tab hasn't been seen since (the ● in the title)
 function retitle() {
@@ -287,6 +293,8 @@ const handlers = {
   reads_changed: () => panels.onReadsChanged(),
   plans_changed: (m) => panels.onPlansChanged(m),
   action_done: (m) => (["run", "resume", "wt_merge", "wt_drop"].includes(m.name) ? runs.onActionDone(m) : panels.onActionDone(m)),
+  picker_progress: (m) => panels.onPickerProgress(m),
+  picker_done: (m) => panels.onPickerDone(m),
   card: onCard,
   card_done: onCardDone,
   error: (m) => line(m.message, "line error"),

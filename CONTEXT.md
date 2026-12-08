@@ -778,6 +778,21 @@
   7. The playbook cut at the cap with no note: `test_the_playbook_is_in_the_stable_prompt_and_never_cut_silently`.
   8. The worst case left off a run card: `test_a_run_card_shows_the_worst_case_cost` (`'Task t1: ...' == 'Worst case: ...'`).
 
+### 2026-12-08 — Commit 16b: the Context tab's picker
+
+- **"What should Claude see?"** A prompt bar above the Context tab's tree. The request goes to DeepSeek in a new `picker` profile (no toolset tools; all its tools are `app/picker.py`'s, served through the agent's actor hook, which now takes several tools and ends the turn on a card or a pick). Read tools only, as a Claude-facing session: `where_is`, `search_notes`, `code_links`, `list_files(glob)`, `search_code(pattern, regex?)` (tracked files, ≤200 `path:line: snippet` hits, never a secrets file), `read_head(path)` (≤4,000 characters, rule 8 refuses secrets). One action, `propose_context(changes)`, each change `{op, entry, reason}`, checked as `/context add` checks an entry; errors go back to DeepSeek and nothing is recorded.
+- **Through the command layer.** A clean proposal is a pick in the queue (schema v11: `context_picks`, `context_reasons`, `context_pick_statuses`). The server runs `/context pick <id>` through the registry: it applies at once, or past the soft cap waits for Apply anyway (`/context pick <id> --anyway`). Undo is `/context undo <id>` and restores the exact previous set: entries in order, the saved-set name and the reasons. Both are panel actions (`context_pick`, `context_undo`) and slash commands.
+- **The page**: the diff on the tree (adds highlighted, removals struck, reasons on hover), ≈ tokens before and after against the soft cap, the history of requests and replies in the tab, and each picked entry's reason on hover in the tree (`/api/context` entries carry `reason`). Pure display logic in `static/pick.js`.
+- **Metered like chat**, through the same client and meter; progress (`picker_progress`) and the answer (`picker_done`) go to the tab, never the chat, and the turn isn't in the chat's conversation.
+- **Decisions the prompt didn't specify:** each request is a fresh conversation (the picker doesn't remember earlier requests; the current set with its reasons is in its message). Its prompt is lean: the picker preamble and the active project's `AGENTS.md` and recent `CONTEXT.md`. Undo refuses if the set changed after the pick (it would otherwise throw the later change away), and only the latest pick offers Undo or Apply anyway. A reason is dropped when its entry leaves the set. `list_files` lists untracked-not-ignored files too (they can be added); `search_code` searches tracked files only and skips binary files and files over 1 MB, naming the skipped ones. `read_head` refuses vault notes (they're added by stem). A request is capped at 2,000 characters and shares the one busy lock with chat and commands. The chat's own free context acts (16a) still have no Undo; that's in Up Next.
+- **Tests:** 1311 by default (1303 before; 6 in `tests/web/test_picker.py`, two v10→v11 migration tests on a frozen v10 fixture, the picker leak test, the picker events in the protocol test, and the 14b spy test extended with the picker's apply, Undo and a refused Apply anyway). JS: 29 cases (`pick.test.mjs` brings two).
+- **Proved red** (each break made, its test run, then restored byte for byte):
+  1. The picker adds a secrets-list file (a raw existing path skips `resolve_entry`): `test_the_picker_cant_add_a_secrets_file` (`assert ('→ propose_context' == '→ propose_context' … and not True)`: the bad proposal was accepted).
+  2. Past the soft cap without asking: `test_past_the_soft_cap_a_pick_waits_for_apply_anyway` (`assert (True and 'applied' == 'over_cap'`).
+  3. Undo puts the entries back but not the exact set: `test_a_pick_applies_at_once_with_its_reasons_and_undo_restores_the_exact_set` (`Undo restores the exact previous set … {'name': None} != {'name': 'base'}`).
+  4. The picker's change applied without the command layer: `test_each_panel_action_runs_its_command_through_the_registry` (`assert [] == [('/context', 'pick 1m9bfea3cvkw27')]`).
+  5. `search_code` over every tracked file: `test_search_code_never_returns_a_secrets_file` (`['config/.env:1: TOKEN=hunter2', 'config/app.pem:1: TOKEN=hunter2']`).
+
 ## Key decisions
 
 - ★ **One command layer, two front ends** (commit 14a). Every slash command is registered once in `daedalus.app.commands` and reaches a screen only through `emit`, `confirm` and `stream`; the REPL and the browser dispatch through the same registry, and a parity test fails if either accepts a command the other doesn't.
@@ -980,3 +995,5 @@ run output is sent to DeepSeek; the read denial, not the network denial, is what
 When accepted practices exceed the 12,000-char cap, filter by project tags (registry `tags = [...]`).
 
 `ask_user` writes `context_refs` into `related` and links `find_precedent`'s hits from the body, so a question citing a shared practice can't be applied since 16.0: put shared refs in `shared_refs` and name them in plain text.
+
+Undo for the chat's own context acts (16a's free `context_add`, `context_rm` and friends through `act`): today only the Context tab's picks (16b) can be undone.

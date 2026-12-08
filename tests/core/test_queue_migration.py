@@ -423,3 +423,47 @@ def test_a_failed_v10_migration_leaves_the_file_at_v9(v9, monkeypatch) -> None:
         queue.connect()
     monkeypatch.setattr(queue.sqlite3, "connect", real_connect)
     assert dump(v9) == before and all_table_sql(v9) == ddl and _context_rows(v9) == ctx_before
+
+
+# v10 → v11 (commit 16b): the picker's tables. Tables added, nothing rebuilt. ---------------------------------------
+
+@pytest.fixture
+def v10(state_root, monkeypatch):
+    monkeypatch.setattr(queue, "_reconciling", True)
+    build_queue(queue.queue_path(), 10, proposals=sample_proposals((*V3_STATUSES, "superseded")))
+    return queue.queue_path()
+
+
+PICK_TABLES = ("context_reasons", "context_picks", "context_pick_statuses")
+
+
+def test_v10_to_v11_adds_the_picker_tables_and_keeps_every_row(v10) -> None:
+    before, plan_before, ctx_before, ddl = dump(v10), _plan_rows(v10), _context_rows(v10), all_table_sql(v10)
+    assert len(ctx_before["context_reads"]) == 3 and not any(t in ddl for t in PICK_TABLES)
+    with queue.connect() as con:
+        assert con.execute("PRAGMA foreign_key_check").fetchall() == []
+        assert con.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+        statuses = [r[0] for r in con.execute("SELECT name FROM context_pick_statuses ORDER BY name")]
+    after = all_table_sql(v10)
+    assert {k: v for k, v in after.items() if k in ddl} == ddl, "no table changes"
+    assert set(after) - set(ddl) == {*PICK_TABLES, "context_picks_by_project"}
+    assert statuses == sorted(queue.PICK_STATUSES)
+    assert _context_rows(v10) == ctx_before and _plan_rows(v10) == plan_before
+    assert dump(v10) == {**before, "user_version": queue.SCHEMA_VERSION}
+
+
+def test_a_failed_v11_migration_leaves_the_file_at_v10(v10, monkeypatch) -> None:
+    before, ctx_before, ddl = dump(v10), _context_rows(v10), all_table_sql(v10)
+    real_connect = sqlite3.connect
+
+    class _Fails(sqlite3.Connection):
+        def execute(self, sql, *args):
+            if sql.strip().startswith("CREATE TABLE context_picks"):
+                raise sqlite3.OperationalError("injected: disk I/O error")
+            return super().execute(sql, *args)
+
+    monkeypatch.setattr(queue.sqlite3, "connect", lambda *a, **k: real_connect(*a, factory=_Fails, **k))
+    with pytest.raises(sqlite3.OperationalError, match="injected"):
+        queue.connect()
+    monkeypatch.setattr(queue.sqlite3, "connect", real_connect)
+    assert dump(v10) == before and all_table_sql(v10) == ddl and _context_rows(v10) == ctx_before

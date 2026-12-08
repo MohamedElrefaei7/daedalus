@@ -3,6 +3,7 @@
 // registry. Everything shown is text (textContent), except the HTML the server rendered (a plan's body, a note,
 // an action's output).
 import { approx, expand, nodeState, toggle, visible } from "./tree.js";
+import { changeLine, pickButton, pickMarks, pickTotals } from "./pick.js";
 
 const $ = (id) => document.getElementById(id);
 const ROOTS = [
@@ -36,7 +37,7 @@ function age(iso) {
   return `${Math.round(s / 86400)} d ago`;
 }
 
-export function initPanels({ api, sendAction, canAct }) {
+export function initPanels({ api, sendAction, canAct, askPicker }) {
   const els = {
     tabs: document.querySelectorAll("#tabs .tab"), badge: $("plans-badge"),
     tree: $("tree"), filter: $("tree-filter"), refresh: $("tree-refresh"),
@@ -45,7 +46,12 @@ export function initPanels({ api, sendAction, canAct }) {
     reads: $("reads"), plansList: $("plans-list"), detail: $("plan-detail"),
     drawer: $("drawer"), drawerTitle: $("drawer-title"), drawerBody: $("drawer-body"),
     drawerObsidian: $("drawer-obsidian"), drawerClose: $("drawer-close"),
+    picker: $("picker"), pickerInput: $("picker-input"), pickerAsk: $("picker-ask"), pickerLive: $("picker-live"),
+    pickerHistory: $("picker-history"),
   };
+  let reasons = new Map(); // entry path -> the picker's reason for it (shown on hover)
+  let marks = new Map(); // the latest pick's changes, by path: the diff on the tree
+  let pickerBusy = false;
   let entries = []; // the active set, from /api/context
   let pendingSet = null; // what the set will be once the server answers (shown meanwhile)
   const cache = new Map(); // "root:dir" -> children
@@ -150,6 +156,12 @@ export function initPanels({ api, sendAction, canAct }) {
     line.appendChild(box);
     const name = el("span", `name state-${state}`, node.name + (node.kind === "dir" ? "/" : ""));
     if (node.why) name.title = node.why;
+    else if (reasons.has(node.path)) name.title = `why: ${reasons.get(node.path)}`;
+    const mark = marks.get(node.path);
+    if (mark) {
+      line.classList.add(mark.cls); // ★ the picker's diff: added highlighted, removed struck through
+      line.title = `${mark.op === "add" ? "added" : "removed"} by the picker: ${mark.reason}`;
+    }
     if (node.kind === "note") {
       name.classList.add("wikilink");
       name.dataset.link = node.path;
@@ -234,6 +246,7 @@ export function initPanels({ api, sendAction, canAct }) {
   async function loadContext() {
     const c = await api("/api/context");
     entries = c.entries.map((e) => ({ kind: e.kind, path: e.path }));
+    reasons = new Map(c.entries.filter((e) => e.reason).map((e) => [e.path, e.reason]));
     pendingSet = null;
     els.total.textContent = `${c.entries.length} entr${c.entries.length === 1 ? "y" : "ies"} · ${approx(c.total_tokens)}` +
       ` · ${c.total_chars.toLocaleString("en-US")} chars` + (c.name ? ` · saved as ${c.name}${c.changed_since ? ", changed since" : ""}` : "");
@@ -265,6 +278,48 @@ export function initPanels({ api, sendAction, canAct }) {
     const name = els.setName.value.trim();
     if (name) sendAction("context_save", { name });
   });
+
+  // The picker (commit 16b): "What should Claude see?" ----------------------------------------------------
+  els.picker.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const text = els.pickerInput.value.trim();
+    if (!text || pickerBusy || !canAct()) return;
+    pickerBusy = true;
+    els.pickerAsk.disabled = true;
+    els.pickerLive.hidden = false;
+    els.pickerLive.replaceChildren(el("div", "picker-request", text), el("div", "hint", "DeepSeek is looking…"));
+    askPicker(text);
+    els.pickerInput.value = "";
+  });
+
+  async function loadPicks() {
+    const r = await api("/api/picks");
+    marks = pickMarks(r.picks[0]);
+    els.pickerHistory.replaceChildren();
+    for (const [i, pk] of r.picks.entries()) {
+      const box = el("div", `pick status-${pk.status}`);
+      box.append(el("div", "picker-request", pk.request));
+      if (pk.reply) box.append(el("div", "picker-reply", pk.reply));
+      const list = el("ul", "pick-changes mono");
+      for (const c of pk.changes) {
+        const li = el("li", c.op === "add" ? "pick-add" : "pick-remove", changeLine(c));
+        li.title = c.reason;
+        list.append(li);
+      }
+      box.append(list, el("div", "pick-totals mono", pickTotals(pk, r.soft_cap_tokens)));
+      const b = i === 0 ? pickButton(pk) : null; // only the latest pick can be undone or applied
+      if (b) {
+        const btn = el("button", "small", b.label);
+        btn.type = "button";
+        btn.dataset.action = "";
+        btn.disabled = !canAct();
+        btn.addEventListener("click", () => sendAction(b.name, b.args));
+        box.append(btn);
+      }
+      els.pickerHistory.append(box);
+    }
+    renderTree();
+  }
 
   // Reads ------------------------------------------------------------------------------------------------
   async function loadReads() {
@@ -497,13 +552,30 @@ export function initPanels({ api, sendAction, canAct }) {
         currentPlan = null;
         els.detail.hidden = true;
       }
-      for (const r of await Promise.allSettled([loadContext(), loadPlans()])) {
+      for (const r of await Promise.allSettled([loadContext(), loadPlans(), loadPicks()])) {
         if (r.status === "rejected") console.error("daedalus panel:", r.reason);
       }
       if (tab === "reads") loadReads();
     },
     onContextChanged: () => { loadContext(); if (tab === "reads") loadReads(); },
     onReadsChanged: () => { if (tab === "reads") loadReads(); },
+    onPickerProgress(m) {
+      const line = el("div", `tool ${m.ok ? "ok" : "refused"}`, m.label + (m.detail ? `  ✗ ${m.detail}` : ""));
+      els.pickerLive.hidden = false;
+      els.pickerLive.append(line);
+    },
+    async onPickerDone(m) {
+      pickerBusy = false;
+      els.pickerAsk.disabled = !canAct();
+      els.pickerLive.hidden = true;
+      els.pickerLive.replaceChildren();
+      if (!m.pick) {
+        els.ctxResult.className = `action-result ${m.ok ? "ok" : "failed"}`;
+        els.ctxResult.textContent = m.text; // DeepSeek's words: text, never HTML
+      }
+      await loadContext();
+      await loadPicks();
+    },
     onPlansChanged(m) {
       pendingIds = m.pending;
       badge();
@@ -516,6 +588,7 @@ export function initPanels({ api, sendAction, canAct }) {
       } else {
         resultInto(els.ctxResult, m);
         if (!m.ok) { pendingSet = null; renderTree(); }
+        if (m.name === "context_pick" || m.name === "context_undo") loadPicks();
         if (tab === "reads") loadReads();
       }
     },
@@ -528,6 +601,8 @@ export function initPanels({ api, sendAction, canAct }) {
       if (currentPlan && !els.detail.hidden) showPlan(currentPlan, true).catch(() => {});
       if (tab === "reads") loadReads().catch(() => {});
       els.setUse.disabled = els.setSave.disabled = !canAct();
+      els.pickerAsk.disabled = !canAct() || pickerBusy;
+      loadPicks().catch(() => {});
     },
     openNote,
     showTab,

@@ -424,3 +424,15 @@ table.guards tr.failed td:nth-child(2), table.guards tr.failed td:nth-child(3) {
 .lint-sev.error { color: var(--error); }
 .lint-sev.warning { color: var(--warn); }
 .lint-sev.info { color: var(--muted); }
+
+/* The Context tab's picker (commit 16b): the diff on the tree and the history. */
+#picker input { flex: 1; }
+#picker-live { padding: var(--gap-small) 0; }
+.pick { border-top: var(--border-width) solid var(--border); padding: var(--gap-small) 0; }
+.picker-request { font-weight: 600; }
+.picker-reply { color: var(--muted); }
+.pick-changes { list-style: none; margin: var(--gap-tiny) 0; padding: 0; }
+.pick-totals { color: var(--muted); }
+.pick-add { background: var(--diff-add); }
+.pick-remove { text-decoration: line-through; color: var(--muted); }
+.pick.status-undone { opacity: 0.6; }

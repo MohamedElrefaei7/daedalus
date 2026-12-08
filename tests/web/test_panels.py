@@ -9,6 +9,7 @@ import time
 from pathlib import Path
 
 from core_conftest import git_commit_all, write_note, write_raw
+from fakes import reply_chunks
 from web_helpers import (TOKEN, action, client, idle_after_job, make_server, spy_registry, tab, text_of, until)
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "core"))
@@ -117,7 +118,21 @@ def test_each_panel_action_runs_its_command_through_the_registry(gworld, fake) -
         assert bad["ok"] is False and "no panel action 'apply'" in text_of([{"type": "notice", "html": bad["html"]}])
         flag = action(ws, "context_add", {"paths": ["--with-code"]}, aid="b2")
         assert flag["ok"] is False
-    assert calls[-1] == ("/context", "clear"), "refused actions reached no command"
+        assert calls[-1] == ("/context", "clear"), "refused actions reached no command"
+        # Commit 16b: the picker's change is applied by the command layer, and so is its Undo.
+        fake.responses.append(reply_chunks("The spec.", tool_calls=[{"name": "propose_context", "args": {"changes": [
+            {"op": "add", "entry": "mathx-cli-spec", "reason": "what the CLI must do"}]}}]))
+        before = len(calls)
+        ws.send_json({"v": 1, "type": "picker_ask", "id": "k1", "text": "the CLI spec"})
+        done = until(ws, lambda m: m["type"] == "picker_done", timeout=20)
+        until(ws, lambda m: m["type"] == "status" and m["busy"] is False, timeout=20)
+        assert calls[before:] == [("/context", f"pick {done['pick']}")]
+        assert [e.path for e in context.active("alpha").entries] == ["alpha:concepts/mathx-cli-spec.md"]
+        undo = action(ws, "context_undo", {"id": done["pick"]}, aid="u1")
+        assert undo["ok"] and calls[before + 1:] == [("/context", f"undo {done['pick']}")]
+        assert context.active("alpha").entries == ()
+        bad = action(ws, "context_pick", {"id": done["pick"], "anyway": "yes"}, aid="u2")
+        assert bad["ok"] is False and len(calls) == before + 2
 
 
 # B2: unchecking inside a checked folder ---------------------------------------------------------------------

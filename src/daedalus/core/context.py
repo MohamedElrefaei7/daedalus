@@ -100,11 +100,60 @@ def active(project: str) -> ActiveSet:
 
 
 def _put(project: str, entries: Iterable[Entry], name: str | None) -> ActiveSet:
+    entries = set(entries)
     with closing(queue.connect()) as con:
-        con.execute("INSERT INTO context_active (project, entries, name, updated_at) VALUES (?, ?, ?, ?) "
-                    "ON CONFLICT (project) DO UPDATE SET entries = excluded.entries, name = excluded.name, "
-                    "updated_at = excluded.updated_at", (project, _dump(entries), name, queue._now()))
+        con.execute("BEGIN IMMEDIATE")
+        try:
+            con.execute("INSERT INTO context_active (project, entries, name, updated_at) VALUES (?, ?, ?, ?) "
+                        "ON CONFLICT (project) DO UPDATE SET entries = excluded.entries, name = excluded.name, "
+                        "updated_at = excluded.updated_at", (project, _dump(entries), name, queue._now()))
+            # A reason belongs to an entry in the set (commit 16b): one that left the set takes its reason along.
+            for kind, path in con.execute("SELECT kind, path FROM context_reasons WHERE project = ?",
+                                          (project,)).fetchall():
+                if Entry(kind, path) not in entries:
+                    con.execute("DELETE FROM context_reasons WHERE project = ? AND kind = ? AND path = ?",
+                                (project, kind, path))
+            con.execute("COMMIT")
+        except BaseException:
+            con.execute("ROLLBACK")
+            raise
     return active(project)
+
+
+# Reasons and snapshots (commit 16b) ------------------------------------------------------------------
+
+def reasons(project: str) -> dict[Entry, str]:
+    """Why each entry is in the set, where the picker gave a reason (shown on hover in the tree)."""
+    with closing(queue.connect()) as con:
+        rows = con.execute("SELECT kind, path, reason FROM context_reasons WHERE project = ?", (project,)).fetchall()
+    return {Entry(k, p): r for k, p, r in rows}
+
+
+def _set_reasons(con, project: str, given: dict[Entry, str], replace_all: bool = False) -> None:
+    if replace_all:
+        con.execute("DELETE FROM context_reasons WHERE project = ?", (project,))
+    for e, reason in given.items():
+        con.execute("INSERT INTO context_reasons (project, kind, path, reason, updated_at) VALUES (?, ?, ?, ?, ?) "
+                    "ON CONFLICT (project, kind, path) DO UPDATE SET reason = excluded.reason, "
+                    "updated_at = excluded.updated_at", (project, e.kind, e.path, reason, queue._now()))
+
+
+def snapshot(project: str) -> dict[str, Any]:
+    """The set exactly: its entries in their stored order, the saved set it's named for, and every reason."""
+    current = active(project)
+    why = reasons(project)
+    return {"entries": [e.as_dict() for e in current.entries], "name": current.name,
+            "reasons": [{**e.as_dict(), "reason": why[e]} for e in sorted(why, key=order)]}
+
+
+def restore(project: str, snap: dict[str, Any]) -> ActiveSet:
+    """Put back a snapshot exactly: entries, name and reasons."""
+    entries = [Entry(d["kind"], d["path"]) for d in snap["entries"]]
+    out = _put(project, entries, snap["name"])
+    with closing(queue.connect()) as con:
+        _set_reasons(con, project, {Entry(d["kind"], d["path"]): d["reason"] for d in snap["reasons"]},
+                     replace_all=True)
+    return out
 
 
 def saved(project: str) -> list[tuple[str, tuple[Entry, ...], str]]:
@@ -1018,3 +1067,197 @@ def completions(session: Session) -> list[str]:
         for i in range(1, len(parts)):
             out.add("/".join(parts[:i]) + "/")
     return sorted(out)
+
+
+# Picks (commit 16b): DeepSeek's proposed change to the set, from the Context tab's prompt bar -----------------
+
+MAX_REASON = 300
+MAX_CHANGES = 100
+
+
+@dataclass(frozen=True)
+class Pick:
+    id: str
+    project: str
+    request: str
+    reply: str
+    changes: tuple[dict[str, str], ...]  # {"op", "kind", "path", "reason"}
+    status: str
+    chars_before: int
+    chars_after: int
+    before: dict[str, Any] | None
+    after: dict[str, Any] | None
+    created_at: str
+    updated_at: str
+
+    def as_dict(self) -> dict[str, Any]:
+        return {"id": self.id, "request": self.request, "reply": self.reply, "changes": list(self.changes),
+                "status": self.status, "chars_before": self.chars_before, "chars_after": self.chars_after,
+                "tokens_before": tokens(self.chars_before), "tokens_after": tokens(self.chars_after),
+                "created_at": self.created_at, "updated_at": self.updated_at}
+
+
+_PICK_COLS = ("id", "project", "request", "reply", "changes", "status", "chars_before", "chars_after", "before",
+              "after", "created_at", "updated_at")
+
+
+def _pick(row: tuple) -> Pick:
+    d = dict(zip(_PICK_COLS, row))
+    return Pick(d["id"], d["project"], d["request"], d["reply"], tuple(json.loads(d["changes"])), d["status"],
+                d["chars_before"], d["chars_after"], json.loads(d["before"]) if d["before"] else None,
+                json.loads(d["after"]) if d["after"] else None, d["created_at"], d["updated_at"])
+
+
+def get_pick(pick_id: str) -> Pick:
+    with closing(queue.connect()) as con:
+        row = con.execute(f"SELECT {', '.join(_PICK_COLS)} FROM context_picks WHERE id = ?", (pick_id,)).fetchone()
+    if row is None:
+        raise ContextError(f"no pick {pick_id!r}")
+    return _pick(row)
+
+
+def picks(project: str, limit: int = 30) -> list[Pick]:
+    """The picker's history for a project, newest first."""
+    with closing(queue.connect()) as con:
+        rows = con.execute(f"SELECT {', '.join(_PICK_COLS)} FROM context_picks WHERE project = ? "
+                           "ORDER BY created_at DESC, id DESC LIMIT ?", (project, limit)).fetchall()
+    return [_pick(r) for r in rows]
+
+
+def set_pick_reply(pick_id: str, reply: str) -> None:
+    with closing(queue.connect()) as con:
+        con.execute("UPDATE context_picks SET reply = ?, updated_at = ? WHERE id = ?", (reply[:4000], queue._now(),
+                                                                                         pick_id))
+
+
+def _pick_status(pick_id: str, status: str, **cols: Any) -> None:
+    sets = ", ".join(f"{k} = ?" for k in ("status", "updated_at", *cols))
+    values = [status, queue._now(), *(json.dumps(v) if isinstance(v, (dict, list)) else v for v in cols.values())]
+    with closing(queue.connect()) as con:
+        con.execute(f"UPDATE context_picks SET {sets} WHERE id = ?", (*values, pick_id))
+
+
+def _total(session: Session, entries: Iterable[Entry]) -> int:
+    entries = list(entries)
+    return sum(s.chars for s in sizes(session, entries)[0]) if entries else 0
+
+
+def check_changes(session: Session, changes: Any) -> tuple[list[dict[str, str]], list[str]]:
+    """★ Every change checked as /context add checks an entry: it exists, the path policy allows it, it isn't on the
+    secrets deny list, and it resolves to one note or path. A removal must name an entry in the set. Returns the
+    changes resolved to entries, and every error (each naming its change), so DeepSeek can fix them in one go."""
+    if not isinstance(changes, list) or not changes:
+        return [], ["changes: a list of 1 or more {op, entry, reason}"]
+    if len(changes) > MAX_CHANGES:
+        return [], [f"changes: at most {MAX_CHANGES}"]
+    have = list(active(session.active).entries)
+    out: list[dict[str, str]] = []
+    errors: list[str] = []
+    for n, c in enumerate(changes):
+        where = f"changes[{n}]"
+        if not isinstance(c, dict) or set(c) - {"op", "entry", "reason"} or not {"op", "entry", "reason"} <= set(c):
+            errors.append(f"{where}: exactly op, entry and reason")
+            continue
+        op, raw, reason = c["op"], c["entry"], c["reason"]
+        if op not in ("add", "remove"):
+            errors.append(f"{where}: op is add or remove")
+            continue
+        if (not isinstance(reason, str) or not reason.strip() or len(reason) > MAX_REASON
+                or any(ch in reason for ch in "\r\n\0")):
+            errors.append(f"{where}: reason is one line, 1 to {MAX_REASON} characters, saying why")
+            continue
+        if not isinstance(raw, str) or not raw.strip() or raw.startswith("-"):
+            errors.append(f"{where}: entry names a note or a code path")
+            continue
+        if op == "add":
+            try:
+                entry = resolve_entry(session, raw).entry
+            except ContextError as e:
+                errors.append(f"{where} ({raw}): {e}")
+                continue
+        else:
+            entry = _match_existing(session, have, raw)
+            if entry is None:
+                errors.append(f"{where} ({raw}): isn't an entry in {session.active}'s set, so it can't be removed")
+                continue
+        if any(o["kind"] == entry.kind and o["path"] == entry.path for o in out):
+            errors.append(f"{where} ({raw}): {entry.path} is changed twice")
+            continue
+        out.append({"op": op, "kind": entry.kind, "path": entry.path, "reason": " ".join(reason.split())})
+    return out, errors
+
+
+def _apply_changes(entries: Iterable[Entry], changes: Iterable[dict[str, str]]) -> list[Entry]:
+    new = set(entries)
+    for c in changes:
+        e = Entry(c["kind"], c["path"])
+        if c["op"] == "add":
+            new.add(e)
+        else:
+            new.discard(e)
+    return sorted(new, key=order)
+
+
+def propose_pick(session: Session, request: str, reply: str, changes: list[dict[str, str]]) -> Pick:
+    """Record a checked pick (``check_changes``' output). Nothing in the set changes here."""
+    current = active(session.active).entries
+    before = _total(session, current)
+    after = _total(session, _apply_changes(current, changes))
+    pick_id, now = queue.new_id(), queue._now()
+    with closing(queue.connect()) as con:
+        con.execute(f"INSERT INTO context_picks ({', '.join(_PICK_COLS)}) VALUES ({', '.join('?' * len(_PICK_COLS))})",
+                    (pick_id, session.active, request, reply, json.dumps(changes), "proposed", before, after, None,
+                     None, now, now))
+    return get_pick(pick_id)
+
+
+@dataclass(frozen=True)
+class Picked:
+    pick: Pick
+    applied: bool
+    over_cap: bool
+    soft_cap: int
+
+
+def apply_pick(session: Session, pick_id: str, anyway: bool = False) -> Picked:
+    """Apply a pick at once, unless it would put the set over the soft cap: then it waits (status over_cap) for Apply
+    anyway (``anyway``). Its entries are checked again first; the set it replaces is kept for Undo."""
+    pk = get_pick(pick_id)
+    if pk.project != session.active:
+        raise ContextError(f"pick {pick_id} is for {pk.project}, not {session.active}")
+    if pk.status not in ("proposed", "over_cap"):
+        raise ContextError(f"pick {pick_id} is {pk.status}; only a proposed pick applies")
+    raw = [{"op": c["op"], "entry": c["path"], "reason": c["reason"]} for c in pk.changes]
+    checked, errors = check_changes(session, raw)
+    if errors:
+        raise ContextError(f"pick {pick_id} can't apply any more; nothing changed:\n  " + "\n  ".join(errors))
+    before = snapshot(session.active)
+    current = [Entry(d["kind"], d["path"]) for d in before["entries"]]
+    new = _apply_changes(current, checked)
+    after_chars = _total(session, new)
+    cap = soft_cap(session)
+    if after_chars > cap and not anyway:  # ★ over the soft cap: never applied without Mohamed's Apply anyway
+        _pick_status(pick_id, "over_cap", chars_after=after_chars)
+        return Picked(get_pick(pick_id), False, True, cap)
+    st = _put(session.active, new, active(session.active).name)
+    with closing(queue.connect()) as con:
+        _set_reasons(con, session.active, {Entry(c["kind"], c["path"]): c["reason"] for c in checked
+                                           if c["op"] == "add"})
+    _pick_status(pick_id, "applied", chars_after=after_chars, before=before, after=snapshot(st.project))
+    return Picked(get_pick(pick_id), True, after_chars > cap, cap)
+
+
+def undo_pick(session: Session, pick_id: str) -> Pick:
+    """★ Put the set back exactly as it was before the pick: entries, order, name and reasons. Refused if the set
+    changed since the pick applied, since Undo would throw that change away too."""
+    pk = get_pick(pick_id)
+    if pk.project != session.active:
+        raise ContextError(f"pick {pick_id} is for {pk.project}, not {session.active}")
+    if pk.status != "applied" or pk.before is None:
+        raise ContextError(f"pick {pick_id} is {pk.status}; only an applied pick can be undone")
+    if snapshot(session.active) != pk.after:
+        raise ContextError(f"{session.active}'s set changed after pick {pick_id} applied, so Undo would throw that "
+                           "change away too; change the set by hand instead. Nothing changed.")
+    restore(session.active, pk.before)
+    _pick_status(pick_id, "undone")
+    return get_pick(pick_id)

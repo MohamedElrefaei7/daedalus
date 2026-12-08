@@ -162,8 +162,10 @@ def context_view(session: Session) -> dict[str, Any]:
     saved = context.saved(project)
     changed = bool(current.name) and any(n == current.name and tuple(e) != current.entries for n, e, _ in saved)
     sizes, skipped = context.sizes(session, current.entries) if current.entries else ([], [])
+    why = context.reasons(project)  # commit 16b: the picker's reason for an entry, shown on hover
     entries = [{"kind": s.entry.kind, "path": s.entry.path, "chars": s.chars, "tokens": context.tokens(s.chars),
-                "files": s.files, "is_dir": s.entry.is_dir, "problems": list(s.problems)} for s in sizes]
+                "files": s.files, "is_dir": s.entry.is_dir, "problems": list(s.problems),
+                "reason": why.get(s.entry)} for s in sizes]
     total = sum(s.chars for s in sizes)
     cap = context.soft_cap(session)
     return {"project": project, "name": current.name, "changed_since": changed, "entries": entries,
@@ -171,6 +173,14 @@ def context_view(session: Session) -> dict[str, Any]:
             "over": total > cap,
             "saved": [{"name": n, "entries": len(e), "updated": u, "active": n == current.name}
                       for n, e, u in saved]}
+
+
+def picks_view(session: Session) -> dict[str, Any]:
+    """The Context tab's picker history (commit 16b), newest first: each request, DeepSeek's reply, its changes with
+    their reasons, its status, and the ≈ token totals before and after against the soft cap."""
+    cap = context.soft_cap(session)
+    return {"project": session.active, "soft_cap": cap, "soft_cap_tokens": context.tokens(cap),
+            "picks": [pk.as_dict() for pk in context.picks(session.active)]}
 
 
 # Claude's reads ----------------------------------------------------------------------------------------

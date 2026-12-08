@@ -43,7 +43,7 @@ from .errors import (  # re-exported: callers import these from daedalus.core.qu
 
 STATE_ROOT = Path("~/.local/state/daedalus").expanduser()
 MAX_CONTENT_BYTES = 256 * 1024
-SCHEMA_VERSION = 10
+SCHEMA_VERSION = 11
 
 KINDS = ("create", "edit")
 STATUSES = ("pending", "applying", "applied", "rejected", "stale", "failed", "superseded")
@@ -62,6 +62,9 @@ RUN_STOP_REASONS = STOP_REASONS + ("final_suite",)
 CONTEXT_KINDS = ("note", "code")
 CONTEXT_READ_TOOLS = ("read_note", "read_code", "read_context")
 CONTEXT_WINDOW_OPENERS = ("server_start", "read_context")
+# v11 (commit 16b): the Context tab's picker. A pick is DeepSeek's proposed change to the set; it applies at once,
+# or waits for Apply anyway when it would pass the soft cap, and Undo restores the set from before it exactly.
+PICK_STATUSES = ("proposed", "over_cap", "applied", "undone")
 
 
 def reference_values() -> dict[str, tuple[str, ...]]:
@@ -78,6 +81,7 @@ def reference_values() -> dict[str, tuple[str, ...]]:
         "context_kinds": CONTEXT_KINDS,
         "context_read_tools": CONTEXT_READ_TOOLS,
         "context_window_openers": CONTEXT_WINDOW_OPENERS,
+        "context_pick_statuses": PICK_STATUSES,
     }
 
 
@@ -212,6 +216,32 @@ _CONTEXT_REFUSALS = (
     "ALTER TABLE context_reads ADD COLUMN refused INTEGER NOT NULL DEFAULT 0 "
     "CHECK (refused IN (0, 1) AND (refused = 0 OR chars = 0))",
     "ALTER TABLE context_reads ADD COLUMN refusal TEXT CHECK ((refused = 1) = (refusal IS NOT NULL))",
+)
+# v11 (commit 16b): why each entry is in the set (the picker's reason, shown on hover), and the picker's history.
+_PICK_TABLES = (
+    """CREATE TABLE context_reasons (
+        project    TEXT NOT NULL,
+        kind       TEXT NOT NULL REFERENCES context_kinds (name),
+        path       TEXT NOT NULL,
+        reason     TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (project, kind, path)
+    )""",
+    """CREATE TABLE context_picks (
+        id         TEXT PRIMARY KEY,
+        project    TEXT NOT NULL,
+        request    TEXT NOT NULL,     -- what Mohamed asked
+        reply      TEXT NOT NULL,     -- what DeepSeek said
+        changes    TEXT NOT NULL,     -- JSON: [{"op": "add" | "remove", "kind", "path", "reason"}], checked
+        status     TEXT NOT NULL REFERENCES context_pick_statuses (name),
+        chars_before INTEGER NOT NULL,
+        chars_after  INTEGER NOT NULL,
+        before     TEXT,              -- JSON, once applied: the set it replaced (entries, name, reasons), for Undo
+        after      TEXT,              -- JSON, once applied: the set it made, so Undo refuses if it changed since
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    )""",
+    "CREATE INDEX context_picks_by_project ON context_picks (project, created_at)",
 )
 _INDEXES = ("CREATE INDEX IF NOT EXISTS proposals_by_status ON proposals (status, vault, id)",
             "CREATE INDEX IF NOT EXISTS plan_runs_by_plan ON plan_runs (project, plan_change_id)")
@@ -382,6 +412,9 @@ def _ensure_schema(con: sqlite3.Connection) -> None:
                 con.execute(ddl)
         if version < 10:  # columns added, nothing rebuilt
             for ddl in _CONTEXT_REFUSALS:
+                con.execute(ddl)
+        if version < 11:  # tables added, nothing rebuilt
+            for ddl in _PICK_TABLES:
                 con.execute(ddl)
         for ddl in _INDEXES:
             con.execute(ddl)

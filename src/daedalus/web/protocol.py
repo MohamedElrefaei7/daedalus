@@ -8,8 +8,9 @@ Server → client: ``hello`` (who's active, the projects, the commands, whether 
 ``token``, ``usage``, ``message_done``, ``tool_call``, ``meter``, ``confirm_request``, ``confirm_done``, ``status``,
 ``error``, ``notice``, and since commit 14b ``context_changed``, ``reads_changed``, ``plans_changed`` and
 ``action_done``, since 16a ``card`` and ``card_done``. Client → server: ``auth``, ``say``, ``command``,
-``confirm_response``, ``cancel``, ``action`` (a panel's button, run as a slash command), and since 16a
-``card_response`` (Mohamed's click on an action card).
+``confirm_response``, ``cancel``, ``action`` (a panel's button, run as a slash command), since 16a
+``card_response`` (Mohamed's click on an action card), and since 16b ``picker_ask`` (the Context tab's prompt bar,
+answered with ``picker_progress`` and ``picker_done``).
 """
 
 from __future__ import annotations
@@ -225,6 +226,29 @@ class CardDone(Message):
     html: str
 
 
+@dataclass(frozen=True)
+class PickerProgress(Message):
+    """The Context tab's picker at work (commit 16b): one tool call, for the tab's own history, never the chat."""
+
+    TYPE: ClassVar[str] = "picker_progress"
+    id: str
+    label: str
+    ok: bool
+    detail: str
+
+
+@dataclass(frozen=True)
+class PickerDone(Message):
+    """A picker request finished: what DeepSeek said (plain text), the pick it made if any, or why it failed. The
+    page refetches /api/picks and /api/context."""
+
+    TYPE: ClassVar[str] = "picker_done"
+    id: str
+    ok: bool
+    text: str
+    pick: str | None
+
+
 # Client → server ------------------------------------------------------------------------------------
 
 @dataclass(frozen=True)
@@ -281,12 +305,22 @@ class CardResponse(Message):
     typed: str = ""
 
 
+@dataclass(frozen=True)
+class PickerAsk(Message):
+    """The Context tab's prompt bar: "What should Claude see?" (commit 16b)."""
+
+    TYPE: ClassVar[str] = "picker_ask"
+    id: str
+    text: str
+
+
 SERVER: dict[str, type[Message]] = {c.TYPE: c for c in (Hello, Token, Usage, MessageDone, ToolCall, Meter,
                                                          ConfirmRequest, ConfirmDone, Status, Error, Notice,
                                                          ContextChanged, ReadsChanged, PlansChanged, ActionDone,
-                                                         RunProgress, RunsChanged, Card, CardDone)}
+                                                         RunProgress, RunsChanged, Card, CardDone, PickerProgress,
+                                                         PickerDone)}
 CLIENT: dict[str, type[Message]] = {c.TYPE: c for c in (Auth, Say, Command, ConfirmResponse, Cancel, Action,
-                                                         CardResponse)}
+                                                         CardResponse, PickerAsk)}
 
 
 def _ok(value: Any, hint: Any) -> bool:
