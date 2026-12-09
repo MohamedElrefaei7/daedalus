@@ -35,13 +35,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable
 
-from daedalus.core import context, plans, planruns, queue, worktree
+from daedalus.core import context, notes, plans, planruns, queue, scope, worktree
 from daedalus.core.apply import diff as proposal_diff
 from daedalus.core.apply import is_plan_proposal
 from daedalus.core.registry import PROJECT_NAME, SHARED_NAME
 from daedalus.terminal import ledger
 
-from . import commands, frontend
+from . import commands, describe, frontend
 
 if TYPE_CHECKING:
     from .state import App
@@ -296,8 +296,20 @@ def _run_facts(a: dict[str, Any], app: "App") -> list[str]:
 
 # describe(): the server's sentences ---------------------------------------------------------------------
 
+def _edits_precedent(p) -> bool:
+    """An edit to a note in a project's decisions/: the record future plans cite (commit 16f)."""
+    return (p.kind == "edit" and not is_plan_proposal(p) and p.vault != SHARED_NAME
+            and p.rel_path.startswith("decisions/"))
+
+
 def _d_apply(a: dict[str, Any], app: "App") -> str:
     p = _proposal(a["id"])
+    if _edits_precedent(p):
+        base = p.base_content or ""
+        fm, _ = notes.load_frontmatter(notes.split_frontmatter(base)[0] or "")
+        status = fm.get("status") if isinstance(fm.get("status"), str) else ""
+        return describe.precedent_edit_heading(status, scope.title(base) or p.rel_path,
+                                               scope.section_changes(base, p.content))
     what = "Create" if p.kind == "create" else "Replace"
     return (f"{what} {p.vault}:{p.rel_path} with {p.source}'s proposal {p.id} (\"{p.summary}\") and commit it to "
             f"{p.vault}'s git repo.")
@@ -766,10 +778,11 @@ class Card:
     created: float  # the server's clock
     status: str = "open"  # open, done, failed, cancelled, rejected, expired, stale
     rejects: bool = False  # commit 16e: a drafted change's card, where Cancel rejects the proposal
+    badge: str = ""  # commit 16f: "precedent" on an edit to a decision
 
     def view(self) -> dict[str, Any]:
         return {"id": self.id, "act": self.act, "heading": self.heading, "facts": list(self.facts),
-                "note": self.note, "control": self.control}
+                "note": self.note, "control": self.control, "badge": self.badge}
 
 
 def prepare_card(app: "App", act: Act, args: dict[str, Any], note: str, card_id: str, now: float,
@@ -781,6 +794,7 @@ def prepare_card(app: "App", act: Act, args: dict[str, Any], note: str, card_id:
         facts = [str(f) for f in act.facts(args, app)]
         control = act.control(args, app)
         bound = card_hash(act, args, app)
+        badge = card_badge(act, args)
     except ActRefused:
         raise
     except (queue.ProposalError, plans.PlanError, worktree.WorktreeError, context.ContextError, KeyError,
@@ -788,7 +802,15 @@ def prepare_card(app: "App", act: Act, args: dict[str, Any], note: str, card_id:
         raise ActRefused(str(e)) from None
     note = " ".join((note or "").split())[:NOTE_MAX]
     return Card(card_id, act.name, dict(args), heading, facts, note, control, bound, app.session.active, now,
-                rejects=rejects)
+                rejects=rejects, badge=badge)
+
+
+def card_badge(act: Act, args: dict[str, Any]) -> str:
+    """★ The precedent badge (commit 16f): applying an edit to a decision changes the record future plans cite.
+    No tick: nothing new is accepted. The badge only tells Mohamed what he's changing."""
+    if act.name == "apply_proposal" and _edits_precedent(_proposal(args["id"])):
+        return describe.PRECEDENT_BADGE
+    return ""
 
 
 # A drafted change's card (commit 16e) ------------------------------------------------------------------

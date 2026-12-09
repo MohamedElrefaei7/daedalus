@@ -9,7 +9,7 @@ import json
 
 import pytest
 from fakes import TEST_KEY, reply_chunks, usage
-from core_conftest import git, git_init, head, note_text, write_raw
+from core_conftest import draft_text, git, git_init, head, note_text, write_raw
 from rich.console import Console
 
 from daedalus.core import queue
@@ -89,7 +89,7 @@ def test_pull_keeps_history_and_adds_the_pulled_blocks(world, fake) -> None:
 
 
 def test_writes_into_a_pulled_project_are_refused_with_rule_3(world, fake) -> None:
-    draft = note_text("concept", "# x\n", source="deepseek", shared_refs=["[[red-test-first]]"])
+    draft = draft_text("concept", "# x\n", source="deepseek", shared_refs=["[[red-test-first]]"])
     fake.responses += [tool_reply("propose_note", {"vault": "beta", "rel_path": "inbox/x.md", "content": draft,
                                                    "summary": "s"}),
                        reply_chunks("refused, as expected")]
@@ -225,7 +225,7 @@ def test_end_approval_refuses_as_stale_after_a_human_edit(world, fake) -> None:
 
 def test_end_lesson_lands_in_the_shared_inbox_queue(world, fake) -> None:
     lesson = {"rel_path": "hooks-path.md", "summary": "lesson: hooks path",
-              "content": note_text("lesson", "# Hooks path\n\nWhat failed, why, the fix.\n", source="deepseek",
+              "content": draft_text("lesson", "# Hooks path\n\nWhat failed, why, the fix.\n", source="deepseek",
                                    applies_to=["git"], related=["[[red-test-first]]"])}
     context, new_context, script = end_script(world, "s", "r", "", "not a real lesson")
     fake.responses += end_responses(new_context, lesson)
@@ -239,7 +239,7 @@ def test_end_lesson_lands_in_the_shared_inbox_queue(world, fake) -> None:
 
 
 def test_lesson_tool_cannot_reach_practices(world, fake) -> None:
-    lesson = note_text("lesson", "# L\n", source="deepseek", applies_to=["git"], related=["[[red-test-first]]"])
+    lesson = draft_text("lesson", "# L\n", source="deepseek", applies_to=["git"], related=["[[red-test-first]]"])
     fake.responses += [tool_reply("propose_lesson", {"rel_path": "../practices/l.md", "content": lesson,
                                                      "summary": "s"}),
                        reply_chunks("refused")]

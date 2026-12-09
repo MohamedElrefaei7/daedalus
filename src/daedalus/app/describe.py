@@ -27,6 +27,27 @@ def one_line(text: Any, limit: int = MAX_LINE) -> str:
     return s if len(s) <= limit else s[: limit - 1].rstrip() + "…"
 
 
+# Commit 16f: an edit to a decision changes the record that future plans cite. Its card says so with this badge.
+PRECEDENT_BADGE = "precedent"
+TITLE_MAX = 40
+
+
+def short_title(title: str, limit: int = TITLE_MAX) -> str:
+    """A note's title cut at a word boundary, with an ellipsis: "CLI parses each operand as int…"."""
+    s = " ".join(str(title or "").split()).rstrip("…").rstrip()
+    if len(s) <= limit:
+        return s
+    cut = s[:limit].rsplit(" ", 1)[0].rstrip(",;:") or s[:limit]
+    return cut + "…"
+
+
+def precedent_edit_heading(status: str, title: str, changes: str) -> str:
+    """An edit to a decision, for its card: 'Edit the accepted decision “CLI parses each operand as int…”: fill in
+    Consequences'. ``changes`` comes from the diff (core.scope.section_changes), never from DeepSeek."""
+    which = f"the {status} decision" if status else "the decision"
+    return f"Edit {which} “{short_title(title)}”: {changes}"
+
+
 def money(x: Any) -> str:
     v = float(x or 0)
     return f"${v:.3f}".rstrip("0").rstrip(".") if v >= 0.01 else f"${v:.4f}".rstrip("0").rstrip(".") if v else "$0"

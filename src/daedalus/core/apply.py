@@ -5,6 +5,9 @@ apply() is the only path from the queue into a vault. Its steps, in order:
   2. Re-authorize against the session passed in now, not the one at propose time.
   3. Stale check: an edit's target must still hash to base_sha256; a create's
      target must still not exist. Otherwise mark the proposal stale and refuse.
+     Then rule 5's edit scope (core.scope, commit 16f), against the file as it is
+     on disk now, not the queue row's copy: a row changed after it was proposed
+     is refused here, and stays pending for Mohamed to reject.
   4. Mark the proposal "applying" (recording target, repo, and HEAD; the old
      content is already stored), then write atomically (temp file, fsync,
      os.replace) inside the authorized folder, and confirm realpath(target)
@@ -32,12 +35,12 @@ from pathlib import Path
 from dataclasses import dataclass
 from typing import NamedTuple
 
-from . import queue
+from . import queue, scope
 from .errors import CommitFailed, DraftInvalid, NotPending, PlanApprovalOnly, ProposalError, StaleProposal
 from .policy import Op, PolicyError, authorize
 from .queue import Proposal
 from .registry import SHARED_NAME, Registry
-from .session import Session
+from .session import Area, Session
 from .vaultio import (  # module-level names, so tests can patch them here
     atomic_write_at, check_still_authorized, commit_path, commit_paths, exists_at, head_or_none, is_tracked,
     open_dir_nofollow, read_at, restore_at, unstage, write_lock,
@@ -131,6 +134,11 @@ def apply(session: Session, change_id: str) -> Proposal:
                 reason = "the target was created after this create was proposed"
                 queue.transition(rec.id, "pending", "stale", reason=reason)
                 raise StaleProposal(f"proposal {rec.id}: {reason}")
+            # ★ The edit scope again, at apply (commit 16f): what's on disk is what the edit would change.
+            if auth.area is Area.ACTIVE_VAULT and previous is not None:
+                why = scope.refusal(auth.rel, previous[0].decode("utf-8", errors="replace"), rec.content)
+                if why:
+                    raise PolicyError(5, auth.path, why)
 
             # 4. Mark applying, so a crash from here on is reconciled at the next
             #    queue open. Then the atomic write, and confirm the target still

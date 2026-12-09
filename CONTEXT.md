@@ -847,6 +847,27 @@ From Mohamed's Part F live check: when DeepSeek drafted a change he had to type 
   9. The page counter again: `ask.test.mjs` "a reference survives a reload and a take-over…" (`the server's ids, never the page's own count … actual: [ 'm1', 'm2', 'm3', 'm4' ]`).
   - Breaks 4 and 5 first went red on the wrong assertion (a pinned constant, and the scenario's sanity check); both tests were reordered so they fail on what they guard, and rerun.
 
+### 2026-12-09 — Commit 16f: DeepSeek may propose edits to accepted notes, within limits
+
+From Mohamed's 16e live check: 16e's automatic card worked (an inbox draft arrived with its card, applied as 6ae3ba7 in scratch2), but no card came for what he asked, "Write the Consequences section for the decision about how the CLI parses operands". Rule 5 let DeepSeek propose only into inbox/, questions/ and CONTEXT.md, so it pasted the text in chat and drafted an inbox note for him to copy across. That rule dates from before cards. Now every proposal is a card only Mohamed can click, so DeepSeek may propose edits to existing notes. **Precedent stays locked.**
+
+- **Rule 5's edit scope** (`core.scope`). PROPOSE may edit an existing note in decisions/, concepts/ and components/ (`policy.PROPOSE_EDIT_ONLY`: never create one there). In a decision: body sections other than `## Decision`, and the link fields (related, shared_refs, project_refs, code); never the H1, the `## Decision` section or any other frontmatter key. In concepts/, components/ and questions/: any body text and the link fields. plans/, logs/ and the root files other than CONTEXT.md take nothing; the shared vault is still inbox/ only. Checked when proposed, and **again at apply against the file on disk**, so a tampered queue row is refused. A refusal is rule 5, says what's allowed, and for a decision's choice adds "To change what was decided, propose a new decision that supersedes this one."
+- **`created` is the server's.** A model's new note (propose_note, propose_lesson) gets today's date; a `created` it supplied is refused. No agent edit changes `created`, in any folder (inbox/ too), as with `source`.
+- **The card says it's precedent.** An edit to a decision gets a precedent badge and the server's heading from the diff: "Edit the accepted decision “CLI parses each operand as int when it…”: fill in Consequences". No tick.
+- **The playbook** gets "Editing notes" (template). The live shared PLAYBOOK.md got it too, with 16e's "Drafting and approving", which it still lacked: the diff waits for Mohamed before it's committed. **The AGENTS.md folders table** said accepted notes are human-only; the template now says agents may propose edits to existing ones in decisions/, components/ and concepts/ (experiments/ gets its own row, unchanged). Same change made in scratch's and scratch2's AGENTS.md, uncommitted until Mohamed says so.
+- **Decisions the prompt didn't specify:** a decision's text between the H1 and its first `##` heading is editable (it's neither). The byte-for-byte compare ignores blank lines at a section's end, so a section can be added after `## Decision`. Frontmatter is compared as parsed values (YAML reformatting is fine), and every key that isn't a link field is locked, including keys the "Never" column doesn't name (the "may change" column lists only body and links). The scope applies to every proposal, whatever its source. questions/ edits, unrestricted before, now get the scope. A tampered row refused at apply stays pending, for Mohamed to reject. Changing a decision's status or category also gets the "propose a new decision" hint. The heading names the decision's real status ("the accepted decision"), cuts the title at 40 characters on a word, and says what the diff does ("fill in X", "rewrite X", "remove X", "change its links"). A draft with no frontmatter block (a plain inbox note) gets no `created`. "Propose a new decision" in the playbook means a draft in inbox/ linking the old one; marking the old one superseded stays Mohamed's. Claude's daedalus-mcp still has no propose_edit, so only DeepSeek edits existing notes today.
+- **Tests:** 1355 by default (1339 before; `tests/core/test_edit_scope.py` 15, `tests/web/test_precedent.py` 1). JS: 42 cases (the badge in `cards.test.mjs`). Test drafts from a model no longer carry `created` (`draft_text` in tests/core/conftest.py).
+- **Proved red** (each break made, its test run, then restored byte for byte):
+  1. An edit changes the `## Decision` section: `test_what_was_decided_cant_be_edited[proposed]` and `[applied]` (the queue row tampered with in between), both `Failed: DID NOT RAISE PolicyError`.
+  2. The H1, status, category, type, source or created checks off: `test_a_decisions_record_cant_be_edited[H1]`, `[status]`, `[category]`, `[type]`, `[source]`, `[created]`, all six red.
+  3. plans/ and logs/ added to PROPOSE: `test_plans_and_logs_take_no_proposals` (`DID NOT RAISE PolicyError`).
+  4. practices/ added to the shared vault's PROPOSE: `test_the_shared_vault_takes_proposals_only_in_its_inbox` (`DID NOT RAISE PolicyError`).
+  5. The scope re-check at apply skipped: `test_what_was_decided_cant_be_edited[applied]` (`DID NOT RAISE PolicyError`).
+  6. No precedent badge: `test_an_edit_to_a_decision_has_the_precedent_badge` (`an edit to a decision carries the precedent badge … assert '' == 'precedent'`).
+  7. A model's `created` accepted: `test_a_new_notes_created_is_the_servers` (`DID NOT RAISE DraftInvalid`).
+  8. concepts/ not wired into PROPOSE: `test_existing_notes_can_be_edited_within_scope` (`rule 5: PROPOSE in the active vault is allowed only in: inbox/, questions/, CONTEXT.md, decisions/, components/`).
+  - Breaks 3 and 4 first went red for the wrong reason (the link rule refused the test's edit before the policy mattered); the test edits now carry a link, and both fail on the policy.
+
 ## Key decisions
 
 - ★ **One command layer, two front ends** (commit 14a). Every slash command is registered once in `daedalus.app.commands` and reaches a screen only through `emit`, `confirm` and `stream`; the REPL and the browser dispatch through the same registry, and a parity test fails if either accepts a command the other doesn't.
@@ -1059,3 +1080,5 @@ A real project: use Daedalus on real work, past the mathx test worlds and scratc
 A proposals view in the browser (the drafts card opens its drafts as cards in the chat; the REPL's `/pending` is the only list today).
 
 Claude's daedalus-mcp texts still say Mohamed approves "in the terminal": true in the REPL, half-true now that the browser approves too.
+
+Claude's daedalus-mcp has no propose_edit: give it one, under the same edit scope, if Claude should fill in decisions too.

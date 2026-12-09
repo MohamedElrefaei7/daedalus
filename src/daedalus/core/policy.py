@@ -11,6 +11,9 @@ Rules (the number is PolicyError.rule):
   4. Off limits for every op: any .obsidian or .git component (case-folded),
      and anything inside <worktree>/vault/.
   5. Active vault writes, per op (see ACTIVE_VAULT_ALLOW). Never AGENTS.md or templates/.
+     PROPOSE into decisions/, concepts/ or components/ only edits a note that exists (commit 16f), and
+     only within core.scope's edit scope: never a decision's title, its ## Decision section, or a
+     non-link frontmatter key.
   6. WRITE_CODE only in the worktree, never in your own checkout.
   7. Commands: argv[0] is a bare name on the project's allow list, and runs only
      as <venv>/bin/<name>; the host's PATH never matters.
@@ -63,7 +66,7 @@ ANYWHERE = ("",)
 
 ACTIVE_VAULT_ALLOW: Mapping[Op, tuple[str, ...]] = {
     Op.READ: ANYWHERE,
-    Op.PROPOSE: ("inbox/", "questions/", "CONTEXT.md"),
+    Op.PROPOSE: ("inbox/", "questions/", "CONTEXT.md", "decisions/", "concepts/", "components/"),
     Op.CREATE_LOG: ("logs/",),
     Op.WRITE_PLAN: ("plans/",),
     Op.USER_ACTION: (
@@ -78,6 +81,10 @@ SHARED_ALLOW: Mapping[Op, tuple[str, ...]] = {
 PULLED_ALLOW: Mapping[Op, tuple[str, ...]] = {Op.READ: ANYWHERE}
 REPO_ALLOW: Mapping[Op, tuple[str, ...]] = {Op.READ: ANYWHERE}
 WORKTREE_ALLOW: Mapping[Op, tuple[str, ...]] = {Op.READ: ANYWHERE, Op.WRITE_CODE: ANYWHERE}
+
+# ★ Rule 5 (commit 16f): PROPOSE here only edits a note that already exists, within core.scope's limits.
+# New notes are drafted in inbox/; plans/, logs/ and the root files other than CONTEXT.md take no proposal.
+PROPOSE_EDIT_ONLY = ("decisions/", "concepts/", "components/")
 
 # Human-only paths in a vault: no op writes them, whatever the tables say.
 HUMAN_ONLY = ("AGENTS.md", "templates/")
@@ -192,6 +199,9 @@ def _check_area(area: Area, op: Op, rel: str, raw: str, real: str) -> None:
         _allow(5, op, rel, real, ACTIVE_VAULT_ALLOW, "the active vault")
         if op is Op.CREATE_LOG and (os.path.lexists(raw) or os.path.lexists(real)):
             raise PolicyError(5, real, "logs are create-only, and this log already exists")
+        if op is Op.PROPOSE and _matches(rel, PROPOSE_EDIT_ONLY) and not os.path.isfile(real):
+            raise PolicyError(5, real, "a proposal may edit an existing note in decisions/, concepts/ or components/, "
+                                       "but not create one there; draft a new note in inbox/")
         return None
     if area is Area.ACTIVE_REPO:
         if op is Op.WRITE_CODE:

@@ -220,12 +220,12 @@ def draft_links(content: str) -> tuple[Link, ...]:
 _NO_SOURCE = object()
 
 
-def _source_of(text: str) -> object:
+def _source_of(text: str, key: str = "source") -> object:
     raw, _ = split_frontmatter(text)
     if raw is None:
         return _NO_SOURCE
     frontmatter, _error = load_frontmatter(raw)
-    return frontmatter.get("source", _NO_SOURCE)
+    return frontmatter.get(key, _NO_SOURCE)
 
 
 def source_errors(content: str, proposal_source: str, base_content: str | None = None) -> list[str]:
@@ -244,7 +244,14 @@ def source_errors(content: str, proposal_source: str, base_content: str | None =
                     "a new note's source must be the proposal's source"]
         return []
     old = _source_of(base_content)
+    errors = []
     if new != old and proposal_source != "human":
-        return [f"key 'source' changes from {show(old)} to {show(new)}; only a human proposal may change "
-                "a note's source"]
-    return []
+        errors.append(f"key 'source' changes from {show(old)} to {show(new)}; only a human proposal may change "
+                      "a note's source")
+    # ★ created is set when the note is made (commit 16f): no agent's edit changes it, in any folder.
+    old_created, new_created = _source_of(base_content, "created"), _source_of(content, "created")
+    if new_created != old_created and proposal_source != "human":
+        when = lambda v: "none" if v is _NO_SOURCE else repr(v)  # noqa: E731
+        errors.append(f"key 'created' changes from {when(old_created)} to {when(new_created)}; it's the day the "
+                      "note was made, and only a human proposal may change it")
+    return errors

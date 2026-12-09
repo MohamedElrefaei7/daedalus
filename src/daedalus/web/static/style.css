@@ -225,6 +225,12 @@ button:disabled { opacity: 0.5; cursor: default; }
 }
 .card.settled { border-color: var(--border); }
 .card-heading { font-weight: 600; }
+.card-badge {
+  display: inline-block; margin-bottom: var(--gap-tiny); padding: 0 var(--gap-small);
+  border: var(--border-width) solid var(--warn); border-radius: var(--radius-small);
+  color: var(--warn); font-size: 0.8em; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em;
+}
+.card.has-badge { border-color: var(--warn); }
 .card-facts { margin: var(--gap-small) 0; padding-left: calc(var(--gap) * 1.5); font-size: var(--mono-size); }
 .card-facts li { white-space: pre-wrap; overflow-wrap: anywhere; }
 .card-control { display: flex; gap: var(--gap-small); align-items: center; margin: var(--gap-small) 0; }

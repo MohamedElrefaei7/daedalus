@@ -40,6 +40,11 @@ export function buildCard(doc, card, send) {
   const heading = el("div", "card-heading", card.heading);
   const facts = el("ul", "card-facts");
   for (const f of card.facts) facts.append(el("li", "", f));
+  // ★ Commit 16f: an edit to a decision changes the record future plans cite. The server says so; the page shows it.
+  if (card.badge) {
+    box.className += " has-badge";
+    box.append(el("span", "card-badge", card.badge));
+  }
   box.append(heading, facts);
   const state = { tick: false, typed: "" };
   const doIt = el("button", "card-do", "Do it");

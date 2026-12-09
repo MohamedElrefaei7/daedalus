@@ -90,7 +90,8 @@ PARAMETERS: dict[str, dict[str, Any]] = {
                          "description": "wikilinks to notes giving context, e.g. ['[[usgs-fetcher]]']"},
     }, "required": ["question", "category", "options", "context_refs"]},
     "propose_edit": {"type": "object", "properties": {
-        "rel_path": {**_STR, "description": "the note to replace, e.g. 'CONTEXT.md' or 'inbox/idea.md'"},
+        "rel_path": {**_STR, "description": "the note to replace, e.g. 'CONTEXT.md', 'inbox/idea.md' or "
+                                            "'decisions/storage-engine.md'"},
         "content": {**_STR, "description": "the complete new file"},
         "summary": {**_STR, "description": "one line, at most 200 characters"},
         "vault": {**_OPT_STR, "description": "'shared' for the shared inbox; omit for the active project"},

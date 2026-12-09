@@ -17,7 +17,8 @@ This vault is the project's knowledge graph. Agents read it before acting. Agent
 | `logs/` | One summary per agent iteration | Agents, create-only |
 | `inbox/` | Drafts awaiting review | Agents and Claude |
 | `questions/` | Design questions waiting on the human | Agents |
-| `decisions/`, `components/`, `experiments/`, `concepts/` | Accepted notes | Human, by promoting from `inbox/` |
+| `decisions/`, `components/`, `concepts/` | Accepted notes | Human, by promoting from `inbox/`. Agents may propose edits to existing ones: body and links only, never a decision's title or `## Decision` section |
+| `experiments/` | Accepted notes | Human, by promoting from `inbox/` |
 | `plans/` | Plans from Claude, every version kept | Claude via daedalus-mcp; human approves |
 | `templates/` | One template per note type | Human only |
 

@@ -25,7 +25,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import NamedTuple
 
-from . import index, notes, queue
+from . import index, notes, queue, scope
 from .apply import repo_for, vault_root
 from .vaultio import (
     atomic_write_at, check_still_authorized, commit_path, git, open_dir_nofollow, read_at, restore_at, unstage,
@@ -342,8 +342,29 @@ def _check_size(content: str) -> None:
         raise ProposalTooLarge(f"content is {size} bytes; the cap is {queue.MAX_CONTENT_BYTES}")
 
 
+CREATED_BY_SERVER = ("key 'created' is set by the server, to the day the note is proposed: leave it out of a new "
+                     "note's frontmatter")
+
+
+def stamp_created(content: str, today: dt.date | None = None) -> tuple[str, list[str]]:
+    """★ A model's new note gets the server's ``created`` (commit 16f), like its source: a value the model
+    supplied is refused, and a draft with a frontmatter block gets today's date. A draft without one (a plain
+    inbox note) has no frontmatter to date, and is left as it is. Returns (content, errors)."""
+    raw, _ = notes.split_frontmatter(content)
+    if not raw:
+        return content, []
+    fm, error = notes.load_frontmatter(raw)
+    if error:
+        return content, []  # draft_errors says what's wrong with it
+    if "created" in fm:
+        return content, [CREATED_BY_SERVER]
+    from .accept import set_frontmatter  # accept imports this module
+
+    return set_frontmatter(content, {"created": (today or dt.date.today()).isoformat()}), []
+
+
 def _propose(session: Session, vault: str, rel_path: str, content: str, source: str, summary: str,
-             kind: str) -> Proposal:
+             kind: str, server_created: bool = False) -> Proposal:
     _check_source(source)
     summary = _check_summary(summary)
     _check_size(content)
@@ -374,7 +395,16 @@ def _propose(session: Session, vault: str, rel_path: str, content: str, source: 
             raise ProposalError(f"{auth.vault}:{auth.rel} is not UTF-8 text, so it can't be edited") from None
         base_sha256 = hashlib.sha256(base).hexdigest()
 
-    errors = (notes.draft_errors(content, auth) + notes.source_errors(content, source, base_content)
+    # ★ Rule 5's edit scope (commit 16f), checked here and again at apply: a decision's title, its ## Decision
+    # section and the record's frontmatter stay as they are. The refusal says what an edit there may change.
+    if kind == "edit" and auth.area is Area.ACTIVE_VAULT:
+        why = scope.refusal(auth.rel, base_content, content)
+        if why:
+            raise PolicyError(5, auth.path, why)
+    created: list[str] = []
+    if kind == "create" and server_created:
+        content, created = stamp_created(content)
+    errors = (created + notes.draft_errors(content, auth) + notes.source_errors(content, source, base_content)
               + link_errors(session, auth, content) + code_link_problems(session, auth.vault, content)[0])
     if errors:
         raise DraftInvalid(f"{auth.vault}:{auth.rel}", errors)
@@ -489,9 +519,11 @@ def link_errors(session: Session, auth, content: str) -> list[str]:
     return errors
 
 
-def propose_note(session: Session, vault: str, rel_path: str, content: str, source: str, summary: str) -> Proposal:
-    """Queue the creation of a new note. Refused if the target exists."""
-    return _propose(session, vault, rel_path, content, source, summary, "create")
+def propose_note(session: Session, vault: str, rel_path: str, content: str, source: str, summary: str, *,
+                 server_created: bool = False) -> Proposal:
+    """Queue the creation of a new note. Refused if the target exists. ``server_created`` (a model's draft,
+    from toolset) refuses a ``created`` key in the draft and sets today's."""
+    return _propose(session, vault, rel_path, content, source, summary, "create", server_created)
 
 
 def propose_edit(session: Session, vault: str, rel_path: str, content: str, source: str, summary: str) -> Proposal:
@@ -499,10 +531,11 @@ def propose_edit(session: Session, vault: str, rel_path: str, content: str, sour
     return _propose(session, vault, rel_path, content, source, summary, "edit")
 
 
-def propose_lesson(session: Session, rel_path: str, content: str, source: str, summary: str) -> Proposal:
+def propose_lesson(session: Session, rel_path: str, content: str, source: str, summary: str, *,
+                   server_created: bool = False) -> Proposal:
     """propose_note into the shared vault's inbox/. ``rel_path`` is relative to inbox/."""
     rel = rel_path if rel_path.startswith("inbox/") else f"inbox/{rel_path}"
-    return propose_note(session, SHARED_NAME, rel, content, source, summary)
+    return propose_note(session, SHARED_NAME, rel, content, source, summary, server_created=server_created)
 
 
 # Logs -----------------------------------------------------------------------------------

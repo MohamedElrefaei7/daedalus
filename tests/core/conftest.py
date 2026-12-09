@@ -100,6 +100,11 @@ def note_text(note_type: str | None = None, body: str = "", **fm: Any) -> str:
     return f"---\n{dumped}---\n\n{body}"
 
 
+def draft_text(note_type: str, body: str = "", **fm: Any) -> str:
+    """A model's draft of a new note: valid frontmatter without ``created``, which the server sets (commit 16f)."""
+    return note_text(note_type, body, **{**fm, "created": DROP})
+
+
 def write_note(vault: Path, rel: str, note_type: str | None = None, body: str = "", **fm: Any) -> Path:
     """Write a note; with ``note_type`` it gets valid frontmatter for that type."""
     path = vault / rel

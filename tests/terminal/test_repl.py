@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 from fakes import TEST_KEY, reply_chunks, usage
-from core_conftest import note_text
+from core_conftest import draft_text, note_text
 from rich.console import Console
 
 from daedalus.core import queue
@@ -72,7 +72,7 @@ def all_files(*roots: Path):
 
 def test_key_never_leaks(gworld, fake, memory_keyring, state_root, monkeypatch) -> None:
     memory_keyring.set_password("daedalus", "deepseek", TEST_KEY)
-    draft = note_text("concept", "# DeepSeek hello\n", source="deepseek", shared_refs=["[[red-test-first]]"])
+    draft = draft_text("concept", "# DeepSeek hello\n", source="deepseek", shared_refs=["[[red-test-first]]"])
     fake.responses += [
         tool_reply("search", {"query": "failing test"}),
         tool_reply("read_note", {"ref": "red-test-first"}, call_id="c2"),

@@ -103,3 +103,22 @@ test("Cancel on a drafted change's card asks for a reason first: only Reject sen
     { type: "card_response", id: "c9", choice: "cancel", tick: false, typed: "", reason: "we have one already" },
   ]);
 });
+
+test("an edit to a decision carries the server's precedent badge, as text, above the heading", () => {
+  const doc = fakeDoc();
+  const card = {
+    id: "c20", act: "apply_proposal", heading: "Edit the accepted decision “CLI parses each operand as int…”: fill in Consequences",
+    facts: ["@@ -20,0 +21,1 @@", "+- Whole numbers print as ints."], note: "", control: null, expires_in_s: 1800,
+    rejects: true, badge: "precedent",
+  };
+  const v = buildCard(doc, card, () => {});
+  const badge = find(doc, "card-badge");
+  assert.equal(badge.length, 1, "an edit to a decision shows its precedent badge");
+  assert.equal(badge[0].textContent, "precedent");
+  const order = v.box.children.map((c) => c.className);
+  assert.ok(order.indexOf("card-badge") < order.indexOf("card-heading"), "the badge comes first");
+  assert.ok(v.box.className.split(" ").includes("has-badge"));
+  const plain = fakeDoc();
+  buildCard(plain, { ...card, badge: "" }, () => {});
+  assert.equal(find(plain, "card-badge").length, 0, "no badge unless the server sends one");
+});

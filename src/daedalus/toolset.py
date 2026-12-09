@@ -195,7 +195,7 @@ QUEUED = {
 
 def propose_note(s: Session, source: str, rel_path: str, content: str, summary: str,
                  vault: str | None = None, client: str = "terminal") -> dict[str, Any]:
-    p = tools.propose_note(s, vault or s.active, rel_path, content, source, summary)
+    p = tools.propose_note(s, vault or s.active, rel_path, content, source, summary, server_created=True)
     return {
         "id": p.id,
         "status": p.status,
@@ -216,7 +216,7 @@ def propose_edit(s: Session, source: str, rel_path: str, content: str, summary: 
 
 def propose_lesson(s: Session, source: str, rel_path: str, content: str, summary: str,
                    client: str = "terminal") -> dict[str, Any]:
-    p = tools.propose_lesson(s, rel_path, content, source, summary)
+    p = tools.propose_lesson(s, rel_path, content, source, summary, server_created=True)
     return {"id": p.id, "status": p.status, "vault": p.vault, "rel_path": p.rel_path, "source": p.source,
             "message": f"Queued as {p.id} in the shared inbox/. {QUEUED[client]}"}
 
@@ -419,11 +419,12 @@ DESCRIPTIONS = {
         "to propose into the shared vault's inbox/. rel_path is relative to the vault root, e.g. "
         "'inbox/idea.md'. content is the whole note; if it has frontmatter, it must follow the schema in the "
         "vault's AGENTS.md, and its source must be '{source}' (proposals from this tool are always recorded "
-        "as source {source}). A typed note must link at least one other note, in related, shared_refs, or "
+        "as source {source}). Leave created out: the server sets it to the day you propose. A typed note must link at least one other note, in related, shared_refs, or "
         "project_refs, or in the body; AGENTS.md, CONTEXT.md and PLAYBOOK.md are never link targets. summary is "
         "one line, at most 200 characters, and becomes the commit subject. "
-        "Refused: any other folder (practices/, decisions/, ...), editing an existing note, paths outside "
-        "the vault, and drafts that break the schema; the error says which rule and why."
+        "Refused: any other folder (practices/, decisions/, ...), an existing note (to change one, propose an edit "
+        "to it, never a draft for Mohamed to copy across), paths outside the vault, and drafts that break the "
+        "schema; the error says which rule and why."
     ),
     "read_context": (
         "Read-only. Call it FIRST in a conversation about a project. Returns the context set Mohamed checked in for "
@@ -460,10 +461,14 @@ DESCRIPTIONS = {
     "propose_edit": (
         "Creates a pending proposal to replace an existing note's whole content; it changes nothing until "
         "Mohamed approves it in the terminal. The proposal records the note's current hash, so if the note "
-        "changes before approval, the approval is refused as stale. Allowed only for the active project's "
-        "CONTEXT.md and inbox/ notes (questions/ too), and the shared vault's inbox/ with vault='shared'. "
-        "content is the complete new file, not a diff. An agent can't change a note's source. summary is "
-        "one line, at most 200 characters."
+        "changes before approval, the approval is refused as stale. Allowed for the active project's CONTEXT.md "
+        "and its notes in inbox/ and questions/, for its existing notes in decisions/, concepts/ and components/ "
+        "within limits, and for the shared vault's inbox/ with vault='shared'. The limits: change the body and "
+        "the link fields (related, shared_refs, project_refs, code), never another frontmatter key (type, status, "
+        "category, source, created, ...); in a decision, never its title (the H1) or its ## Decision section: to "
+        "change what was decided, propose a new decision that supersedes it. plans/, logs/, AGENTS.md and "
+        "PLAYBOOK.md take no edits. Each limit is checked again when Mohamed applies it. content is the complete "
+        "new file, not a diff. summary is one line, at most 200 characters."
     ),
     "edit_code": (
         "Edits a file in the worktree (your own git worktree of the project, on its agent/ branch): replaces the "

@@ -110,7 +110,7 @@ def test_answer_then_promote_from_the_repl(gworld, fake) -> None:
     assert "accepted alpha:decisions/should-alpha-store-its-data-in-sqlite-or-postgres.md (source: human)" in out
     assert int(git(gworld.alpha_repo, "rev-list", "--count", f"{base}..HEAD")) == 2
 
-    draft = ("---\ntype: component\nstatus: draft\ncreated: \"2026-11-26\"\n"
+    draft = ("---\ntype: component\nstatus: draft\n"
              "related: [\"[[decisions/should-alpha-store-its-data-in-sqlite-or-postgres]]\"]\n"
              "shared_refs: []\nproject_refs: []\nsource: deepseek\ncode: []\n---\n\n# Storage layer\n")
     fake.responses += [calls(("propose_note", {"rel_path": "inbox/storage-layer.md", "content": draft,

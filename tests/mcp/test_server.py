@@ -11,13 +11,13 @@ from pathlib import Path
 
 import pytest
 from mcp_helpers import TOOLS, WHY, run, write_state
-from core_conftest import git, note_text, write_note, write_raw
+from core_conftest import draft_text, git, note_text, write_note, write_raw
 
 from daedalus.core import queue, tools
 
 
 def concept(body: str = "# Hello\n", **fm) -> str:
-    return note_text("concept", body, **{"source": "claude", "shared_refs": ["[[red-test-first]]"], **fm})
+    return draft_text("concept", body, **{"source": "claude", "shared_refs": ["[[red-test-first]]"], **fm})
 
 
 # 1. Exact tool set -----------------------------------------------------------------------
@@ -83,7 +83,7 @@ def test_claude_cannot_impersonate_the_human(mcp, mworld) -> None:
 # 4. Writes outside the inbox are refused --------------------------------------------------
 
 @pytest.mark.parametrize("args, rule", [
-    ({"vault": "shared", "rel_path": "practices/tabs.md", "content": note_text("practice", source="claude")}, 2),
+    ({"vault": "shared", "rel_path": "practices/tabs.md", "content": draft_text("practice", source="claude")}, 2),
     ({"rel_path": "../src/x.md", "content": "code in a note\n"}, 1),
 ], ids=["shared_practices_rule2", "into_repo_rule1"])
 def test_writes_outside_inbox_refused_and_nothing_changes(mcp, mworld, args, rule) -> None:
@@ -247,7 +247,7 @@ def test_server_survives_errors(mcp, mworld) -> None:
                                                               "content": "x\n", "summary": "s"}))
             results.append((await mcp.ok("get_scope"))["active"])
             # A schema error: 'related' must be a list
-            bad = note_text("concept", "# x\n", source="claude", related="[[not a list]]")
+            bad = draft_text("concept", "# x\n", source="claude", related="[[not a list]]")
             results.append(await mcp.refused("propose_note", {"rel_path": "inbox/bad.md", "content": bad,
                                                               "summary": "s"}))
             results.append(len((await mcp.ok("list_notes"))["notes"]) > 0)
@@ -312,7 +312,8 @@ def test_propose_into_shared_inbox(mcp) -> None:
     async def go():
         async with mcp:
             return await mcp.ok("propose_note", {"vault": "shared", "rel_path": "inbox/lesson.md",
-                                                 "content": note_text("lesson", source="claude", related=["[[red-test-first]]"]),
+                                                 "content": draft_text("lesson", source="claude",
+                                                                       related=["[[red-test-first]]"]),
                                                  "summary": "s"})
 
     r = run(go())

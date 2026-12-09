@@ -126,7 +126,7 @@ class Desk:
         self.server.ui.send(p.Card(card.id, card.act, html_render.clean(card.heading),
                                    [html_render.clean(f) for f in card.facts], html_render.clean(card.note),
                                    html_render.clean_data(card.control) if card.control else None, left,
-                                   card.rejects))
+                                   card.rejects, html_render.clean(card.badge)))
 
     def waiting_drafts(self, ids: list[str]) -> str:
         wid = queue.new_id()

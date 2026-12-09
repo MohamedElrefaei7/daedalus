@@ -221,7 +221,8 @@ class Card(Message):
     """An action card (commit 16a): DeepSeek asked for something only Mohamed's click completes. ★ ``heading`` and
     ``facts`` are the server's words, written from the real command and arguments; ``note`` is what DeepSeek said
     about it, shown below in smaller text. All plain text, shown with textContent. ``control`` is the exact control
-    the matching panel action needs: {"kind": "tick", "label", "n"} or {"kind": "typed", "branch", "label"}."""
+    the matching panel action needs: {"kind": "tick", "label", "n"} or {"kind": "typed", "branch", "label"}.
+    ``badge`` is the server's too: "precedent" on an edit to a decision, the record future plans cite."""
 
     TYPE: ClassVar[str] = "card"
     id: str
@@ -232,6 +233,7 @@ class Card(Message):
     control: dict | None
     expires_in_s: int
     rejects: bool = False  # commit 16e: a drafted change's card: Cancel asks for a reason, then rejects it
+    badge: str = ""  # commit 16f: "precedent" when the card edits an accepted record (a decision)
 
 
 @dataclass(frozen=True)
