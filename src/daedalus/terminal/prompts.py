@@ -90,7 +90,8 @@ commands. act does what he asks: its free commands (reading, listing, lint, cost
 context set) run at once, and its card commands (anything that writes a vault or git, spends money on a run, \
 merges or drops, approves, rejects or promotes, or answers a question) put an action card in the chat and end \
 your turn. Only Mohamed's click completes a card; you get its result on your next turn. propose_note, \
-propose_edit, and propose_lesson queue proposals as source deepseek; applying one is a card.
+propose_edit, and propose_lesson queue proposals as source deepseek; each one's card appears in the chat by \
+itself when your turn ends.
 
 No design choice goes ahead without precedent. Before choosing a schema, a new dependency, an interface \
 between components, or a data source, call find_precedent; cite what it returns. Only accepted notes in the active \
@@ -215,32 +216,47 @@ def pulled_block(session: Session, name: str) -> str:
         _cap(body, MAX_PULLED_CHARS, f"{name}'s CONTEXT.md sections")
 
 
+def sourced_blocks(session: Session, profile: str = "chat") -> list[tuple[str, str]]:
+    """The system prompt's blocks, each with the file it came from (the preamble's source is ""): what ``blocks``
+    sends and what the switch message names (commit 16e), from one list so the two can't drift."""
+    if profile == "picker":  # lean: what the project is and where things live; no practices, no pulled projects
+        context = recent_log(_read(session, session.active_vault / "CONTEXT.md"), session.active)
+        return [("", PICKER_PREAMBLE),
+                (f"{session.active}'s AGENTS.md", f"# Active project ({session.active}): AGENTS.md\n\n"
+                 f"{_read(session, session.active_vault / 'AGENTS.md').strip()}"),
+                (f"{session.active}'s CONTEXT.md",
+                 f"# Active project ({session.active}): CONTEXT.md\n\n{context.strip()}")]
+    out = [
+        ("", PREAMBLES[profile]),
+        ("the shared AGENTS.md", f"# Shared vault ({SHARED_NAME}): AGENTS.md\n\n"
+         f"{_read(session, session.registry.shared / 'AGENTS.md').strip()}"),
+    ]
+    if profile == "ui":
+        out.append(("the shared PLAYBOOK.md", playbook.block(session.registry)))
+    out += [
+        (f"{session.active}'s AGENTS.md", f"# Active project ({session.active}): AGENTS.md\n\n"
+         f"{_read(session, session.active_vault / 'AGENTS.md').strip()}"),
+        ("the accepted shared practices", practices_block(session)),
+    ]
+    out += [(f"{name}'s indexes (pulled)", pulled_block(session, name)) for name in sorted(session.pulled)]
+    context = recent_log(_read(session, session.active_vault / "CONTEXT.md"), session.active)
+    out.append((f"{session.active}'s CONTEXT.md",
+                f"# Active project ({session.active}): CONTEXT.md\n\n{context.strip()}"))
+    return out
+
+
 def blocks(session: Session, profile: str = "chat") -> list[str]:
     """The six blocks, in order (block 5 is one entry per pulled project, so there may be more or fewer).
 
     Coder mode swaps block 1 for CODER_PREAMBLE; the rest is the same. The browser chat (``ui``) swaps it for
     UI_PREAMBLE and adds the playbook right after the shared AGENTS.md: both stable, so the cached prefix holds.
     """
-    if profile == "picker":  # lean: what the project is and where things live; no practices, no pulled projects
-        context = recent_log(_read(session, session.active_vault / "CONTEXT.md"), session.active)
-        return [PICKER_PREAMBLE,
-                f"# Active project ({session.active}): AGENTS.md\n\n"
-                f"{_read(session, session.active_vault / 'AGENTS.md').strip()}",
-                f"# Active project ({session.active}): CONTEXT.md\n\n{context.strip()}"]
-    out = [
-        PREAMBLES[profile],
-        f"# Shared vault ({SHARED_NAME}): AGENTS.md\n\n{_read(session, session.registry.shared / 'AGENTS.md').strip()}",
-    ]
-    if profile == "ui":
-        out.append(playbook.block(session.registry))
-    out += [
-        f"# Active project ({session.active}): AGENTS.md\n\n{_read(session, session.active_vault / 'AGENTS.md').strip()}",
-        practices_block(session),
-    ]
-    out += [pulled_block(session, name) for name in sorted(session.pulled)]
-    context = recent_log(_read(session, session.active_vault / "CONTEXT.md"), session.active)
-    out.append(f"# Active project ({session.active}): CONTEXT.md\n\n{context.strip()}")
-    return out
+    return [text for _source, text in sourced_blocks(session, profile)]
+
+
+def sources(session: Session, profile: str = "chat") -> list[str]:
+    """Every file the system prompt was built from, in order."""
+    return [source for source, _text in sourced_blocks(session, profile) if source]
 
 
 def system_prompt(session: Session, profile: str = "chat") -> str:

@@ -80,6 +80,18 @@ class MessageDone(Message):
     TYPE: ClassVar[str] = "message_done"
     html: str
     reasoning_tokens: int
+    id: str = ""  # commit 16e: the server's id for a reply with text, stable across reloads (highlight-to-ask)
+
+
+@dataclass(frozen=True)
+class Said(Message):
+    """What Mohamed said, as the server took it (commit 16e): the chat shows it from here, so a reload or a take-over
+    replays it with the same id. ``text`` is his, shown as text; ``ref`` is the reference chip it carried."""
+
+    TYPE: ClassVar[str] = "said"
+    id: str
+    text: str
+    ref: dict | None = None
 
 
 @dataclass(frozen=True)
@@ -89,6 +101,12 @@ class ToolCall(Message):
     ok: bool
     detail: str  # the refusal's first line, or a run's state; plain text
     output: list[str]  # a run's last output lines; plain text
+    # Commit 16e: the chat's line, from app.describe.tool_line: a sentence and its mark (✓ ran, ✗ failed, • ran with
+    # bad news), and the raw arguments and result behind its chevron, collapsed. All plain text, never HTML.
+    text: str = ""
+    mark: str = ""
+    args: str = ""
+    result: str = ""
 
 
 @dataclass(frozen=True)
@@ -213,6 +231,18 @@ class Card(Message):
     note: str
     control: dict | None
     expires_in_s: int
+    rejects: bool = False  # commit 16e: a drafted change's card: Cancel asks for a reason, then rejects it
+
+
+@dataclass(frozen=True)
+class DraftsWaiting(Message):
+    """More drafts than get a card of their own in one turn (commit 16e): one card says how many wait. Its button
+    asks for theirs (``show_drafts``); each still needs its own click."""
+
+    TYPE: ClassVar[str] = "drafts_waiting"
+    id: str
+    count: int
+    text: str
 
 
 @dataclass(frozen=True)
@@ -295,6 +325,14 @@ class Action(Message):
 
 
 @dataclass(frozen=True)
+class ShowDrafts(Message):
+    """The drafts card's button: the server puts up a card for each draft it counted that is still pending."""
+
+    TYPE: ClassVar[str] = "show_drafts"
+    id: str
+
+
+@dataclass(frozen=True)
 class CardResponse(Message):
     """Mohamed's click on an action card: ``do`` or ``cancel``, with the card's control (the tick, the typed branch
     name), checked again on the server. Only from the tab holding the session."""
@@ -304,6 +342,7 @@ class CardResponse(Message):
     choice: str
     tick: bool = False
     typed: str = ""
+    reason: str = ""  # commit 16e: Cancel on a drafted change's card rejects it, with this reason (optional)
 
 
 @dataclass(frozen=True)
@@ -319,9 +358,9 @@ SERVER: dict[str, type[Message]] = {c.TYPE: c for c in (Hello, Token, Usage, Mes
                                                          ConfirmRequest, ConfirmDone, Status, Error, Notice,
                                                          ContextChanged, ReadsChanged, PlansChanged, ActionDone,
                                                          RunProgress, RunsChanged, Card, CardDone, PickerProgress,
-                                                         PickerDone)}
+                                                         PickerDone, Said, DraftsWaiting)}
 CLIENT: dict[str, type[Message]] = {c.TYPE: c for c in (Auth, Say, Command, ConfirmResponse, Cancel, Action,
-                                                         CardResponse, PickerAsk)}
+                                                         CardResponse, PickerAsk, ShowDrafts)}
 
 
 def _ok(value: Any, hint: Any) -> bool:

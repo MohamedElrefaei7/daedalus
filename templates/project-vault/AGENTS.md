@@ -12,8 +12,8 @@ This vault is the project's knowledge graph. Agents read it before acting. Agent
 |---|---|---|
 | `AGENTS.md` | These rules | Human only |
 | `CONTEXT.md` | Running log, decisions index, where things live, Up Next | Agents propose, human approves |
-| `goals/` | One note per goal with a done-condition and caps | Human, or `/run` from an approved plan |
-| `sources/` | Uploaded documents as markdown | `/add` only |
+| `goals/` | One note per goal with a done-condition and caps | Human, or a run of an approved plan |
+| `sources/` | Uploaded documents as markdown | Uploads only, added by the human |
 | `logs/` | One summary per agent iteration | Agents, create-only |
 | `inbox/` | Drafts awaiting review | Agents and Claude |
 | `questions/` | Design questions waiting on the human | Agents |

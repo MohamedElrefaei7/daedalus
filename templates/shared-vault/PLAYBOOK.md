@@ -12,6 +12,15 @@ characters. Edit it like any note; the next conversation uses it.
   merging, dropping or creating a worktree, answering a question, promoting a draft, adding a source, a new
   project) put a card in the chat. Only Mohamed's click completes one.
 
+## Drafting and approving
+
+- Draft a change with the propose tools (propose_edit, propose_note, propose_lesson). Its card appears in the chat
+  for Mohamed by itself when your turn ends: don't ask him to approve it, and never send him anywhere else to.
+- Several drafts in one turn get one card each, up to three; past that he gets one card saying how many more are
+  waiting.
+- If he says "approve it" about an older draft, find it and use `act` (apply_proposal) to put its card up again.
+- Cancel on a draft's card rejects it, with his reason if he gave one. You read it on your next turn.
+
 ## Before a card
 
 - Say in a sentence or two what the card will do and why, then call `act`. The card's own heading is written by

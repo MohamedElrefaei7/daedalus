@@ -12,12 +12,15 @@ export function canDo(control, { tick = false, typed = "" } = {}) {
 }
 
 // What a click sends: only from this tab, only for this card.
-export function response(card, choice, { tick = false, typed = "" } = {}) {
-  return { type: "card_response", id: card.id, choice, tick: tick === true, typed: String(typed) };
+export function response(card, choice, { tick = false, typed = "", reason = "" } = {}) {
+  const out = { type: "card_response", id: card.id, choice, tick: tick === true, typed: String(typed) };
+  if (choice === "cancel" && card.rejects) out.reason = String(reason).trim().slice(0, 300);
+  return out;
 }
 
 const LABELS = {
-  done: "Done", failed: "Failed", cancelled: "Cancelled", expired: "Expired", stale: "Changed since suggested",
+  done: "Done", failed: "Failed", cancelled: "Cancelled", rejected: "Rejected", expired: "Expired",
+  stale: "Changed since suggested",
 };
 
 export function statusLabel(status) {
@@ -69,9 +72,23 @@ export function buildCard(doc, card, send) {
     label.append(el("span", "", card.control.label), input);
     box.append(label);
   }
+  // ★ Commit 16e: on a drafted change's card, Cancel rejects the draft. It asks first, for an optional reason in a
+  // one-line field, so one stray click never rejects anything: only Reject in that step sends.
+  const why = el("form", "card-reject");
+  why.hidden = true;
+  const reason = doc.createElement("input");
+  reason.type = "text";
+  reason.maxLength = 300;
+  reason.autocomplete = "off";
+  reason.placeholder = "why reject it? (optional; DeepSeek reads it)";
+  const reject = el("button", "card-reject-send", "Reject");
+  reject.type = "submit";
+  const back = el("button", "card-reject-back quiet", "Back");
+  back.type = "button";
+  why.append(reason, reject, back);
   const buttons = el("div", "card-buttons");
   buttons.append(doIt, cancel);
-  box.append(buttons);
+  box.append(buttons, why);
   if (card.note) {
     const says = el("div", "card-says");
     says.append(el("span", "card-says-label", "DeepSeek says: "), el("span", "", card.note));
@@ -86,8 +103,24 @@ export function buildCard(doc, card, send) {
   });
   cancel.addEventListener("click", (e) => {
     if (!e.isTrusted) return;
-    send(response(card, "cancel"));
+    if (!card.rejects) {
+      send(response(card, "cancel"));
+      return;
+    }
+    buttons.hidden = true;
+    why.hidden = false;
+    reason.focus?.();
   });
+  back.addEventListener("click", () => {
+    why.hidden = true;
+    buttons.hidden = false;
+  });
+  why.addEventListener("submit", (e) => {
+    e.preventDefault?.();
+    if (e.isTrusted === false) return;
+    send(response(card, "cancel", { reason: reason.value }));
+  });
+  if (card.rejects) cancel.title = "reject this draft (asks for a reason first)";
   refresh();
-  return { box, doIt, cancel, result, state, refresh };
+  return { box, doIt, cancel, result, state, refresh, why, reason, reject, back };
 }

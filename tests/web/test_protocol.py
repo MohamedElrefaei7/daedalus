@@ -59,6 +59,13 @@ def test_every_event_the_server_sends_validates(gworld, fake) -> None:
         idle_after_job(ws, seen)
         ws.send_json({"v": 1, "type": "card_response", "id": card["id"], "choice": "cancel"})
         seen.append(until(ws, "card_done", seen=seen))
+        # 16e's drafts_waiting: four drafts in one reply, three cards and one card counting the fourth.
+        fake.responses.append(reply_chunks(tool_calls=[
+            {"name": "propose_note", "id": f"d{i}", "args": {"rel_path": f"inbox/idea-{i}.md",
+                                                            "content": "# Idea\n\nKeep it tiny.\n", "summary": "idea"}}
+            for i in range(4)]))
+        say(ws, "draft four ideas")
+        idle_after_job(ws, seen)
         # 16b's picker_progress and picker_done: one request that looks and proposes nothing.
         fake.responses += [reply_chunks(tool_calls=[{"name": "where_is", "args": {"query": "main"}}]),
                            reply_chunks("Nothing to change.")]

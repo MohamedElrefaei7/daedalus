@@ -18,7 +18,7 @@ from daedalus.core.policy import PolicyError
 from daedalus.core.session import Session
 from daedalus.core.state import set_active
 from daedalus.terminal import loop as goal_loop
-from daedalus.terminal import obsidian, planrun
+from daedalus.terminal import obsidian, planrun, prompts
 from daedalus.terminal.agent import Agent
 from daedalus.terminal.config import Config
 from daedalus.terminal.deepseek import DeepSeek, DeepSeekError
@@ -32,6 +32,12 @@ log = logging.getLogger("daedalus.terminal")
 
 COMMIT_SYSTEM = ("You write git commit messages. Reply with exactly one line: imperative mood, at most 72 "
                  "characters, no quotes, no trailing period.")
+
+
+def switch_message(name: str, sources: list[str]) -> str:
+    """What /vault says (commit 16e): every file the new system prompt was built from, as it was built."""
+    listed = ", ".join(sources[:-1]) + (f" and {sources[-1]}" if len(sources) > 1 else "".join(sources))
+    return f"Switched to {name}. Fresh conversation: history cleared, system prompt rebuilt from {listed}."
 
 
 class App:
@@ -152,8 +158,7 @@ class App:
         # so the session spend cap carries over: it belongs to this front end, not to a project.
         self.agent = self.chat_agent(self.agent.meter)
         self.attached = None  # a fresh conversation starts with nothing attached
-        self.say(f"Switched to {name}. Fresh conversation: history cleared, system prompt rebuilt "
-                 f"from {name}'s AGENTS.md and CONTEXT.md.", "bold")
+        self.say(switch_message(name, prompts.sources(self.session, self.agent.profile)), "bold")
 
     def commit_message(self, changes: list[str]) -> str:
         """An agent-written one-line message for the worktree's changes; the edit log's paths if that fails."""

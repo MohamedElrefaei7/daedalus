@@ -28,6 +28,8 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import json
+import os
+import re
 import shlex
 from dataclasses import dataclass
 from pathlib import Path
@@ -721,8 +723,11 @@ class _Capture:
         text = frontend.plain_text(event)
         if text:
             self.lines.append(text)
-        if isinstance(event, frontend.Say) and "red" in event.style.split():
-            self.failed = True  # dispatch shows every refusal in red
+        # ★ Commit 16e: only a refusal is a failure. dispatch shows every one as a red "error: …" line (or an
+        # unknown command); red text in an answer, like lint's errors, is bad news, not a failed act.
+        if isinstance(event, frontend.Say) and (
+                ("red" in event.style.split() and text.startswith("error: ")) or text.startswith("unknown command ")):
+            self.failed = True
 
     def confirm(self, prompt: str, choices: tuple[str, ...] = (), panel: str = "") -> str:
         raise EOFError("a free act can't ask anything")
@@ -759,14 +764,16 @@ class Card:
     bound: str  # card_hash at creation
     project: str
     created: float  # the server's clock
-    status: str = "open"  # open, done, failed, cancelled, expired, stale
+    status: str = "open"  # open, done, failed, cancelled, rejected, expired, stale
+    rejects: bool = False  # commit 16e: a drafted change's card, where Cancel rejects the proposal
 
     def view(self) -> dict[str, Any]:
         return {"id": self.id, "act": self.act, "heading": self.heading, "facts": list(self.facts),
                 "note": self.note, "control": self.control}
 
 
-def prepare_card(app: "App", act: Act, args: dict[str, Any], note: str, card_id: str, now: float) -> Card:
+def prepare_card(app: "App", act: Act, args: dict[str, Any], note: str, card_id: str, now: float,
+                 rejects: bool = False) -> Card:
     """The card for a card act: the server's heading and facts, the control it needs, and its binding. Raises
     ActRefused when the act can't be taken now (nothing to merge, not pending, ...): DeepSeek gets why."""
     try:
@@ -780,7 +787,26 @@ def prepare_card(app: "App", act: Act, args: dict[str, Any], note: str, card_id:
             ValueError, OSError) as e:
         raise ActRefused(str(e)) from None
     note = " ".join((note or "").split())[:NOTE_MAX]
-    return Card(card_id, act.name, dict(args), heading, facts, note, control, bound, app.session.active, now)
+    return Card(card_id, act.name, dict(args), heading, facts, note, control, bound, app.session.active, now,
+                rejects=rejects)
+
+
+# A drafted change's card (commit 16e) ------------------------------------------------------------------
+
+AUTO_CARDS = 3  # drafts in one turn that get their own card; past that, one card says how many more wait
+REJECT_REASON_MAX = 300
+NO_REASON = "Mohamed rejected it from its card without giving a reason."
+
+
+def draft_act(change_id: str) -> Act:
+    """The card a drafted change gets: apply_proposal's, or approve_plan's (with its tick) for a plan."""
+    return ACTS["approve_plan" if is_plan_proposal(_proposal(change_id)) else "apply_proposal"]
+
+
+def reject_reason(text: str) -> str:
+    """Cancel's optional reason, as one line; none given is said so."""
+    line = " ".join((text or "").split())[:REJECT_REASON_MAX]
+    return line or NO_REASON
 
 
 def still_bound(card: Card, app: "App") -> bool:
@@ -808,3 +834,48 @@ def utc_stamp() -> str:
 __all__ = ["ACTS", "NEVER_CONTROLS", "Act", "ActRefused", "Card", "TIERS", "CARD_TTL_S", "STALE",
            "check_args", "card_hash", "description", "tool_spec", "run_free", "prepare_card", "still_bound",
            "expired", "card_acts", "uncovered", "room", "worst_case_line"]
+
+
+# What DeepSeek reads in the browser (commit 16e) --------------------------------------------------------------
+
+def _command_re() -> "re.Pattern[str]":
+    names = sorted(commands.names(), key=len, reverse=True)
+    # a command, and its first word when that word picks a subcommand (/wt new, /context add)
+    return re.compile(r"(?<![\w/.:<>~-])(" + "|".join(re.escape(c) for c in names) + r")(?![\w-])(?: ([a-z]+)\b)?")
+
+
+def _subcommands() -> dict[str, set[str]]:
+    """Each command's subcommand words, from the help text Mohamed reads (``/wt new``, ``/context undo``)."""
+    out: dict[str, set[str]] = {}
+    for m in re.finditer(r"^(/[a-z]+) ([a-z]+)\b", commands.HELP, re.M):
+        out.setdefault(m.group(1), set()).add(m.group(2))
+    return out
+
+
+def _act_for(command: str, sub: str | None) -> tuple[str, bool]:
+    """The act name(s) for a command as it appears in a command's output, and whether its subcommand word was
+    used up by the name."""
+    stem = command[1:]
+    if sub and f"{stem}_{sub}" in ACTS:
+        return f"act {stem}_{sub}", True
+    names = [a.name for a in ACTS.values() if command in a.commands]
+    if sub and sub in _subcommands().get(command, ()):
+        return f"Mohamed's {stem} {sub} (not yours)", True  # a subcommand with no act, e.g. the Context tab's Undo
+    if not names:
+        return f"Mohamed's {stem} command (not yours)", False
+    if len(names) > 3:
+        prefix = os.path.commonprefix(names)
+        return (f"act {prefix}*" if prefix.endswith("_") else "act " + " or ".join(names)), False
+    return "act " + " or ".join(names), False
+
+
+def for_deepseek(text: str) -> str:
+    """★ A command's output, or a refusal, as DeepSeek gets it in the browser: every slash command becomes the act
+    that does the same (``/wt new <slug> makes one`` → ``act wt_new <slug> makes one``). Mohamed talks and DeepSeek
+    acts there, so nothing it reads tells anyone to type a command."""
+
+    def swap(m: "re.Match[str]") -> str:
+        name, used = _act_for(m.group(1), m.group(2))
+        return name if used or m.group(2) is None else f"{name} {m.group(2)}"
+
+    return _command_re().sub(swap, text)

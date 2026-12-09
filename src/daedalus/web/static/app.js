@@ -9,7 +9,8 @@ import { initPanels } from "./panels.js";
 import { initRuns } from "./runview.js";
 import { titleWithBadge } from "./runs.js";
 import { initLint } from "./lintview.js";
-import { chipLabel, commonContainer, fillAsk, refOf, sayMessage } from "./ask.js";
+import { chipLabel, commonContainer, fillAsk, refOf, sayMessage, stampMessage } from "./ask.js";
+import { toolLine } from "./chatlines.js";
 import { initLayout } from "./layout.js";
 
 const $ = (id) => document.getElementById(id);
@@ -84,21 +85,10 @@ const runs = initRuns({
   },
 });
 
-let messageSeq = 0;
-function asMessage(div, title) {
-  // Commit 16d: every chat message is a reference container, for highlight-to-ask.
-  messageSeq += 1;
-  div.dataset.refKind = "message";
-  div.dataset.refId = `m${messageSeq}`;
-  div.dataset.refTitle = title;
-  return div;
-}
-
 function line(text, cls = "line") {
   const div = document.createElement("div");
   div.className = cls;
   div.textContent = text;
-  if (cls.startsWith("msg")) asMessage(div, `your message: ${text.slice(0, 60)}`);
   els.log.appendChild(div);
   scroll();
   return div;
@@ -126,7 +116,6 @@ function scroll() {
 function startCall() {
   const box = document.createElement("div");
   box.className = "msg assistant";
-  asMessage(box, "DeepSeek's reply");
   const reasoning = document.createElement("details");
   reasoning.className = "reasoning";
   const summary = document.createElement("summary");
@@ -172,20 +161,14 @@ function onDone(m) {
   if (!c.reasoning.hidden) {
     c.summary.textContent = `reasoning, ${m.reasoning_tokens.toLocaleString()} tokens`;
   }
+  stampMessage(c.box, m, "DeepSeek's reply"); // commit 16e: the server's id, the same after a reload
   current = null;
   scroll();
 }
 
 function onTool(m) {
-  const div = document.createElement("div");
-  div.className = "tool mono " + (m.ok ? "ok" : "refused");
-  div.textContent = m.label + (m.detail ? (m.ok ? "  · " : "  ✗ ") + m.detail : "");
-  if (m.output.length) {
-    const pre = document.createElement("pre");
-    pre.textContent = m.output.join("\n");
-    div.appendChild(pre);
-  }
-  els.log.appendChild(div);
+  // Commit 16e: one collapsed line, the server's sentence and mark; the raw call behind its chevron (chatlines.js).
+  els.log.appendChild(toolLine(document, m).box);
   scroll();
 }
 
@@ -311,6 +294,8 @@ const handlers = {
   picker_progress: (m) => panels.onPickerProgress(m),
   picker_done: (m) => panels.onPickerDone(m),
   card: onCard,
+  said: onSaid,
+  drafts_waiting: onDraftsWaiting,
   card_done: onCardDone,
   error: (m) => line(m.message, "line error"),
   notice: (m) => {
@@ -330,6 +315,38 @@ function onCard(m) {
   cards.set(m.id, view);
   els.log.appendChild(view.box);
   setEnabled();
+  scroll();
+}
+
+function onSaid(m) {
+  // Commit 16e: Mohamed's message as the server took it, with its id: a reload or a take-over replays it.
+  const box = line(m.text, "msg user");
+  stampMessage(box, m, `your message: ${m.text.slice(0, 60)}`);
+  if (m.ref) {
+    const about = document.createElement("div");
+    about.className = "ref-line";
+    about.textContent = `about ${chipLabel(m.ref)}`;
+    box.append(about);
+  }
+}
+
+function onDraftsWaiting(m) {
+  // More drafts than get a card each: one card counts them; its button asks the server for their cards.
+  const box = document.createElement("div");
+  box.className = "card open drafts";
+  const text = document.createElement("div");
+  text.className = "card-heading";
+  text.textContent = m.text;
+  const show = document.createElement("button");
+  show.type = "button";
+  show.textContent = `Show ${m.count === 1 ? "it" : `all ${m.count}`}`;
+  show.addEventListener("click", (e) => {
+    if (!e.isTrusted || !controls({ role, ended, busy }).actions) return;
+    show.disabled = true;
+    send({ type: "show_drafts", id: m.id });
+  });
+  box.append(text, show);
+  els.log.appendChild(box);
   scroll();
 }
 
@@ -417,14 +434,7 @@ els.form.addEventListener("submit", (e) => {
   if (text.startsWith("/")) {
     sendCommand(text);
   } else {
-    const box = line(text, "msg user");
-    if (composer.ref) {
-      const about = document.createElement("div");
-      about.className = "ref-line";
-      about.textContent = `about ${chipLabel(composer.ref)}`;
-      box.append(about);
-    }
-    send(sayMessage(text, composer.ref));
+    send(sayMessage(text, composer.ref)); // the server echoes it back (said), with its id
   }
   composer.setRef(null);
   els.input.rows = 2;

@@ -55,3 +55,16 @@ test("Ask only fills the input: the quote, the chip, the focus, and nothing sent
   assert.deepEqual(sayMessage("why?", ref), { type: "say", text: "why?", ref: { kind: "plan", id: "p1", title: "Add div command" } });
   assert.deepEqual(sayMessage("why?", null), { type: "say", text: "why?" });
 });
+
+test("a reference survives a reload and a take-over: each message keeps the server's id", async () => {
+  const { stampMessage } = await import("../../../src/daedalus/web/static/ask.js");
+  const transcript = [{ type: "said", id: "m-1", text: "hi" }, { type: "message_done", id: "m-2" },
+    { type: "said", id: "m-3", text: "and this?" }, { type: "message_done", id: "m-4" }];
+  const load = (msgs) => msgs.map((m) => stampMessage({ dataset: {} }, m, "t").dataset.refId);
+  const first = load(transcript);
+  assert.deepEqual(first, ["m-1", "m-2", "m-3", "m-4"], "the server's ids, never the page's own count");
+  assert.deepEqual(load(transcript), first, "a reload replays the same ids");
+  assert.deepEqual(load(transcript.slice(2)), first.slice(2), "a take-over that replays only the later ones too");
+  const box = stampMessage({ dataset: {} }, { id: "" }, "t");
+  assert.equal(box.dataset.refKind, undefined, "a reply with no text is no reference");
+});

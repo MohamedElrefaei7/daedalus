@@ -141,6 +141,13 @@ def test_the_tiers_hold_end_to_end(proj, fake, tmp_path) -> None:  # noqa: F811
                 (t,) = [m for m in of(seen, "tool_call") if m["label"] == f"→ act {name}"]
                 assert not t["ok"] and "No card was made" in t["detail"], name
                 refused.append(name)
+        # Commit 16e: a draft gets apply_proposal's card by itself, and that card runs nothing either.
+        before = len(calls)
+        seen = ask(fake, ws, "draft an idea", {"name": "propose_note", "id": "d1", "args": {
+            "rel_path": "inbox/auto.md", "content": IDEA, "summary": "an idea"}})
+        (auto,) = of(seen, "card")
+        assert auto["act"] == "apply_proposal" and srv.desk.cards[auto["id"]].status == "open"
+        assert calls[before:] == [], "a drafted change's card ran without Mohamed's click"
     assert calls == expected
     assert set(carded) >= {"apply_proposal", "approve_plan", "reject_proposal", "reject_plan", "run_plan", "wt_merge",
                            "wt_drop", "wt_new", "add_source", "new_project", "end_session", "quit", "code_start",

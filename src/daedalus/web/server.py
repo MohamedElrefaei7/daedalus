@@ -48,7 +48,7 @@ import tempfile
 import threading
 import time
 import webbrowser
-from collections import deque
+from collections import OrderedDict, deque
 from pathlib import Path
 from typing import Any, Callable
 
@@ -57,7 +57,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from python_multipart.multipart import MultipartParser, parse_options_header
 
 from daedalus import secrets
-from daedalus.app import acts, commands, frontend, panels, picker, refs
+from daedalus.app import acts, commands, describe, frontend, panels, picker, refs
 from daedalus.app.state import App
 from daedalus.core import context, playbook, queue, worktree
 from daedalus.core.ingest import MAX_INPUT_BYTES
@@ -94,6 +94,7 @@ STATIC_NAME = re.compile(r"^[a-z0-9_-]+\.(js|css|html|svg)$")
 USER_CSS = Path("~/.config/daedalus/ui.css")
 AUTH_TIMEOUT_S = 2.0
 IDLE_CHECK_S = 15.0
+RAW_MAX = 8_000  # a tool call's raw result, behind its chevron in the chat (commit 16e)
 TRANSCRIPT = 2000  # settled events kept for a tab that takes over
 RUN_TAIL_LINES = 12
 WATCH_S = 2.0  # how often the queue database is checked for changes other processes made
@@ -138,8 +139,10 @@ class WebEvents(Events):
         self.ui.send_meter(session_meter(self.ui.server.app.cfg, self.base, self.today_before, reading))
 
     def call_done(self, reply: Reply, reading: Reading) -> None:
-        self.ui.send(p.MessageDone(html_render.markdown(reply.content) if reply.content.strip() else "",
-                                   reading.reasoning_tokens))
+        text = reply.content.strip()
+        mid = self.ui.server.message_id("deepseek", reply.content) if text else ""
+        self.ui.send(p.MessageDone(html_render.markdown(reply.content) if text else "", reading.reasoning_tokens,
+                                   mid))
 
     def tool(self, outcome: ToolOutcome) -> None:
         label = html_render.clean(tool_label(outcome.name, outcome.args))  # ★ untrusted: cleaned, shown as text
@@ -154,7 +157,13 @@ class WebEvents(Events):
             detail, ok = "", True
         else:
             detail, ok = html_render.clean(outcome.text.splitlines()[0] if outcome.text else "refused"), False
-        self.ui.send(p.ToolCall(label, ok, detail, out))
+        line = describe.tool_line(outcome.name, outcome.args, outcome.ok, outcome.result, outcome.text)
+        raw_args = json.dumps(outcome.args, ensure_ascii=False, indent=1)
+        raw = outcome.text
+        if len(raw) > RAW_MAX:
+            raw = raw[:RAW_MAX] + f"\n[cut: {len(outcome.text):,} characters]"
+        self.ui.send(p.ToolCall(label, ok, detail, out, html_render.clean(line["text"]), line["mark"],
+                                html_render.clean(raw_args), html_render.clean(raw)))
 
     def schema_errors(self, ref: str, errors: list[str]) -> None:
         self.ui.notice("\n".join([f"⚠ {ref} breaks the schema:", *(f"  - {e}" for e in errors)]), "warn")
@@ -360,6 +369,10 @@ class Server:
         self.sender: asyncio.Task | None = None
         self.early: list[dict] = []  # events posted before the loop started (startup notices)
         self.transcript: deque[dict] = deque(maxlen=TRANSCRIPT)
+        # Commit 16e: every chat message by its server id, Mohamed's and DeepSeek's, for highlight-to-ask's
+        # references: the same ids a reload or a take-over replays (the transcript), resolved when a chip is sent.
+        self.messages: OrderedDict[str, dict[str, str]] = OrderedDict()
+        self._message_seq = 0
         self._job_lock = threading.Lock()
         self.watch_interval = watch_interval
         self.upload_max_bytes = upload_max_bytes  # commit 9's limit (25 MB): /add refuses anything bigger anyway
@@ -400,7 +413,8 @@ class Server:
         assert self.outbox is not None
         while True:
             msg = await self.outbox.get()
-            if msg["type"] in ("notice", "message_done", "tool_call", "error", "card", "card_done"):
+            if msg["type"] in ("notice", "message_done", "tool_call", "error", "card", "card_done", "said",
+                               "drafts_waiting"):
                 self.transcript.append(msg)
             ws = self.live
             if ws is None:
@@ -448,13 +462,16 @@ class Server:
         self.last_active = self.clock()
 
     # Work: one reply or command at a time, in a worker thread
-    def run_job(self, fn: Callable[[], Any], after: Callable[[Any], None] | None = None) -> bool:
+    def run_job(self, fn: Callable[[], Any], after: Callable[[Any], None] | None = None,
+                start: Callable[[], None] | None = None) -> bool:
         with self._job_lock:
             if self.busy or self.closing:
                 return False
             self.busy = True
         self.ui.cancelled.clear()
         self.ui.send(p.Status(True))
+        if start is not None:
+            start()
 
         def work() -> None:
             result = None
@@ -479,8 +496,20 @@ class Server:
         self.worker.start()
         return True
 
-    def say(self, text: str) -> bool:
-        return self.run_job(lambda: self.app.ask(text))
+    def say(self, text: str, said: Callable[[], dict] | None = None) -> bool:
+        """``said`` (commit 16e): the chat's echo of Mohamed's message, posted once the job is taken, before any of
+        the reply, so its place in the transcript is fixed."""
+        return self.run_job(lambda: self.app.ask(text), start=(lambda: self.post(said())) if said else None)
+
+    def message_id(self, role: str, text: str) -> str:
+        """A new chat message's id: ``m-<n>``, unique for this server, kept with its text (the last TRANSCRIPT)."""
+        with self._fp_lock:
+            self._message_seq += 1
+            mid = f"m-{self._message_seq}"
+            self.messages[mid] = {"role": role, "text": text}
+            while len(self.messages) > TRANSCRIPT:
+                self.messages.popitem(last=False)
+        return mid
 
     def command(self, line: str) -> bool:
         def after(result: Any) -> None:
@@ -898,14 +927,23 @@ async def _close(ws: WebSocket, code: int, reason: str) -> None:
 
 async def _handle(server: Server, ws: WebSocket, msg: p.Message) -> None:
     if isinstance(msg, p.Say):
-        text = msg.text.strip()
+        said = msg.text.strip()
+        text, ref = said, None
         if msg.ref is not None:
             try:
-                text = refs.framed(text, refs.check(msg.ref)) if text else ""
+                ref = refs.check(msg.ref)
+                about = None
+                if ref["kind"] == "message":  # ★ commit 16e: the server's own id, or an error, never a guess
+                    found = server.messages.get(ref["id"])
+                    if found is None:
+                        raise refs.BadReference(f"reference: there's no message {ref['id']} in this session")
+                    about = refs.about_message(found["role"], found["text"])
+                text = refs.framed(said, ref, about) if said else ""
             except refs.BadReference as e:
                 await ws.send_json(p.Error(str(e)).to_json())
                 return
-        if text and not server.say(text):
+        echo = (lambda: p.Said(server.message_id("mohamed", said), html_render.clean(said), ref).to_json())
+        if text and not server.say(text, echo):
             await ws.send_json(p.Error("Busy: wait for the current reply or command, or press stop.").to_json())
     elif isinstance(msg, p.Command):
         line = msg.line.strip()
@@ -932,6 +970,10 @@ async def _handle(server: Server, ws: WebSocket, msg: p.Message) -> None:
         text = msg.text.strip()
         if text and not server.run_picker(msg.id[:64], text[:2000]):
             await ws.send_json(p.Error("Busy: wait for the current reply or command, or press stop.").to_json())
+    elif isinstance(msg, p.ShowDrafts):
+        why = server.desk.show_drafts(msg.id)
+        if why is not None:
+            await ws.send_json(p.Error(why).to_json())
     elif isinstance(msg, p.CardResponse):
         # ★ The only way a card is completed: Mohamed's click, from the tab holding the session (checked above).
         why = server.desk.respond(msg)

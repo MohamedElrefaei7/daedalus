@@ -507,3 +507,27 @@ table.guards tr.failed td:nth-child(2), table.guards tr.failed td:nth-child(3) {
 .ref-chip[hidden] { display: none; }
 #ref-chip-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .msg .ref-line { font-size: var(--mono-size); color: var(--muted); }
+
+/* One-click approvals and tool lines (commit 16e) ---------------------------------------------------------- */
+
+.tool-line { font-size: var(--mono-size); color: var(--muted); }
+.tool-head { display: flex; align-items: baseline; gap: var(--gap-small); }
+.tool-head .chev { padding: 0; border: none; background: none; color: var(--muted); cursor: pointer; }
+.tool-mark { flex: none; width: var(--gap); text-align: center; }
+.tool-line.ran .tool-mark { color: var(--ok); }
+.tool-line.failed .tool-mark, .tool-line.failed .tool-detail { color: var(--error); }
+.tool-line.bad-news .tool-mark { color: var(--warn); }
+.tool-detail { margin-left: calc(2 * var(--gap)); }
+.tool-raw { margin: var(--gap-tiny) 0 0 calc(2 * var(--gap)); }
+.tool-raw-label { font-style: italic; }
+.tool-raw pre {
+  margin: 0 0 var(--gap-small);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: var(--mono);
+}
+.card-reject { display: flex; gap: var(--gap-small); margin-top: var(--gap-small); }
+.card-reject[hidden] { display: none; }
+.card-reject input { flex: 1; min-width: 0; font: inherit; }
+.card.rejected .card-status { color: var(--warn); }
+.card.drafts { display: flex; align-items: center; justify-content: space-between; gap: var(--gap); }

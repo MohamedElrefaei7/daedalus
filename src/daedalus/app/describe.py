@@ -10,6 +10,7 @@ returns markup.
 
 from __future__ import annotations
 
+import re
 import shlex
 from typing import Any, Iterable
 
@@ -380,3 +381,119 @@ def lint_finding_sentence(f: dict[str, Any]) -> str:
     msg = one_line(f.get("message"), 400).rstrip(".")
     fix = one_line(f.get("fix"), 400).rstrip(".")
     return f"{msg[:1].upper() + msg[1:]}{where}. Fix: {fix}."
+
+
+# Tool calls in the browser chat (commit 16e) -----------------------------------------------------------------
+#
+# ★ Three marks. ✓: the call ran. ✗: the call itself failed (refused, raised, bad arguments, timed out). •: it ran,
+# and what it found is bad news (lint findings, a failing check): that's an answer, not a failed call.
+
+MARK_RAN, MARK_FAILED, MARK_BAD_NEWS = "✓", "✗", "•"
+LINT_SUMMARY = re.compile(r"(\d+) errors?, (\d+) warnings?, (\d+) info")
+
+
+def _name(path: Any) -> str:
+    """A note or file as one short name: its last part (``storage-layer.md``), an ellipsis past 48 characters."""
+    text = str(path or "").rstrip("/").split(":")[-1]
+    tail = text.rsplit("/", 1)[-1] or text
+    return tail if len(tail) <= 48 else tail[:47] + "…"
+
+
+def _quoted(text: Any, n: int = 60) -> str:
+    t = " ".join(str(text or "").split())
+    return f"“{t if len(t) <= n else t[:n - 1] + '…'}”"
+
+
+def _lint_line(output: str) -> tuple[str, str]:
+    m = LINT_SUMMARY.search(output or "")
+    if not m:
+        return "Ran lint", MARK_RAN
+    errors, warnings = int(m.group(1)), int(m.group(2))
+    if not errors and not warnings:
+        return "Ran lint: no errors or warnings", MARK_RAN
+    parts = [plural(errors, "error"), plural(warnings, "warning")]
+    return f"Ran lint: {', '.join(p for p in parts if not p.startswith('0 '))}", MARK_BAD_NEWS
+
+
+ACT_VERBS = {  # a free act, as one line in the chat; anything else is "Ran <its name in words>"
+    "pending": "Listed the proposals waiting", "plans": "Listed the plans", "runs": "Looked at the plan runs",
+    "cost": "Looked at the cost", "wt_list": "Listed the worktrees", "goal_list": "Listed the goal runs",
+    "context_show": "Looked at Claude's context set", "context_list": "Listed the saved context sets",
+    "context_log": "Looked at what Claude read", "help": "Looked at what Daedalus can do",
+    "list_projects": "Listed the projects", "show_proposal": "Looked at a proposal",
+}
+
+
+def _act_line(args: dict[str, Any], result: dict[str, Any] | None) -> tuple[str, str]:
+    command = str(args.get("command", ""))
+    sub = args.get("args") or {}
+    if result and result.get("status") == "awaiting_mohamed":
+        return f"Put up a card to {command.replace('_', ' ')}", MARK_RAN
+    if command == "lint":
+        return _lint_line((result or {}).get("output", ""))
+    if command == "show_proposal" and sub.get("id"):
+        return f"Looked at proposal {sub['id']}", MARK_RAN
+    if command == "wt_diff" and sub.get("slug"):
+        return f"Looked at what agent/{sub['slug']} changes", MARK_RAN
+    if command == "switch_project" and sub.get("name"):
+        return f"Switched to {sub['name']}", MARK_RAN
+    if command in ("context_add", "context_rm"):
+        entries = sub.get("entries") or []
+        what = ", ".join(_name(e) for e in entries[:3]) + (f" and {len(entries) - 3} more" if len(entries) > 3 else "")
+        verb = "Added" if command == "context_add" else "Took"
+        return f"{verb} {what} {'to' if command == 'context_add' else 'out of'} Claude's context set", MARK_RAN
+    return ACT_VERBS.get(command, f"Ran {command.replace('_', ' ')}"), MARK_RAN
+
+
+def _run_line(args: dict[str, Any], result: dict[str, Any] | None) -> tuple[str, str]:
+    argv = " ".join(str(a) for a in (args.get("argv") or []))
+    r = result or {}
+    if r.get("timed_out"):
+        return f"Ran `{argv}`: timed out", MARK_FAILED
+    code = r.get("exit_code")
+    return (f"Ran `{argv}`: it passed", MARK_RAN) if code == 0 else (f"Ran `{argv}`: exit {code}", MARK_BAD_NEWS)
+
+
+def _done_line(name: str, args: dict[str, Any], result: dict[str, Any] | None) -> tuple[str, str]:
+    r = result or {}
+    if name == "act":
+        return _act_line(args, r)
+    if name == "run":
+        return _run_line(args, r)
+    simple = {
+        "read_note": lambda: f"Read {_name(args.get('ref'))}",
+        "read_code": lambda: f"Read {_name(args.get('rel_path'))}",
+        "list_notes": lambda: (f"Listed the notes in {args['folder']}" if args.get("folder") else "Listed the notes")
+        + f": {plural(len(r.get('notes') or []), 'note')}",
+        "list_files": lambda: (f"Listed the files in {args['subdir']}" if args.get("subdir") else "Listed the files")
+        + f": {plural(len(r.get('files') or []), 'file')}",
+        "search": lambda: f"Searched the notes for {_quoted(args.get('query'))}: "
+                          f"{plural(len(r.get('hits') or []), 'hit')}",
+        "backlinks": lambda: f"Looked up what links to {_name(args.get('ref'))}: "
+                             f"{plural(len(r.get('backlinks') or []), 'note')}",
+        "get_scope": lambda: "Looked up what's in scope",
+        "find_precedent": lambda: f"Looked for precedent on {_quoted(args.get('topic'))}: "
+                                  + (plural(len(r['precedents']), "found", "found") if r.get("precedents") else "none"),
+        "propose_note": lambda: f"Drafted a new note, {_name(args.get('rel_path'))}",
+        "propose_edit": lambda: f"Drafted an edit to {_name(args.get('rel_path'))}",
+        "propose_lesson": lambda: f"Drafted a lesson, {_name(args.get('rel_path'))}",
+        "ask_user": lambda: f"Asked you: {_quoted(args.get('question'), 100)}",
+        "edit_code": lambda: f"Edited {_name(args.get('rel_path'))}",
+        "write_code": lambda: f"Wrote {_name(args.get('rel_path'))}",
+        "delete_code": lambda: f"Deleted {_name(args.get('rel_path'))}",
+        "report_already_satisfied": lambda: "Said the task is already done",
+    }
+    return (simple[name]() if name in simple else f"Ran {name.replace('_', ' ')}"), MARK_RAN
+
+
+def tool_line(name: str, args: dict[str, Any], ok: bool, result: dict[str, Any] | None, text: str) -> dict[str, str]:
+    """One tool call as one line in the chat: ``{"text", "mark", "detail"}``. ``detail`` is a failure's first
+    line. ``ok`` is the call's own outcome; bad news in what it found is the • mark, never ✗."""
+    if not ok:
+        verb = _done_line(name, args, None)[0] if name not in ("act", "run") else f"Tried {name}"
+        if name == "act":
+            verb = f"Tried {str(args.get('command') or 'act').replace('_', ' ')}"
+        first = (text or "refused").strip().splitlines()[0] if (text or "").strip() else "refused"
+        return {"text": f"{verb}: failed", "mark": MARK_FAILED, "detail": first[:300]}
+    line, mark = _done_line(name, args, result)
+    return {"text": line, "mark": mark, "detail": ""}

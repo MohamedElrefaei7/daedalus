@@ -38,7 +38,7 @@ log = logging.getLogger("daedalus.web")
 
 RESULT_MAX = 4_000  # a card's result, as DeepSeek gets it
 OPEN, RUNNING = "open", "running"
-SETTLED = ("done", "failed", "cancelled", "expired", "stale")
+SETTLED = ("done", "failed", "cancelled", "rejected", "expired", "stale")
 
 
 class Actor:
@@ -52,6 +52,29 @@ class Actor:
 
     def names(self) -> tuple[str, ...]:
         return ("act",)
+
+    def drafted(self, drafts: list[tuple[str, str]]) -> dict[str, Any]:
+        """★ Commit 16e: what DeepSeek drafted this round, each with apply_proposal's card, made by the server as if
+        DeepSeek had asked for it, and bound to the proposal as it is now. Up to AUTO_CARDS cards; past that, one
+        card says how many more wait. Cancel on these rejects the draft. The turn ends here."""
+        opened, failed = [], []
+        for change_id, summary in drafts[:acts.AUTO_CARDS]:
+            try:
+                card = acts.prepare_card(self.server.app, acts.draft_act(change_id), {"id": change_id}, summary,
+                                         queue.new_id(), self.server.clock(), rejects=True)
+            except (acts.ActRefused, queue.ProposalError) as e:
+                failed.append(f"{change_id}: {e}")
+                continue
+            self.server.desk.open(card)
+            opened.append(card.id)
+        rest = [change_id for change_id, _summary in drafts[acts.AUTO_CARDS:]]
+        if rest:
+            self.server.desk.waiting_drafts(rest)
+        return {"status": AWAITING, "cards": opened, "waiting": rest, "not_carded": failed}
+
+    def for_model(self, text: str) -> str:
+        """Every tool result DeepSeek gets in the browser: slash commands become acts (``acts.for_deepseek``)."""
+        return acts.for_deepseek(text)
 
     def run(self, name: str, raw_args: str) -> ToolOutcome:
         try:
@@ -93,6 +116,7 @@ class Desk:
     def __init__(self, server: "Server") -> None:
         self.server = server
         self.cards: dict[str, acts.Card] = {}
+        self.waiting: dict[str, list[str]] = {}  # a drafts card's id → the proposals it counts (commit 16e)
         self._lock = threading.Lock()
 
     def open(self, card: acts.Card) -> None:
@@ -101,7 +125,34 @@ class Desk:
         left = max(0, round(acts.CARD_TTL_S - (self.server.clock() - card.created)))
         self.server.ui.send(p.Card(card.id, card.act, html_render.clean(card.heading),
                                    [html_render.clean(f) for f in card.facts], html_render.clean(card.note),
-                                   html_render.clean_data(card.control) if card.control else None, left))
+                                   html_render.clean_data(card.control) if card.control else None, left,
+                                   card.rejects))
+
+    def waiting_drafts(self, ids: list[str]) -> str:
+        wid = queue.new_id()
+        with self._lock:
+            self.waiting[wid] = list(ids)
+        n = len(ids)
+        self.server.ui.send(p.DraftsWaiting(wid, n, f"{n} more draft{'s are' if n != 1 else ' is'} waiting. Each "
+                                                    "still needs its own click."))
+        return wid
+
+    def show_drafts(self, wid: str) -> str | None:
+        """The drafts card's button: a card for each draft it counted that is still pending, each its own click."""
+        with self._lock:
+            ids = self.waiting.pop(wid, None)
+        if ids is None:
+            return "Those drafts are already shown."
+        for change_id in ids:
+            if queue.get(change_id).status != "pending":
+                continue
+            try:
+                card = acts.prepare_card(self.server.app, acts.draft_act(change_id), {"id": change_id}, "",
+                                         queue.new_id(), self.server.clock(), rejects=True)
+            except (acts.ActRefused, queue.ProposalError):
+                continue
+            self.open(card)
+        return None
 
     def open_cards(self) -> list[acts.Card]:
         with self._lock:
@@ -118,7 +169,8 @@ class Desk:
         if len(text) > RESULT_MAX:
             text = text[:RESULT_MAX] + f"\n[cut: {len(text):,} characters]"
         self.server.ui.send(p.CardDone(card.id, status, html if html is not None else html_render.text(text)))
-        self.server.app.card_results.append(f"card {card.id} ({card.act}: {card.heading}) — {status}: {text}")
+        self.server.app.card_results.append(acts.for_deepseek(f"card {card.id} ({card.act}: {card.heading}) — "
+                                                              f"{status}: {text}"))
 
     def expire_due(self) -> list[str]:
         now = self.server.clock()
@@ -167,11 +219,11 @@ class Desk:
             card = self.cards.get(msg.id)
         if card is None or card.status != OPEN:
             return "That card isn't open any more."
-        if msg.choice == "cancel":
+        if msg.choice not in ("do", "cancel"):
+            return "A card's answer is do or cancel."
+        if msg.choice == "cancel" and not card.rejects:
             self.settle(card, "cancelled", "Mohamed cancelled it. Nothing was done.")
             return None
-        if msg.choice != "do":
-            return "A card's answer is do or cancel."
         if acts.expired(card, self.server.clock()):
             self.settle(card, "expired", f"It expired after {acts.CARD_TTL_S // 60} minutes unanswered. Nothing "
                                          "was done: expiring is Cancel.")
@@ -182,14 +234,19 @@ class Desk:
         if not acts.still_bound(card, self.server.app):
             self.settle(card, "stale", f"Not done: {acts.STALE}.")
             return None
-        try:
-            line, preset = self._line(card, msg)
-        except (ActionRefused, acts.ActRefused) as e:
-            return f"{e}"  # a missing tick or a mistyped branch: the card stays open for another try
+        if msg.choice == "cancel":
+            # ★ Commit 16e: Cancel on a drafted change's card rejects the draft, with Mohamed's reason (the page
+            # asks for it first), through the one registry as /reject would.
+            line, preset = f"/reject {card.args['id']} {acts.reject_reason(msg.reason)}", None
+        else:
+            try:
+                line, preset = self._line(card, msg)
+            except (ActionRefused, acts.ActRefused) as e:
+                return f"{e}"  # a missing tick or a mistyped branch: the card stays open for another try
         with self._lock:
             if card.status != OPEN:
                 return "That card isn't open any more."
-            card.status = RUNNING
+            card.status = "rejecting" if msg.choice == "cancel" else RUNNING
         if not self.server.run_card(card, line, preset):
             with self._lock:
                 card.status = OPEN
@@ -202,7 +259,8 @@ class Desk:
         if act.live:
             html = html_render.text(("Failed" if failed else "Done") + ": its output is in the chat above.",
                                     "red" if failed else "")
-        self.settle(card, "failed" if failed else "done",
+        done = "rejected" if card.rejects and card.status == "rejecting" else "done"
+        self.settle(card, "failed" if failed else done,
                     text or ("It failed." if failed else "Done."), html)
         if result == "quit":
             self.server.ui.notice("The session ended. The server is stopping; you can close this tab.", "ended")

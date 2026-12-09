@@ -145,6 +145,7 @@ def tools_for(profile: str) -> list[dict[str, Any]]:
 TOOLSETS: dict[str, list[dict[str, Any]]] = {profile: tools_for(profile) for profile in PROFILES}
 TOOLS = TOOLSETS["chat"]
 PROPOSING = ("propose_note", "propose_edit", "propose_lesson", "ask_user")
+DRAFTING = ("propose_note", "propose_edit", "propose_lesson")  # commit 16e: in the browser, each gets its card
 ENDS_TURN = ("ask_user", "report_already_satisfied")
 NOT_RUN = "Not run: ask_user ended this turn. Wait for Mohamed's answer."
 NOT_RUN_CLAIM = "Not run: report_already_satisfied ended this turn. The loop verifies the claim now."
@@ -162,23 +163,29 @@ class Actor(Protocol):
     def specs(self) -> list[dict[str, Any]]: ...  # the tools' specs, after the profile's own, in a fixed order
     def names(self) -> tuple[str, ...]: ...
     def run(self, name: str, raw_args: str) -> "ToolOutcome": ...  # a result whose status ends the turn, ends it
+    # Optional (commit 16e): ``for_model(text)``, every tool result as the model gets it (the browser rewrites
+    # slash commands into acts); ``drafted(ids, notes)``, the cards for what this round's propose calls queued.
 
 
 def call_tool(session: Session, name: str, args: dict[str, Any],
-              edit_log: tools.EditLog | None = None, claims: bool = False) -> dict[str, Any]:
-    """Run one tool. source is fixed here; the model can't pass it (the schemas refuse extras)."""
+              edit_log: tools.EditLog | None = None, claims: bool = False, profile: str = "chat") -> dict[str, Any]:
+    """Run one tool. source is fixed here; the model can't pass it (the schemas refuse extras). The browser's
+    profile (``ui``) gets the browser's wording for where Mohamed approves (``toolset.QUEUED``)."""
+    client = "browser" if profile == "ui" else "terminal"
     if name == "report_already_satisfied":
         return toolset.report_already_satisfied(session, args["evidence"], allowed=claims)
     if name in ("edit_code", "write_code", "delete_code"):
         return getattr(toolset, name)(session, **args, edit_log=edit_log)
     if name in ("propose_note", "propose_edit"):
         fn = getattr(toolset, name)
-        return fn(session, SOURCE, args["rel_path"], args["content"], args["summary"], args.get("vault"))
+        return fn(session, SOURCE, args["rel_path"], args["content"], args["summary"], args.get("vault"),
+                  client=client)
     if name == "propose_lesson":
-        return toolset.propose_lesson(session, SOURCE, args["rel_path"], args["content"], args["summary"])
+        return toolset.propose_lesson(session, SOURCE, args["rel_path"], args["content"], args["summary"],
+                                      client=client)
     if name == "ask_user":
         return toolset.ask_user(session, SOURCE, args["question"], args["category"], args["options"],
-                                args["context_refs"])
+                                args["context_refs"], client=client)
     fn = getattr(toolset, name)
     return fn(session, **args)
 
@@ -225,7 +232,7 @@ def run_tool(session: Session, name: str, raw_args: str, profile: str = "chat",
             parts.append(f"missing {', '.join(missing)}")
         return ToolOutcome(name, args, False, f"{name}: {'; '.join(parts)}. Allowed: {', '.join(sorted(allowed))}.")
     try:
-        result = call_tool(session, name, args, edit_log, claims)
+        result = call_tool(session, name, args, edit_log, claims, profile)
     except Exception as e:
         text = toolset.error_text(e)
         if text is None:
@@ -350,6 +357,7 @@ class Agent:
                 asked: dict[str, Any] | None = None
                 claimed: dict[str, Any] | None = None
                 carded: dict[str, Any] | None = None
+                drafts: list[tuple[str, str]] = []  # (proposal id, DeepSeek's summary) queued this round
                 for call in calls:
                     if asked is not None or claimed is not None or carded is not None:
                         # the turn ended; every call still needs a result
@@ -363,6 +371,9 @@ class Agent:
                     else:
                         outcome = run_tool(self.session, call.name, call.arguments, self.profile, self.edit_log,
                                            self.claims)
+                    for_model = getattr(self.actor, "for_model", None)
+                    if for_model is not None:
+                        outcome.text = for_model(outcome.text)
                     if outcome.ok and outcome.name == "run" and outcome.result:
                         self.runs.append({k: outcome.result[k] for k in ("exit_code", "duration_s", "timed_out")}
                                          | {"argv": outcome.args.get("argv")})
@@ -372,6 +383,8 @@ class Agent:
                     self.tool_calls += 1
                     if outcome.ok and outcome.name in PROPOSING and outcome.result:
                         self.proposals.append(outcome.result["id"])
+                        if outcome.name in DRAFTING:
+                            drafts.append((outcome.result["id"], str(outcome.args.get("summary", ""))))
                     if outcome.schema_errors:
                         ev.schema_errors(str(outcome.args.get("ref", "")), outcome.schema_errors)
                     self.history.append({"role": "tool", "tool_call_id": call.id, "content": outcome.text})
@@ -383,6 +396,11 @@ class Agent:
                           and (outcome.result or {}).get("status") in ENDS_TURN_STATUSES):
                         carded = outcome.result  # ★ a card or a pick: no further model call this turn, one at most
                 rounds += 1
+                drafted = getattr(self.actor, "drafted", None)
+                if drafts and drafted is not None:
+                    # ★ Commit 16e: what this round drafted gets its cards now, and the turn ends, as with any card.
+                    # The cards are the server's (apply_proposal's), never DeepSeek's; only Mohamed's click applies.
+                    carded = drafted(drafts) or carded
                 if asked is not None:  # no further model call this turn
                     ev.asked(asked)
                     return TurnResult(reply.content, rounds, False, asked)

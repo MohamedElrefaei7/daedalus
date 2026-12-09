@@ -85,3 +85,21 @@ test("the input box completes and suggests no slash command", () => {
   assert.equal(/complete\.js|els\.suggest|\$\("suggest"\)|key === "Tab"/.test(app), false);
   assert.equal(/id="suggest"|type \//.test(html), false);
 });
+
+test("Cancel on a drafted change's card asks for a reason first: only Reject sends, and it rejects", () => {
+  const sent = [];
+  const draft = { ...MERGE, id: "c9", act: "apply_proposal", rejects: true };
+  const v = buildCard(fakeDoc(), draft, (m) => sent.push(m));
+  assert.equal(v.why.hidden, true, "the reason step is hidden until Cancel");
+  v.cancel.listeners.click({ isTrusted: true });
+  assert.deepEqual(sent, [], "one click on Cancel rejects nothing");
+  assert.equal(v.why.hidden, false, "it asks for the reason");
+  v.back.listeners.click({ isTrusted: true });
+  assert.equal(v.why.hidden, true, "Back puts the buttons back");
+  v.cancel.listeners.click({ isTrusted: true });
+  v.reason.value = "  we have one already ";
+  v.why.listeners.submit({ isTrusted: true, preventDefault() {} });
+  assert.deepEqual(sent, [
+    { type: "card_response", id: "c9", choice: "cancel", tick: false, typed: "", reason: "we have one already" },
+  ]);
+});

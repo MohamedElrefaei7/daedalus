@@ -58,3 +58,14 @@ export function fillAsk(composer, text, ref) {
 export function sayMessage(text, ref) {
   return ref ? { type: "say", text, ref: { kind: ref.kind, id: ref.id, title: ref.title } } : { type: "say", text };
 }
+
+// A chat message as a reference container (commit 16e): its id is the server's, from the message itself, so a
+// reload or a take-over (which replays the same messages) gives every message the same reference. ★ Never a
+// counter on the page: the server resolves the id when the chip is sent, and refuses one it doesn't know.
+export function stampMessage(box, m, title) {
+  if (!m || !m.id) return box;
+  box.dataset.refKind = "message";
+  box.dataset.refId = String(m.id);
+  box.dataset.refTitle = String(title).slice(0, 200);
+  return box;
+}

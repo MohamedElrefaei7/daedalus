@@ -184,8 +184,17 @@ def where_is(s: Session, query: str) -> dict[str, Any]:
     return context.where_is(s, query)
 
 
+# Where Mohamed approves what a tool queued depends on the client (commit 16e). In the browser chat the server
+# posts the proposal's card by itself when the turn ends: DeepSeek is never told to send him anywhere else.
+QUEUED = {
+    "terminal": "Nothing is written until Mohamed approves it in the terminal.",
+    "browser": ("Its card appears in Mohamed's chat by itself when your turn ends; nothing is written until he "
+                "clicks Do it on it. Never ask him to approve it anywhere else."),
+}
+
+
 def propose_note(s: Session, source: str, rel_path: str, content: str, summary: str,
-                 vault: str | None = None) -> dict[str, Any]:
+                 vault: str | None = None, client: str = "terminal") -> dict[str, Any]:
     p = tools.propose_note(s, vault or s.active, rel_path, content, source, summary)
     return {
         "id": p.id,
@@ -193,22 +202,23 @@ def propose_note(s: Session, source: str, rel_path: str, content: str, summary: 
         "vault": p.vault,
         "rel_path": p.rel_path,
         "source": p.source,
-        "message": "Queued. Nothing is written until Mohamed approves it in the terminal.",
+        "message": f"Queued as {p.id}. {QUEUED[client]}",
     }
 
 
 def propose_edit(s: Session, source: str, rel_path: str, content: str, summary: str,
-                 vault: str | None = None) -> dict[str, Any]:
+                 vault: str | None = None, client: str = "terminal") -> dict[str, Any]:
     p = tools.propose_edit(s, vault or s.active, rel_path, content, source, summary)
     return {"id": p.id, "status": p.status, "vault": p.vault, "rel_path": p.rel_path, "source": p.source,
             "base_sha256": p.base_sha256,
-            "message": "Queued. Nothing is written until Mohamed approves it in the terminal."}
+            "message": f"Queued as {p.id}. {QUEUED[client]}"}
 
 
-def propose_lesson(s: Session, source: str, rel_path: str, content: str, summary: str) -> dict[str, Any]:
+def propose_lesson(s: Session, source: str, rel_path: str, content: str, summary: str,
+                   client: str = "terminal") -> dict[str, Any]:
     p = tools.propose_lesson(s, rel_path, content, source, summary)
     return {"id": p.id, "status": p.status, "vault": p.vault, "rel_path": p.rel_path, "source": p.source,
-            "message": "Queued in the shared inbox/. Nothing is written until Mohamed approves it in the terminal."}
+            "message": f"Queued as {p.id} in the shared inbox/. {QUEUED[client]}"}
 
 
 # What to do with no precedent depends on who asks: the agent has ask_user; Claude has plans and its own chat.
@@ -228,15 +238,22 @@ def find_precedent(s: Session, topic: str, category: str | None = None, asker: s
     }
 
 
+ANSWERED = {
+    "terminal": "Mohamed answers with /answer {id} <option>",
+    "browser": ("Mohamed sees it in the chat and tells you his answer; then put it on an answer_question card for "
+                "him to confirm"),
+}
+
+
 def ask_user(s: Session, source: str, question: str, category: str, options: list[str],
-             context_refs: list[str]) -> dict[str, Any]:
+             context_refs: list[str], client: str = "terminal") -> dict[str, Any]:
     asked = accept.ask_user(s, source, question, category, options, context_refs)
     p = asked.proposal
     return {
         "id": p.id, "status": p.status, "vault": p.vault, "rel_path": p.rel_path, "source": p.source,
         "question": asked.question, "category": asked.category, "options": list(asked.options),
         "message": (f"Question queued as {p.id}. Your turn ends now: make no more tool calls and don't decide this "
-                    f"yourself. Mohamed answers with /answer {p.id} <option>; his answer becomes an accepted "
+                    f"yourself. {ANSWERED[client].format(id=p.id)}; his answer becomes an accepted "
                     "decision you can then find with find_precedent."),
     }
 
@@ -573,6 +590,13 @@ CODER_DESCRIPTIONS = {
 }
 
 
+# The browser chat (commit 16e): what a propose tool queues gets its card by itself; no "terminal" there.
+IN_THE_TERMINAL = "Mohamed approves it in the terminal"
+ON_ITS_CARD = "Mohamed clicks Do it on its card, which appears in the chat by itself when your turn ends"
+
+
 def description(name: str, source: str, profile: str = "chat") -> str:
-    text = CODER_DESCRIPTIONS.get(name) if profile == "coder" else None
-    return (text or DESCRIPTIONS[name]).replace("{source}", source)
+    text = (CODER_DESCRIPTIONS.get(name) if profile == "coder" else None) or DESCRIPTIONS[name]
+    if profile == "ui":
+        text = text.replace(IN_THE_TERMINAL, ON_ITS_CARD)
+    return text.replace("{source}", source)
