@@ -744,6 +744,16 @@
 - **Tests:** 3 new in `tests/core/test_lint.py`: the check's fixture (an empty root note, `test_each_check_finds_its_one_violation[note-stray]`); the live case (a body link into the shared vault, with an empty stub of the same name at the root: the stub is one error, "1 link resolves to it", and deleting it brings back the `link-dangling`); an empty note in a folder is an error and a written root note a warning.
 - **Proved red** (made, run, restored): the check disabled fails its fixture, the live case, the folder test, and `test_lint_never_writes`; an empty note flagged only at the root fails the folder test; `AGENTS.md` and `CONTEXT.md` not excepted fails the clean world and every fixture (27 tests).
 
+### 2026-12-15 — Commit 16: four Up Next items, and the suite runs on Linux
+
+- **Rule 8 for DeepSeek.** `policy.model_facing(session)` (which replaces the two private `_claude()` copies in `context` and `panels`) gives a session with `deny_secrets` set. The agent keeps its session that way (`Agent.__init__`, `rebuild`, and every `run_tool`), so `read_code`, `read_note`, the listings and `search` refuse or hide listed paths, and the system prompt's practices block leaves out a practice on the list (it would otherwise raise). `/here` reads the focused note as a model-facing session, since the note goes to DeepSeek with the next message. The refusal now says "so no model reads it" (it said "Claude").
+- **`validate_plan`: a red test must be a test file.** `test_*.py` or `*_test.py` (pytest's default `python_files`, the same pattern as `goals.TEST_FILE`). pytest runs any file named on its command line, so a red test in `src/x.py` would pass preflight and the counterfactual, but the whole-suite listing and the final gate never collect it, so nothing would guard it after its task. `submit_plan`'s description says so.
+- **Old venvs are pruned.** `ensure_venv` touches `.daedalus-ready` on every use and, under the project's build flock, removes the project's half-built venvs and those unused for a day. The name must be exactly `<project>-<12 hex>`, so `scratch2-…` is safe from `scratch`, and a symlink is never followed.
+- **Stop ends a sandboxed check at once.** `exec.cancel_check(check)` installs a per-thread check that `spawn` calls every 0.1 s while a child runs. The browser's job thread installs `ui.check_cancel`, so Stop, and the idle shutdown's cancel, SIGKILL the command's group right away. Before, a Stop during a 5-minute `pytest` waited for it, then for the next model call. The loop pauses an iteration stopped during its check (`Cancelled` or Ctrl-C) as `interrupted`, exactly like one stopped during the model call: nothing logged or committed, and the resume commits its edits as `iter NN (interrupted)`. The interrupted log's line is now "Interrupted (Ctrl-C or Stop) before its check finished."
+- **Linux.** This session ran on Linux, where 15 tests failed before any change: 14 runner unit tests that use a fake executor but still asked for `/usr/bin/sandbox-exec`, and `test_context_add_refuses_secrets`, where `KEYS/SERVER.PEM` doesn't exist on a case-sensitive filesystem and got "matches no file". Fixes: `runner.sandbox_exec_present()`, which the sandbox conftest stubs for unmarked tests (a test that points `SANDBOX_EXEC` elsewhere still gets the real check, and `-m sandbox` tests never get the stub); the two `/private/tmp` tests now check `realpath` (and the macOS spelling only on macOS); and `/context add` refuses a secrets-listed path as such whether or not it exists. The live sandbox tests weren't run (no Seatbelt here): run `uv run pytest -m sandbox` on the Mac.
+- **Tests:** 1290 passed, 1 skipped on Linux (14 new). `tests/terminal/test_deepseek_secrets.py` 4 (a `.env` and a `*.PEM` refused and unlisted, and the key never in any request body; a secrets-named note refused and not found by `search`; a secret practice kept out of the prompt, before and after `rebuild`; `/here` refused); 2 red-test cases in `test_plans.py`; `tests/sandbox/test_venv_prune.py` 3; `test_exec.py` 3 (a cancel kills the group and its grandchild within seconds and propagates; the check is per thread and ends with its block; the timeout still applies); `test_loop.py` 1 (Stop during the check pauses, resume goes on to done); `test_chat.py` 1 (the browser's cancel ends a running child at once).
+- **Proved red** (made, run, restored): all four DeepSeek tests fail without the change; both red-test cases fail without the check; pruning removed fails 2 prune tests, and not touching on use fails the third; the job thread without the cancel check leaves the worker alive (`test_stop_ends_a_sandboxed_command_at_once`).
+
 ## Key decisions
 
 - ★ **One command layer, two front ends** (commit 14a). Every slash command is registered once in `daedalus.app.commands` and reaches a screen only through `emit`, `confirm` and `stream`; the REPL and the browser dispatch through the same registry, and a parity test fails if either accepts a command the other doesn't.
@@ -923,11 +933,7 @@ The build plan is complete; review Up Next.
 
 Lint fix proposals, with a source of their own (lint finds; today Mohamed fixes by hand in Obsidian).
 
-Stop during a sandboxed check should end the sandboxed process, not wait for the next model call.
-
 Use the active context set in DeepSeek chat (commit 13 left the DeepSeek prompt alone: a set block would move the cache boundary).
-
-Apply the secrets deny list (rule 8) to the DeepSeek agent's reads too; commit 13 scoped it to Claude.
 
 A read window can mix several Claude conversations served by one daedalus-mcp process (documented in commit 13, not solved).
 
@@ -935,12 +941,12 @@ Let Mohamed grant extra iterations at a check-in.
 
 `--retry` for failed plan tasks.
 
-validate_plan could check that a red_test names a test file (`/run`'s preflight does, at the task's start).
-
 detached processes can outlive a run (sandboxed, low risk).
 
-garbage-collect old venvs.
+run output is sent to DeepSeek; the read denial, not the network denial, is what protects file contents. Rule 8 now covers DeepSeek's reads (commit 16), but a sandboxed `run` can still `cat .env` in the worktree and DeepSeek sees the output.
 
-run output is sent to DeepSeek; the read denial, not the network denial, is what protects file contents.
+An unregistered project's venvs are never pruned (pruning is per project, at `ensure_venv`).
+
+Run the live sandbox tests on the Mac after commit 16 (`uv run pytest -m sandbox`); this session had no Seatbelt.
 
 When accepted practices exceed the 12,000-char cap, filter by project tags (registry `tags = [...]`).
