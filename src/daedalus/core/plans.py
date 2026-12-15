@@ -291,6 +291,9 @@ def _task_errors(session: Session, tasks: Any, cap: float) -> list[str]:
 
 
 RED_TEST_EXAMPLE = '["tests/test_x.py::test_name"]'
+# pytest's default python_files, as goals.TEST_FILE: a file named otherwise runs when named on the command line,
+# but the whole-suite listing and the final gate never collect it, so nothing would guard it after its task.
+RED_TEST_FILE = re.compile(r"(^|/)(test_[^/]*|[^/]*_test)\.py$")
 
 
 def _red_test_errors(session: Session, where: str, raw: Any, creators: set[str]) -> list[str]:
@@ -317,6 +320,9 @@ def _red_test_errors(session: Session, where: str, raw: Any, creators: set[str])
             errors.append(f"{where}.red_test: {item!r} must be relative to the repo root")
         elif not path.endswith(".py"):
             errors.append(f"{where}.red_test: {item!r} must name a .py test file (path.py or path.py::test_name)")
+        elif not RED_TEST_FILE.search(norm):
+            errors.append(f"{where}.red_test: {item!r} isn't a test file: name it test_*.py or *_test.py, so the "
+                          "whole suite collects it (the final gate and the test-ID guards only see those)")
         elif norm != path or parts[0] == ".." or ".." in parts:
             errors.append(f"{where}.red_test: {item!r} must be a plain repo-relative path, with no '..' or './'")
         elif any(p.casefold() == ".git" for p in parts):

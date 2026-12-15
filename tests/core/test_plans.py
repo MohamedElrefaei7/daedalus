@@ -401,6 +401,8 @@ def test_a_text_red_test_gets_its_own_error(pw) -> None:
     ("tests/test_mathx.txt", "must name a .py test file"),
     ("tests/../tests/test_mathx.py", "no '..' or './'"),
     (".git/hooks/test_x.py", "under .git"),
+    ("src/mathx.py::test_x", "isn't a test file: name it test_*.py or *_test.py"),
+    ("tests/conftest.py", "isn't a test file"),
     ("tests/test_nobody.py::test_x", "neither this task nor an earlier one lists it in files"),
 ])
 def test_red_test_entries_are_checked(pw, entry, words) -> None:
