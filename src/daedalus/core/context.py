@@ -25,12 +25,12 @@ import json
 import os
 import re
 from contextlib import closing
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from typing import Any, Iterable
 
 from . import index, notes, queue, tools
 from .links import link_scope, resolve
-from .policy import Op, PolicyError, authorize, hidden, secret_match
+from .policy import Op, PolicyError, authorize, hidden, model_facing, secret_match
 from .registry import SHARED_NAME
 from .session import Area, Session
 
@@ -63,9 +63,6 @@ def order(e: Entry) -> tuple[int, str]:
     return (0 if e.kind == "note" else 1, e.path)
 
 
-def _claude(session: Session) -> Session:
-    """Sets are for Claude, so every check runs as a Claude-facing session: rule 8 (secrets) applies."""
-    return session if session.deny_secrets else replace(session, deny_secrets=True)
 
 
 def _refused(e: PolicyError) -> str:
@@ -173,7 +170,7 @@ def _under_vault(session: Session, rel: str) -> bool:
 
 def dir_files(session: Session, rel_dir: str) -> tuple[list[str], list[dict[str, str]]]:
     """Every tracked file under ``rel_dir`` in the checkout that Claude may read, and the ones skipped (why)."""
-    claude = _claude(session)
+    claude = model_facing(session)
     repo = session.active_repo
     out = tools.git(repo, "--literal-pathspecs", "ls-files", "-z", "--cached", "--", rel_dir.rstrip("/"))
     files, skipped = [], []
@@ -209,7 +206,7 @@ def _code_entry(session: Session, raw: str) -> Resolved:
         raise ContextError(f"{raw!r} is under the checkout's {_vault_dir(session)}/: vault notes go in as notes "
                            f"(e.g. {inner.removesuffix('.md')})")
     try:
-        auth = authorize(session.active_repo / rel, Op.READ, _claude(session))
+        auth = authorize(session.active_repo / rel, Op.READ, model_facing(session))
     except PolicyError as e:
         raise ContextError(f"{raw!r}: {_refused(e)}") from None
     if auth.area is not Area.ACTIVE_REPO:
@@ -227,7 +224,7 @@ def _code_entry(session: Session, raw: str) -> Resolved:
 
 
 def _note_entry(session: Session, raw: str) -> Resolved:
-    claude = _claude(session)
+    claude = model_facing(session)
     try:
         m = tools.resolve_ref(claude, raw)  # ambiguous entries are refused, as with links
         auth = authorize(session.vault_root(m.vault) / m.rel_path, Op.READ, claude)
@@ -252,7 +249,9 @@ def resolve_entry(session: Session, raw: str) -> Resolved:
     if raw.startswith("[["):
         return _note_entry(session, raw)
     rel = _clean_rel(raw)  # an absolute path or '..' is refused here: no note ref has either
-    if (os.path.lexists(session.active_repo / rel) or _under_vault(session, rel)
+    # A path on the secrets list is refused as such, whether or not it exists: on a case-sensitive filesystem
+    # 'KEYS/SERVER.PEM' may not exist, and "matches no file" would hide why it can never be added.
+    if (os.path.lexists(session.active_repo / rel) or _under_vault(session, rel) or secret_match(rel)
                             or any(s.casefold() in (".git", ".obsidian") for s in rel.split("/"))):
         return _code_entry(session, raw)
     try:
@@ -276,7 +275,7 @@ class Changed:
 
 def note_code_paths(session: Session, note_path: str) -> list[str]:
     vault, _, rel = note_path.partition(":")
-    text = authorize(session.vault_root(vault) / rel, Op.READ, _claude(session)).path.read_text("utf-8")
+    text = authorize(session.vault_root(vault) / rel, Op.READ, model_facing(session)).path.read_text("utf-8")
     return tools.code_links(text)
 
 
@@ -434,11 +433,11 @@ def _match_existing(session: Session, have: list[Entry], raw: str) -> Entry | No
 
 def note_text(session: Session, note_path: str) -> str:
     vault, _, rel = note_path.partition(":")
-    return authorize(session.vault_root(vault) / rel, Op.READ, _claude(session)).path.read_text("utf-8")
+    return authorize(session.vault_root(vault) / rel, Op.READ, model_facing(session)).path.read_text("utf-8")
 
 
 def code_text(session: Session, rel: str) -> str:
-    auth = authorize(session.active_repo / rel, Op.READ, _claude(session))
+    auth = authorize(session.active_repo / rel, Op.READ, model_facing(session))
     if auth.area is not Area.ACTIVE_REPO:
         raise ContextError(f"{rel} isn't code in the checkout")
     data = auth.path.read_bytes()
@@ -726,7 +725,7 @@ def _header(kind: str, path: str, chars: int) -> str:
 def read_context(session: Session, reader: Reader) -> dict[str, Any]:
     """The active set's contents in one call, in the stable order, with a header per file. ★ Never cut: a file
     that would pass HARD_CAP is omitted whole and listed by name. Opens a new read window."""
-    claude = _claude(session)
+    claude = model_facing(session)
     window = reader.new_window(session.active)
     current = active(session.active)
     found, skipped = items(claude, current.entries)
@@ -793,7 +792,7 @@ def _context_files(session: Session) -> list[str]:
 def manifest(session: Session, entries: Iterable[Entry]) -> dict[str, Any]:
     """Exploration hints, not contents: the in-set notes' wikilinks and code: links that point outside the set,
     and every CONTEXT.md in the vault and the code."""
-    claude = _claude(session)
+    claude = model_facing(session)
     entries = list(entries)
     catalogs = tools._catalogs(claude)
     projects = [claude.active, *claude.pulled]
@@ -874,13 +873,13 @@ def _title(note) -> str:
 
 
 def _repo_files(session: Session) -> list[str]:
-    return tools.list_files(_claude(session)).files
+    return tools.list_files(model_facing(session)).files
 
 
 def _coded_notes(session: Session) -> list[tuple[str, Any, list[str]]]:
     """(vault:rel, note, code paths) for every active-vault note with code: links. Code paths are relative to
     this project's checkout, so only the active vault's notes count."""
-    claude = _claude(session)
+    claude = model_facing(session)
     out = []
     for rel, _ in sorted(index.walk_markdown(claude.active_vault)):
         if hidden(claude, rel):
@@ -905,7 +904,7 @@ def _norm_code(p: str) -> str | None:
 def where_is(session: Session, query: str) -> dict[str, Any]:
     """Where X is implemented, as ranked candidates with why each was found; no contents. Given a code path,
     the notes that point at it instead."""
-    claude = _claude(session)
+    claude = model_facing(session)
     q = (query or "").strip()
     if not q:
         raise ContextError("where_is needs a query: a name, a feature, or a code path")
@@ -993,7 +992,7 @@ def where_is(session: Session, query: str) -> dict[str, Any]:
 def completions(session: Session) -> list[str]:
     """What /context add can complete to: active-vault note stems (when unique) and vault paths, other vaults'
     notes as vault:path, and the checkout's code files and folders (a folder with a trailing /)."""
-    claude = _claude(session)
+    claude = model_facing(session)
     out: set[str] = set()
     catalogs = tools._catalogs(claude)
     stems: dict[str, int] = {}

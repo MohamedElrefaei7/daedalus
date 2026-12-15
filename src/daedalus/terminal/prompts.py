@@ -22,7 +22,7 @@ from __future__ import annotations
 import re
 
 from daedalus.core import index, notes
-from daedalus.core.policy import Op, authorize
+from daedalus.core.policy import Op, authorize, hidden
 from daedalus.core.registry import SHARED_NAME
 from daedalus.core.session import Session
 
@@ -149,7 +149,7 @@ def practices_block(session: Session) -> str:
     left_out: list[str] = []
     used = 0
     for rel, _ in sorted(index.walk_markdown(root), key=lambda item: item[0]):
-        if not rel.startswith("practices/"):
+        if not rel.startswith("practices/") or hidden(session, rel):  # rule 8: never sent to a model
             continue
         note, _errors = notes.read_note(root / rel, session, strict=False)
         if note.frontmatter.get("status") != "accepted":

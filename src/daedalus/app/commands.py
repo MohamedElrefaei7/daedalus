@@ -25,7 +25,7 @@ from daedalus.core.apply import apply, diff, is_plan_proposal, pending, reject
 from daedalus.core.goals import GoalError
 from daedalus.core.ingest import ingest
 from daedalus.core.lifecycle import LifecycleError, new_project
-from daedalus.core.policy import Op, PolicyError, authorize
+from daedalus.core.policy import Op, PolicyError, authorize, model_facing
 from daedalus.core.registry import SHARED_NAME, RegistryError, load_registry
 from daedalus.core.state import StateError, drop, pull
 from daedalus.core.tools import RefError
@@ -266,7 +266,8 @@ def here(app: App, a: Args) -> None:
         registry = load_registry(app.registry_path)  # fresh, so a vault registered since start is known
     except RegistryError:
         registry = None
-    found = obsidian.active_note(app.session, app.bridge, registry)
+    # The note goes to DeepSeek with the next message, so rule 8 applies as to the agent's own reads.
+    found = obsidian.active_note(model_facing(app.session), app.bridge, registry)
     if isinstance(found, obsidian.Problem):
         dropped = app.attached
         app.attached = None  # a failed /here attaches nothing, not a stale note

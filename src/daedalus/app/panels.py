@@ -10,13 +10,12 @@ from __future__ import annotations
 
 import difflib
 import os
-from dataclasses import replace
 from typing import Any
 
 import yaml
 
 from daedalus.core import context, index, notes, plans, planruns, queue, tools
-from daedalus.core.policy import Op, PolicyError, authorize, secret_match
+from daedalus.core.policy import Op, PolicyError, authorize, model_facing, secret_match
 from daedalus.core.registry import SHARED_NAME
 from daedalus.core.session import Session
 
@@ -28,8 +27,6 @@ class PanelError(ValueError):
     """A panel asked for something that isn't there or can't be shown; the message says which."""
 
 
-def _claude(session: Session) -> Session:
-    return session if session.deny_secrets else replace(session, deny_secrets=True)
 
 
 def _secret_why(rel: str) -> str | None:
@@ -477,7 +474,7 @@ def link_target(link: str) -> str:
 def note(session: Session, ref: str) -> dict[str, Any]:
     """A note by ``vault:path`` or wikilink target, read through the path policy as a Claude-facing session
     (so the secrets list applies here too). The text is returned raw: the server renders it safely."""
-    claude = _claude(session)
+    claude = model_facing(session)
     target = link_target(ref)
     if not target:
         raise PanelError("name a note")

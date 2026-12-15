@@ -21,6 +21,7 @@ Rules (the number is PolicyError.rule):
 
 from __future__ import annotations
 
+import dataclasses
 import fnmatch
 import os
 from dataclasses import dataclass
@@ -103,11 +104,17 @@ def secret_match(rel: str) -> tuple[str, str] | None:
 
 
 def secret_refusal(path: str, hit: tuple[str, str]) -> "PolicyError":
-    return PolicyError(8, path, f"'{hit[0]}' matches the secrets deny list ({hit[1]}), so Claude never reads it")
+    return PolicyError(8, path, f"'{hit[0]}' matches the secrets deny list ({hit[1]}), so no model reads it")
+
+
+def model_facing(session: Session) -> Session:
+    """The session as a model sees it: rule 8 refuses its reads of the deny list, and listings hide them.
+    daedalus-mcp builds every session this way (Claude), and the DeepSeek agent wraps its own (commit 16)."""
+    return session if session.deny_secrets else dataclasses.replace(session, deny_secrets=True)
 
 
 def hidden(session: Session, rel: str) -> bool:
-    """True if ``rel`` is on the deny list and the session is Claude-facing: listing tools leave it out."""
+    """True if ``rel`` is on the deny list and the session is model-facing: listing tools leave it out."""
     return session.deny_secrets and secret_match(rel) is not None
 
 

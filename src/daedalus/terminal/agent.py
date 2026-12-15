@@ -27,6 +27,7 @@ from typing import Any, Callable
 
 from daedalus import toolset
 from daedalus.core import tools
+from daedalus.core.policy import model_facing
 from daedalus.core.schema import DESIGN_CATEGORIES
 from daedalus.core.session import Session
 
@@ -205,7 +206,7 @@ def run_tool(session: Session, name: str, raw_args: str, profile: str = "chat",
             parts.append(f"missing {', '.join(missing)}")
         return ToolOutcome(name, args, False, f"{name}: {'; '.join(parts)}. Allowed: {', '.join(sorted(allowed))}.")
     try:
-        result = call_tool(session, name, args, edit_log, claims)
+        result = call_tool(model_facing(session), name, args, edit_log, claims)
     except Exception as e:
         text = toolset.error_text(e)
         if text is None:
@@ -266,7 +267,9 @@ class Agent:
             raise ValueError(f"unknown agent profile {profile!r}")
         if profile == "coder" and session.worktree is None:
             raise ValueError("the coder profile needs a session with a worktree")
-        self.session = session
+        # ★ Rule 8 for DeepSeek too (commit 16): every tool read and the system prompt see the session as a
+        # model does, so nothing on the secrets deny list is ever sent to DeepSeek.
+        self.session = model_facing(session)
         self.ds = ds
         self.cfg = cfg
         self.session_id = session_id
@@ -275,7 +278,7 @@ class Agent:
         self.run_id, self.run_cap = run_id, run_cap  # a goal run's tag and budget, checked before every call
         self.claims = claims  # report_already_satisfied works only in a plan task's run
         self.tools = TOOLSETS[profile]
-        self.system = system_prompt(session, profile)
+        self.system = system_prompt(self.session, profile)
         self.history: list[dict[str, Any]] = []
         self.tool_calls = 0  # tools run this conversation
         self.proposals: list[str] = []  # ids of proposals made this conversation, in order
@@ -284,8 +287,8 @@ class Agent:
 
     def rebuild(self, session: Session) -> None:
         """Point at a new session (a /pull or /drop) and rebuild the system prompt; history is kept."""
-        self.session = session
-        self.system = system_prompt(session, self.profile)
+        self.session = model_facing(session)
+        self.system = system_prompt(self.session, self.profile)
 
     def one_shot(self, system: str, user: str) -> str:
         """One metered call outside the conversation, with no tools: it can't act, and history is untouched."""
