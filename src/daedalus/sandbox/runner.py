@@ -70,10 +70,14 @@ def child_env(venv: Path, run_tmp: Path) -> dict[str, str]:
     }
 
 
+def sandbox_exec_present() -> bool:
+    return os.access(SANDBOX_EXEC, os.X_OK)
+
+
 def preflight(executor: Executor) -> None:
     global _preflight
     if _preflight is None:
-        if not os.access(SANDBOX_EXEC, os.X_OK):
+        if not sandbox_exec_present():
             _preflight = f"{SANDBOX_EXEC} is missing"
         else:
             try:

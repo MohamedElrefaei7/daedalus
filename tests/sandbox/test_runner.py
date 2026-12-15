@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import os
 import shutil
+import sys
 import tempfile
 from pathlib import Path
 
@@ -77,10 +78,14 @@ def test_a_worktree_under_tmp_appears_as_private_tmp(world, tmp_path, monkeypatc
         fake = FakeExecutor()
         runner.run(session, ["pytest"], wt, executor=fake)
         (call,) = fake.sandboxed
-        assert call.param("WORKTREE") == "/private" + str(wt)
-        assert call.param("WORKTREE_VAULT") == f"/private{wt}/vault"
-        assert call.cwd == Path("/private" + str(wt))
-        assert call.param("RUN_TMP").startswith(("/private/var/", "/private/tmp/"))
+        real = os.path.realpath(wt)  # macOS: /private/tmp/...; on Linux /tmp is real already
+        if sys.platform == "darwin":
+            assert real == "/private" + str(wt)
+            assert call.param("RUN_TMP").startswith(("/private/var/", "/private/tmp/"))
+        assert call.param("WORKTREE") == real
+        assert call.param("WORKTREE_VAULT") == f"{real}/vault"
+        assert call.cwd == Path(real)
+        assert call.param("RUN_TMP") == os.path.realpath(call.param("RUN_TMP"))
     finally:
         shutil.rmtree(wt)
 
@@ -115,12 +120,21 @@ def test_a_worktree_outside_home_needs_no_metadata_rule(tmp_path) -> None:
     assert "(allow file-read-metadata (literal" not in profile.render(inputs)
 
 
-def test_profile_params_resolve_symlinks() -> None:
-    inputs = profile.ProfileInputs(home="/tmp", worktree="/tmp/x", venv="/var/v", run_tmp="/tmp/r",
-                                   python_dirs=("/tmp/py", "/tmp/py"))
+def test_profile_params_resolve_symlinks(tmp_path) -> None:
+    real = Path(os.path.realpath(tmp_path)) / "real"
+    (real / "x").mkdir(parents=True)
+    (real / "v").mkdir()
+    link = tmp_path / "link"
+    link.symlink_to(real)  # as /tmp and /var are on macOS
+    inputs = profile.ProfileInputs(home=str(link), worktree=f"{link}/x", venv=f"{link}/v", run_tmp=f"{link}/r",
+                                   python_dirs=(f"{link}/py", f"{link}/py"))
     p = profile.params(inputs)
-    assert p["HOME"] == "/private/tmp" and p["VENV"] == "/private/var/v" and p["WORKTREE"] == "/private/tmp/x"
+    assert p["HOME"] == str(real) and p["VENV"] == f"{real}/v" and p["WORKTREE"] == f"{real}/x"
     assert [k for k in p if k.startswith("PYTHON_")] == ["PYTHON_0"]  # duplicates collapse
+    if sys.platform == "darwin":
+        mac = profile.params(profile.ProfileInputs(home="/tmp", worktree="/tmp/x", venv="/var/v", run_tmp="/tmp/r",
+                                                   python_dirs=()))
+        assert mac["HOME"] == "/private/tmp" and mac["VENV"] == "/private/var/v"
 
 
 def test_allow_localhost_reallows_loopback_only() -> None:

@@ -15,6 +15,13 @@ It's built with `UV_PROJECT_ENVIRONMENT=<that path> uv sync --frozen
 install would point at your checkout, and tests must import the worktree's code.
 A venv counts as built only once `.daedalus-ready` exists, so a sync that died
 halfway is removed and redone.
+
+Old venvs are pruned (commit 16). Every use touches `.daedalus-ready`, and every
+`ensure_venv` removes the project's other venvs that haven't been used for a day
+(`PRUNE_AFTER_S`), plus any half-built one. Every terminal builds from the same
+checkout's uv.lock, so an older venv is in use only by a run that started before
+the lock changed, and no run lasts longer than an hour (`timeout_s` is at most 3600).
+It all happens under the project's build lock, so a venv being built is never touched.
 """
 
 from __future__ import annotations
@@ -22,7 +29,9 @@ from __future__ import annotations
 import fcntl
 import hashlib
 import os
+import re
 import shutil
+import time
 from pathlib import Path
 
 from .errors import VenvError
@@ -31,6 +40,7 @@ from .exec import Executor
 VENV_ROOT = Path("~/.cache/daedalus/venvs").expanduser()
 READY = ".daedalus-ready"
 SYNC_TIMEOUT_S = 900
+PRUNE_AFTER_S = 24 * 3600  # an unused venv older than this is pruned; a sandboxed run lasts at most an hour
 
 
 def venv_root() -> Path:
@@ -53,13 +63,13 @@ def venv_path(project: str, repo: str | os.PathLike[str]) -> Path:
 def ensure_venv(project: str, repo: str | os.PathLike[str], executor: Executor) -> Path:
     """The project's venv for its current uv.lock, built first if it doesn't exist yet."""
     path = venv_path(project, repo)
-    if (path / READY).is_file():
-        return path
     root = venv_root()
     root.mkdir(parents=True, exist_ok=True)
     with open(root / f".{project}.lock", "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)  # another terminal may be building the same venv
+        prune(project, keep=path)
         if (path / READY).is_file():
+            os.utime(path / READY)  # last used now: prune keeps it
             return path
         if os.path.lexists(path):
             shutil.rmtree(path)  # a half-built venv from a sync that died
@@ -73,6 +83,26 @@ def ensure_venv(project: str, repo: str | os.PathLike[str], executor: Executor) 
             raise VenvError(f"building the {project} venv from uv.lock {why}:\n{done.stderr_tail[-4000:]}")
         (path / READY).write_text(lock_hash(repo) + "\n")
     return path
+
+
+def prune(project: str, keep: Path, now: float | None = None) -> list[Path]:
+    """Remove ``project``'s other venvs: half-built ones, and built ones unused for ``PRUNE_AFTER_S``. The caller
+    holds the project's build lock. Returns what was removed. Another project's venvs are never touched, even one
+    whose name starts with this one's (``scratch`` vs ``scratch2``)."""
+    now = time.time() if now is None else now
+    name = re.compile(re.escape(project) + r"-[0-9a-f]{12}")
+    removed: list[Path] = []
+    for entry in sorted(keep.parent.iterdir()) if keep.parent.is_dir() else ():
+        if entry.name == keep.name or not name.fullmatch(entry.name) or entry.is_symlink() or not entry.is_dir():
+            continue
+        try:
+            stale = now - (entry / READY).stat().st_mtime > PRUNE_AFTER_S
+        except FileNotFoundError:
+            stale = True  # half-built: nobody else is building it, since we hold the lock
+        if stale:
+            shutil.rmtree(entry, ignore_errors=True)
+            removed.append(entry)
+    return removed
 
 
 def base_python_prefix(venv: Path) -> Path | None:
