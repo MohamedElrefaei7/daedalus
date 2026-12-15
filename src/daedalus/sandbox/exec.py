@@ -5,6 +5,11 @@ can kill the whole process group: SIGTERM, up to 2 s for it to exit, then
 SIGKILL. Whatever the outcome, the group is SIGKILLed once the leader is done,
 so a background child can't outlive its run, and the group is confirmed gone.
 Output goes to unnamed temp files, of which the last 200 KB each is kept.
+
+★ Stop ends the run (commit 16). A front end whose stop isn't a signal (the
+browser's Stop, from a worker thread) installs a check with ``cancel_check``;
+while a child runs, spawn calls it every ``POLL_S``, and when it raises, the
+group is killed at once and the exception goes on up, as Ctrl-C's does.
 """
 
 from __future__ import annotations
@@ -14,16 +19,51 @@ import resource
 import signal
 import subprocess
 import tempfile
+import threading
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Mapping, Protocol, Sequence
+from typing import Callable, Iterator, Mapping, Protocol, Sequence
 
 from .errors import RunnerError
 
 TAIL_BYTES = 200 * 1024
 TERM_GRACE_S = 2.0
 GONE_WAIT_S = 3.0
+POLL_S = 0.1  # how often a running child's cancel check is called
+
+_local = threading.local()
+
+
+@contextmanager
+def cancel_check(check: Callable[[], None]) -> Iterator[None]:
+    """For this thread, while the block runs: ``check()`` is called while any child runs, and raising from it
+    kills the child's whole group and propagates."""
+    prev = getattr(_local, "check", None)
+    _local.check = check
+    try:
+        yield
+    finally:
+        _local.check = prev
+
+
+def _wait(proc: subprocess.Popen, timeout_s: float | None) -> None:
+    """proc.wait(timeout_s), calling this thread's cancel check (if any) every POLL_S."""
+    check = getattr(_local, "check", None)
+    if check is None:
+        proc.wait(timeout=timeout_s)
+        return
+    deadline = None if timeout_s is None else time.monotonic() + timeout_s
+    while True:
+        check()
+        step = POLL_S if deadline is None else min(POLL_S, max(0.0, deadline - time.monotonic()))
+        try:
+            proc.wait(timeout=step)
+            return
+        except subprocess.TimeoutExpired:
+            if deadline is not None and time.monotonic() >= deadline:
+                raise
 
 
 @dataclass(frozen=True)
@@ -101,13 +141,13 @@ def spawn(argv: Sequence[str], *, cwd: Path, env: Mapping[str, str], timeout_s: 
         pgid, timed_out = proc.pid, False
         try:
             try:
-                proc.wait(timeout=timeout_s)
+                _wait(proc, timeout_s)
             except subprocess.TimeoutExpired:
                 timed_out = True
                 _signal_group(pgid, signal.SIGTERM)
                 if not _wait_gone(proc, pgid, TERM_GRACE_S):
                     _signal_group(pgid, signal.SIGKILL)
-        finally:  # also on Ctrl-C: the child is in its own session, so it never saw the SIGINT
+        finally:  # also on Ctrl-C or a cancel check: the child is in its own session, so it never saw a SIGINT
             _signal_group(pgid, signal.SIGKILL)
             gone = _wait_gone(proc, pgid, GONE_WAIT_S)
         duration = time.monotonic() - start

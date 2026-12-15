@@ -78,3 +78,63 @@ def test_the_file_size_limit_stops_a_huge_write(tmp_path) -> None:
                  limits=Limits(cpu_s=10, fsize_bytes=1024))
     assert "first 1024" in done.stdout_tail and "EFBIG 27" in done.stdout_tail
     assert Path(target).stat().st_size == 1024
+
+
+# Commit 16: Stop ends the run at once -------------------------------------------------------------
+
+class Stop(Exception):
+    pass
+
+
+def test_a_cancel_check_kills_the_group_at_once_and_propagates(tmp_path) -> None:
+    import pytest
+    from daedalus.sandbox.exec import cancel_check
+
+    pids = tmp_path / "pids"
+    script = ("import subprocess, sys, time\n"
+              "c = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+              f"open({str(pids)!r}, 'w').write(f'{{c.pid}} ' + str(__import__('os').getpid()))\n"
+              "time.sleep(60)\n")
+    start = time.monotonic()
+
+    def check() -> None:
+        if pids.exists() and pids.read_text().strip() and time.monotonic() - start > 0.3:
+            raise Stop()
+
+    with pytest.raises(Stop), cancel_check(check):
+        spawn([sys.executable, "-c", script], cwd=tmp_path, env=ENV, timeout_s=60, limits=None)
+    assert time.monotonic() - start < 5, "the stop waited for the child"
+    for pid in pids_from(pids.read_text()):
+        assert not alive(pid)
+
+
+def test_a_cancel_check_is_per_thread_and_ends_with_its_block(tmp_path) -> None:
+    import threading
+    from daedalus.sandbox.exec import cancel_check
+
+    def never() -> None:
+        raise Stop()
+
+    seen: list[object] = []
+
+    def other() -> None:  # another thread's spawn doesn't see this thread's check
+        seen.append(spawn(["/bin/sh", "-c", "sleep 0.3; echo ok"], cwd=tmp_path, env=ENV, timeout_s=10,
+                          limits=None).stdout_tail)
+
+    with cancel_check(never):
+        t = threading.Thread(target=other)
+        t.start()
+        t.join()
+    assert seen == ["ok\n"]
+    done = spawn(["/bin/sh", "-c", "sleep 0.3; echo ok"], cwd=tmp_path, env=ENV, timeout_s=10, limits=None)
+    assert done.stdout_tail == "ok\n", "the check ended with its block"
+
+
+def test_a_timeout_still_applies_with_a_cancel_check(tmp_path) -> None:
+    from daedalus.sandbox.exec import cancel_check
+
+    with cancel_check(lambda: None):
+        start = time.monotonic()
+        done = spawn([sys.executable, "-c", "import time; time.sleep(60)"], cwd=tmp_path, env=ENV, timeout_s=0.5,
+                     limits=None)
+    assert done.timed_out and time.monotonic() - start < 5

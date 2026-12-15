@@ -366,3 +366,36 @@ def test_the_user_stylesheet_is_served_after_the_built_in_one(gworld, fake) -> N
 
 
 __all__ = ["ORIGIN", "WED_OFF", "render"]
+
+
+def test_stop_ends_a_sandboxed_command_at_once(gworld, fake, tmp_path) -> None:
+    """Commit 16: Stop (cancel) during a job's sandboxed command kills the command's process group at once, not at
+    the next model call. The job runs exec.spawn, as every sandboxed check does."""
+    import sys
+
+    from daedalus.app import frontend
+    from daedalus.sandbox import exec as sandbox_exec
+
+    srv = make_server(gworld, fake)
+    started = tmp_path / "started"
+    outcome: list[BaseException] = []
+
+    def job() -> None:
+        try:
+            sandbox_exec.spawn([sys.executable, "-c", f"open({str(started)!r}, 'w').write('x'); "
+                                "import time; time.sleep(60)"], cwd=tmp_path, env={"PATH": "/usr/bin:/bin"},
+                               timeout_s=60, limits=None)
+        except BaseException as e:
+            outcome.append(e)
+            raise
+
+    t0 = time.monotonic()
+    assert srv.run_job(job)
+    while not started.exists():
+        assert time.monotonic() - t0 < 10, "the command never started"
+        time.sleep(0.02)
+    srv.ui.cancel()
+    srv.worker.join(10)
+    assert not srv.worker.is_alive() and time.monotonic() - t0 < 8
+    assert [type(e) for e in outcome] == [frontend.Cancelled]
+    assert not srv.busy

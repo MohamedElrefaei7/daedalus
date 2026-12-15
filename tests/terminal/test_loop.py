@@ -16,6 +16,7 @@ from core_conftest import git, head, write_note, write_raw
 from fakes import reply_chunks, usage
 from rich.console import Console
 
+from daedalus.app.frontend import Cancelled
 from daedalus.core import accept, queue, worktree
 from daedalus.core.goals import GoalError
 from daedalus.core.session import Session
@@ -474,7 +475,39 @@ def test_ctrl_c_pauses_and_resume_commits_the_edits_as_interrupted(proj, fake) -
                        lessons_reply()]
     done = make_loop(proj, fake, UI(), Runner(pytest_out(passed=2))).resume()
     assert branch_log(proj, done) == ["iter 01 (interrupted)", "iter 02: finish"]
-    assert "Interrupted with Ctrl-C" in (proj.alpha / "logs" / "hello-01.md").read_text()
+    assert "Interrupted (Ctrl-C or Stop) before its check finished" in (proj.alpha / "logs" / "hello-01.md").read_text()
+    assert done["stop_reason"] == "done"
+
+
+class StopDuringCheck(Runner):
+    """The browser's Stop while the check runs: exec's cancel check raises Cancelled out of the runner."""
+
+    def __call__(self, session, argv, wt, **kw) -> RunResult:
+        if "--collect-only" not in argv and self.calls:  # the baseline ran; this is the iteration's check
+            self.calls.append((list(argv), Path(wt), session.protected))
+            raise Cancelled()
+        return super().__call__(session, argv, wt, **kw)
+
+
+def test_stop_during_the_check_pauses_as_interrupted_and_resume_goes_on(proj, fake) -> None:
+    """Commit 16: Stop during a sandboxed check ends it at once (exec.cancel_check) and pauses the run, as Ctrl-C
+    during the model call does; nothing is logged or committed until the resume."""
+    goal(proj)
+    fake.responses += [*turn(("write_code", {"rel_path": "src/wip.py", "content": "wip = 1\n"}))]
+    ui = UI()
+    runner = StopDuringCheck(pytest_out(passed=1, failed=1))
+    state = make_loop(proj, fake, ui, runner).start("hello")
+    assert (state["status"], state["pause"]) == ("paused", "interrupted")
+    assert len(runner.calls) == 2 and state["iterations"] == []
+    assert any("during iteration 1's check; the check was ended" in t for t in ui.said)
+    wt = Path(state["wt_path"])
+    assert git(wt, "status", "--porcelain", "--untracked-files=all").strip() == "?? src/wip.py"
+    assert logs(proj) == []
+
+    fake.responses += [*turn(("write_code", {"rel_path": "src/wip.py", "content": "wip = 2\n"}), done="finish"),
+                       lessons_reply()]
+    done = make_loop(proj, fake, UI(), Runner(pytest_out(passed=2))).resume()
+    assert branch_log(proj, done) == ["iter 01 (interrupted)", "iter 02: finish"]
     assert done["stop_reason"] == "done"
 
 

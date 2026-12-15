@@ -63,6 +63,7 @@ from daedalus.core import queue, worktree
 from daedalus.core.ingest import MAX_INPUT_BYTES
 from daedalus.core.registry import SHARED_NAME, RegistryError, load_registry
 from daedalus.core.state import StateError, load_session, set_active
+from daedalus.sandbox import exec as sandbox_exec
 from daedalus.terminal import ledger, obsidian, planrun
 from daedalus.terminal.agent import Events, ToolOutcome, tool_label
 from daedalus.terminal.config import Config, ConfigError, load_config
@@ -409,7 +410,9 @@ class Server:
         def work() -> None:
             result = None
             try:
-                result = fn()
+                # ★ Stop ends a sandboxed command at once (a check, a preflight), not at the next model call.
+                with sandbox_exec.cancel_check(self.ui.check_cancel):
+                    result = fn()
             except Exception as e:  # noqa: BLE001 - shown, never a crash
                 log.exception("job failed")
                 self.ui.send(p.Error(f"{type(e).__name__}: {e}"))

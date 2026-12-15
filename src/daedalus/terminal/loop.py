@@ -43,6 +43,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Callable, Protocol
 
+from daedalus.app.frontend import Cancelled
 from daedalus.core import goals, queue, tools, worktree
 from daedalus.core.goals import Baseline, Counts, Goal, GoalError
 from daedalus.core.session import Session
@@ -499,7 +500,7 @@ class Loop:
         changes = worktree.uncommitted(s)
         sha = worktree.commit(s, f"iter {nn:02d} (interrupted)") if changes else None
         body = (f"# {state['goal_slug']} — iteration {nn:02d} (interrupted)\n\n- run: {state['run_id']}\n"
-                f"- branch: {state['branch']}\n\nInterrupted with Ctrl-C before the check ran. "
+                f"- branch: {state['branch']}\n\nInterrupted (Ctrl-C or Stop) before its check finished. "
                 + (f"Its edits ({len(changes)} paths) were committed on resume as {sha[:7]}." if sha else
                    "It left no edits.") + "\n")
         tools.write_log(s, f"{state['goal_slug']}-{nn:02d}", body, SOURCE)
@@ -661,15 +662,26 @@ class Loop:
             "exit_code": None, "counts": None, "guards": [], "done": False, "asked": None,
             "rounds_stopped": bool(turn and turn.stopped),
         }
-        if turn is not None and turn.asked:
-            a = turn.asked
-            record["asked"] = a["id"]
-            state["question"] = {"id": a["id"], "vault": a["vault"], "rel_path": a["rel_path"], "delivered": False}
-        elif turn is not None and turn.claimed:  # the goal already holds, says the agent: verified, not trusted
-            record["claim"] = turn.claimed["evidence"]
-            self._check(state, record, claim=True)
-        else:
-            self._check(state, record)
+        try:
+            if turn is not None and turn.asked:
+                a = turn.asked
+                record["asked"] = a["id"]
+                state["question"] = {"id": a["id"], "vault": a["vault"], "rel_path": a["rel_path"],
+                                     "delivered": False}
+            elif turn is not None and turn.claimed:  # the goal already holds, says the agent: verified, not trusted
+                record["claim"] = turn.claimed["evidence"]
+                self._check(state, record, claim=True)
+            else:
+                self._check(state, record)
+        except (KeyboardInterrupt, Cancelled):
+            # ★ Stopped during the check: the sandboxed process was ended at once (exec.cancel_check, or Ctrl-C),
+            # and the iteration pauses as interrupted, exactly as a stop during the model call does.
+            state["status"], state["pause"] = "paused", "interrupted"
+            save(state)
+            self.ui.say(f"Paused {state['run_id']} during iteration {n}'s check; the check was ended. Its edits stay "
+                        f"uncommitted. {_resume(state)} commits them as iter {nn:02d} (interrupted) and goes on.",
+                        "yellow")
+            return "paused"
         record["summary"] = record["summary"] or _one_line(", ".join(edits) or "no changes", 60)
         self._log(state, record, reply, capped)
         changes = worktree.uncommitted(s)
