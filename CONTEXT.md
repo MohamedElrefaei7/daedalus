@@ -957,7 +957,14 @@ A plan's tasks run at the same time, each agent in its own copy of the plan's br
 - **Looked at in headless Chrome** on throwaway clones, with a scripted DeepSeek and the real sandbox: two agents at once, two check-ins open together, both answered, three joins, the final suite; and the same in `/classic`.
 - **Tests:** 1,616 by default, 65 JS, 18 live sandbox. `tests/terminal/test_parallel.py` and `tests/web/test_several.py` are new; their checks really run the tests in each copy.
 - **Breaks, all red and restored:** a write in `owns` but not in the task's `files`; a task cut from main; the branch moved before the joined checks passed; one failure stopping an unrelated task; an answer reaching another agent's check-in; a finished task run again, and a baseline measured again; one of two simultaneous joins lost; a plan reaching main by itself; two agents' events mixed up; a card showing another agent's lint.
-- **Live check:** to do, with Mohamed.
+- **Live check: passed** (2026-12-24, with Mohamed): two agents worked at once, and he's happy with the direction. What the records say about `power-and-mod-v1` (`docs: 18 live check`):
+  - The run took 43 s, from 22:28:27.8 to 22:29:10.9 UTC, and ended `done`.
+  - **Overlap:** tests (t1, 27.9 to 37.4) and backend (t2, 28.0 to 46.3) worked at once for **9.4 s**. t3 (backend, 48.0 to 29:09.3) ran alone: it waited for t1, and then for backend to be free.
+  - **Tries and cost:** tests 1 try, $0.0022. backend 2 tasks, 1 try each, $0.0058 ($0.0027 and $0.0031). $0.0081 in all, 27 model calls, none estimated.
+  - **Joins:** three, none failed; each took about 0.5 to 1.1 s of checks. The final suite passed in 0.5 s.
+  - **Stop: not in the records.** Each task has one batch that ended `done`, no action failed, and no command was cut. So how long Stop took can't be said from this run.
+  - **Not merged:** the run has no `merged_sha`, and `agent/plan-power-and-mod-v1` isn't in main.
+  - **Also seen:** backend tried `ruff check` twice and was refused each time (rule 7): scratch2's `daedalus.toml` allows ruff, but its venv doesn't have it.
 
 ## Key decisions
 
