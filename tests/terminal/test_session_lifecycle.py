@@ -47,7 +47,7 @@ def world(gworld):
 
 def make_repl(w, fake) -> tuple[Repl, io.StringIO]:
     buf = io.StringIO()
-    out = Console(file=buf, width=160, force_terminal=False, color_system=None)
+    out = Console(file=buf, width=1000, force_terminal=False, color_system=None)
     session = load_session(w.registry_path, w.state_path)
     return Repl(session, Config(), fake.client(), out, registry_path=w.registry_path, state_path=w.state_path), buf
 

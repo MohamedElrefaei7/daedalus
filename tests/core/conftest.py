@@ -12,6 +12,7 @@ import hashlib
 import os
 import shutil
 import subprocess
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -50,7 +51,18 @@ DEFAULTS: dict[str, Any] = {
     "applies_to": [],
 }
 
-BENCH_RESULTS: list[str] = []
+# Every helper a test module may import with `from conftest import ...`. pytest binds the name conftest to
+# whichever folder's conftest it imported last, and under xdist that order changes from run to run, so every
+# conftest re-exports exactly this list (`export_helpers`), never a hand-kept subset.
+HELPERS = ("DROP", "TEMPLATES", "REPO", "frontmatter", "note_text", "draft_text", "write_note", "write_raw", "spawn",
+           "git", "git_init", "git_commit_all", "make_project", "make_shared", "write_registry", "tree_hash",
+           "vault_digest", "head", "build_world", "open_world", "World", "clone_tree")
+
+
+def export_helpers(namespace: dict) -> None:
+    """Put every name in HELPERS into another conftest's globals."""
+    for name in HELPERS:
+        namespace[name] = globals()[name]
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -62,23 +74,60 @@ def _index_cache(tmp_path_factory: pytest.TempPathFactory):
 
 
 @pytest.fixture(scope="session", autouse=True)
-def _hermetic_git():
+def _hermetic_git(tmp_path_factory: pytest.TempPathFactory):
     """Ignore the user's global and system git config (hooks paths, signing, ...).
 
+    Every repo and worktree is made from an empty template folder, so none gets git's
+    sample hooks and `description`: about 16 files per repo that no test needs, and
+    tens of thousands across a run to create, copy and delete.
     Child processes inherit this through os.environ.
     """
+    template = tmp_path_factory.mktemp("git-template")
     with pytest.MonkeyPatch.context() as mp:
         mp.setenv("GIT_CONFIG_GLOBAL", os.devnull)
         mp.setenv("GIT_CONFIG_NOSYSTEM", "1")
+        mp.setenv("GIT_TEMPLATE_DIR", str(template))
+        mp.setattr(subprocess.Popen, "__init__", _spawned_git(subprocess.Popen.__init__))
         yield
 
 
+_GIT: dict[str, str | None] = {}
+
+
+def _spawned_git(init):
+    """Start ``git`` with posix_spawn instead of fork: the suite's biggest cost (commit 17.0 follow-up).
+
+    A run starts about 8,500 git processes. Forking a test worker (hundreds of MB mapped) costs ~8 ms of
+    kernel time each; posix_spawn costs ~1 ms. Python 3.13 uses posix_spawn only for a program given by
+    path, with ``close_fds=False`` and no ``cwd``. So for git alone this resolves the path, turns
+    ``cwd=X`` into ``git -C X`` (git documents them as the same), and drops ``close_fds``: Python opens
+    every descriptor non-inheritable (PEP 446), so nothing extra reaches the child. Anything else, and
+    any git call this can't rewrite exactly, starts as before.
+    """
+
+    def wrapped(self, args, *rest, **kw):
+        if (not rest and isinstance(args, list) and args and args[0] == "git" and not kw.get("shell")
+                and kw.get("executable") is None and kw.get("preexec_fn") is None
+                and not kw.get("start_new_session") and not kw.get("pass_fds")):
+            path_env = (kw.get("env") or os.environ).get("PATH", "")
+            if path_env not in _GIT:
+                _GIT[path_env] = shutil.which("git", path=path_env)
+            exe, cwd = _GIT[path_env], kw.get("cwd")
+            if exe and (cwd is None or os.path.isdir(cwd)):
+                args = [exe, *(["-C", os.fspath(cwd)] if cwd is not None else []), *args[1:]]
+                kw = {**kw, "cwd": None, "close_fds": False}
+        return init(self, args, *rest, **kw)
+
+    return wrapped
+
+
 @pytest.fixture(autouse=True)
-def state_root(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> Path:
+def state_root(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
     """A fresh queue (and write lock) per test, so tests never touch ~/.local/state."""
     root = tmp_path_factory.mktemp("state")
     monkeypatch.setattr(queue, "STATE_ROOT", root)
-    return root
+    yield root
+    shutil.rmtree(root, ignore_errors=True)  # here, in this worker, not in one long pass when the run ends
 
 
 def frontmatter(note_type: str, **overrides: Any) -> dict[str, Any]:
@@ -222,9 +271,13 @@ class World:
 
     def snapshot(self) -> dict[str, Any]:
         """Every vault's digest, the checkout's and the worktree's, every repo's HEAD, and every queue status."""
+        from concurrent.futures import ThreadPoolExecutor
+
+        trees = {**self.vaults, "checkout": self.alpha_repo}
+        with ThreadPoolExecutor(len(trees)) as pool:  # each digest mostly waits on its own `git ls-files`
+            digests = dict(zip(trees, pool.map(vault_digest, trees.values())))
         return {
-            "digests": {**{name: vault_digest(v) for name, v in self.vaults.items()},
-                        "checkout": vault_digest(self.alpha_repo), "worktree": tree_hash(self.worktree)},
+            "digests": {**digests, "worktree": tree_hash(self.worktree)},
             "heads": {name: head(r) for name, r in self.repos.items()},
             "queue": queue.statuses(),
         }
@@ -250,19 +303,86 @@ def vault_digest(vault: Path) -> str:
 
 
 def head(repo: Path) -> str:
+    """``git rev-parse HEAD``, read from the repo's files where that's plain (a third of a test world's git calls).
+
+    A branch's sha is in ``.git/<ref>`` or, after ``git gc``, in ``packed-refs``; anything else (a worktree's
+    ``.git`` file, an unborn branch, a symbolic ref) asks git itself.
+    """
+    gitdir = repo / ".git"
+    try:
+        top = (gitdir / "HEAD").read_text().strip()
+        if not top.startswith("ref: "):
+            if len(top) == 40:
+                return top
+        else:
+            ref = top[5:]
+            loose = gitdir / ref
+            if loose.is_file():
+                sha = loose.read_text().strip()
+                if len(sha) == 40:
+                    return sha
+            elif (gitdir / "packed-refs").is_file():
+                for line in (gitdir / "packed-refs").read_text().splitlines():
+                    sha, _, name = line.partition(" ")
+                    if name == ref and len(sha) == 40:
+                        return sha
+    except (NotADirectoryError, FileNotFoundError):
+        pass
     return git(repo, "rev-parse", "HEAD").strip()
 
 
-@pytest.fixture
-def world(tmp_path: Path) -> World:
-    return build_world(tmp_path, real_git=False)
+def _clonefile():
+    """macOS's clonefile(2), or None: one call clones a whole folder tree copy-on-write on APFS."""
+    import ctypes
+
+    try:
+        fn = ctypes.CDLL(None, use_errno=True).clonefile
+    except (AttributeError, OSError):
+        return None
+    fn.argtypes, fn.restype = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint32], ctypes.c_int
+    return fn
+
+
+_CLONEFILE = _clonefile()
+
+
+def clone_tree(src: Path, dst: Path) -> None:
+    """Copy the tree at ``src`` to ``dst`` (which mustn't exist) as cheaply as the filesystem allows.
+
+    On APFS a clone is copy-on-write: what a test writes never reaches ``src``. A world clones in
+    ~1-2 ms; copytree takes 20-50 ms, nearly all of it kernel time that 8 workers contend for.
+    """
+    if _CLONEFILE is not None and _CLONEFILE(os.fsencode(src), os.fsencode(dst), 0) == 0:
+        return
+    shutil.copytree(src, dst, symlinks=True)
 
 
 @pytest.fixture(scope="session")
-def _golden_git_world(tmp_path_factory: pytest.TempPathFactory) -> Path:
+def _golden_world(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    root = tmp_path_factory.mktemp("golden-plain") / "w"
+    root.mkdir()
+    build_world(root, real_git=False)
+    return root
+
+
+@pytest.fixture
+def world(tmp_path: Path, _golden_world: Path) -> World:
+    """Every vault and the worktree, with bare .git/ folders, laid out in ``tmp_path`` itself.
+
+    Built once per session and cloned per test, entry by entry, so ``tmp_path`` stays the world's root.
+    """
+    for entry in sorted(_golden_world.iterdir()):
+        clone_tree(entry, tmp_path / entry.name)
+    return open_world(tmp_path)
+
+
+@pytest.fixture(scope="session")
+def _golden_git_world(tmp_path_factory: pytest.TempPathFactory, _hermetic_git) -> Path:
     root = tmp_path_factory.mktemp("golden") / "w"
     root.mkdir()
-    build_world(root, real_git=True)
+    world = build_world(root, real_git=True)
+    for repo in world.repos.values():  # one pack instead of a loose file per object: far fewer files to copy
+        git(repo, "gc", "-q", "--prune=now")
     return root
 
 
@@ -271,10 +391,10 @@ def gworld(tmp_path: Path, _golden_git_world: Path) -> World:
     """Like ``world``, but every repo is a real git repo with one commit holding everything.
 
     Built once per session and copied per test: a copied repo is a full repo,
-    and copying is ~10x faster than four git inits and commits.
+    and cloning is far faster than four git inits and commits.
     """
     root = tmp_path / "w"
-    shutil.copytree(_golden_git_world, root, symlinks=True)
+    clone_tree(_golden_git_world, root)
     return open_world(root)
 
 
@@ -320,12 +440,11 @@ def open_world(root: Path) -> World:
 
 
 def pytest_terminal_summary(terminalreporter) -> None:
-    if BENCH_RESULTS:
+    """The benchmark's lines, from each test's ``record_property("bench", …)``: under xdist they reach the
+    controller only on the reports."""
+    lines = [value for reports in terminalreporter.stats.values() for r in reports
+             if getattr(r, "when", None) == "call" for key, value in getattr(r, "user_properties", ()) if key == "bench"]
+    if lines:
         terminalreporter.write_sep("-", "daedalus.core benchmark")
-        for line in BENCH_RESULTS:
+        for line in lines:
             terminalreporter.write_line(line)
-
-
-@pytest.fixture(scope="session")
-def bench_results() -> list[str]:
-    return BENCH_RESULTS

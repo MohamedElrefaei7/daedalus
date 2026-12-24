@@ -31,6 +31,7 @@ def commits_since(repo, base) -> int:
 
 def install_hook(repo, body: str = FAILING_HOOK) -> None:
     hook = repo / ".git" / "hooks" / "pre-commit"
+    hook.parent.mkdir(exist_ok=True)  # test repos are made without git's sample hooks
     hook.write_text(body)
     hook.chmod(0o755)
 

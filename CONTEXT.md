@@ -888,6 +888,16 @@ Daedalus is being overhauled from a chat wrapper around one agent into several s
 - CLAUDE.md has a new section, "Where Daedalus is going": the goal, the first roster (orchestrator, backend, tests; a role is a vault note, never a hard-coded list), the orchestrator as the only agent Mohamed talks to, what always needs Mohamed (undecided design decisions, shared practices, merges), condensed items that always carry the server's facts, saved questions for Claude, and projects being general. It says that free working notes are direction, not current behaviour: the path policy and the cards are unchanged until the commit that changes them.
 - Up Next is now the overhaul's order, 18 to 22 and Later; the older items are under "Carried over".
 
+### 2026-12-24 — Faster tests
+
+Mohamed asked for the suite in ~30 s instead of minutes. It took 245 s; two full runs on a free machine now take 38 s and 36 s (1,368 tests). No product code changed and no test was removed.
+
+- **Where the time went:** a full run left ~390,000 files, deleted in one serial pass; each test copied its world file by file (20-50 ms, nearly all kernel time); and ~8,500 `git` calls each forked a large process (~8.5 ms against ~1.2 ms with posix_spawn).
+- **What changed:** pytest-xdist (a new dev dependency) with work stealing; worlds cloned with `clonefile`; an empty git template and packed golden repos; posix_spawn for `git` in tests; passing tests delete their own temp folders; `World.snapshot` runs its five `git ls-files` at once and `head()` reads the ref files. The JS tests run one file per test with exact case counts, and wait on conditions instead of 400 ms sleeps. The SIGTERM test waits a 0.5 s grace and pins the real 2 s.
+- **Order and path assumptions fixed on the way:** partial `conftest` re-exports, a leak test that counted other tests' connections, two consoles that wrapped long temp paths, and a card countdown checked against a moving clock.
+- **The benchmark** takes the fastest search, sampled for up to 3 s, instead of a median; the budgets are unchanged.
+- **What's left** is mostly git work the product really does, so going well under 30 s would mean cutting end-to-end run tests.
+
 ## Key decisions
 
 - ★ **One command layer, two front ends** (commit 14a). Every slash command is registered once in `daedalus.app.commands` and reaches a screen only through `emit`, `confirm` and `stream`; the REPL and the browser dispatch through the same registry, and a parity test fails if either accepts a command the other doesn't.

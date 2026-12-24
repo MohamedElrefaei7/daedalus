@@ -10,15 +10,22 @@ from pathlib import Path
 
 import pytest
 
-JS_TESTS = sorted((Path(__file__).parent / "js").glob("*.test.mjs"))
-JS_CASES = 42  # every case must run: a file that stops loading early would otherwise pass
+JS = Path(__file__).parent / "js"
+# Every case must run: a file that stops loading early would otherwise pass. A new file needs a row here.
+JS_CASES = {"ask": 3, "boot": 4, "cards": 6, "chatlines": 2, "fold": 3, "frontend": 6, "layout": 3, "panels": 7,
+            "pick": 2, "runs": 6}
 
 
-def test_the_page_logic_with_node() -> None:
+def test_every_js_file_has_a_case_count() -> None:
+    assert {f.name.removesuffix(".test.mjs") for f in JS.glob("*.test.mjs")} == set(JS_CASES)
+
+
+@pytest.mark.parametrize("name", sorted(JS_CASES))
+def test_the_page_logic_with_node(name) -> None:
     node = shutil.which("node")
     if node is None:
         pytest.skip("Node isn't installed, so the JS tests (token handoff, completion) didn't run")
-    proc = subprocess.run([node, "--test", "--test-reporter=tap", *map(str, JS_TESTS)], capture_output=True, text=True,
-                          timeout=120, cwd=Path(__file__).parents[2])
+    proc = subprocess.run([node, "--test", "--test-reporter=tap", str(JS / f"{name}.test.mjs")], capture_output=True,
+                          text=True, timeout=120, cwd=Path(__file__).parents[2])
     assert proc.returncode == 0, proc.stdout + proc.stderr
-    assert f"# pass {JS_CASES}" in proc.stdout and "# fail 0" in proc.stdout, proc.stdout
+    assert f"# pass {JS_CASES[name]}\n" in proc.stdout and "# fail 0" in proc.stdout, proc.stdout

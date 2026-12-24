@@ -24,6 +24,8 @@ core_conftest = sys.modules["core_conftest"]
 _index_cache = core_conftest._index_cache
 _hermetic_git = core_conftest._hermetic_git
 state_root = core_conftest.state_root
+core_conftest.export_helpers(globals())  # the helpers test modules import from conftest
+_golden_world = core_conftest._golden_world
 world = core_conftest.world
 
 from daedalus.sandbox import runner  # noqa: E402

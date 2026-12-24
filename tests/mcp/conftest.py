@@ -24,30 +24,10 @@ core_conftest = sys.modules["core_conftest"]
 _index_cache = core_conftest._index_cache
 _hermetic_git = core_conftest._hermetic_git
 state_root = core_conftest.state_root
+core_conftest.export_helpers(globals())  # the helpers test modules import from conftest
 _golden_git_world = core_conftest._golden_git_world
 gworld = core_conftest.gworld
 
-
-# Core helpers, re-exported: core test modules say `from conftest import git`, and pytest binds the
-# name conftest to whichever folder's conftest it imported last, so every conftest offers them.
-DROP = core_conftest.DROP
-TEMPLATES = core_conftest.TEMPLATES
-frontmatter = core_conftest.frontmatter
-note_text = core_conftest.note_text
-write_note = core_conftest.write_note
-write_raw = core_conftest.write_raw
-spawn = core_conftest.spawn
-git = core_conftest.git
-git_init = core_conftest.git_init
-git_commit_all = core_conftest.git_commit_all
-make_project = core_conftest.make_project
-make_shared = core_conftest.make_shared
-write_registry = core_conftest.write_registry
-tree_hash = core_conftest.tree_hash
-vault_digest = core_conftest.vault_digest
-head = core_conftest.head
-build_world = core_conftest.build_world
-open_world = core_conftest.open_world
 
 from mcp_helpers import Mcp, write_state  # noqa: E402
 

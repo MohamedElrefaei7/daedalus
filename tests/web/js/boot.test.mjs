@@ -25,7 +25,8 @@ class FakeSocket {
   close() { this.fire("close", { code: 1000 }); }
 }
 
-function page(url, { accept = (t) => t === TOKEN } = {}) {
+// askMs only bounds how long a tab waits for an answer; one that comes ends the wait at once.
+function page(url, { accept = (t) => t === TOKEN, askMs = 5000 } = {}) {
   const u = new URL(url);
   const store = new Map();
   const sockets = [];
@@ -39,12 +40,19 @@ function page(url, { accept = (t) => t === TOKEN } = {}) {
     makeSocket: () => { const ws = new FakeSocket(accept); sockets.push(ws); return ws; },
     onSocket: () => {},
     onNoToken: () => { s.noToken = true; },
-    askMs: 300,
+    askMs,
   });
   return { s, sockets, store, replaced, close: () => channel.close() };
 }
 
-const settle = () => new Promise((r) => setTimeout(r, 400));
+// Long enough for anything extra the page might send to show up (it would be queued already).
+const quiet = (ms = 50) => new Promise((r) => setTimeout(r, ms));
+async function until(cond, what) {
+  for (const end = Date.now() + 5000; !cond();) {
+    if (Date.now() > end) assert.fail(`timed out waiting for ${what}`);
+    await new Promise((r) => setTimeout(r, 5));
+  }
+}
 
 test("start-up acts on nothing in the URL but the token (A1)", async () => {
   const open = new BroadcastChannel(CHANNEL); // a tab already open shares the token
@@ -59,7 +67,7 @@ test("start-up acts on nothing in the URL but the token (A1)", async () => {
     ]) {
       const p = page(url);
       const ws = await p.s.start();
-      await settle();
+      await quiet();
       p.close();
       assert.ok(ws, url);
       const sent = p.sockets.flatMap((x) => x.sent);
@@ -73,12 +81,12 @@ test("start-up acts on nothing in the URL but the token (A1)", async () => {
 test("take over only from a real click: start-up and script-made events never send it (A1)", async () => {
   const p = page("http://127.0.0.1:5000/#t=" + TOKEN);
   await p.s.start();
-  await settle();
+  await quiet();
   assert.equal(p.s.takeOver({ isTrusted: false }), null);
   assert.equal(p.s.takeOver(undefined), null);
   assert.equal(p.sockets.length, 1);
   p.s.takeOver({ isTrusted: true });
-  await settle();
+  await quiet();
   assert.deepEqual(p.sockets.map((x) => x.sent.map((m) => m.take_over)), [[false], [true]]);
   p.close();
 });
@@ -89,8 +97,8 @@ test("a bogus #t= is dropped once auth fails, and the handoff gets the good toke
   try {
     const p = page("http://127.0.0.1:5000/#t=" + "b".repeat(43));
     await p.s.start();
-    await settle();
-    await settle();
+    await until(() => p.sockets[1]?.sent.length || p.s.noToken, "the second try");
+    await quiet();
     assert.deepEqual(p.sockets.map((x) => x.sent.map((m) => m.token)), [["b".repeat(43)], [TOKEN]]);
     assert.equal(p.store.get(KEY), TOKEN);
     assert.equal(p.s.noToken, undefined, "not stuck");
@@ -101,10 +109,10 @@ test("a bogus #t= is dropped once auth fails, and the handoff gets the good toke
 });
 
 test("a bogus #t= with no tab to ask ends at the no-token banner, not a loop (A3)", async () => {
-  const p = page("http://127.0.0.1:5000/#t=" + "b".repeat(43));
+  const p = page("http://127.0.0.1:5000/#t=" + "b".repeat(43), { askMs: 50 });
   await p.s.start();
-  await settle();
-  await settle();
+  await until(() => p.s.noToken, "the no-token banner");
+  await quiet(150); // three times askMs: a loop would have asked, and opened, again
   assert.equal(p.sockets.length, 1);
   assert.equal(p.s.noToken, true);
   assert.equal(p.store.has(KEY), false);

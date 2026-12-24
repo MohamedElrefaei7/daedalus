@@ -8,6 +8,7 @@ import time
 import uuid
 from pathlib import Path
 
+from daedalus.sandbox import exec as sandbox_exec
 from daedalus.sandbox.exec import TAIL_BYTES, Limits, spawn
 
 ENV = {"PATH": "/usr/bin:/bin"}
@@ -36,11 +37,13 @@ def test_a_timeout_kills_the_leader_and_its_child(tmp_path) -> None:
     assert not alive(child)
 
 
-def test_a_child_that_ignores_sigterm_gets_sigkill(tmp_path) -> None:
+def test_a_child_that_ignores_sigterm_gets_sigkill(tmp_path, monkeypatch) -> None:
+    assert sandbox_exec.TERM_GRACE_S == 2.0  # the documented grace; the test waits a shorter one
+    monkeypatch.setattr(sandbox_exec, "TERM_GRACE_S", 0.5)
     script = "import signal, time\nsignal.signal(signal.SIGTERM, signal.SIG_IGN)\nprint('ready', flush=True)\ntime.sleep(60)\n"
     start = time.monotonic()
     done = spawn([sys.executable, "-c", script], cwd=tmp_path, env=ENV, timeout_s=1, limits=None)
-    assert done.timed_out and 2.5 < time.monotonic() - start < 8  # 1 s, then the 2 s grace, then SIGKILL
+    assert done.timed_out and 1.5 <= time.monotonic() - start < 8  # 1 s, then the whole grace, then SIGKILL
 
 
 def test_a_background_child_never_outlives_a_normal_exit(tmp_path) -> None:

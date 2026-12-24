@@ -23,7 +23,12 @@ daedalus = "daedalus.terminal.repl:main"
 daedalus-mcp = "daedalus.mcp_server:main"
 
 [project.optional-dependencies]
-dev = ["pytest", "reportlab", "python-docx"]
+dev = [
+    "pytest",
+    "reportlab",
+    "python-docx",
+    "pytest-xdist>=3.9.0",
+]
 
 [build-system]
 requires = ["hatchling"]
@@ -34,5 +39,6 @@ packages = ["src/daedalus"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "--durations=10 -m 'not sandbox'"  # the ten slowest always print; live sandbox tests only on request
+addopts = "--durations=10 -m 'not sandbox' -n auto --dist worksteal"  # the ten slowest always print; live sandbox tests only on request; one worker per core (-n0 for one process)
+tmp_path_retention_policy = "failed"  # a passing test's tmp_path is deleted as it ends, in its own worker; failures keep theirs
 markers = ["sandbox: live tests that run the real sandbox-exec (run with -m sandbox; they fail, never skip)"]

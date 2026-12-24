@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 
 import pytest
-from conftest import git, git_commit_all, git_init, make_project, make_shared, tree_hash, write_note, write_raw
+from conftest import clone_tree, git, git_commit_all, git_init, make_project, make_shared, tree_hash, write_note, write_raw
 
 from daedalus.core import lint
 from daedalus.core.lifecycle import obsidian_types_json
@@ -22,10 +22,13 @@ TASK = {"id": "t1", "summary": "add", "files": ["src/app.py"], "red_test": ["tes
 
 
 class World:
-    def __init__(self, root: Path) -> None:
+    def __init__(self, root: Path, build: bool = True) -> None:
         self.root = root
-        self.shared = make_shared(root, real_git=True)
-        self.vault = make_project(root, "alpha", real_git=True)
+        if build:
+            self.shared = make_shared(root, real_git=True)
+            self.vault = make_project(root, "alpha", real_git=True)
+        else:  # already laid out under root (a clone of the session's clean world)
+            self.shared, self.vault = root / "shared", root / "alpha" / "vault"
         self.repo = self.vault.parent
         self.registry_path = root / "vaults.toml"
 
@@ -61,9 +64,18 @@ def clean_world(root: Path) -> World:
     return w
 
 
+@pytest.fixture(scope="module")
+def _golden_clean(tmp_path_factory) -> Path:
+    root = tmp_path_factory.mktemp("lint-golden") / "w"
+    clean_world(root)
+    return root
+
+
 @pytest.fixture
-def world(tmp_path) -> World:
-    return clean_world(tmp_path / "w")
+def world(tmp_path, _golden_clean) -> World:
+    """The clean world, built once per module and cloned per test."""
+    clone_tree(_golden_clean, tmp_path / "w")
+    return World(tmp_path / "w", build=False)
 
 
 def checks(found) -> list[tuple[str, str]]:

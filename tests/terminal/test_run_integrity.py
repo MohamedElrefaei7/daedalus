@@ -32,7 +32,7 @@ def repl_for(proj, fake, runner=None):
     state_file.write_text(json.dumps({"active": "alpha", "pulled": []}))
     buf = io.StringIO()
     r = Repl(load_session(proj.registry_path, state_file), Config(), fake.client(),
-             Console(file=buf, width=200, force_terminal=False, color_system=None),
+             Console(file=buf, width=1000, force_terminal=False, color_system=None),
              registry_path=proj.registry_path, state_path=state_file)
     r.runner = runner or Runner()
     return r, buf

@@ -24,20 +24,10 @@ core_conftest = sys.modules["core_conftest"]
 _index_cache = core_conftest._index_cache
 _hermetic_git = core_conftest._hermetic_git
 state_root = core_conftest.state_root
+core_conftest.export_helpers(globals())  # the helpers test modules import from conftest
 _golden_git_world = core_conftest._golden_git_world
 gworld = core_conftest.gworld
 
-DROP = core_conftest.DROP
-TEMPLATES = core_conftest.TEMPLATES
-frontmatter = core_conftest.frontmatter
-note_text = core_conftest.note_text
-write_note = core_conftest.write_note
-write_raw = core_conftest.write_raw
-git = core_conftest.git
-git_commit_all = core_conftest.git_commit_all
-make_project = core_conftest.make_project
-write_registry = core_conftest.write_registry
-head = core_conftest.head
 
 from fakes import FakeDeepSeek, MemoryKeyring  # noqa: E402
 

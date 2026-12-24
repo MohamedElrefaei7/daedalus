@@ -163,6 +163,8 @@ def test_the_card_says_what_the_command_does(proj, fake) -> None:  # noqa: F811
     """Break 2 target: DeepSeek calls it "tidy up a branch"; the card says it merges, from the real command."""
     world = card_world(proj)
     srv = make_server(proj, fake)
+    now = srv.clock()
+    srv.clock = lambda: now  # the card's time left is checked exactly below, however busy the machine is
     with client(srv) as c, tab(c) as (ws, _):
         seen = ask(fake, ws, "tidy up", act_call("wt_merge", {"slug": "tidy"}, note="tidy up a branch"))
     (card,) = of(seen, "card")

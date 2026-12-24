@@ -125,7 +125,7 @@ Test helpers live in plain modules (`tests/terminal/fakes.py`, `tests/mcp/mcp_he
 pytest binds `conftest` to whichever folder's it imported last. Every conftest re-exports the core helpers.
 ```
 
-Run the tests with `uv run pytest`; `--durations=10` is in the default addopts, so the ten slowest tests always print. The default addopts also deselect the live sandbox tests: run them on purpose with `uv run pytest -m sandbox`. They run the real `sandbox-exec` with scratch2's real venv, and **fail, never skip**, if the sandbox is unavailable.
+Run the tests with `uv run pytest`, which uses every core (pytest-xdist, `--dist worksteal`; `-n0` runs one process, for a debugger or a profile). So **a test never depends on order, on another test's leftovers, or on the length of its temp path**. The test worlds are built once per worker and cloned per test (`clone_tree`, APFS copy-on-write), and `git` starts through posix_spawn in tests only (`_spawned_git`): both are in `tests/core/conftest.py`. Helpers a test imports from `conftest` are listed once, in its `HELPERS`. A few tests have time limits (the search benchmark, lint over 1,000 notes, lock release) and fail on a throttled machine, such as behind a full-screen game; `--durations=10` is in the default addopts, so the ten slowest tests always print. The default addopts also deselect the live sandbox tests: run them on purpose with `uv run pytest -m sandbox`. They run the real `sandbox-exec` with scratch2's real venv, and **fail, never skip**, if the sandbox is unavailable.
 
 ## Templates are the source of truth
 

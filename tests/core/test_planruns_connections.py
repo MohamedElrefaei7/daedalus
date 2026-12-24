@@ -11,6 +11,7 @@ from daedalus.core import planruns
 
 
 def test_plan_run_reads_close_their_connections(state_root) -> None:
+    gc.collect()  # finalize what earlier tests in this process left behind, so only this test's reads are counted
     with warnings.catch_warnings(record=True) as seen:
         warnings.simplefilter("always", ResourceWarning)
         assert planruns.runs("alpha") == [] and planruns.latest("alpha") is None
