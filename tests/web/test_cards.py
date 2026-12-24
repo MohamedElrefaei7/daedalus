@@ -154,7 +154,7 @@ def test_the_tiers_hold_end_to_end(proj, fake, tmp_path) -> None:  # noqa: F811
                            "review_lessons"}, (carded, refused)
     # A card ends the turn: one request per card act, and DeepSeek never saw a result for it but "awaiting".
     bodies = fake.bodies()
-    assert all(b["tools"][-1]["function"]["name"] == "act" for b in bodies)
+    assert all("act" in [t["function"]["name"] for t in b["tools"]] for b in bodies)
 
 
 # The card's words, and who completes it --------------------------------------------------------------------
@@ -182,7 +182,7 @@ def test_deepseek_cant_complete_a_card(proj, fake) -> None:  # noqa: F811
     world = card_world(proj)
     assert [t["function"]["name"] for t in agent.TOOLSETS["ui"]] == list(toolset.AGENT_NAMES)
     srv = make_server(proj, fake)
-    assert [t["function"]["name"] for t in srv.app.agent.tools] == [*toolset.AGENT_NAMES, "act"]
+    assert [t["function"]["name"] for t in srv.app.agent.tools] == [*toolset.AGENT_NAMES, "act", *toolset.ORCHESTRATOR_NAMES]
     with client(srv) as c, tab(c) as (ws, _):
         (card,) = of(ask(fake, ws, "apply it", act_call("apply_proposal", {"id": world["idea"]})), "card")
         tries = [act_call(cmd, args, cid=f"c{n}") for n, (cmd, args) in enumerate([

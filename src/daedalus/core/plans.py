@@ -897,6 +897,7 @@ class DecisionView:
     choice: str
     basis: str
     consequences: str | None = None
+    note: str = ""  # the decision note approval wrote for a new one
 
     @property
     def is_new(self) -> bool:
@@ -945,7 +946,8 @@ def view(text: str, rel_path: str) -> PlanView:
     fm = notes.load_frontmatter(raw)[0] if raw is not None else {}
     slug, n = _parse_rel(rel_path) or (rel_path, 0)
     decisions = tuple(DecisionView(str(d.get("category", "")), str(d.get("choice", "")), str(d.get("basis", "")),
-                                   d["consequences"].strip() if isinstance(d.get("consequences"), str) else None)
+                                   d["consequences"].strip() if isinstance(d.get("consequences"), str) else None,
+                                   str(d.get("note") or ""))
                       for d in fm.get("decisions") or [] if isinstance(d, dict))
     tasks = tuple(TaskView(str(t.get("id", "?")), str(t.get("summary", "")), _strs(t.get("files")),
                            _strs(t.get("red_test")), str(t.get("done_when", "")), t.get("max_iterations"),

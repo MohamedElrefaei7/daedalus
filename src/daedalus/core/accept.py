@@ -28,7 +28,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import activity, gate, messages, notes, queue, tools
+from . import activity, gate, items, messages, notes, queue, tools
 from .apply import Change, apply, apply_changes, repo_for, vault_root
 from .errors import DraftInvalid, ProposalError
 from .policy import Op, authorize
@@ -313,25 +313,48 @@ def _one_line(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[:limit - 1].rsplit(" ", 1)[0] + "…"
 
 
-def answer_message(session: Session, message_id: str, answer: str) -> Decided:
-    """★ Mohamed's answer to an agent's question becomes an accepted decision, in one commit, and then goes to the agent
-    that asked. Until the decision is written the question stays open."""
+def _decide(session: Session, question: str, link: str, answer: str, note: str = "") -> tuple[str, str, str]:
+    """Write one accepted decision, source human, in one commit: (its vault path, his words, the commit)."""
     chosen, _ = parse_answer(answer, [])
+    folder = authorize(session.active_vault / "decisions" / "x.md", Op.USER_ACTION, session).path.parent
+    rel = f"decisions/{_free_name(folder, slugify(question))}"
+    target = authorize(session.active_vault / rel, Op.USER_ACTION, session)
+    text = decision_note(_one_line(question, 90), link, question + (f"\n\n{note}" if note else ""), "", chosen, [])
+    errors = notes.draft_errors(text, target)
+    if errors:
+        raise DraftInvalid(f"{session.active}:{rel}", errors)
+    sha = apply_changes(repo_for(session.registry, session.active), [Change(target.path, text, None)],
+                        summary=f"answer: {_one_line(question, 150)}")
+    return rel, chosen, sha
+
+
+def answer_message(session: Session, wanted: str, answer: str) -> Decided:
+    """★ Mohamed's answer to what agents asked becomes one accepted decision, in one commit, and then goes to every agent
+    whose question is in the item. ``wanted``: the item, or a question in it. Until the decision is written they wait."""
+    with write_lock():
+        item = items.get(messages.get(wanted).item or "") if messages.exists(wanted) else items.get(wanted)
+        asked = [m for m in messages.in_item(item.id) if m.status == messages.WAITING]
+        if item.project != session.active or not item.open or not asked:
+            raise AnswerError(f"{wanted} isn't waiting for an answer in {session.active} (it's {item.status})")
+        others = "\n".join(f"- {m.asker} also asked: {m.text}" for m in asked[1:])
+        rel, chosen, sha = _decide(session, asked[0].text, asked[0].origin or f"[[agents/{asked[0].asker}]]", answer, others)
+        for m in asked:  # ★ one answer, every agent in the group
+            messages.reply(session, m, chosen, messages.MOHAMED, basis=f"[[{rel[:-3]}]]", basis_kind="decision")
+        items.settle(item.id)
+    return Decided(f"{session.active}:{rel}", chosen, sha)
+
+
+def correct(session: Session, message_id: str, correction: str) -> Decided:
+    """★ Mohamed corrects an answer given without him: his words become a decision, and the agent that asked is told."""
     with write_lock():
         m = messages.get(message_id)
-        if m.project != session.active or m.status != messages.WAITING:
-            raise AnswerError(f"question {message_id} isn't waiting for an answer in {session.active} (it's {m.status})")
-        origin = m.origin or f"[[agents/{m.asker}]]"
-        folder = authorize(session.active_vault / "decisions" / "x.md", Op.USER_ACTION, session).path.parent
-        rel = f"decisions/{_free_name(folder, slugify(m.text))}"
-        target = authorize(session.active_vault / rel, Op.USER_ACTION, session)
-        text = decision_note(_one_line(m.text, 90), origin, m.text, "", chosen, [])
-        errors = notes.draft_errors(text, target)
-        if errors:
-            raise DraftInvalid(f"{session.active}:{rel}", errors)
-        sha = apply_changes(repo_for(session.registry, session.active), [Change(target.path, text, None)],
-                            summary=f"answer: {_one_line(m.text, 150)}")
-        messages.reply(session, m, chosen, messages.MOHAMED, basis=f"[[{rel[:-3]}]]")
+        if m.project != session.active or m.status != messages.ANSWERED or m.answered_by == messages.MOHAMED:
+            raise AnswerError(f"{message_id} isn't an answer given without you in {session.active}")
+        rel, chosen, sha = _decide(session, m.text, m.origin or f"[[agents/{m.asker}]]", correction,
+                                   f"{m.answered_by} had answered: {m.answer}")
+        messages.tell_from_mohamed(m, f"I'm correcting an answer you got. You asked: {m.text}\nThe answer is: {chosen}\n"
+                                      f"It's now the decision [[{rel[:-3]}]].")
+        messages.set_corrected(m.id, f"[[{rel[:-3]}]]")
     return Decided(f"{session.active}:{rel}", chosen, sha)
 
 

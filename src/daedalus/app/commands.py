@@ -21,7 +21,7 @@ from typing import Any, Callable
 
 import yaml
 
-from daedalus.core import accept, activity, context, messages, notes, plans, queue, roles, worktree
+from daedalus.core import accept, activity, context, items, messages, notes, plans, queue, roles, worktree
 from daedalus.core.apply import apply, diff, is_plan_proposal, pending, reject
 from daedalus.core.goals import GoalError
 from daedalus.core.ingest import ingest
@@ -49,6 +49,7 @@ HELP = """\
 /add <file>            convert a local .pdf/.docx/.pptx/.xlsx (or .md/.txt) into sources/ and commit it
 /upload <file>         the same as /add (in the browser, drag files onto the chat)
 /answer <id> <n|text>  answer a design question: its option number, or your own answer in quotes
+/correct <id> <text>   correct an answer given without you: it becomes a decision, and the agent is told
 /promote <note> [dir]  accept an inbox draft into the folder its type maps to (e.g. components/)
 /wt new <slug>         a git worktree for the agent, on branch agent/<slug>, from your checkout's HEAD
 /wt list               worktrees: branch, commits ahead, uncommitted changes
@@ -316,10 +317,10 @@ def answer(app: App, a: Args) -> None:
     change_id, _, text = a.rest.partition(" ")
     if not change_id or not text.strip():
         raise ValueError('usage: /answer <question-id> <option-number | "free text">')
-    if messages.exists(change_id):  # an agent's question (commit 19a)
+    if messages.exists(change_id) or items.exists(change_id):  # what agents asked (commit 19)
         made = accept.answer_message(app.session, change_id, text)
         app.plain(f"answered: {made.chosen}")
-        app.plain(f"accepted {made.decision_ref} (source: human) in commit {made.commit_sha[:7]}; it goes to the agent "
+        app.plain(f"accepted {made.decision_ref} (source: human) in commit {made.commit_sha[:7]}; it goes to every agent "
                   "that asked")
         return
     done = accept.answer_question(app.session, change_id, text)
@@ -328,6 +329,16 @@ def answer(app: App, a: Args) -> None:
     app.plain(f"answered {done.question_ref}: {done.chosen}")
     app.plain(f"accepted {done.decision_ref} (source: human); one commit, {done.commit_sha[:7]}, "
               "holds the decision and the answered question.")
+
+
+@command("/correct")
+def correct(app: App, a: Args) -> None:
+    """★ Mohamed's alone (commit 19b): his correction of an answer given without him."""
+    mid, _, text = a.rest.partition(" ")
+    if not mid or not text.strip():
+        raise ValueError("usage: /correct <question-id> <what the answer should have been>")
+    made = accept.correct(app.session, mid, text)
+    app.plain(f"accepted {made.decision_ref} (source: human) in commit {made.commit_sha[:7]}; the agent that asked is told")
 
 
 @command("/promote")

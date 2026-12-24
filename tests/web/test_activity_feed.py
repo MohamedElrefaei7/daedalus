@@ -26,7 +26,7 @@ from test_plans import BODY, good, plan_world  # noqa: E402
 
 from daedalus import activity_cli, toolset  # noqa: E402
 from daedalus.app import picker  # noqa: E402
-from daedalus.core import activity, messages  # noqa: E402
+from daedalus.core import activity, messages, planruns  # noqa: E402
 from daedalus.mcp_server import build_server  # noqa: E402
 from daedalus.terminal.agent import PROFILES, Agent  # noqa: E402
 from daedalus.terminal.config import Config  # noqa: E402
@@ -79,7 +79,16 @@ CODER = {
     "tell": ({"to": "tests", "text": "It's add()."}, ("ask", "agent", "tests")),
     "report_already_satisfied": ({"evidence": "it passes"}, ("state", None, None)),
 }
-UI_TOOLS = {**CHAT, "act": ({"command": "lint", "args": {}}, ("state", "command", "lint"))}
+ASKED = "00000000000000000000aq"  # the question the orchestrator's tools are about
+UI_TOOLS = {
+    **CHAT, "act": ({"command": "lint", "args": {}}, ("state", "command", "lint")),
+    "answer": ({"question": ASKED, "text": "SQLite", "basis": "[[storage-engine]]"}, ("answer", "agent", "backend")),
+    "escalate": ({"questions": [ASKED], "summary": "Which?"}, ("ask", "agent", "mohamed")),
+    "save_for_claude": ({"question": ASKED, "why": "it planned this"}, ("ask", "agent", "claude")),
+    "tell": ({"role": "tests", "text": "It's add()."}, ("ask", "agent", "tests")),
+    "read_messages": ({}, ("read", None, None)),
+    "brief": ({"text": "Two tasks."}, ("state", None, None)),
+}
 PICKER = {
     "where_is": ({"query": "mathx"}, ("search", "folder", ".")),
     "search_notes": ({"query": "storage"}, ("search", "folder", "alpha:")),
@@ -184,6 +193,13 @@ def test_every_picker_tool_is_recorded(pw, fake, tool) -> None:
 def test_every_browser_tool_is_recorded(pw, fake, tool) -> None:
     args, want = UI_TOOLS[tool]
     srv = make_server(pw, fake)
+    if tool in toolset.ORCHESTRATOR_NAMES:
+        with activity.mohamed():
+            m = messages.ask(pw.session, messages.Place("alpha", "backend", "r", 1), "orchestrator", "Which database?")
+            if tool == "brief":
+                planruns.create(plan_change_id="p", project="alpha", slug="s", version=1, branch="b", worktree_path="/w",
+                                wt_slug="w", task_rows=[])
+        args = json.loads(json.dumps(args).replace(ASKED, m.id))
     fake.responses += [reply_chunks(tool_calls=[{"name": tool, "args": args}]), reply_chunks("done")]
     alone(srv.app.ask, "go")
     check(tool, "orchestrator", want)

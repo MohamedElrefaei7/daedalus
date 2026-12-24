@@ -41,7 +41,9 @@
     <button id="stop" type="button" class="btn" hidden>Stop</button>
     <button id="window-close" type="button" aria-label="Close">×</button>
   </div>
-  <section id="waiting" hidden><h3 id="waiting-title"></h3><div id="waiting-list"></div></section>
+  <section id="waiting" hidden><h3 id="waiting-title"></h3><div id="items"></div><div id="waiting-list"></div></section>
+  <p id="brief" hidden></p>
+  <details id="answered" hidden><summary id="answered-title"></summary><div id="answered-list"></div></details>
   <div id="log" tabindex="0"></div>
   <form id="composer" autocomplete="off" hidden>
     <textarea id="input" rows="1" aria-label="Message the orchestrator" placeholder="Message the orchestrator"></textarea>

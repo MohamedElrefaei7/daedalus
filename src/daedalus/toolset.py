@@ -49,7 +49,10 @@ CODER_NAMES = NAMES[:8] + ("edit_code", "write_code", "delete_code", "run", "fin
                            "report_already_satisfied")
 # ★ An answering call (commit 19a): it reads and it replies. It can't ask, so no circle of agents can wait on each other,
 # and it can't write, run or act, so a question can't make an agent do anything.
-ANSWER_NAMES = NAMES[:7] + ("find_precedent", "reply")
+READ_NAMES = NAMES[:7] + ("find_precedent",)
+ANSWER_NAMES = READ_NAMES + ("reply",)
+# The orchestrator's own (commit 19b), in the browser's chat and in its event turns; app.orchestrator runs them.
+ORCHESTRATOR_NAMES = ("answer", "escalate", "save_for_claude", "tell", "brief", "read_messages")
 CODE_TOOLS = ("edit_code", "write_code", "delete_code", "run")
 
 RUN_STDOUT_CHARS = 20_000  # what the model sees of a run: the end, where pytest puts its summary
@@ -239,6 +242,7 @@ NO_PRECEDENT = {
     "worker": ("No precedent. Don't decide a design choice yourself: ask the orchestrator, with ask, and say what the "
                "options are."),
     "answer": "No precedent. Don't decide a design choice: reply that you don't know, with known set to false.",
+    "event": "No precedent. If the plan doesn't settle it either, it's Mohamed's: use escalate.",
     "claude": ("No precedent. In a plan, give this decision basis \"new\": Mohamed sees every new decision before "
                "approving, and approval makes it binding. Outside a plan, ask him in this chat before deciding."),
 }

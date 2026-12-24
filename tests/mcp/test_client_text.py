@@ -173,13 +173,19 @@ def deepseek_texts(profile: str) -> list[str]:
         texts += [toolset.NO_PRECEDENT["worker"], agent.NOT_RUN_ASK]
     if profile == "answer":
         texts += [toolset.NO_PRECEDENT["answer"], agent.NOT_RUN_REPLY]
+    if profile == "event":
+        texts.append(toolset.NO_PRECEDENT["event"])
     specs = list(agent.TOOLSETS[profile])
-    if profile == "ui":  # commit 16a: act, its description generated from the acts, and the playbook's template
-        from daedalus.app import acts
+    if profile in ("ui", "event"):  # commit 16a: act, its description generated from the acts, and the playbook's template
+        from daedalus.app import acts, orchestrator
         from daedalus.core import playbook
 
-        specs.append(acts.tool_spec())
-        texts += [agent.NOT_RUN_CARD, playbook.template_text(), acts.STALE]
+        specs += [acts.tool_spec(), *orchestrator.SPECS]
+        texts += [agent.NOT_RUN_CARD, acts.STALE]
+        if profile == "ui":  # an event turn gets it too, and is told that its drafting part is the chat's
+            texts.append(playbook.template_text())
+        else:
+            assert "drafting and editing notes doesn't apply here" in prompts.EVENT_PREAMBLE
     if profile == "picker":  # commit 16b: every tool is the picker's own
         from daedalus.app import picker
 
@@ -200,7 +206,7 @@ def test_each_deepseek_profile_hears_only_about_its_own_tools() -> None:
     from daedalus.app import picker
 
     own = {**{p: set(agent.PROFILES[p]) for p in agent.PROFILES}, "picker": set(picker.SPECS)}
-    for profile in ("chat", "coder", "answer", "ui", "picker"):
+    for profile in ("chat", "coder", "answer", "ui", "event", "picker"):
         texts = deepseek_texts(profile)
         assert len(texts) > 7
         problems = leaks(f"deepseek-{profile}", texts, own[profile])

@@ -35,7 +35,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable
 
-from daedalus.core import context, notes, plans, planruns, queue, scope, worktree
+from daedalus.core import context, items, messages, notes, plans, planruns, queue, scope, worktree
 from daedalus.core.apply import diff as proposal_diff
 from daedalus.core.apply import is_plan_proposal
 from daedalus.core.registry import PROJECT_NAME, SHARED_NAME
@@ -416,7 +416,31 @@ def _d_run(a: dict[str, Any], app: "App") -> str:
             f"{'s' if len(fields) != 1 else ''}, several at once where they can be, on agent/plan-{pv.slug}-v{pv.version}, spending real money.")
 
 
+def _asked_item(ident: str) -> "items.Item | None":
+    """What agents asked that waits for Mohamed (commit 19): the item, by its id or a question's in it."""
+    if messages.exists(ident):
+        ident = messages.get(ident).item or ""
+    return items.get(ident) if items.exists(ident) else None
+
+
+def _f_answer(a: dict[str, Any], app: "App") -> list[str]:
+    if (i := _asked_item(a["id"])) is not None:
+        return [describe.question_fact(m.asker, m.task, m.text) for m in messages.in_item(i.id)]
+    return proposal_diff(_proposal(a["id"]).id).splitlines()[:40]
+
+
+def _bind_answer(a: dict[str, Any], app: "App") -> Any:
+    if (i := _asked_item(a["id"])) is not None:
+        return {"item": i.id, "status": i.status, "questions": [(m.id, m.status) for m in messages.in_item(i.id)]}
+    return _bind_proposal(a, app)
+
+
 def _d_answer(a: dict[str, Any], app: "App") -> str:
+    if (i := _asked_item(a["id"])) is not None:
+        if not i.open or i.project != app.session.active:
+            raise ActRefused(f"{a['id']} isn't waiting for an answer")
+        return (f"Answer what the agents asked with \"{a['answer']}\": this writes an accepted decision (source: you), and it "
+                "goes to every agent that asked.")
     return (f"Answer the question {a['id']} with \"{a['answer']}\": this writes an accepted decision (source: you) "
             "and marks the question answered, in one commit.")
 
@@ -601,11 +625,11 @@ _act(Act("wt_new", ("/wt",), "card", "Create a worktree and branch agent/<slug> 
          lambda a, app: {"head": _git(app.session.active_repo, "rev-parse", "HEAD"),
                          "taken": sorted(worktree.records(app.session.active))}))
 _act(Act("answer_question", ("/answer",), "card",
-         "Answer a design question: its option number, or Mohamed's own words. Writes an accepted decision.",
+         "Answer a design question, or an item of agents' questions that waits for Mohamed: an option's number, or his own "
+         "words. Writes an accepted decision.",
          _obj({"id": _ID, "answer": _LINE}, ("id", "answer")),
          lambda a: f"/answer {a['id']} " + (a["answer"] if a["answer"].isdigit() else _q(a["answer"])),
-         _d_answer, lambda a, app: [line for line in proposal_diff(_proposal(a["id"]).id).splitlines()[:40]],
-         _bind_proposal))
+         _d_answer, _f_answer, _bind_answer))
 _act(Act("promote_draft", ("/promote",), "card", "Accept an inbox draft into the folder its type maps to.",
          _obj({"note": _LINE, "folder": _NAME}, ("note",)),
          lambda a: f"/promote {_q(a['note'])}" + (f" {a['folder']}" if a.get("folder") else ""), _d_promote,
@@ -669,7 +693,7 @@ NEVER_CONTROLS = ("answering a check-in", "the acceptance tick", "typing a branc
 
 
 # ★ Commands with no act on purpose (commit 18b): roles are Mohamed's, so DeepSeek can't even prepare a card for one.
-MOHAMEDS = ("/agent",)
+MOHAMEDS = ("/agent", "/correct")
 
 
 def uncovered(registry: dict | None = None) -> list[str]:
@@ -764,11 +788,8 @@ class _Capture:
 def run_free(app: "App", act: Act, args: dict[str, Any], registry: dict | None = None) -> tuple[bool, str]:
     """Run a free act through the one registry, its output captured for DeepSeek."""
     cap = _Capture(app.ui)
-    saved, app.ui = app.ui, cap  # type: ignore[assignment]
-    try:
+    with app.showing_on(cap):  # this thread only: agents at work beside it still show what they do
         commands.dispatch(app, act.line(args), registry)
-    finally:
-        app.ui = saved
     text = "\n".join(cap.lines).strip()
     if len(text) > OUTPUT_MAX:
         text = text[:OUTPUT_MAX] + f"\n[cut: {len(text):,} characters; ask for less]"

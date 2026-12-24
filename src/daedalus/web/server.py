@@ -34,6 +34,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import contextlib
+import contextvars
 import fcntl
 import hmac
 import json
@@ -58,7 +59,8 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from python_multipart.multipart import MultipartParser, parse_options_header
 
 from daedalus import secrets
-from daedalus.app import acts, commands, describe, frontend, panels, picker, refs, startup, workspace
+from daedalus.app import acts, commands, describe, frontend, panels, picker, refs, startup, waiting, workspace
+from daedalus.app.orchestrator import Orchestrator
 from daedalus.app.state import App
 from daedalus.core import activity, context, lint, playbook, queue, roles, worktree
 from daedalus.core.ingest import MAX_INPUT_BYTES
@@ -141,6 +143,9 @@ class WebEvents(Events):
     def reading(self, reading: Reading) -> None:
         self.ui.send(p.Usage(reading.estimated, reading.input_tokens, reading.cached_tokens, reading.output_tokens,
                              reading.reasoning_tokens, reading.call_usd, render(reading)))
+        if self.ui.server.app.plan_runner is not None:  # agents are calling beside it: one meter for all of them
+            self.ui.live_reading("chat", reading if reading.estimated else None)
+            return
         self.ui.send_meter(session_meter(self.ui.server.app.cfg, self.base, self.today_before, reading))
 
     def call_done(self, reply: Reply, reading: Reading) -> None:
@@ -237,6 +242,27 @@ class PickerEvents(WebEvents):
         pass
 
 
+class Capture:
+    """One command's output: its HTML, the same as plain text (for DeepSeek), and whether it was refused."""
+
+    def __init__(self, tee: bool) -> None:
+        self.tee = tee  # still shown in the chat too (a card that runs live: a plan run, /end)
+        self.html_parts: list[str] = []
+        self.text_parts: list[str] = []
+        self.failed = False
+
+    @property
+    def html(self) -> str:
+        return "".join(self.html_parts)
+
+    @property
+    def text(self) -> str:
+        return "\n".join(self.text_parts).strip()
+
+
+_capture_here: contextvars.ContextVar[Capture | None] = contextvars.ContextVar("daedalus_capture_here", default=None)
+
+
 class WebUI:
     """``frontend.Frontend`` for the browser. Called from the worker thread; every event crosses to the server's
     event loop, which sends it to the live tab."""
@@ -251,29 +277,43 @@ class WebUI:
         self.parallel = True  # a plan's tasks may run at once: the page shows each agent on its own
         self._live: dict[str, Reading] = {}  # the calls running now, by task (TaskEvents)
         self._settled = None  # the ledger's totals beside them
-        self.capture: list[str] | None = None  # a panel action's output, for its panel rather than the chat
-        self.capture_failed = False
-        self.capture_text: list[str] = []  # the same output as plain text: an action card's result, for DeepSeek
-        self.tee = False  # captured and still shown in the chat (a card that runs live: a plan run, /end)
+        self.capture: Capture | None = None  # the job's output, for a panel or a card rather than the chat
+        self.held_count = 0  # agents waiting for an answer from Mohamed's list
         # The loop's last progress of each kind: a check-in's facts. ★ By thread, so one agent's check-in never shows
         # another's facts.
         self.progress: dict[tuple[int, str], dict] = {}
         self.preset: tuple[str, str] | None = None  # (the exact prompt, the answer): the approval tick, once
 
-    def start_capture(self, preset: tuple[str, str] | None = None, tee: bool = False) -> None:
+    @contextlib.contextmanager
+    def capturing(self, preset: tuple[str, str] | None = None, tee: bool = False, beside: bool = False):
+        """What a command shows, for its panel or card. ``beside``: a command that runs while a plan does, so only
+        this thread's output is its own; otherwise everything the job shows, its agents' threads included."""
+        cap = Capture(tee)
+        if beside:
+            with activity._set(_capture_here, cap):
+                yield cap
+            return
         with self._lock:
-            self.capture, self.capture_failed, self.preset = [], False, preset
-            self.capture_text, self.tee = [], tee
+            self.capture, self.preset = cap, preset
+        try:
+            yield cap
+        finally:
+            with self._lock:
+                self.capture = self.preset = None
 
-    def stop_capture(self) -> tuple[str, bool]:
+    @contextlib.contextmanager
+    def held(self, agent: str):
+        """An agent waits for Mohamed's answer (commit 19b)."""
         with self._lock:
-            out, failed = "".join(self.capture or []), self.capture_failed
-            self.capture, self.capture_failed, self.preset, self.tee = None, False, None, False
-        return out, failed
+            self.held_count += 1
+        try:
+            yield
+        finally:
+            with self._lock:
+                self.held_count -= 1
 
-    def captured_text(self) -> str:
-        """What the last capture showed, as plain text (read after stop_capture)."""
-        return "\n".join(self.capture_text).strip()
+    def stopping(self) -> bool:
+        return self.server.closing or self.cancelled.is_set()
 
     def send(self, msg: p.Message) -> None:
         self.server.post(msg.to_json())
@@ -294,12 +334,13 @@ class WebUI:
             return
         rendered = html_render.event(event)
         with self._lock:
-            if self.capture is not None:
-                self.capture.append(rendered)
-                self.capture_text.append(frontend.plain_text(event))
+            cap = _capture_here.get() or self.capture
+            if cap is not None:
+                cap.html_parts.append(rendered)
+                cap.text_parts.append(frontend.plain_text(event))
                 if isinstance(event, frontend.Say) and "red" in event.style.split():
-                    self.capture_failed = True  # dispatch shows every refusal in red
-                if not self.tee:
+                    cap.failed = True  # dispatch shows every refusal in red
+                if not cap.tee:
                     return
         self.send(p.Notice(rendered))
 
@@ -377,7 +418,7 @@ class WebUI:
 
     def waiting(self) -> bool:
         """Everything still running waits for Mohamed: an agent that's asking, with no other at work beside it."""
-        return bool(self.open) and not self.server.app.others_working()
+        return bool(self.open or self.held_count) and not self.server.app.others_working()
 
     def open_requests(self) -> list[p.ConfirmRequest]:
         with self._lock:
@@ -416,12 +457,16 @@ class Server:
             playbook.seed(self.app.session.registry)
         except Exception as e:  # noqa: BLE001 - the prompt says there's no playbook; the chat still works
             log.warning("couldn't seed %s: %s", playbook.NAME, e)
+        self.orchestrator = self.app.orchestrator = Orchestrator(self.app, self.ui.stopping)  # commit 19b
+        self.app.running_changed = self.post_status
+        self.chatting = False  # a chat turn beside a running plan
+        self.beside: set[threading.Thread] = set()
+        self.busy = False
         self.app.use_actor(cards.Actor(self))
         self.live: WebSocket | None = None
         self.tabs: set[WebSocket] = set()
         self.last_active = clock()
         self.worker: threading.Thread | None = None
-        self.busy = False
         self.closing = False
         self.exit_reason: str | None = None
         self.on_exit: Callable[[], None] = lambda: None
@@ -541,12 +586,12 @@ class Server:
     def run_job(self, fn: Callable[[], Any], after: Callable[[Any], None] | None = None,
                 start: Callable[[], None] | None = None) -> bool:
         with self._job_lock:
-            if self.busy or self.closing:
+            if self.busy or self.chatting or self.closing:
                 return False
             self.busy = True
         self.ui.cancelled.clear()
         self.ui._settled = None
-        self.ui.send(p.Status(True))
+        self.post_status()
         if start is not None:
             start()
 
@@ -568,7 +613,7 @@ class Server:
                     self.busy = False
                     self.lint_due = True
                     self.last_active = self.clock()
-                    self.ui.send(p.Status(False))
+                    self.post_status()
             if after is not None:
                 after(result)
 
@@ -579,7 +624,65 @@ class Server:
     def say(self, text: str, said: Callable[[], dict] | None = None, typed: str | None = None) -> bool:
         """``said`` (commit 16e): the chat's echo of Mohamed's message, posted once the job is taken, before any of
         the reply, so its place in the transcript is fixed."""
-        return self.run_job(lambda: self.app.ask(text, said=typed), start=(lambda: self.post(said())) if said else None)
+        lane, start = self.orchestrator.lane, (lambda: self.post(said())) if said else None
+
+        def fn() -> None:
+            with lane.turn(mohamed=True):
+                self.app.ask(text, said=typed)
+
+        lane.expect()  # ★ from now on no event turn starts before his
+        if self.run_job(fn, start=start) or (self.talk and self.run_beside(fn, start=start, chat=True)):
+            return True
+        lane.forget()
+        return False
+
+    @property
+    def talk(self) -> bool:
+        """A plan is running and the chat is free, so Mohamed can talk to the orchestrator beside it."""
+        return self.busy and self.app.plan_runner is not None and not self.chatting
+
+    def post_status(self) -> None:
+        self.ui.send(self.status())
+
+    def status(self) -> p.Status:
+        return p.Status(self.busy or self.chatting, self.talk)
+
+    def run_beside(self, fn: Callable[[], Any], after: Callable[[Any], None] | None = None,
+                   start: Callable[[], None] | None = None, chat: bool = False) -> bool:
+        """What doesn't wait for a running plan: Mohamed's answers, and his chat (one message at a time)."""
+        with self._job_lock:
+            if self.closing or (chat and self.chatting):
+                return False
+            self.chatting = self.chatting or chat
+        if chat:
+            self.post_status()
+        if start is not None:
+            start()
+
+        def work() -> None:
+            result = None
+            try:
+                with activity.mohamed(), stopping(self.ui.cancelled):
+                    result = fn()
+            except Exception as e:  # noqa: BLE001 - shown, never a crash
+                log.exception("a command beside a run failed")
+                self.ui.send(p.Error(f"{type(e).__name__}: {e}"))
+            finally:
+                try:
+                    self.check_changes()
+                    self.wake_feed()
+                finally:
+                    self.beside.discard(threading.current_thread())
+                    if chat:
+                        self.chatting = False
+                        self.post_status()
+            if after is not None:
+                after(result)
+
+        thread = threading.Thread(target=work, name="daedalus-ui-beside", daemon=True)
+        self.beside.add(thread)
+        thread.start()
+        return True
 
     def message_id(self, role: str, text: str) -> str:
         """A new chat message's id: ``m-<n>``, unique for this server, kept with its text (the last TRANSCRIPT)."""
@@ -602,7 +705,9 @@ class Server:
     def run_action(self, aid: str, name: str, line: str, preset: tuple[str, str] | None = None,
                    capture: bool = True) -> bool:
         """A panel action: its slash command, dispatched through the one registry; its output goes to the panel
-        (``capture``), or, for a plan run, to the chat and the live view as a typed /run's would."""
+        (``capture``), or, for a plan run, to the chat and the live view as a typed /run's would. ★ Answering an agent
+        doesn't wait for the plan that waits for the answer (``BESIDE``)."""
+        beside = name in BESIDE
         if not capture:
             def run_live() -> tuple[str, bool]:
                 commands.dispatch(self.app, line, self.registry)
@@ -612,18 +717,15 @@ class Server:
                                                                                     "")))
 
         def fn() -> tuple[str, bool]:
-            self.ui.start_capture(preset)
-            try:
+            with self.ui.capturing(preset, beside=beside) as cap:
                 commands.dispatch(self.app, line, self.registry)
-            finally:
-                out = self.ui.stop_capture()
-            return out
+            return cap.html, cap.failed
 
         def after(result: Any) -> None:
             html, failed = result if result else ("", True)
             self.ui.send(p.ActionDone(aid, name, not failed, html))
 
-        return self.run_job(fn, after)
+        return self.run_beside(fn, after) if beside else self.run_job(fn, after)
 
     def run_picker(self, rid: str, text: str) -> bool:
         """The Context tab's prompt bar (commit 16b): a picker turn, metered like any chat, its progress to the tab and
@@ -645,34 +747,27 @@ class Server:
                 self.ui.send(p.PickerDone(rid, True, answer or "DeepSeek proposed no change.", None))
                 return
             context.set_pick_reply(pk.pick.id, answer)
-            self.ui.start_capture()
-            try:
+            with self.ui.capturing() as cap:
                 commands.dispatch(self.app, f"/context pick {pk.pick.id}", self.registry)  # ★ the command layer
-            finally:
-                _html, failed = self.ui.stop_capture()
-            self.ui.send(p.PickerDone(rid, not failed, answer, pk.pick.id))
+            self.ui.send(p.PickerDone(rid, not cap.failed, answer, pk.pick.id))
 
         return self.run_job(fn)
 
     def run_card(self, card, line: str, preset: tuple[str, str] | None) -> bool:
         """An action card's Do it, after the Desk's checks: its command through the one registry, its output on the
         card (or, for a run or /end, in the chat as well), and its result for DeepSeek's next turn."""
-        live = acts.ACTS[card.act].live
+        live, beside = acts.ACTS[card.act].live, card.act in BESIDE_CARDS
 
         def fn() -> tuple[Any, str, bool, str]:
-            self.ui.start_capture(preset, tee=live)
-            result = None
-            try:
+            with self.ui.capturing(preset, tee=live, beside=beside) as cap:
                 result = commands.dispatch(self.app, line, self.registry)
-            finally:
-                html, failed = self.ui.stop_capture()
-            return result, html, failed, self.ui.captured_text()
+            return result, cap.html, cap.failed, cap.text
 
         def after(out: Any) -> None:
             result, html, failed, text = out if out else (None, "", True, "it raised an error; see the chat")
             self.desk.ran(card, result, html, failed, text)
 
-        return self.run_job(fn, after)
+        return self.run_beside(fn, after) if beside else self.run_job(fn, after)
 
     # Changes other processes make (daedalus-mcp, the REPL): the queue database, every WATCH_S
     def fingerprints(self) -> dict[str, Any] | None:
@@ -788,10 +883,12 @@ class Server:
     def agents_now(self) -> dict[str, Any]:
         cards_open = len(self.desk.open_cards()) + len(self.desk.waiting)
         found_here = self.lint_found if self.lint_project == self.app.session.active else None
-        found = workspace.agents(self.app.session, cards=cards_open, questions=self.ui.asking(),
-                                 lint=found_here)
+        shown = html_render.clean_data(waiting.everything(self.app.session))
+        found = workspace.agents(self.app.session, cards=cards_open, questions=self.ui.asking(), items=len(shown["items"]),
+                                 lint=found_here, spent=self.orchestrator.out_of_budget())
         return p.Agents(found["project"], found["agents"], found["count"], found["waiting"], found["waiting_text"],
-                        describe.BEHIND if activity.behind() is not None else "").to_json()
+                        describe.BEHIND if activity.behind() is not None else "", shown["items"], shown["without_you"],
+                        shown["brief"]).to_json()
 
     def agent_name(self, slug: str | None) -> str:
         if slug == "claude":
@@ -822,7 +919,8 @@ class Server:
 
     # Idle and exit
     def idle_due(self) -> bool:
-        working = self.busy and not self.ui.waiting()  # a run waiting on a prompt nobody can see is idle
+        # a run waiting on a prompt nobody can see is idle
+        working = (self.busy and not self.ui.waiting()) or self.chatting or self.orchestrator.busy()
         return not self.tabs and not working and self.clock() - self.last_active >= self.idle_s
 
     def check_idle(self) -> bool:
@@ -844,9 +942,10 @@ class Server:
         prompt is declined, and a plan run or goal stops as interrupted, to resume later."""
         self.closing = True
         self.ui.cancel()
-        w = self.worker
-        if w is not None and w.is_alive():
-            w.join(timeout)
+        self.orchestrator.close()
+        for w in (self.worker, *list(self.beside), self.orchestrator.worker):
+            if w is not None and w.is_alive():
+                w.join(timeout)
 
 
 # The ASGI app --------------------------------------------------------------------------------------
@@ -1083,7 +1182,7 @@ def create_app(server: Server) -> Any:
                     if old["type"] == "drafts_waiting" and old["id"] not in server.desk.waiting:
                         continue  # already shown: nothing waits behind it any more
                     await ws.send_json(old)
-                await ws.send_json(p.Status(server.busy).to_json())
+                await ws.send_json(server.status().to_json())
                 for req in server.ui.open_requests():
                     await ws.send_json(req.to_json())
                 warn = playbook.warning(server.app.session.registry)
@@ -1232,7 +1331,9 @@ class ActionRefused(ValueError):
 _ID = re.compile(r"^[0-9a-z]{4,40}$")
 _SET = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 ACTIONS = ("context_add", "context_rm", "context_use", "context_save", "context_clear", "context_pick",
-           "context_undo", "approve", "reject", "run", "resume", "wt_merge", "wt_drop", "agent_new")
+           "context_undo", "approve", "reject", "run", "resume", "wt_merge", "wt_drop", "agent_new", "answer", "correct")
+BESIDE = ("answer", "correct")  # these run while a plan does: an agent may be waiting for one
+BESIDE_CARDS = ("answer_question",)
 LIVE_ACTIONS = ("run", "resume")  # their output goes to the chat and the live view, as a typed /run's does
 _REF = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,90}$")
 
@@ -1342,6 +1443,14 @@ def action_line(server: Server, name: str, args: dict) -> tuple[str, tuple[str, 
                 or any(ord(c) < 32 for c in called):
             raise ActionRefused("name: what the agent is called, at most 40 characters")
         return f"/agent new {called}", None
+    if name in ("answer", "correct"):  # commit 19b: an item in his list, or an answer given without him
+        _keys(args, {"id", "text"})
+        text = " ".join(str(args["text"]).split())
+        if not isinstance(args["id"], str) or not _ID.match(args["id"]) or not isinstance(args["text"], str):
+            raise ActionRefused("id: what it answers; text: the answer")
+        if not text:
+            raise ActionRefused("Say what the answer is.")
+        return f"/{name} {args['id']} {text}", None
     raise ActionRefused(f"no panel action {name!r}")
 
 

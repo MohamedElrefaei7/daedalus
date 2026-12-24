@@ -164,15 +164,16 @@ def _claude_age(project: str) -> timedelta | None:
     return age if age <= timedelta(minutes=CLAUDE_MINUTES) else None
 
 
-def agents(session: Session, *, cards: int = 0, questions: tuple[str | None, ...] = (),
-           lint: list[tuple[str, tuple[str, ...]]] | None = None) -> dict[str, Any]:
+def agents(session: Session, *, cards: int = 0, questions: tuple[str | None, ...] = (), items: int = 0,
+           lint: list[tuple[str, tuple[str, ...]]] | None = None, spent: bool = False) -> dict[str, Any]:
     """Who is here, and what each is doing. ★ The roles are read from their notes every time, so a new one appears
     without a restart, and one that's wrong says why. ``cards``: action cards nobody has answered. ``questions``: who
     asked each open question (None: not an agent's). ``lint``: ``lint.about_code``'s findings, None until looked at.
     ★ An agent waiting for an answer isn't working."""
     project = session.active
     spans = activity.open_spans(project)
-    waiting = cards + len(questions)
+    waiting = cards + len(questions) + items
+    questions = (*questions, *(m.asker for m in messages.unsettled(project) if m.status == messages.WAITING))
     age = _claude_age(project)
     team_now = roles.load(session)
     at = layout.team([r.slug for r in team_now] + (["claude"] if age is not None else []))
@@ -196,6 +197,8 @@ def agents(session: Session, *, cards: int = 0, questions: tuple[str | None, ...
         elif r.slug == ORCHESTRATOR:
             state, tone = describe.waiting_for_you(waiting), "warn" if waiting else "good" if acts else "dim"
             asking = asking or (cards > 0 and not acts)
+            if spent and not acts:
+                now = describe.ORCHESTRATOR_OUT
         elif r.paused and not acts:
             state, tone = describe.PAUSED, "dim"
         else:

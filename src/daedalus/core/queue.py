@@ -69,6 +69,9 @@ PICK_STATUSES = ("proposed", "over_cap", "applied", "undone")
 # v13 (commit 19): what agents say to each other (core.messages).
 MESSAGE_KINDS = ("ask", "tell")
 MESSAGE_STATUSES = ("open", "passed", "waiting", "answered", "closed", "sent")
+BASIS_KINDS = ("plan", "decision", "practice", "fact")
+ITEM_KINDS = ("decision", "practice", "merge", "checkin")  # what waits for Mohamed (core.items)
+ITEM_STATUSES = ("open", "done", "gone")
 
 
 def reference_values() -> dict[str, tuple[str, ...]]:
@@ -88,6 +91,9 @@ def reference_values() -> dict[str, tuple[str, ...]]:
         "context_pick_statuses": PICK_STATUSES,
         "message_kinds": MESSAGE_KINDS,
         "message_statuses": MESSAGE_STATUSES,
+        "basis_kinds": BASIS_KINDS,
+        "item_kinds": ITEM_KINDS,
+        "item_statuses": ITEM_STATUSES,
     }
 
 
@@ -251,6 +257,25 @@ _PICK_TABLES = (
 )
 # v13 (commit 19): messages between agents.
 _MESSAGE_TABLES = (
+    """CREATE TABLE items (
+        id           TEXT PRIMARY KEY,
+        project      TEXT NOT NULL,
+        kind         TEXT NOT NULL REFERENCES item_kinds (name),
+        plan_run     TEXT,
+        task         TEXT,
+        ref          TEXT,          -- a practice's proposal, a merge's plan run, a check-in's prompt
+        summary      TEXT,          -- the orchestrator's words, beside the facts and never instead of them
+        options      TEXT NOT NULL, -- JSON: answers the orchestrator suggests
+        position     INTEGER NOT NULL,
+        status       TEXT NOT NULL REFERENCES item_statuses (name),
+        claude_why   TEXT,          -- saved for Claude, and why
+        suggestion   TEXT,          -- Claude's; never an answer by itself
+        suggested_at TEXT,
+        created_at   TEXT NOT NULL,
+        updated_at   TEXT NOT NULL
+    )""",
+    "CREATE INDEX items_by_project ON items (project, status)",
+    "CREATE TABLE briefs (plan_run TEXT PRIMARY KEY, text TEXT NOT NULL, updated_at TEXT NOT NULL)",
     """CREATE TABLE messages (
         id          TEXT PRIMARY KEY,
         project     TEXT NOT NULL,
@@ -269,6 +294,9 @@ _MESSAGE_TABLES = (
         answer      TEXT,
         answered_by TEXT,
         basis       TEXT,              -- what the answer rests on
+        basis_kind  TEXT REFERENCES basis_kinds (name),
+        item        TEXT REFERENCES items (id),  -- the one Mohamed has it in
+        corrected   TEXT,              -- a wikilink to the decision that corrects the answer
         cost_usd    REAL NOT NULL,     -- the answering calls
         seen        INTEGER NOT NULL CHECK (seen IN (0, 1)),
         created_at  TEXT NOT NULL,

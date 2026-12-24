@@ -45,7 +45,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Callable, Protocol
 
-from daedalus.core import activity, goals, messages, queue, roles, tools, worktree
+from daedalus.core import activity, goals, items, messages, queue, roles, tools, worktree
 from daedalus.core.goals import Baseline, Counts, Goal, GoalError
 from daedalus.core.session import Session
 from daedalus.sandbox import runner as sandbox_runner
@@ -401,6 +401,7 @@ class Loop:
         self.join: Callable[[dict], NotJoined | None] | None = None
         # Puts an agent's question to Mohamed and makes his answer a decision (commit 19a): whether he answered. /run
         # sets it for a front end that can ask while the others go on; else the run pauses and /answer has it.
+        self.orchestrate: Callable[[messages.Message], messages.Message] | None = None  # commit 19b
         self.ask_mohamed: Callable[[messages.Message], bool] | None = None
         self.stopped = False  # Mohamed stopped it (Ctrl-C or Stop), so nothing else of its run starts either
 
@@ -905,7 +906,11 @@ class Loop:
                     m = asking.answer(self.agent_session(state, roles.get(self.session, m.asker)), m, ds=self.ds,
                                       cfg=self.cfg, session_id=self.session_id, run_cap=state["limit_budget"])
                 continue
-            m = messages.to_mohamed(m)
+            if m.holder == messages.ORCHESTRATOR and self.orchestrate is not None:  # ★ always answered or Mohamed's after
+                with activity.action(self.session, "waiting", "agent", messages.ORCHESTRATOR):
+                    m = self.orchestrate(m)
+                continue
+            m = items.hand_over(m)
             if self.ask_mohamed is None or not self.ask_mohamed(m):
                 raise Held(f"{m.asker} asked: {m.text}")
             m = messages.get(m.id)

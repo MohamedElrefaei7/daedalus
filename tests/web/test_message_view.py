@@ -12,7 +12,7 @@ from test_several import finish, run_it, several
 from web_helpers import client, tab
 
 from daedalus.app import workspace
-from daedalus.core import messages, planruns
+from daedalus.core import items, messages, planruns
 
 EVIL = "<img src=x onerror=alert(1)>"
 
@@ -70,5 +70,5 @@ def test_a_tell_and_an_open_question_read_as_sentences(two) -> None:  # noqa: F8
     tell, asked = workspace.transcript(s, "backend")["messages"]
     assert (tell["label"], asked["label"]) == ("You told Tests", "You asked Orchestrator")
     assert "Waiting for the orchestrator" in lines(asked)
-    messages.to_mohamed(m)
+    items.hand_over(m)
     assert "Waiting for you" in lines(workspace.transcript(s, "orchestrator")["messages"][0])

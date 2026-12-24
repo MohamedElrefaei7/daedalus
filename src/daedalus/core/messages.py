@@ -71,6 +71,9 @@ class Message:
     answer: str | None
     answered_by: str | None
     basis: str | None
+    basis_kind: str | None
+    item: str | None
+    corrected: str | None
     cost_usd: float
     seen: bool  # the one it was sent to has read it
     created_at: str
@@ -165,7 +168,7 @@ def is_note(ref: str) -> bool:
 def _insert(con: Any, place: Place, kind: str, to: str, text: str, about: tuple[str, ...], status: str) -> Message:
     now = activity.now()
     m = Message(queue.new_id(), place.project, place.plan_run, place.run_id, place.task, place.attempt, place.origin, kind,
-                place.asker, to, text, about, status, None, None, None, None, 0.0, False, now, now)
+                place.asker, to, text, about, status, None, None, None, None, None, None, None, 0.0, False, now, now)
     values = [json.dumps(list(about)) if c == "about" else int(m.seen) if c == "seen" else getattr(m, c) for c in _COLS]
     con.execute(f"INSERT INTO messages ({', '.join(_COLS)}) VALUES ({', '.join('?' * len(_COLS))})", values)
     return m
@@ -211,6 +214,13 @@ def tell(session: Session, place: Place, to: str, text: str) -> Message:
         return _insert(con, place, "tell", to, text, (), SENT)
 
 
+def tell_from_mohamed(about: Message, text: str) -> Message:
+    """His correction, for the agent that got the answer. It reads it at its next turn."""
+    place = Place(about.project, MOHAMED, about.run_id, 0, about.plan_run, about.task, about.origin)
+    with closing(queue.connect()) as con:
+        return _insert(con, place, "tell", about.asker, text, (), SENT)
+
+
 # Answering ------------------------------------------------------------------------------------------
 
 def _move(mid: str, frm: tuple[str, ...], to: str, **fields: Any) -> Message:
@@ -225,10 +235,12 @@ def _move(mid: str, frm: tuple[str, ...], to: str, **fields: Any) -> Message:
     return m
 
 
-def reply(session: Session, m: Message, text: str, by: str, *, basis: str | None = None, cost: float = 0.0) -> Message:
-    """★ The answer goes on the question it answers, so it can reach only the agent that asked."""
-    return _move(m.id, (OPEN, PASSED, WAITING), ANSWERED, answer=_text(text, "the answer", MAX_ANSWER), answered_by=by,
-                 basis=basis, cost_usd=m.cost_usd + cost)
+def reply(session: Session, m: Message, text: str, by: str, *, basis: str | None = None, basis_kind: str | None = None,
+          cost: float = 0.0) -> Message:
+    """★ The answer goes on the question it answers, so it can reach only the agent that asked. Once a question is
+    Mohamed's, only he answers it."""
+    return _move(m.id, (WAITING,) if by == MOHAMED else (OPEN, PASSED), ANSWERED, answer=_text(text, "the answer", MAX_ANSWER),
+                 answered_by=by, basis=basis, basis_kind=basis_kind, cost_usd=m.cost_usd + cost)
 
 
 def pass_on(m: Message, why: str, cost: float = 0.0) -> Message:
@@ -236,17 +248,15 @@ def pass_on(m: Message, why: str, cost: float = 0.0) -> Message:
     return _move(m.id, (OPEN,), PASSED, passed_why=why[:MAX_TEXT], cost_usd=m.cost_usd + cost)
 
 
-def to_mohamed(m: Message, why: str | None = None) -> Message:
-    if m.status == WAITING:
-        return m
-    return _move(m.id, (OPEN, PASSED), WAITING, **({"passed_why": why[:MAX_TEXT]} if why else {}))
-
-
 def close_run(run_id: str) -> None:
     """The asker has stopped for good: nobody is waiting for these answers any more."""
     with closing(queue.connect()) as con:
+        con.execute("BEGIN IMMEDIATE")
         con.execute("UPDATE messages SET status = ?, updated_at = ? WHERE run_id = ? AND status IN (?, ?, ?)",
                     (CLOSED, activity.now(), run_id, OPEN, PASSED, WAITING))
+        con.execute("UPDATE items SET status = 'gone' WHERE status = 'open' AND kind = 'decision' AND NOT EXISTS "
+                    "(SELECT 1 FROM messages WHERE item = items.id AND status = ?)", (WAITING,))
+        con.execute("COMMIT")
 
 
 # Reading --------------------------------------------------------------------------------------------
@@ -255,7 +265,7 @@ def unread(project: str, agent: str, plan_run: str | None = None) -> list[Messag
     """What ``agent`` hasn't read yet: what it was told, and what was asked of it and answered in its name."""
     where, args = "project = ? AND asked = ? AND seen = 0 AND (kind = 'tell' OR answered_by = asked)", [project, agent]
     if plan_run is not None:
-        where, args = f"{where} AND plan_run = ?", [*args, plan_run]
+        where, args = f"{where} AND (plan_run = ? OR plan_run IS NULL)", [*args, plan_run]
     return _rows(f"{where} ORDER BY id", args)
 
 
@@ -270,6 +280,27 @@ def of_agent(project: str, agent: str, limit: int = 100) -> list[Message]:
                  (project, agent, agent, agent == ORCHESTRATOR, limit))[::-1]
 
 
-def waiting(project: str) -> list[Message]:
-    """The questions Mohamed has to answer."""
-    return _rows("project = ? AND status = ? ORDER BY id", (project, WAITING))
+def of_plan(project: str, plan_run: str | None, limit: int = 60) -> list[Message]:
+    """The newest messages of a plan run, or of the project's when there's none, oldest first."""
+    where, args = ("plan_run = ?", (plan_run,)) if plan_run else ("project = ?", (project,))
+    return _rows(f"{where} ORDER BY id DESC LIMIT ?", (*args, limit))[::-1]
+
+
+def unsettled(project: str) -> list[Message]:
+    """Every question nobody has answered yet."""
+    return _rows("project = ? AND status IN (?, ?, ?) ORDER BY id", (project, OPEN, PASSED, WAITING))
+
+
+def in_item(item: str) -> list[Message]:
+    return _rows("item = ? ORDER BY id", (item,))
+
+
+def without_mohamed(project: str, limit: int = 30) -> list[Message]:
+    """★ Every answer given without him, newest first."""
+    return _rows("project = ? AND status = ? AND answered_by != ? ORDER BY updated_at DESC, id DESC LIMIT ?",
+                 (project, ANSWERED, MOHAMED, limit))
+
+
+def set_corrected(mid: str, decision: str) -> None:
+    with closing(queue.connect()) as con:
+        con.execute("UPDATE messages SET corrected = ? WHERE id = ?", (decision, mid))

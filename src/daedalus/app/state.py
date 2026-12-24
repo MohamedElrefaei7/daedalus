@@ -6,13 +6,15 @@ Everything a person sees goes through ``self.ui`` (``frontend.Frontend``): nothi
 
 from __future__ import annotations
 
+import contextvars
 import dataclasses
 import logging
 import secrets as _stdlib_secrets
+import time
 from pathlib import Path
 from typing import Any, Callable
 
-from daedalus.core import activity, messages, planruns, plans, queue, roles, worktree
+from daedalus.core import activity, items, messages, planruns, plans, queue, roles, worktree
 from daedalus.core.apply import apply, diff, is_plan_proposal, reject
 from daedalus.core.policy import PolicyError
 from daedalus.core.session import Session
@@ -30,8 +32,14 @@ from .frontend import Cancelled, Frontend, Markdown, Plain, Say, Table
 
 log = logging.getLogger("daedalus.terminal")
 
+ANSWER_POLL_S = 0.2
+EVENT_NOTES = 20  # the newest of them that his next message carries
 COMMIT_SYSTEM = ("You write git commit messages. Reply with exactly one line: imperative mood, at most 72 "
                  "characters, no quotes, no trailing period.")
+
+
+# A front end for this thread only (commit 19b): a free act's output is captured while the others' still shows.
+_ui_here: contextvars.ContextVar[Any] = contextvars.ContextVar("daedalus_ui_here", default=None)
 
 
 def switch_message(name: str, sources: list[str]) -> str:
@@ -71,6 +79,22 @@ class App:
         # Action cards settled since DeepSeek's last turn (commit 16a): what Mohamed's click did, or that he
         # cancelled, or that one expired or went stale. DeepSeek gets them at the top of its next message.
         self.card_results: list[str] = []
+        # The orchestrator between his messages (commit 19b): its event turns, and one line about each for the chat.
+        self.orchestrator: Any = None  # app.orchestrator.Orchestrator, where the front end shows several agents
+        self.event_notes: list[str] = []
+        self.running_changed: Callable[[], None] = lambda: None  # a plan started or ended running here
+
+    @property
+    def ui(self) -> Frontend:
+        return _ui_here.get() or self._ui
+
+    @ui.setter
+    def ui(self, ui: Frontend) -> None:
+        self._ui = ui
+
+    def showing_on(self, ui: Any):
+        """What this thread shows goes to ``ui``, and nobody else's does."""
+        return activity._set(_ui_here, ui)
 
     def chat_agent(self, meter=None) -> Agent:
         """A fresh chat conversation: the ui profile when there's an actor, else the chat profile."""
@@ -123,6 +147,11 @@ class App:
         sent = self.attached if attach else None
         if sent is not None:
             text = f"{obsidian.attachment(sent)}\n\n{text}"
+        notes = self.event_notes[-EVENT_NOTES:]
+        noted = len(self.event_notes)
+        if notes:
+            text = ("[What you did on your own since your last turn here, from the server's records]\n"
+                    + "\n".join(f"- {n}" for n in notes) + f"\n\n{text}")
         results = list(self.card_results)
         if results:
             text = ("[Action cards settled since your last turn, by Mohamed's click or by expiring]\n"
@@ -138,6 +167,7 @@ class App:
             if sent is not None and self.attached is sent:
                 self.attached = None  # delivered; a failed turn keeps it for the retry
             del self.card_results[:len(results)]  # delivered, the same way
+            del self.event_notes[:noted]
         except CapExceeded as e:
             view.end()
             self.say(str(e), "bold red")
@@ -166,7 +196,7 @@ class App:
             with activity.acting(m.asker, self.session), activity.action(self.session, "waiting", "agent", m.asked):
                 m = asking.answer(self.session, m, ds=self.ds, cfg=self.cfg, session_id=self.session_id, run_cap=None)
         if m.answer is None:
-            messages.to_mohamed(m)
+            items.hand_over(m)
             self.say(f"? {m.asker} asks: {m.text}\n  /answer {m.id} <your answer> makes it a decision; it hears it with "
                      "your next message.", "magenta")
             return None
@@ -320,12 +350,14 @@ class App:
         if self.coding is not None:
             raise ValueError("leave coder mode (/code off) before running a plan")
         runner = planrun.PlanRunner(self.session, self.ds, self.cfg, self.session_id, LoopView(self),
-                                    meter=self.agent.meter, runner=self.runner)
+                                    meter=self.agent.meter, runner=self.runner, orchestrator=self.orchestrator)
         self.plan_runner = runner
+        self.running_changed()
         try:
             done = runner.run(plan_ref)
         finally:
             self.live_run = self.plan_runner = None
+            self.running_changed()
             self.carried_proposals += runner.proposals
         self.coded.append(f"Plan run {done.id} ({done.slug} v{done.version}, {done.branch}): {done.status}"
                           + (f" ({done.stop_reason})" if done.stop_reason else "") + ".")
@@ -477,25 +509,32 @@ class TaskView(LoopView):
     def progress(self, kind: str, data: dict) -> None:
         super().progress(kind, {**data, "task": self.task, "agent": self.agent})
 
+    def _wake(self, text: str) -> None:
+        if self.app.orchestrator is not None:
+            self.app.orchestrator.wake(text, self.app.live_run)
+
     def satisfied(self, info: goal_loop.Satisfied) -> tuple[str, str | None]:
+        self._wake(f"{self.task} ({self.agent}) says there's nothing to change, and waits for Mohamed at a check-in")
         with self.waiting():
             return super().satisfied(info)
 
     def checkin(self, info: goal_loop.CheckIn) -> tuple[str, str | None]:
+        self._wake(f"{self.task} ({self.agent}) waits for Mohamed at a check-in: {goal_loop.checkin_why(info)}")
         with self.waiting():
             return super().checkin(info)
 
-    def question(self, m: messages.Message) -> str | None:
-        """An agent's question, asked while the others go on. None: nobody answered, so it stays open."""
+    def question(self, m: messages.Message) -> bool:
+        """An agent's question waits in Mohamed's list while the others go on (commit 19b). False: this front end is
+        stopping, so it stays there and its task is resumable."""
         with self.waiting():
             self.events.end()
             self.progress("question", {"question": m.text, "about": list(m.about), "why": m.passed_why, "id": m.id})
-            try:
-                while True:
-                    if text := self.app.ask_line(m.text, frontend.FREE_TEXT, "question").strip():
-                        return text
-            except (EOFError, KeyboardInterrupt):
-                return None
+            with self.app.ui.held(m.asker):
+                while messages.get(m.id).status == messages.WAITING:
+                    if self.app.ui.stopping():
+                        return False
+                    time.sleep(ANSWER_POLL_S)
+        return True
 
 
 __all__ = ["App", "LoopView", "COMMIT_SYSTEM", "Say", "Plain", "Markdown", "Table"]

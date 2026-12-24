@@ -185,23 +185,6 @@ def decline_guidance(request):
     _run_to_checkin(request, "guidance for the next iteration", "r")
 
 
-def decline_question(request):
-    """An agent's question, asked while the others go on (a front end that shows several)."""
-    from contextlib import nullcontext
-
-    from daedalus.app.state import TaskView
-    from daedalus.core import messages
-
-    w, fake = request.getfixturevalue("proj"), request.getfixturevalue("fake")
-    m = messages.to_mohamed(messages.ask(plain(w), messages.Place("alpha", "backend", "r1", 1), **ASK))
-    repl, _ = repl_for(w, fake)
-    before = w.snapshot()
-    script = repl.read_line = Decline(m.text)
-    assert TaskView(repl, "backend", "t1", nullcontext).question(m) is None
-    assert script.declined
-    assert messages.get(m.id).status == "waiting" and w.snapshot() == before
-
-
 def decline_adopt(request):
     w, fake = request.getfixturevalue("gworld"), request.getfixturevalue("fake")
     context_setup(w)
@@ -249,8 +232,6 @@ TABLE: dict[str, tuple[str, object]] = {
                                         decline_checkin),
     "app/state.py:LoopView.guidance#1": ("a redirect's guidance → stop (held at the check-in), no guidance stored",
                                         decline_guidance),
-    "app/state.py:TaskView.question#1": ("an agent's question → still open, its task waits, resumable",
-                                         decline_question),
     "app/commands.py:context_adopt#1": ("/context adopt → no, for this path and every remaining one",
                                         decline_adopt),
     "app/commands.py:approve_plan#1": ("approve a plan / accept its new decisions → no: nothing written",

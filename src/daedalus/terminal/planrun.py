@@ -36,8 +36,8 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from daedalus.core import accept, activity, goals, messages, planruns, plans, queue, roles, worktree
-from daedalus.core.errors import ProposalError
+from daedalus.app import describe
+from daedalus.core import activity, goals, messages, planruns, plans, queue, roles, worktree
 from daedalus.core.goals import Goal, GoalError
 from daedalus.core.planruns import PlanRun, PlanTask, RunError
 from daedalus.core.policy import PolicyError, check_argv
@@ -254,8 +254,10 @@ class PlanRunner:
     """One run of a plan (commit 18c): its tasks, several at once where the front end can show several
     (``ui.parallel``), each in its own copy of the plan's branch, joining it when it's done."""
 
-    def __init__(self, session: Session, ds, cfg, session_id: str, ui, meter=None, runner=None) -> None:
+    def __init__(self, session: Session, ds, cfg, session_id: str, ui, meter=None, runner=None,
+                 orchestrator=None) -> None:
         self.session, self.cfg, self.ui = session, cfg, ui
+        self.orchestrator = orchestrator if getattr(ui, "parallel", False) else None  # commit 19b
         self.parallel = bool(getattr(ui, "parallel", False))
         self._loop_args = (ds, cfg, session_id)
         self._meter, self._runner = meter, runner
@@ -283,6 +285,16 @@ class PlanRunner:
     # The run --------------------------------------------------------------------------
 
     def run(self, plan_ref: str) -> PlanRun:
+        done = self._run(plan_ref)
+        self._wake(done, describe.event_plan(done.status, done.stop_reason, done.stop_text))
+        return done
+
+    def _wake(self, run: PlanRun, text: str) -> None:
+        if self.orchestrator is not None:
+            self.orchestrator.wake(text, run.id)
+
+    def _run(self, plan_ref: str) -> PlanRun:
+        fresh = False
         rec, slug, n, fields, run = launchable(self.session, plan_ref)
         fields = in_order(fields)
         tasks = [goals.load(self.session, f"plan:{rec.id}#{t.get('id')}") for t in fields]  # the launch rule
@@ -291,7 +303,7 @@ class PlanRunner:
             made = worktree.create(self.session, f"plan-{slug}-v{n}")
             if made.warning:
                 self.ui.say(f"⚠ {made.warning}", "yellow")
-            r = made.record
+            r, fresh = made.record, True
             run = planruns.create(plan_change_id=rec.id, project=self.session.active, slug=slug, version=n,
                                   branch=r.branch, worktree_path=r.path, wt_slug=r.slug,
                                   task_rows=[(str(t.get("id")), str(t.get("summary", ""))) for t in fields])
@@ -307,6 +319,9 @@ class PlanRunner:
             worktree.sweep_temporary(self.session.active_repo, run.project,
                                      (worktree.JOIN_PREFIX, COUNTERFACTUAL_PREFIX))
             goal_loop.progress(self.ui, "run", {"run_id": run.id, "plan": f"{slug}-v{n}", "branch": run.branch})
+            if self.orchestrator is not None:
+                self.orchestrator.spent.discard(run.id)
+            self._wake(run, describe.PLAN_STARTED if fresh else describe.PLAN_RESUMED)
             self.schedule = schedule.Schedule(jobs, limit, lambda job: self._work(run, job), threads=self.parallel,
                                               stop_asked=stop_asked, refusals=(RunError,))
             before = {j.id: j.status for j in jobs}
@@ -368,7 +383,9 @@ class PlanRunner:
         lo = self._new_loop(ui)
         lo.join = lambda state: self.join(run, goal, state, lo)
         if hasattr(ui, "question"):
-            lo.ask_mohamed = lambda m: self._ask_mohamed(m, ui)
+            lo.ask_mohamed = ui.question  # ★ answered by a command of his (core.accept), never from here
+        if self.orchestrator is not None:
+            lo.orchestrate = lambda m: self.orchestrator.settle(m, stop_asked)
         t = planruns.task(run.id, job.id)
         try:
             status, reason, text = self.run_task(run, goal, t, f, earlier, lo)
@@ -389,23 +406,11 @@ class PlanRunner:
             self.schedule.stop()
         if status in queue.FINISHED_TASK:
             self._drop_copy(run, job.id)
+            self._wake(run, describe.event_task(job.id, goal.agent, status, None))
             return schedule.DONE
         self._say_stop(run, job.id, status, reason, text, ui)
+        self._wake(run, describe.event_task(job.id, goal.agent, status, reason, text))
         return schedule.FAILED if status == "failed" else schedule.STOPPED
-
-    def _ask_mohamed(self, m: messages.Message, ui) -> bool:
-        """★ An agent's question, put to Mohamed while the others go on. His answer becomes a decision; with none, the
-        task waits, resumable."""
-        text = ui.question(m)
-        if not text:
-            return False
-        try:
-            made = accept.answer_message(self.session, m.id, text)
-        except (ProposalError, PolicyError, ValueError) as e:
-            ui.say(f"That answer couldn't be recorded: {e}", "bold red")
-            return False
-        ui.say(f"Your answer is now {made.decision_ref}.", "dim")
-        return True
 
     # Joining the plan's branch (commit 18c) ---------------------------------------------
 

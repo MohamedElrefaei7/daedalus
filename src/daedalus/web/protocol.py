@@ -136,6 +136,11 @@ class Agents(Message):
     waiting: int
     waiting_text: str
     behind: str  # what to say when the feed is behind; empty when it isn't
+    # Commit 19b, all app.waiting's: the list that waits for Mohamed, the answers given without him, and the
+    # orchestrator's summary of the plan.
+    items: list[dict] = field(default_factory=list)
+    without_you: list[dict] = field(default_factory=list)
+    brief: str = ""
 
 
 @dataclass(frozen=True)
@@ -177,6 +182,7 @@ class ConfirmDone(Message):
 class Status(Message):
     TYPE: ClassVar[str] = "status"
     busy: bool  # a reply or a command is running: the input waits, and stop cancels a reply
+    talk: bool = False  # commit 19b: what's running is a plan, and the orchestrator can still be talked to
 
 
 @dataclass(frozen=True)

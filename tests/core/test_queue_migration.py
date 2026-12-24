@@ -434,7 +434,8 @@ def v10(state_root, monkeypatch):
     return queue.queue_path()
 
 
-V13_OBJECTS = {"messages", "message_kinds", "message_statuses", "messages_by_project", "messages_by_run"}
+V13_OBJECTS = {"messages", "message_kinds", "message_statuses", "messages_by_project", "messages_by_run",
+               "items", "item_kinds", "item_statuses", "items_by_project", "briefs", "basis_kinds"}
 PICK_TABLES = ("context_reasons", "context_picks", "context_pick_statuses")
 
 

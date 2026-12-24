@@ -89,16 +89,21 @@ def test_a_tab_that_takes_over_gets_every_open_question(two) -> None:  # noqa: F
     assert run.status == "stopped" and not srv.ui.open
 
 
+def waiting_items(ws, n: int = 1, seen=None) -> list[dict]:
+    """The list that waits for him, once it has ``n`` items."""
+    return until(ws, lambda m: m["type"] == "agents" and len(m["items"]) == n, timeout=30, seen=seen)["items"]
+
+
 def test_an_agents_question_is_answered_in_place_while_the_other_goes_on(two) -> None:  # noqa: F811
     plan(two, t1={"max_iterations": 3})
     ask = [reply_chunks(tool_calls=[{"name": "ask", "args": ASK, "id": "q1"}])]
     srv, fake = several(two, {"t1": [*ask, *turn(*writes(a="A = 0"))], "t2": turn(*writes(b="B = 0"))})
     with client(srv) as c, tab(c) as (ws, _):
+        c.get("/api/graph", headers=BEARER)
         run_it(ws)
-        q = asked(ws, 1)["t1"]
-        assert (q["panel"], q["choices"]) == ("question", [])
-        assert q["facts"] == [] and ASK["question"] in q["heading"]
-        ws.send_json({"v": 1, "type": "confirm_response", "id": q["id"], "answer": "SQLite"})
+        (q,) = waiting_items(ws)
+        assert q["kind"] == "decision" and ASK["question"] in q["facts"][0] and "t1" in q["facts"][-1]
+        ws.send_json({"v": 1, "type": "action", "id": "a1", "name": "answer", "args": {"id": q["id"], "text": "SQLite"}})
         finish(ws)
     run = planruns.latest("alpha")
     assert run.status == "done", (statuses(run.id), run.stop_text)
@@ -114,6 +119,7 @@ def test_tokens_stay_out_of_the_chat_and_lines_say_whose_they_are(two) -> None: 
         return [lambda: (both.wait(10), replies[0])[1], *replies[1:]]
 
     srv, _ = several(two, {"t1": gated(turn(*writes(a="A = 0"))), "t2": gated(turn(*writes(b="B = 0")))})
+    srv.app.orchestrator = None  # its own turns would go on after the last meter
     seen: list[dict] = []
     with client(srv) as c, tab(c) as (ws, _):
         run_it(ws)

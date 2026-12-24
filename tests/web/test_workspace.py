@@ -169,7 +169,7 @@ def test_add_an_agent_makes_its_note_and_opens_it(gworld, fake) -> None:
 def test_deepseek_cant_add_an_agent() -> None:
     from daedalus.app import acts
 
-    assert acts.MOHAMEDS == ("/agent",)
+    assert acts.MOHAMEDS == ("/agent", "/correct")
     assert not [a.name for a in acts.ACTS.values() if "/agent" in a.commands or a.name.startswith("agent")]
 
 
@@ -224,8 +224,9 @@ def test_a_real_run_and_its_check_in_reach_the_workspace(proj, fake) -> None:
         assert asked["heading"] == "Backend has stopped to check in with you. How should it go on?"
         assert asked["facts"][0] == "Why now: config changed: tests/conftest.py"
         assert asked["facts"][1].startswith("Try 1 of 2") and any("+# a config edit" in f for f in asked["facts"])
-        waits = until(ws, lambda m: m["type"] == "agents" and m["waiting"] == 1)
-        assert waits["count"] == "0 of 3 agents chipping away" and waits["agents"][1]["state"] == "Waiting for you"
+        waits = until(ws, lambda m: m["type"] == "agents" and m["waiting"] == 1
+                      and m["count"] == "0 of 3 agents chipping away")  # once the orchestrator has heard of it
+        assert waits["agents"][1]["state"] == "Waiting for you"
         got = c.get("/api/transcript?agent=backend", headers=BEARER).json()
         ws.send_json({"v": 1, "type": "confirm_response", "id": asked["id"], "answer": "s"})
         until(ws, "action_done", timeout=30)

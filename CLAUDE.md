@@ -48,7 +48,7 @@ daedalus/
 │   ├── mcp_server.py         # daedalus-mcp: the stdio MCP server for the Claude desktop app
 │   ├── activity_cli.py       # `daedalus activity [project] [--follow]` (commit 17a): the feed as sentences; read-only
 │   ├── lint_cli.py           # `daedalus lint [project] [--all] [--json]` (commit 15): read-only; exit 1 on errors
-│   ├── toolset.py            # the agent tools: daedalus-mcp (sixteen), the terminal agent (twelve; plus act in the browser; sixteen for an agent with a worktree)
+│   ├── toolset.py            # the agent tools: daedalus-mcp (sixteen), the terminal agent (twelve; plus act and the orchestrator's six in the browser; sixteen for an agent with a worktree)
 │   ├── secrets.py            # API keys in the macOS Keychain (`python -m daedalus.secrets set|status`)
 │   ├── queue_cli.py          # debug CLI for the queue (list/diff/apply/reject); the REPL replaces it
 │   ├── state.py              # `python -m daedalus.state` entry point (logic in core/state.py)
@@ -68,6 +68,8 @@ daedalus/
 │   │   ├── describe.py       # commit 16c: every human sentence the panels show (plans, reads, runs, worktrees, lint)
 │   │   ├── startup.py        # commit 18a: what a starting front end clears up after a crash
 │   │   ├── refs.py           # commit 16d: a highlight-to-ask reference, checked, and framed for DeepSeek
+│   │   ├── orchestrator.py   # commit 19b: when the orchestrator runs, its six tools, and the basis an answer needs
+│   │   ├── waiting.py        # commit 19b: the list that waits for Mohamed and "Answered without you", from the records; read-only
 │   │   ├── workspace.py      # commit 17b: the workspace's graph, agent cards and windows; read-only
 │   │   ├── layout.py         # commit 17b: every position in the graph, and the only code that decides one
 │   │   ├── panels.py         # what the browser's panels show (commit 14b): the tree, the set, reads, plans, a note; read-only
@@ -77,7 +79,7 @@ daedalus/
 │   │   ├── protocol.py       # the WebSocket events (v1) as dataclasses, and their validator
 │   │   ├── cards.py          # commit 16a: the Actor that runs act, and the Desk of action cards only Mohamed's click completes
 │   │   ├── render.py         # server-side HTML: markdown-it-py with HTML off, links http/https/mailto only
-│   │   └── static/           # 17b workspace: index.html, colors.css, workspace.css, workspace.js, graph.js, turn.js, slots.js, feed.js, targets.js, windows.js, questions.js, drawer.js, michroma.woff2; the page before it: classic.html, style.css (all variables), app.js, boot.js, panels.js, tree.js, runview.js, runs.js, lintview.js, session.js, token.js, cards.js, pick.js (16b), fold.js (16c), ask.js and layout.js (16d), chatlines.js (16e); no build
+│   │   └── static/           # 17b workspace: index.html, colors.css, workspace.css, workspace.js, graph.js, turn.js, slots.js, feed.js, targets.js, windows.js, questions.js, items.js, drawer.js, michroma.woff2; the page before it: classic.html, style.css (all variables), app.js, boot.js, panels.js, tree.js, runview.js, runs.js, lintview.js, session.js, token.js, cards.js, pick.js (16b), fold.js (16c), ask.js and layout.js (16d), chatlines.js (16e); no build
 │   ├── terminal/             # `daedalus`: the REPL (commit 5), now one front end over app/ (commit 14a)
 │   │   ├── repl.py           # Repl: the front-end interface with rich and prompt_toolkit; main() is the script
 │   │   ├── agent.py          # tool specs, the 12-round tool loop, reasoning_content kept in history
@@ -111,6 +113,7 @@ daedalus/
 │       ├── gate.py           # the design-decision gate: check_basis, find_precedent, propose_with_basis
 │       ├── accept.py         # ask_user's question, /answer (an agent's question too), /promote
 │       ├── messages.py       # commit 19a: what agents ask and tell each other, one row each, in the queue
+│       ├── items.py          # commit 19b: what waits for Mohamed: one row each, no facts stored
 │       ├── ingest.py         # /add: local documents into sources/ as markdown (MarkItDown)
 │       ├── worktree.py       # agent worktrees: create, list, diff, commit, merge (yours), drop
 │       ├── goals.py          # goal notes and plan tasks: the launch rule, done_when under rule 7, pytest counts, honest-done guards
@@ -263,7 +266,7 @@ The desktop app's entry, merged into `~/Library/Application Support/Claude/claud
 - `/open <note>`, `/here`, `/add <file>` (also `/upload <file>`, commit 14a);
 - `/answer <question-id> <option-number | "free text">`, `/promote <inbox-note> [folder]`;
 - `/wt new <slug>`, `/wt list`, `/wt diff <slug>`, `/wt merge <slug>`, `/wt drop <slug> [--force]`, `/code <slug> [agent]`, `/code off`;
-- `/agent new <name>` (commit 18b);
+- `/agent new <name>` (commit 18b); `/correct <id> <answer>` (commit 19b);
 - `/goal <note> [agent]`, `/goal resume [guidance]`, `/goal list`, `/review lessons`;
 - `/context`, `/context add <entry>… [--with-code]`, `/context rm <entry>…`, `/context clear`, `/context save <name>`, `/context use <name>`, `/context list`, `/context log`, `/context adopt` (commit 13; below);
 - `/cost`, `/pending`, `/plans`, `/diff <id>`, `/approve <id>`, `/reject <id> <reason>`, `/run <plan>`, `/runs [plan]`, `/lint [project] [--all]`, `/help`, `/quit`.
@@ -532,7 +535,7 @@ Each check is a generator registered with `@check(id, severity)` over one parsed
 - **What's drawn:** the project's and the shared vault's notes, the checkout's tracked files, and files agents touched lately that aren't on main yet. ★ Never a secrets-list file; an action on one points at its folder. Links are folder membership, wikilinks and `code:` paths. A folder with more than 400 files is one shape with a count, and only its active files appear.
 - **The arrows** (`static/turn.js`, commit 18.0) and **the slots** (`static/slots.js`) are pure functions tested with `node --test` over thousands of random frames. ★ One arrow per open action, up to 6; one action also has a full-size arrow straight across; with nothing open for 1.2 s the two turn slowly. Arrows share the space fairly, never rest smaller than 18° a side, and ★ never overlap in any frame: an arrow that starts inside another's space has no size until the older one has eased aside. An agent waiting on Mohamed points at him instead (`asking`). Each action is visible at least 1.2 s, and with more than 5 waiting the graph skips to the newest. ★ Only the graph skips: a window reads the feed's file, which has every action in its real order.
 - **Who appears:** every note in `agents/` (commit 18b), working or not, `orchestrator` first (today's chat session), then `claude` while its last read is under 10 minutes old. "X of Y agents chipping away" counts the roles with an open span, never Claude; the orchestrator counts only while its chat is answering, not while a plan's joins and final suite run in its name. ★ An agent waiting on Mohamed isn't working.
-- ★ **Only the orchestrator takes a message.** `say` carries `to`, and the server refuses anyone else; the other windows are view only. Unanswered cards, and every open check-in and question (`static/questions.js`, one box per id), are at the top of the orchestrator's window, with the server's facts (`confirm_request`'s `heading` and `facts`). They're answered by the same `card_response` and `confirm_response` as before, so nothing here is a new way to act.
+- ★ **Only the orchestrator takes a message.** `say` carries `to`, and the server refuses anyone else; the other windows are view only. Unanswered cards, and every open check-in (`static/questions.js`, one box per id), are at the top of the orchestrator's window, with the server's facts (`confirm_request`'s `heading` and `facts`). They're answered by the same `card_response` and `confirm_response` as before, so nothing here is a new way to act.
 - ★ **Window contents are untrusted text**, set with `textContent`. The drawer (`static/drawer.js`, shared with `/classic`) is the only place that inserts HTML, and only the server's rendering of a note.
 - ★ **Every colour is a variable in `static/colors.css`**, and a test scans the workspace's CSS and JS for any other. `ui.css` still overrides them. The colours are placeholders.
 - ★ **A card's lint line covers only that agent's files** (commit 18c): its task's `files` while it works, else what it `owns`. A finding is about the code its note's `code:` names (`lint.about_code`).
@@ -746,7 +749,7 @@ timeout_s = 300              # 1 to 3600; also the CPU-seconds limit
 allow_localhost = false      # true only if tests need to bind local sockets
 ```
 
-An optional `[context]` table (commit 13) takes `context_soft_cap` (default 60,000 characters: `/context` warns above it) and `exploration_budget` (default 40,000: past it in a read window, outside reads warn). Both are positive integers, and other keys are errors. No file means the project can't run commands, and the refusal shows how to add one; the `[context]` defaults still apply. An optional `[agents]` table takes `max_agents` (commit 18c). Unknown tables or keys are errors, and so are an `allow` entry with a `/`, a non-integer timeout, and a non-boolean `allow_localhost`.
+An optional `[context]` table (commit 13) takes `context_soft_cap` (default 60,000 characters: `/context` warns above it) and `exploration_budget` (default 40,000: past it in a read window, outside reads warn). Both are positive integers, and other keys are errors. No file means the project can't run commands, and the refusal shows how to add one; the `[context]` defaults still apply. An optional `[agents]` table takes `max_agents` (commit 18c) and `orchestrator_budget` (commit 19b). Unknown tables or keys are errors, and so are an `allow` entry with a `/`, a non-integer timeout, and a non-boolean `allow_localhost`.
 
 **`python -m daedalus.sandbox run --project <name> [--worktree <path>] -- <program> [args]`** runs one command for a registered project without touching `state.json`. The worktree defaults to your checkout, which the run can read but never write. It prints the output tails and `— sandboxed: exit N in S s`, and exits with the command's code (124 on timeout, 2 if refused).
 
@@ -898,6 +901,23 @@ An agent at work has two tools for the others (`core.messages`, `terminal.asking
 - **Mohamed's answer** (`accept.answer_message`; `/answer <id> <answer>` takes it too) becomes an accepted decision linked to the plan, in one commit, and then goes to the agent that asked.
 - **Showing it.** Each message is one row and one entry in both agents' windows (`describe.message_entry`), and its answer fills that entry in. The feed records `ask`, `tell`, `waiting` and `reply`. ★ An agent waiting for an answer says so on its card ("Waiting for Backend") and isn't counted as chipping away; the one answering is.
 
+## The orchestrator (commit 19b)
+
+`app/orchestrator.py`. The orchestrator answers agents from what's already accepted, and puts everything else to Mohamed. Scheduling stays in code; ★ it **doesn't decide design**.
+
+- **It wakes for events, and never polls:** an agent's question, a task done, failed or at a check-in, a plan started, resumed or ended. Events that are waiting together share one turn. ★ **One turn at a time, and Mohamed's message goes before any event turn that hasn't started** (`Lane`).
+- ★ **An event turn never gets the chat.** It's told the plan, its tasks as they stand, its decisions, what happened, and what already waits for him. Its prompt (the `event` profile) is a preamble, `PLAYBOOK.md`, and the "How this agent works" of its role note, with no `CONTEXT.md`. A line about each event turn goes with Mohamed's next message, so it knows what it did.
+- **Its tools**, in the chat and in an event turn: the read tools, `find_precedent`, `act` (16a, unchanged; an event turn can't run the free acts that move his session), and `answer(question, text, basis)`, `escalate(questions, summary, options, item)`, `save_for_claude(question, why)`, `tell(role, text)`, `brief(text)`, `read_messages()`. None changes a task, its limits or its checks, or answers a check-in (`test_nothing_it_calls_changes_a_task_or_answers_a_checkin` calls every one).
+- ★ **No answer without a basis** (`check_basis`): `plan:<task or heading>`, an accepted decision or practice (`gate.check_basis`), or, for a fact, `file:<path>`. Without one the answer is refused and it's told to escalate.
+- ★ **A question reaches Mohamed whatever happens to it.** An event turn has 60 seconds and the asker waits at most 90. After an error, a stall, silence, or a spent budget, `items.hand_over` makes the question his, in one transaction and with no model.
+- **Budget:** `[agents] orchestrator_budget` in `daedalus.toml`, default $0.25 per plan run, inside the session and daily caps (its calls carry the run id `orchestrator-<plan run>`). Once it's spent, event turns stop, its card says so, and Mohamed can still talk to it.
+
+**What waits for Mohamed** (`core/items.py`, shown by `app/waiting.py`) is a list in the queue database, kept across restarts, at the top of the orchestrator's window. ★ An item stores no facts: they're read from the records every time it's shown, beside the orchestrator's summary and labelled apart from it. `escalate` can put several questions in one item; every question stays in its facts, and one answer goes to every agent in it. `/answer <item> <text>` (the item's buttons and field) writes the decision.
+
+**"Answered without you"** lists every answer given without him, by the orchestrator or another agent, with its basis. **Correct this** (`/correct <id> <text>`, his alone: it has no act) makes his correction an accepted decision and tells the agent.
+
+While a plan runs, Mohamed can talk to the orchestrator, answer and correct (`status.talk`); the project can't change until it stops. The terminal has no event turns: there, and in `/code`, a question for the orchestrator goes straight to him.
+
 ## Approving a plan
 
 ★ **Approving a plan is where Mohamed's design decisions become precedent, so it's explicit and all-or-nothing.** `plans.approve_plan(session, change_id)`, under the write lock from its checks to its commit:
@@ -942,7 +962,7 @@ Then the commit 10c loop runs the task with a goal built from it (the summary, `
 
 **Stopping and resuming.**
 - ★ **A task that doesn't finish stops only what waits for it** (commit 18c). The rest go on. When nothing more can run: a run with something resumable left is `stopped`; one where only failures are left is `failed` with `needs_revision`, naming what failed. `done` and `satisfied_at_base` both count as finished.
-- ★ **A check-in or a question pauses only its own task, and several can be open at once.** Every prompt has an id (`confirm_request`), and an answer reaches only the prompt whose id it names. An agent's question can be answered in place in the browser, and becomes a decision as `/answer` makes it; unanswered, its task waits, resumable.
+- ★ **A check-in or a question pauses only its own task, and several can be open at once.** Every prompt has an id (`confirm_request`), and an answer reaches only the prompt whose id it names. An agent's question isn't a prompt: it waits in the list (commit 19b), and unanswered its task waits, resumable.
 - ★ **Stop** (the orchestrator's window, or Ctrl-C) stops every agent. Resume goes on with each unfinished task from its own stored baseline, tries and spend; finished ones never run again.
 - ★ **Limits are totals across resumes** (commit 12c). A task's `max_iterations` and `budget_usd` cover every batch of it, not each `/run`: a resume continues the numbering, and the header and the loop show the same numbers (`t1 · … · 2 of 3 iterations used · $0.0091 of $0.40`, then `── iteration 3 of 3 · $0.0091 of $0.40 ──`). The counts are stored in `plan_tasks` after every iteration (an interrupted one included, and the ledger keeps a killed call's reservation), never derived from the batch in progress, so a crash refunds nothing. A resume that finds no iterations or budget left fails at once with `max_iterations` or `budget`, launching nothing. Each batch (start, iterations, cost, stop) is kept in `plan_tasks.batches`. Granting more is `revise_plan`'s job ("grant extra iterations at a check-in" is Up Next).
 - `question`, `checkin`, `daily_cap`, and `interrupted` are **resumable**: `/run <plan-ref>` again (after `/answer` for a question) continues the stopped task on the same branch. Done tasks never run again. A session-cap stop counts as `interrupted`.

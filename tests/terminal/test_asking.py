@@ -17,7 +17,7 @@ from test_loop import plain, proj, turn  # noqa: F401  (proj is a fixture)
 from test_parallel import B, plan, show, two  # noqa: F401  (two is a fixture)
 from test_planrun import runner_for, statuses, task
 
-from daedalus.core import activity, messages, planruns, queue
+from daedalus.core import accept, activity, messages, planruns, queue
 from daedalus.core.policy import PolicyError
 from daedalus.terminal import agent, asking, ledger, loop
 
@@ -48,11 +48,15 @@ class Asked(Several):
 class _View(View):
     def question(self, m):
         with self.waiting():
-            return self.ui.question(m)
+            if text := self.ui.question(m):
+                accept.answer_message(self.ui.session, m.id, text)  # what /answer does
+        return bool(text)
 
 
 def run_plan(w, fake, ui=None, cfg=None):
-    return runner_for(w, fake, ui or Asked(), Truth(), cfg).run("mathx")
+    ui = ui or Asked()
+    ui.session = plain(w)
+    return runner_for(w, fake, ui, Truth(), cfg).run("mathx")
 
 
 def all_messages() -> list[messages.Message]:
@@ -158,10 +162,10 @@ def test_a_question_neither_interrupts_nor_resets_the_asked_agent(two) -> None: 
 
 def test_the_asked_agent_hears_what_it_said_at_its_next_turn(two) -> None:  # noqa: F811
     plan(two, t2={"max_iterations": 3})
-    answered = threading.Event()
+    started, answered = threading.Event(), threading.Event()
     fake = ByTask({
-        "t1": [ask("tests", "What does B become?"), lambda: (answered.set(), turn(*writes(a="A = 0"))[0])[1], turn()[-1]],
-        "t2": [lambda: (answered.wait(10), turn()[-1])[1], *turn(*writes(b="B = 0"))],  # the first try changes nothing
+        "t1": [lambda: (started.wait(10), ask("tests", "What does B become?"))[1], lambda: (answered.set(), turn(*writes(a="A = 0"))[0])[1], turn()[-1]],
+        "t2": [lambda: (started.set(), answered.wait(10), turn()[-1])[2], *turn(*writes(b="B = 0"))],  # the first try changes nothing
         "answer backend": [reply("It becomes 0.")]})
     assert run_plan(two, fake).status == "done"
     second = [text for tid, text in fake.asked if tid == "t2"][1]

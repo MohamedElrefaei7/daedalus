@@ -77,6 +77,8 @@ class ByTask(FakeDeepSeek):
         self.asked: list[tuple[str, str]] = []  # (the task, everything said but the system prompt)
 
     def handler(self, request: httpx2.Request) -> httpx2.Response:
+        if (answered := self.event_turn(request)) is not None:
+            return answered
         body = json.loads(request.content)
         with self.lock:
             self.requests.append(request)

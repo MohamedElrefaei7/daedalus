@@ -7,6 +7,7 @@ import { buildCard, statusLabel } from "./cards.js";
 import { controls } from "./session.js";
 import { titleWithBadge } from "./runs.js";
 import { createQuestions } from "./questions.js";
+import { createAnswered, createItems } from "./items.js";
 import { initDrawer } from "./drawer.js";
 import { createFeed } from "./feed.js";
 import { createGraph, symbol } from "./graph.js";
@@ -26,6 +27,7 @@ const ORCHESTRATOR = "orchestrator";
 let ws = null;
 let role = null;
 let busy = false;
+let talk = false; // a plan is running, and the orchestrator can be talked to
 let ended = false;
 let replaying = false; // between hello and the first status: the server repeats the session's earlier messages
 let project = null;
@@ -34,7 +36,10 @@ let streaming = null; // the reply being written, until the transcript has it
 const questions = createQuestions(document, (m) => send(m)); // what agents wait on, each by its id
 let adding = null; // the agent being added: {id, said}
 const cards = new Map(); // unanswered action cards, by id
-const can = () => controls({ role, ended, busy });
+const act = (name, args) => { if (can().live) send({ type: "action", id: `w${Date.now()}`, name, args }); };
+const items = createItems(document, $("items"), act); // the list that waits for him
+const answered = createAnswered(document, $("answered-list"), { act, openNote: (ref) => openNote(ref) });
+const can = () => controls({ role, ended, busy, talk });
 
 function send(obj) {
   if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ v: V, ...obj }));
@@ -230,6 +235,11 @@ function showAgents(m) {
     c.state.className = a.tone;
   }
   $("waiting-title").textContent = m.waiting_text;
+  items.update(m.items);
+  answered.update(m.without_you);
+  $("answered-title").textContent = `Answered without you (${m.without_you.length})`;
+  $("brief").textContent = m.brief;
+  showExtras();
   document.title = titleWithBadge(`daedalus · ${project}`, document.hidden && m.waiting > 0);
   graph.setAgents(agents);
 }
@@ -294,7 +304,16 @@ function setEnabled() {
     }
   }
   questions.setEnabled(c.live);
-  $("waiting").hidden = log.agent() !== ORCHESTRATOR || (!cards.size && !questions.count());
+  items.setEnabled(c.live); // an agent may be waiting, so these don't wait for the plan
+  answered.setEnabled(c.live);
+  showExtras();
+}
+
+function showExtras() { // the orchestrator's window only
+  const here = log.agent() === ORCHESTRATOR;
+  $("waiting").hidden = !here || (!cards.size && !questions.count() && !items.count());
+  $("brief").hidden = !here || !$("brief").textContent;
+  $("answered").hidden = !here || !answered.count();
 }
 
 // What waits for Mohamed: action cards, the loop's check-ins, and any other question a command asks.
@@ -390,7 +409,7 @@ function onHello(m) {
 const handlers = {
   hello: onHello,
   meter: (m) => onMeter(m.bar),
-  status: (m) => { busy = m.busy; replaying = false; setEnabled(); },
+  status: (m) => { busy = m.busy; talk = m.talk; replaying = false; setEnabled(); },
   activity: onActivity,
   agents: onAgents,
   token: onToken,
@@ -411,6 +430,7 @@ const handlers = {
   },
   action_done: (m) => {
     if (adding && adding.id === m.id) adding.said.textContent = textOf(m.html);
+    else if (!m.ok) aside(textOf(m.html));
     adding = null;
   },
   notice: (m) => {

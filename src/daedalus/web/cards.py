@@ -25,6 +25,7 @@ import threading
 from typing import TYPE_CHECKING, Any
 
 from daedalus.app import acts, commands
+from daedalus.app.orchestrator import NAMES, SPECS
 from daedalus.core import activity, queue
 from daedalus.terminal.agent import AWAITING, ToolOutcome, cap_result
 
@@ -36,6 +37,7 @@ if TYPE_CHECKING:
 
 log = logging.getLogger("daedalus.web")
 
+SWITCHES = ("switch_project", "pull_project", "drop_project")
 RESULT_MAX = 4_000  # a card's result, as DeepSeek gets it
 OPEN, RUNNING = "open", "running"
 SETTLED = ("done", "failed", "cancelled", "rejected", "expired", "stale")
@@ -48,10 +50,10 @@ class Actor:
         self.server = server
 
     def specs(self) -> list[dict[str, Any]]:
-        return [acts.tool_spec()]
+        return [acts.tool_spec(), *SPECS]
 
     def names(self) -> tuple[str, ...]:
-        return ("act",)
+        return ("act", *NAMES)
 
     def drafted(self, drafts: list[tuple[str, str]]) -> dict[str, Any]:
         """★ Commit 16e: what DeepSeek drafted this round, each with apply_proposal's card, made by the server as if
@@ -77,6 +79,8 @@ class Actor:
         return acts.for_deepseek(text)
 
     def run(self, name: str, raw_args: str) -> ToolOutcome:
+        if name in NAMES:  # commit 19b: the orchestrator's own tools
+            return self.server.orchestrator.run_tool(name, raw_args)
         try:
             data = json.loads(raw_args or "{}")
             if not isinstance(data, dict):
@@ -98,6 +102,9 @@ class Actor:
         if errors:
             return ToolOutcome("act", data, False, f"act {command}: " + "; ".join(errors) + ". Nothing ran.")
         app = self.server.app
+        if act.name in SWITCHES and app.plan_runner is not None:
+            return ToolOutcome("act", data, False, f"act {command}: a plan is running here, so the project can't change "
+                                                   "until it stops. Nothing ran.")
         if act.tier == "free":
             with activity.action(app.session, "act", "command", command, command.replace("_", " "),
                                  through=True) as span:  # what the command reads is recorded too, as DeepSeek's
@@ -219,7 +226,7 @@ class Desk:
 
     def respond(self, msg: p.CardResponse) -> str | None:
         """Mohamed's click, from the live tab. Returns an error for the tab (the card stays open), or None."""
-        from .server import ActionRefused
+        from .server import BESIDE_CARDS, ActionRefused
 
         with self._lock:
             card = self.cards.get(msg.id)
@@ -234,7 +241,7 @@ class Desk:
             self.settle(card, "expired", f"It expired after {acts.CARD_TTL_S // 60} minutes unanswered. Nothing "
                                          "was done: expiring is Cancel.")
             return None
-        if self.server.busy:
+        if (self.server.busy or self.server.chatting) and card.act not in BESIDE_CARDS:
             return "Busy: wait for the current reply or command, or press stop. The card stays open."
         # ★ The state it was made from: refused if anything it acts on changed since.
         if not acts.still_bound(card, self.server.app):

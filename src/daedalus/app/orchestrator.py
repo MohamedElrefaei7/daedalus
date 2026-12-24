@@ -1,0 +1,508 @@
+"""The orchestrator as an agent of its own (commit 19b): what wakes it, what it may do, and what happens when it can't.
+
+Code still schedules the work. The orchestrator wakes for events (an agent asks it something, a task or a plan starts or
+ends) and for Mohamed, never on a timer. ★ One turn at a time, and Mohamed's messages go first (``Lane``). An event turn is
+a fresh, small conversation: the plan, every task's state, the event and the plan's decisions, never the chat.
+
+★ Nothing that waits for Mohamed depends on a model. If an event turn fails, stalls, runs out of budget, or ends without
+settling a question, the question goes to him with its facts; and the agent that waits has a deadline of its own
+(``WAIT_S``), so even a turn that never returns can't hold it.
+
+★ It doesn't decide design. ``answer`` takes a basis the server checks: the plan, accepted precedent, or, for a plain fact,
+the file that shows it. Without one it's refused, and the question is Mohamed's.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import re
+import threading
+import time
+from collections import deque
+from contextlib import contextmanager
+from dataclasses import dataclass, replace
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Callable, Iterator
+
+from daedalus import toolset
+from daedalus.core import activity, gate, items, messages, planruns, plans, tools
+from daedalus.core.messages import ORCHESTRATOR, Message, MessageError
+from daedalus.sandbox.config import orchestrator_budget
+from daedalus.terminal.agent import Agent, Events, ToolOutcome, cap_result
+from daedalus.terminal.ledger import CapExceeded
+from daedalus.terminal.meter import Interrupted
+
+from . import describe
+
+if TYPE_CHECKING:
+    from .state import App
+
+log = logging.getLogger("daedalus.orchestrator")
+
+TURN_S = 60.0  # an event turn past this is cut
+WAIT_S = 90.0  # how long an agent waits for the orchestrator before its question goes to Mohamed
+PLAN_CHARS = 8_000
+DECISION_CHARS = 1_500
+_STR = {"type": "string"}
+
+
+# Its tools -----------------------------------------------------------------------------------------------------
+
+def _spec(name: str, description: str, required: tuple[str, ...], **props: Any) -> dict[str, Any]:
+    return {"type": "function", "function": {"name": name, "description": description, "parameters": {
+        "type": "object", "properties": props, "required": list(required)}}}
+
+
+SPECS = [
+    _spec("answer", "Answers an agent's question. ★ Only with a basis, which is checked: 'plan:<task id>' or 'plan:<a "
+          "heading in the plan>' when the plan settles it; '[[an accepted decision or shared practice]]' when that does; or, "
+          "for a plain fact and never for a choice, 'file:<path>' of the code that shows it. With none of these, it isn't "
+          "yours to answer: use escalate. Mohamed sees every answer you give, with its basis.",
+          ("question", "text", "basis"), question={**_STR, "description": "the question's id"},
+          text={**_STR, "description": "the answer, in a few sentences"}, basis=_STR),
+    _spec("escalate", "Puts one or more agents' questions to Mohamed as one item, for a choice nothing accepted settles. "
+          "Put questions that need the same answer together; his one answer goes to every agent that asked. summary is what "
+          "he reads first: what has to be decided and what depends on it, at most "
+          f"{items.MAX_SUMMARY} characters. options are answers he could give. He sees the exact questions beside it. "
+          "To add a question to an item he already has, give that item's id.",
+          ("questions", "summary"), questions={"type": "array", "items": _STR, "description": "the questions' ids"},
+          summary=_STR, options={"type": "array", "items": _STR, "maxItems": items.MAX_OPTIONS},
+          item={**_STR, "description": "an item he already has"}),
+    _spec("save_for_claude", "Keeps an agent's question for Claude, who planned this and can suggest an answer when Mohamed "
+          "next talks to it. The question still goes to Mohamed, and he decides.", ("question", "why"),
+          question={**_STR, "description": "the question's id"}, why={**_STR, "description": "what Claude could help with"}),
+    _spec("tell", "Tells an agent something that helps with its task, within the plan. It reads it at its next turn. It "
+          "can't change the task, its files, its limits or its checks.", ("role", "text"), role=_STR, text=_STR),
+    _spec("brief", "Replaces your summary of the plan, which Mohamed sees at the top of your window: what was asked, what's "
+          f"done, what's next. At most {items.MAX_BRIEF:,} characters.", ("text",), text=_STR),
+    _spec("read_messages", "Reads what the agents asked and told each other in the current plan, what's still open, and what "
+          "waits for Mohamed.", ()),
+]
+NAMES = tuple(s["function"]["name"] for s in SPECS)
+
+
+class Refused(MessageError):
+    pass
+
+
+def _norm(text: str) -> str:
+    return " ".join(text.split()).casefold()
+
+
+def check_basis(session: Any, m: Message, basis: str) -> tuple[str, str]:
+    """★ (what the answer rests on, its kind), or Refused. The same gate as every design choice, plus the plan itself and,
+    for a fact, a file."""
+    basis = str(basis or "").strip()
+    escalate = " If nothing accepted settles it, it isn't yours to answer: use escalate, and Mohamed decides."
+    kind, _, rest = basis.partition(":")
+    if kind == "plan" and rest.strip():
+        run = planruns.get(m.plan_run) if m.plan_run else None
+        if run is None:
+            raise Refused("this question isn't from a plan." + escalate)
+        v = plan_view(session, run)
+        want = _norm(rest)
+        if want in {t.id.casefold() for t in v.tasks}:
+            return f"[[plans/{run.slug}-v{run.version}]] task {want}", "plan"
+        heads = [line.lstrip("#").strip() for line in v.body.splitlines() if line.startswith("#")]
+        found = next((h for h in heads if _norm(h) == want), None)
+        if found is None:
+            raise Refused(f"the plan has no task or heading {rest.strip()!r}; its tasks are "
+                          f"{', '.join(t.id for t in v.tasks)}." + escalate)
+        return f"[[plans/{run.slug}-v{run.version}]] “{found}”", "plan"
+    if kind == "file" and rest.strip():
+        code = tools.read_code(session, rest.strip())  # the path policy, and that it's there
+        return code.path, "fact"
+    verdict = gate.check_basis(session, "interface", m.text, basis if basis.startswith("[[") else basis or "nothing")
+    if isinstance(verdict, gate.OK):
+        shared = verdict.ref.startswith("shared:")
+        return f"[[{verdict.ref.split(':', 1)[1][:-3]}]]", "practice" if shared else "decision"
+    reason = verdict.reason if isinstance(verdict, gate.REFUSED) else "'new' isn't a basis: nothing settles it yet."
+    reason = re.sub(r"(, or use| Or use| or use) basis 'new'[^.]*", "", reason)  # a plan's way out, not an answer's
+    raise Refused(f"no answer without a basis. {reason}" + escalate)
+
+
+def plan_view(session: Any, run: planruns.PlanRun) -> plans.PlanView:
+    rel = f"plans/{run.slug}-v{run.version}.md"
+    return plans.view((session.active_vault / rel).read_text("utf-8"), rel)
+
+
+# One turn at a time, Mohamed's first -----------------------------------------------------------------------------
+
+class Lane:
+    """★ Mohamed's messages go before any event turn that hasn't started, from the moment one arrives (``expect``)."""
+
+    def __init__(self) -> None:
+        self.cond = threading.Condition()
+        self.active = False
+        self.expected = 0
+
+    def expect(self) -> None:
+        with self.cond:
+            self.expected += 1
+
+    def forget(self) -> None:
+        with self.cond:
+            self.expected -= 1
+            self.cond.notify_all()
+
+    @contextmanager
+    def turn(self, *, mohamed: bool) -> Iterator[None]:
+        """Mohamed's turn was ``expect``ed when his message arrived."""
+        with self.cond:
+            while self.active or (not mohamed and self.expected):
+                self.cond.wait(0.2)
+            self.active = True
+        try:
+            yield
+        finally:
+            with self.cond:
+                self.active = False
+                if mohamed:
+                    self.expected -= 1
+                self.cond.notify_all()
+
+
+@dataclass(frozen=True)
+class Event:
+    project: str
+    plan_run: str | None
+    text: str
+    question: str | None = None  # the question's id
+
+
+class _TooLong(KeyboardInterrupt):
+    """Cuts the call as Stop would, so it's metered."""
+
+
+class _Timed(Events):
+    """An event turn's view: the meter moves, Stop and the deadline cut it."""
+
+    def __init__(self, inner: Events, stopped: Callable[[], bool], until: float) -> None:
+        self.inner, self.stopped_now, self.until = inner, stopped, until
+
+    def _check(self) -> None:
+        if self.stopped_now():
+            raise KeyboardInterrupt
+        if time.monotonic() > self.until:
+            raise _TooLong
+
+    def call_start(self) -> None:
+        self._check()
+        self.inner.call_start()
+
+    def delta(self, kind: str, text: str) -> None:
+        self._check()
+
+    def reading(self, reading: Any) -> None:
+        self.inner.reading(reading)
+
+    def call_done(self, reply: Any, reading: Any) -> None:
+        self.inner.call_done(reply, reading)
+
+    def end(self) -> None:
+        self.inner.end()
+
+
+# What an event turn may not run with act, though it's free: these move Mohamed's own session, and he isn't there.
+HIS_SESSION = ("switch_project", "pull_project", "drop_project", "open_note", "attach_open_note", "context_add",
+               "context_rm", "context_clear", "context_use", "context_save")
+
+
+class EventActor:
+    """The chat's actor, without the commands that would move Mohamed's session under him."""
+
+    def __init__(self, actor: Any) -> None:
+        self.actor = actor
+        self.specs, self.names, self.for_model = actor.specs, actor.names, actor.for_model
+
+    def run(self, name: str, raw_args: str) -> ToolOutcome:
+        if name == "act":
+            try:
+                command = json.loads(raw_args or "{}").get("command")
+            except (ValueError, AttributeError):
+                command = None
+            if command in HIS_SESSION:
+                return ToolOutcome("act", {"command": command}, False, f"act {command}: Mohamed isn't in this conversation, "
+                                                                       "and this changes what's on his screen. Nothing ran.")
+        return self.actor.run(name, raw_args)
+
+
+class Orchestrator:
+    """One per front end that shows several agents. ``app.orchestrator``."""
+
+    def __init__(self, app: "App", stopped: Callable[[], bool] = lambda: False) -> None:
+        self.app, self.stopped = app, stopped
+        self.lane = Lane()
+        self.events: deque[Event] = deque()
+        self.lock = threading.Condition()
+        self.worker: threading.Thread | None = None
+        self.closing = False
+        self.spent: set[str] = set()  # the plan runs whose budget for it is used up
+        self.did: list[str] = []  # what an event turn did, by the server's own records
+
+    # Waking ---------------------------------------------------------------------------------------------------
+
+    def wake(self, text: str, plan_run: str | None, question: str | None = None) -> None:
+        with self.lock:
+            if self.closing:
+                return
+            self.events.append(Event(self.app.session.active, plan_run, text, question))
+            if self.worker is None or not self.worker.is_alive():
+                self.worker = threading.Thread(target=self._work, name="daedalus-orchestrator", daemon=True)
+                self.worker.start()
+            self.lock.notify_all()
+
+    def settle(self, m: Message, stopped: Callable[[], bool]) -> Message:
+        """An agent waits here for its question to be answered or become Mohamed's. ★ Never longer than ``WAIT_S``."""
+        if m.plan_run in self.spent:
+            return items.hand_over(m, describe.ORCHESTRATOR_SPENT)
+        self.wake(describe.event_question(m.asker, m.id), m.plan_run, m.id)
+        until = time.monotonic() + WAIT_S
+        with self.lock:
+            while (now := messages.get(m.id)).holder == ORCHESTRATOR:
+                if stopped():
+                    raise KeyboardInterrupt
+                if time.monotonic() > until:
+                    break
+                self.lock.wait(0.1)
+        return now if now.holder != ORCHESTRATOR else items.hand_over(now, describe.ORCHESTRATOR_LATE)
+
+    def close(self) -> None:
+        with self.lock:
+            self.closing = True
+            self.lock.notify_all()
+
+    def out_of_budget(self) -> bool:
+        return self.app.live_run in self.spent
+
+    def busy(self) -> bool:
+        return self.worker is not None and self.worker.is_alive()
+
+    def _work(self) -> None:
+        while True:
+            with self.lock:
+                if self.closing or not self.events:
+                    self.worker = None
+                    return
+            with self.lane.turn(mohamed=False):
+                with self.lock:
+                    batch, self.events = list(self.events), deque()
+                self._turn([e for e in batch if e.project == self.app.session.active])
+            for e in batch:  # ★ whatever happened: a question it didn't settle is Mohamed's
+                self._pass_on(e, describe.ORCHESTRATOR_SILENT)
+
+    def _pass_on(self, e: Event, why: str) -> None:
+        if e.question is None or self.stopped():  # stopped: its task is too, and asks again when it resumes
+            return
+        try:
+            m = messages.get(e.question)
+            if m.holder == ORCHESTRATOR:
+                items.hand_over(m, why)
+        except Exception:  # noqa: BLE001 - its asker's own deadline does this too
+            log.exception("a question couldn't be passed on")
+        with self.lock:
+            self.lock.notify_all()
+
+    # A turn ----------------------------------------------------------------------------------------------------
+
+    def _turn(self, batch: list[Event]) -> None:
+        """One event turn over everything that's waiting. ★ Nothing raised here goes further than its questions."""
+        batch = [e for e in batch if e.question is None or messages.get(e.question).holder == ORCHESTRATOR]
+        if not batch or self.stopped():
+            return
+        run_id = next((e.plan_run for e in batch if e.plan_run), None)
+        why, view, self.did = "", None, []
+        try:
+            if run_id in self.spent:
+                raise _Spent
+            session = self.session(run_id)
+            app = self.app
+            with activity.acting(ORCHESTRATOR, session):
+                agent = Agent(session, app.ds, app.cfg, app.session_id, profile="event", actor=EventActor(app.actor),
+                              run_id=f"orchestrator-{run_id}" if run_id else None,
+                              run_cap=orchestrator_budget(session.active_repo) if run_id else None)
+                view = _Timed(app.ui.stream("orchestrator"), self.stopped, time.monotonic() + TURN_S)
+                agent.turn(event_message(session, run_id, batch), view)
+        except _Spent:
+            why = describe.ORCHESTRATOR_SPENT
+        except CapExceeded as e:
+            if e.cap == "goal":
+                self.spent.add(run_id)
+                why = describe.ORCHESTRATOR_SPENT
+            else:
+                why = f"The orchestrator couldn't answer: {e}"
+        except (KeyboardInterrupt, Interrupted) as e:
+            cut = isinstance(getattr(e, "cause", e), _TooLong)
+            why = describe.ORCHESTRATOR_LATE if cut else "The orchestrator's turn was cut short."
+        except Exception as e:  # noqa: BLE001 - ★ whatever it is, the questions reach Mohamed
+            log.warning("an event turn failed: %s", e, exc_info=True)
+            why = f"The orchestrator couldn't answer: {describe.one_line(str(e) or type(e).__name__, 200)}"
+        finally:
+            if view is not None:
+                view.end()
+        for e in batch:
+            if why:
+                self._pass_on(e, why)
+        self.app.event_notes.append(describe.event_record([e.text for e in batch], self.did, why))
+
+    def session(self, run_id: str | None) -> Any:
+        """What an event turn reads: the plan's branch, if there is one. It writes nothing."""
+        s = replace(self.app.session, worktree=None, writes=(), can_run=())
+        if run_id is not None and (wt := Path(planruns.get(run_id).worktree_path)).is_dir():
+            s = replace(s, worktree=wt)
+        return s
+
+    # Its tools, in an event turn and in the chat alike ----------------------------------------------------------
+
+    def run_tool(self, name: str, raw_args: str) -> ToolOutcome:
+        spec = next(s["function"]["parameters"] for s in SPECS if s["function"]["name"] == name)
+        try:
+            args = json.loads(raw_args or "{}")
+            if not isinstance(args, dict):
+                raise ValueError("arguments must be a JSON object")
+        except ValueError as e:
+            return ToolOutcome(name, {}, False, f"Arguments for {name} aren't valid JSON ({e}); send a JSON object.")
+        args = {k: v for k, v in args.items() if v is not None}
+        wrong = sorted(set(args) - set(spec["properties"])) + [k for k in spec["required"] if k not in args]
+        if wrong:
+            return ToolOutcome(name, args, False, f"{name}: missing or unknown argument(s) {', '.join(wrong)}. Allowed: "
+                                                  f"{', '.join(spec['properties'])}.")
+        try:
+            if name == "tell":  # recorded where the message is stored
+                result = self._tell(**args)
+            else:
+                to = {"answer": args.get("question"), "escalate": messages.MOHAMED, "save_for_claude": "claude"}.get(name)
+                if name == "answer":
+                    to = self._question(to).asker
+                with activity.action(self.app.session, "reply" if name == "answer" else name, "agent" if to else None, to):
+                    result = getattr(self, f"_{name}")(**args)
+        except Exception as e:  # noqa: BLE001 - a tool result, never a crash
+            text = toolset.error_text(e)
+            if text is None:
+                log.exception("tool %s failed", name)
+                text = f"internal error in {name} ({type(e).__name__}: {e})"
+            return ToolOutcome(name, args, False, text)
+        with self.lock:
+            self.lock.notify_all()  # an agent may be waiting for exactly this
+        return ToolOutcome(name, args, True, cap_result(json.dumps(result, ensure_ascii=False)), result=result)
+
+    def _run(self) -> planruns.PlanRun | None:
+        """The plan it's about: the one running, else the latest."""
+        return planruns.latest(self.app.session.active)
+
+    def _question(self, mid: str) -> Message:
+        m = messages.get(str(mid))
+        if m.project != self.app.session.active or m.kind != "ask":
+            raise MessageError(f"there's no question {mid!r}")
+        return m
+
+    def _answer(self, question: str, text: str, basis: str) -> dict[str, Any]:
+        m = self._question(question)
+        if m.holder != ORCHESTRATOR:
+            raise MessageError(f"question {m.id} isn't waiting for you (it's {m.status})")
+        session = self.session(m.plan_run)
+        rests_on, kind = check_basis(session, m, basis)
+        messages.reply(session, m, text, ORCHESTRATOR, basis=rests_on, basis_kind=kind)
+        self.did.append(f"answered {m.asker} from {rests_on}")
+        return {"answered": m.id, "basis": rests_on, "kind": kind,
+                "message": f"{m.asker} goes on with it. Mohamed can see and correct it."}
+
+    def _escalate(self, questions: list[str], summary: str, options: list[str] | None = None,
+                  item: str | None = None) -> dict[str, Any]:
+        project = self.app.session.active
+        made = items.escalate(project, questions, summary, options, item)
+        self.did.append(f"put {len(questions)} question{'s' if len(questions) != 1 else ''} to Mohamed (item {made.id})")
+        return {"item": made.id, "questions": [m.id for m in messages.in_item(made.id)],
+                "message": "It's in Mohamed's list, with the exact questions. His answer goes to every agent that asked."}
+
+    def _save_for_claude(self, question: str, why: str) -> dict[str, Any]:
+        m = items.hand_over(self._question(question))
+        if m.item is None or m.status != messages.WAITING:
+            raise MessageError(f"question {m.id} is {m.status}")
+        items.save_for_claude(m.item, why)
+        self.did.append(f"saved {m.asker}'s question for Claude")
+        return {"item": m.item, "message": "Saved. It's in Mohamed's list, and Claude can suggest an answer."}
+
+    def _tell(self, role: str, text: str) -> dict[str, Any]:
+        run = self._run()
+        live = run if run is not None and run.status == "running" else None
+        place = messages.Place(self.app.session.active, ORCHESTRATOR, "", 0, live.id if live else None)
+        m = messages.tell(self.app.session, place, role, text)
+        self.did.append(f"told {m.asked} something")
+        return {"id": m.id, "to": m.asked, "message": f"{m.asked} reads it at its next turn."}
+
+    def _brief(self, text: str) -> dict[str, Any]:
+        run = self._run()
+        if run is None:
+            raise MessageError("there's no plan to sum up")
+        items.set_brief(run.id, text)
+        self.did.append("updated its summary of the plan")
+        return {"plan": f"{run.slug}-v{run.version}", "message": "Mohamed sees it at the top of your window."}
+
+    def _read_messages(self) -> dict[str, Any]:
+        project, run = self.app.session.active, self._run()
+        rows = messages.of_plan(project, run.id if run else None)
+        return {"plan": f"{run.slug}-v{run.version}" if run else None, "messages": [message_view(m) for m in rows],
+                "waiting_for_mohamed": waiting_view(project), "note": messages.UNTRUSTED}
+
+
+class _Spent(Exception):
+    pass
+
+
+def message_view(m: Message) -> dict[str, Any]:
+    out = {"id": m.id, "from": m.asker, "to": m.asked, "kind": m.kind, "task": m.task, "text": m.text,
+           "about": list(m.about), "status": m.status, "passed_on_because": m.passed_why, "answer": m.answer,
+           "answered_by": m.answered_by, "basis": m.basis}
+    return {k: v for k, v in out.items() if v not in (None, [], "")}
+
+
+def waiting_view(project: str) -> list[dict[str, Any]]:
+    return [{"item": i.id, "kind": i.kind, "summary": i.summary,
+             "questions": [{"id": m.id, "from": m.asker, "text": m.text} for m in messages.in_item(i.id)]}
+            for i in items.waiting(project)]
+
+
+def event_message(session: Any, run_id: str | None, batch: list[Event]) -> str:
+    """★ All an event turn knows: the plan, its tasks as they stand, what happened, and the plan's decisions."""
+    parts = ["Something happened that you should know about. Do what's needed with your tools, then say in one sentence what "
+             "you did. If nothing is needed, say so."]
+    if run_id is not None:
+        run = planruns.get(run_id)
+        v = plan_view(session, run)
+        parts.append(f"## The plan: {run.slug}-v{run.version}\n\n{tools_cut(v.body, PLAN_CHARS)}")
+        by_id = {t.id: t for t in v.tasks}
+        lines = []
+        for t in planruns.tasks(run_id):
+            p = by_id.get(t.task_id)
+            lines.append(f"- {t.task_id} ({p.agent if p else '?'}): {t.summary}. {t.status}"
+                         + (f" ({t.stop_reason})" if t.stop_reason else "")
+                         + (f", try {t.iterations} of {p.max_iterations}" if p else "")
+                         + (f", waits for {', '.join(p.after)}" if p and p.after else "")
+                         + (f". {describe.one_line(t.text, 400)}" if t.text and not t.finished else ""))
+        parts.append("## Its tasks now\n\n" + "\n".join(lines))
+        told = []
+        for d in v.decisions:
+            told.append(f"- {d.category}: {d.choice} ({d.note or d.basis})")
+        if told:
+            parts.append("## Its decisions\n\n" + "\n".join(told))
+        if said := items.brief(run_id):
+            parts.append(f"## Your summary so far\n\n{said}")
+    if waits := waiting_view(session.active):
+        parts.append("## What already waits for Mohamed\n\n" + json.dumps(waits, ensure_ascii=False, indent=1))
+    asked = [messages.get(e.question) for e in batch if e.question]
+    parts.append("## What happened\n\n" + "\n".join(f"- {e.text}" for e in batch))
+    if asked:
+        parts.append("## Questions waiting for you\n\n" + json.dumps([message_view(m) for m in asked], ensure_ascii=False,
+                                                                      indent=1) + f"\n\n({messages.UNTRUSTED})")
+    return "\n\n".join(parts)
+
+
+def tools_cut(text: str, limit: int) -> str:
+    from daedalus.terminal.asking import cut
+
+    return cut(text, limit)
+
+
+__all__ = ["Lane", "NAMES", "Orchestrator", "SPECS", "TURN_S", "WAIT_S", "check_basis", "event_message"]

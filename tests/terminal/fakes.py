@@ -108,8 +108,27 @@ class FakeDeepSeek:
     responses: list[Any] = field(default_factory=list)
     requests: list[httpx2.Request] = field(default_factory=list)
     repeat_last: bool = False
+    # The orchestrator's event turns (commit 19b), which come whenever something happens: scripted apart from the rest.
+    # ``event(what it was told)`` gives the reply; without one it has nothing to do.
+    event: Any = None
+    events: list[str] = field(default_factory=list)
+
+    def event_turn(self, request: httpx2.Request) -> httpx2.Response | None:
+        if not request.url.path.endswith("/chat/completions"):
+            return None
+        said = json.loads(request.content)["messages"]
+        if not str(said[0]["content"]).startswith("You are the orchestrator of the agents"):
+            return None
+        self.events.append("\n".join(str(m["content"]) for m in said))
+        r = self.event(self.events[-1]) if self.event is not None else None
+        if isinstance(r, httpx2.Response):
+            return r
+        return httpx2.Response(200, headers={"content-type": "text/event-stream"},
+                               content=sse(r or reply_chunks("Nothing to do.")))
 
     def handler(self, request: httpx2.Request) -> httpx2.Response:
+        if (answered := self.event_turn(request)) is not None:
+            return answered
         self.requests.append(request)
         if request.url.path.endswith("/user/balance"):
             return httpx2.Response(200, json={"is_available": True, "balance_infos": [

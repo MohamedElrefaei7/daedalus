@@ -91,31 +91,51 @@ def load_context_config(repo: str | os.PathLike[str]) -> ContextConfig:
 
 MAX_AGENTS = 3  # how many tasks of a plan run at once, unless daedalus.toml says
 MOST_AGENTS = 8
+ORCHESTRATOR_BUDGET = 0.25  # USD the orchestrator may spend on its own turns in one plan run
+AGENTS_KEYS = ("max_agents", "orchestrator_budget")
 
 
-def parse_agents(data: dict, where: object = FILENAME) -> int:
-    """[agents] max_agents (commit 18c)."""
+@dataclass(frozen=True)
+class AgentsConfig:
+    max_agents: int = MAX_AGENTS
+    orchestrator_budget: float = ORCHESTRATOR_BUDGET
+
+
+def parse_agents(data: dict, where: object = FILENAME) -> AgentsConfig:
+    """[agents]: max_agents (commit 18c) and orchestrator_budget (commit 19b)."""
     table = data.get("agents", {})
     if not isinstance(table, dict):
         raise SandboxConfigError(f"{where}: [agents] must be a table")
-    extra = sorted(set(table) - {"max_agents"})
+    extra = sorted(set(table) - set(AGENTS_KEYS))
     if extra:
-        raise SandboxConfigError(f"{where}: unknown key {', '.join(extra)} in [agents] (the key is max_agents)")
+        raise SandboxConfigError(f"{where}: unknown key {', '.join(extra)} in [agents] "
+                                 f"(the keys are {', '.join(AGENTS_KEYS)})")
     n = table.get("max_agents", MAX_AGENTS)
     if isinstance(n, bool) or not isinstance(n, int) or not 1 <= n <= MOST_AGENTS:
         raise SandboxConfigError(f"{where}: agents.max_agents must be a whole number from 1 to {MOST_AGENTS}")
-    return n
+    usd = table.get("orchestrator_budget", ORCHESTRATOR_BUDGET)
+    if isinstance(usd, bool) or not isinstance(usd, (int, float)) or not 0 <= usd < float("inf"):
+        raise SandboxConfigError(f"{where}: agents.orchestrator_budget must be an amount in dollars, 0 or more")
+    return AgentsConfig(n, float(usd))
 
 
-def max_agents(repo: str | os.PathLike[str]) -> int:
-    """How many tasks of a plan may run at once, from your checkout's daedalus.toml."""
+def agents_config(repo: str | os.PathLike[str]) -> AgentsConfig:
+    """[agents] from your checkout's daedalus.toml."""
     try:
         with open(Path(repo) / FILENAME, "rb") as f:
             return parse_agents(tomllib.load(f), Path(repo) / FILENAME)
     except FileNotFoundError:
-        return MAX_AGENTS
+        return AgentsConfig()
     except tomllib.TOMLDecodeError as e:
         raise SandboxConfigError(f"{Path(repo) / FILENAME}: not valid TOML: {e}") from None
+
+
+def max_agents(repo: str | os.PathLike[str]) -> int:
+    return agents_config(repo).max_agents
+
+
+def orchestrator_budget(repo: str | os.PathLike[str]) -> float:
+    return agents_config(repo).orchestrator_budget
 
 
 def parse(data: dict, where: object = FILENAME) -> ProjectConfig:

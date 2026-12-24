@@ -529,7 +529,13 @@ def _done_line(name: str, args: dict[str, Any], result: dict[str, Any] | None) -
         "delete_code": lambda: f"Deleted {_name(args.get('rel_path'))}",
         "report_already_satisfied": lambda: "Said the task is already done",
         "ask": lambda: f"Asked {args.get('to')}: {_quoted(args.get('question'), 100)}",
-        "tell": lambda: f"Told {args.get('to')}: {_quoted(args.get('text'), 100)}",
+        "tell": lambda: f"Told {args.get('to') or args.get('role')}: {_quoted(args.get('text'), 100)}",
+        "answer": lambda: f"Answered a question, from {args.get('basis')}",
+        "escalate": lambda: f"Put {plural(len(args.get('questions') or []), 'question')} to you: "
+                            f"{_quoted(args.get('summary'), 100)}",
+        "save_for_claude": lambda: f"Saved a question for Claude: {_quoted(args.get('why'), 100)}",
+        "read_messages": lambda: "Read what the agents said to each other",
+        "brief": lambda: "Updated its summary of the plan",
         "reply": lambda: "Answered" if r.get("known", True) else "Said it doesn't know",
     }
     return (simple[name]() if name in simple else f"Ran {name.replace('_', ' ')}"), MARK_RAN
@@ -615,6 +621,10 @@ DOING = {
     "tell": lambda t, d: f"Telling {t}",
     "waiting": lambda t, d: waiting_for(t),
     "reply": lambda t, d: f"Answering {t}",
+    "escalate": lambda t, d: "Putting a question to you",
+    "save_for_claude": lambda t, d: "Saving a question for Claude",
+    "read_messages": lambda t, d: "Reading what the agents said to each other",
+    "brief": lambda t, d: "Updating its summary of the plan",
     "card": lambda t, d: f"Putting up a card to {card_verb(d)}",
     "run": lambda t, d: f"Running `{t}`",
     "lint": lambda t, d: "Running lint",
@@ -703,6 +713,65 @@ def waiting_for_you(n: int) -> str:
 
 def try_count(task: str, n: int, of: int | None) -> str:
     return f"Working on {task}, try {n}" + (f" of {of}" if of else "")
+
+
+# The orchestrator's event turns (commit 19b).
+ORCHESTRATOR_SPENT = "The orchestrator has used its budget for this plan, so this comes straight to you."
+ORCHESTRATOR_LATE = "The orchestrator took too long, so this comes straight to you."
+ORCHESTRATOR_SILENT = "The orchestrator didn't settle it, so this comes straight to you."
+ORCHESTRATOR_OUT = "Out of its budget for this plan: questions come straight to you"
+SUMMARY_WRITING = "The orchestrator is writing a summary"
+SUMMARY_NONE = "No summary"
+KIND_LABELS = {"decision": "Decision", "practice": "Shared practice", "merge": "Merge", "checkin": "Check-in"}
+
+
+# What an answer given without Mohamed rests on. "fact": a file shows it, and nothing was chosen.
+BASIS_LABELS = {"plan": "From the plan", "decision": "From a decision", "practice": "From a shared practice", "fact": "Fact",
+                None: "From its own work"}
+
+
+def question_fact(who: str, task: str | None, text: str) -> str:
+    return f"{who}{f' ({task})' if task else ''} asks: {text}"
+
+
+def decision_heading(who: list[str]) -> str:
+    return f"{' and '.join(who)} {'need' if len(who) > 1 else 'needs'} a decision from you"
+
+
+def held_up(tasks: list[str]) -> str:
+    return f"Held up until you answer: {', '.join(tasks)}"
+
+
+def basis_line(basis: str | None, who: str) -> str:
+    return f"It rests on {basis}" if basis else f"{who} answered from its own work"
+
+
+def corrected(decision: str | None) -> str:
+    return f"You corrected it: {decision}" if decision else ""
+
+
+def event_question(asker: str, mid: str) -> str:
+    return f"{asker} asked you something and is waiting (question {mid})"
+
+
+def event_task(task: str, agent: str, status: str, reason: str | None, text: str | None = None) -> str:
+    if status in ("done", "satisfied_at_base"):
+        return f"{task} ({agent}) is done, and its work joined the plan's branch"
+    return f"{task} ({agent}) {STOPPED_AT.get(str(reason), status)}" + (f": {one_line(text, 300)}" if text else "")
+
+
+PLAN_STARTED, PLAN_RESUMED = "The plan started", "The plan went on from where it stopped"
+
+
+def event_plan(status: str, reason: str | None, text: str | None) -> str:
+    if status == "done":
+        return "The plan is done: every task finished and the full test suite passes"
+    return f"The plan {STOPPED_AT.get(str(reason), status)}" + (f": {one_line(text, 300)}" if text else "")
+
+
+def event_record(happened: list[str], did: list[str], why: str) -> str:
+    """One line in the chat for an event turn, from the server's records of what its tools did."""
+    return one_line(f"{'; '.join(happened)}. You " + ("; ".join(did) if did else "did nothing") + f".{' ' + why if why else ''}", 600)
 
 
 STOPPED_AT = {"question": "it has a question for you", "checkin": "stopped at a check-in",

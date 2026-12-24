@@ -107,13 +107,12 @@ def test_approval_needs_the_acceptance_tick(gworld, fake) -> None:
 def test_a_tick_answers_only_its_own_question(gworld, fake) -> None:
     """The preset answer is for the exact approval question: any other prompt is declined."""
     srv = make_server(gworld, fake)
-    srv.ui.start_capture(("Accept 1 new decision as precedent? [y/N] ", "y"))
     import pytest
 
-    with pytest.raises(EOFError):
-        srv.ui.confirm("Merge an unfinished plan run? [y/N] ", ("y", "n"))
-    assert srv.ui.preset is None, "used once, whatever the question"
-    srv.ui.stop_capture()
+    with srv.ui.capturing(("Accept 1 new decision as precedent? [y/N] ", "y")):
+        with pytest.raises(EOFError):
+            srv.ui.confirm("Merge an unfinished plan run? [y/N] ", ("y", "n"))
+        assert srv.ui.preset is None, "used once, whatever the question"
 
 
 def test_reject_needs_a_reason_and_runs_reject(gworld, fake) -> None:

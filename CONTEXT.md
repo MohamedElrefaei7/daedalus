@@ -974,8 +974,16 @@ A plan's tasks run at the same time, each agent in its own copy of the plan's br
 - **Decisions the prompt didn't specify:** the asker's conversation is kept while it waits, so the answer costs one more call and not a new try. `about` takes at most 10 files or notes, a question or a tell 1,000 characters, an answer 2,000. Mohamed's answer to an agent's question is a decision with no category, because the agent doesn't name one. In `/code`, a question for the orchestrator is shown in the terminal and answered with `/answer`.
 - **Breaks, all red and restored:** an answering call that can ask; one that can write or run; a message raising what an agent may write; a question resetting the asked agent's try; an answer reaching the wrong asker; a fourth question; an answer not charged to the asker; a question lost, and asked twice, after a crash; a worker with `ask_user`.
 
+### 2026-12-24 — Commit 19b: the orchestrator
+
+- The orchestrator wakes when something happens in a plan: it answers an agent from the plan, an accepted decision or practice, or a file (a fact), and puts the rest to Mohamed as items in one list. His answer to an item goes to every agent in it.
+- "Answered without you" lists every other answer, and Correct this turns his correction into a decision.
+- **Decisions the prompt didn't specify:** a basis is written `plan:<task or heading>`, `file:<path>` or a wikilink. Answers between agents are listed under "Answered without you" too. An event turn has 60 seconds, and an agent waits for it at most 90. Events waiting together share a turn. An event turn can't switch project, open a note or change Claude's set. Mohamed can talk, answer and correct while a plan runs, but the project can't change. In the terminal and in `/code`, questions for the orchestrator go straight to him. A `read_messages` tool, so it can see what agents said.
+- **Breaks, all red and restored:** an answer with no basis, a proposed decision, or a missing note; an answer not listed; a tool that answers a check-in, and one that resets a task's tries; an event turn before his message; two event turns at once; a question lost to an error, a timeout, and an empty budget; a correction not told, and not a decision; the chat sent on an event turn.
+
 ## Key decisions
 
+- ★ **The orchestrator answers only from what's accepted, and a question reaches Mohamed whatever happens to it** (commit 19b).
 - ★ **Agents' work meets on the plan's branch, checked together, one at a time; only Mohamed's click takes it to main** (commit 18c).
 - ★ **The workspace draws and decides nothing** (commit 17b): positions come from one layout module, sentences from `describe.py`, and every act goes through the cards, prompts and commands that already existed. Only the orchestrator takes a message, checked on the server.
 - ★ **The activity feed is recorded at the core, says who from context, and never stops an agent** (commit 17a). It holds no file contents and no absolute paths.
