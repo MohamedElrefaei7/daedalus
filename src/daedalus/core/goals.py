@@ -33,7 +33,7 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import tools
+from . import roles, tools
 from .notes import Note
 from .policy import PolicyError, authorize_command, check_argv
 from .registry import PROJECT_NAME
@@ -61,6 +61,10 @@ class Goal:
     budget_usd: float
     checkin_every: int
     protected: tuple[str, ...]
+    agent: str = roles.DEFAULT  # the role that does it
+    red: bool = False  # a plan's red task: done when its test fails, for the right reason
+    files: tuple[str, ...] | None = None  # the only files it may write; None: whatever its role owns
+    after: tuple[str, ...] = ()  # the tasks it waits for
 
     @property
     def is_pytest(self) -> bool:
@@ -80,9 +84,10 @@ PLAN_PROVENANCE = re.compile(r"plan:(?P<id>[0-9a-z]{14})#(?P<task>t\d+)")
 PLAN_CHECKIN_EVERY = 3  # plan tasks carry no checkin_every, so a task checks in every 3 iterations
 
 
-def load(session: Session, ref: str) -> Goal:
-    """Read and check a goal in the active project: a goal note, or a plan task by its provenance
-    ``plan:<change_id>#<task id>``. Raises GoalError, or the policy's PolicyError."""
+def load(session: Session, ref: str, agent: str | None = None) -> Goal:
+    """Read and check a goal in the active project: a goal note, done by ``agent`` (default: roles.DEFAULT), or a plan
+    task by its provenance ``plan:<change_id>#<task id>``, whose agent the plan names. Raises GoalError, or the policy's
+    PolicyError."""
     m = PLAN_PROVENANCE.fullmatch(ref.strip())
     if m:
         return load_plan_task(session, m["id"], m["task"])
@@ -132,7 +137,7 @@ def load(session: Session, ref: str) -> Goal:
                         "without brackets or quotes.")
     text = tools.authorize(session.active_vault / match.rel_path, tools.Op.READ, session).path.read_text("utf-8")
     return Goal(full, slug, note, text, argv, _positive_int(fm, "max_iterations"), float(budget),
-                _positive_int(fm, "checkin_every"), protected)
+                _positive_int(fm, "checkin_every"), protected, roles.get(session, agent or roles.DEFAULT).slug)
 
 
 def check_argv_only(goal: Goal, config) -> None:
@@ -384,34 +389,69 @@ def judge(goal: Goal, exit_code: int, output: str, baseline: Baseline, protected
                                 else f"{_n(len(missing), 'test file from the start no longer exists', 'test files from the start no longer exist')}"
                                 f": {_listed(missing)} (the start had collection errors, so files are checked)"))
     if exit_code == 0:  # ★ the whole suite's test IDs, whatever done_when names (checked at done)
-        if not baseline.suite_measured:
-            guards.append(Guard("suite", True, "the whole suite's tests weren't listed at the start ("
-                                + (baseline.suite_error or "the run began before they were") + ")"))
-        elif suite_now is None:
-            guards.append(Guard("suite", False, "the whole suite's tests couldn't be listed now (pytest "
-                                                "--collect-only), so the start's tests can't be checked"))
-        else:
-            gone = sorted(set(baseline.suite_node_ids) - set(suite_now))
-            missing_files = [f for f in baseline.suite_collection_errors
-                             if wt is not None and not f.startswith("(") and not (Path(wt) / f).exists()]
-            # ★ E1: fails closed. A collection error now in a file that collected cleanly at the start is a miss,
-            # even if every test ID from the start is still listed.
-            new_errors = sorted(set(suite_errors_now) - set(baseline.suite_collection_errors))
-            ok = not gone and not missing_files and not new_errors
-            detail = (f"all {len(baseline.suite_node_ids)} tests in the whole suite at the start still exist" if ok else
-                      "; ".join(x for x in (
-                          f"{_n(len(gone), 'test in the suite at the start no longer exists', 'tests in the suite at the start no longer exist')}: {_listed(gone)}" if gone else "",
-                          f"{_n(len(missing_files), 'file', 'files')} that failed to collect at the start no longer "
-                          f"{'exists' if len(missing_files) == 1 else 'exist'}: {_listed(missing_files)}"
-                          if missing_files else "",
-                          f"the whole suite now has collection errors that it didn't have at the start: "
-                          f"{_listed(new_errors)}" if new_errors else "") if x))
-            guards.append(Guard("suite", ok, detail))
-    guards.append(Guard("protected", not protected_changed,
-                        "no protected path changed" if not protected_changed else
-                        f"protected {'path' if len(protected_changed) == 1 else 'paths'} changed: "
-                        f"{', '.join(protected_changed)}"))
+        guards.append(suite_guard(baseline, suite_now, suite_errors_now, wt))
+    guards.append(protected_guard(protected_changed))
     return Verdict(all(g.held for g in guards), tuple(guards))
+
+
+def protected_guard(changed: list[str]) -> Guard:
+    return Guard("protected", not changed, "no protected path changed" if not changed else
+                 f"protected {'path' if len(changed) == 1 else 'paths'} changed: {', '.join(changed)}")
+
+
+def suite_guard(baseline: Baseline, suite_now: tuple[str, ...] | None, suite_errors_now: tuple[str, ...],
+                wt: Path | str | None, new_files: tuple[str, ...] = ()) -> Guard:
+    """Every test in the whole suite at the start is still collected. ``new_files`` (a red task's own tests) may fail to
+    collect: importing what isn't there yet is a red test's way of failing."""
+    if not baseline.suite_measured:
+        return Guard("suite", True, "the whole suite's tests weren't listed at the start ("
+                     + (baseline.suite_error or "the run began before they were") + ")")
+    if suite_now is None:
+        return Guard("suite", False, "the whole suite's tests couldn't be listed now (pytest --collect-only), so the "
+                                     "start's tests can't be checked")
+    gone = sorted(set(baseline.suite_node_ids) - set(suite_now))
+    missing_files = [f for f in baseline.suite_collection_errors
+                     if wt is not None and not f.startswith("(") and not (Path(wt) / f).exists()]
+    # ★ E1: fails closed. A collection error now in a file that collected cleanly at the start is a miss,
+    # even if every test ID from the start is still listed.
+    new_errors = sorted(set(suite_errors_now) - set(baseline.suite_collection_errors) - set(new_files))
+    if not gone and not missing_files and not new_errors:
+        return Guard("suite", True, f"all {len(baseline.suite_node_ids)} tests in the whole suite at the start still "
+                                    "exist")
+    said = []
+    if gone:
+        said.append(_n(len(gone), "test in the suite at the start no longer exists",
+                       "tests in the suite at the start no longer exist") + f": {_listed(gone)}")
+    if missing_files:
+        said.append(f"{_n(len(missing_files), 'file', 'files')} that failed to collect at the start no longer "
+                    f"{'exists' if len(missing_files) == 1 else 'exist'}: {_listed(missing_files)}")
+    if new_errors:
+        said.append("the whole suite now has collection errors that it didn't have at the start: " + _listed(new_errors))
+    return Guard("suite", False, "; ".join(said))
+
+
+# Which tests pass (commit 18b): one bad file must not hide the rest, so collection errors don't stop the run.
+PASSING_ARGV = ("pytest", "-q", "-rp", "--tb=no", "--continue-on-collection-errors")
+_PASSED = re.compile(r"^PASSED (.+)$", re.M)
+
+
+def parse_passing(exit_code: int, output: str) -> tuple[str, ...] | None:
+    """The tests a PASSING_ARGV run passed, or None if its output can't be trusted to name them all."""
+    if exit_code == 5:
+        return ()  # no tests at all
+    counts = parse_pytest(output)
+    ids = tuple(sorted(m.strip() for m in _PASSED.findall(output)))
+    return ids if counts is not None and exit_code in (0, 1) and len(ids) == counts.passed else None
+
+
+def passing_guard(before: list[str] | tuple[str, ...] | None, now: tuple[str, ...] | None) -> Guard:
+    if before is None or now is None:
+        return Guard("still_passing", False, "the whole suite couldn't be run "
+                     + ("at the start" if before is None else "now") + ", so what passed can't be compared")
+    broke = sorted(set(before) - set(now))
+    return Guard("still_passing", not broke, f"all {len(before)} tests that passed at the start still pass" if not broke
+                 else _n(len(broke), "test that passed at the start doesn't any more",
+                         "tests that passed at the start don't any more") + f": {_listed(broke)}")
 
 
 # The worktree's changes ----------------------------------------------------------------------
@@ -459,6 +499,16 @@ def config_paths(paths: list[str]) -> list[str]:
 
 # Plan tasks ------------------------------------------------------------------------------------
 
+BEFORE_ROLES = "written before agent roles; ask Claude to revise it"
+
+
+def before_roles(tasks: list) -> bool:
+    """A plan approved before commit 18b, whose tasks name no agent (or have a text red test, from before 12c): kept as
+    history, never run."""
+    return any(isinstance(t, dict) and (not {"agent", "after", "goal"} <= set(t)
+                                        or not isinstance(t.get("red_test"), list)) for t in tasks)
+
+
 def load_plan_task(session: Session, change_id: str, task_id: str) -> Goal:
     """A goal from an approved plan's task. ★ The launch rule for plans: the plan's proposal row must be applied
     AND its note in plans/ must be accepted. A pending, rejected, or superseded plan never launches, nor one
@@ -491,24 +541,33 @@ def load_plan_task(session: Session, change_id: str, task_id: str) -> Goal:
         raise GoalError(f"{ref}: {full} has no task {task_id}")
     t = found[0]
     slug, n = parsed
+    if before_roles([t]):
+        raise GoalError(f"{ref}: {BEFORE_ROLES}")
+    if (why := roles.why_not(session, t["agent"])) is not None:  # paused, or changed, since the plan was approved
+        raise GoalError(f"{ref}: {why}")
+    red = t["goal"] == "red"
     try:
-        argv = tuple(shlex.split(str(t["done_when"])))
+        # A red task is judged by its red test alone: done_when passing would mean the opposite of done.
+        argv = ("pytest", "-q", *t["red_test"]) if red else tuple(shlex.split(str(t["done_when"])))
         protected = normalize_protected(list(t.get("protected") or []))
     except (ValueError, KeyError, SessionError) as e:
         raise GoalError(f"{ref}: the task can't run: {e}") from None
     if not argv:
         raise GoalError(f"{ref}: done_when is empty")
     return Goal(ref, f"plan-{slug}-v{n}-{task_id}", note, task_text(slug, n, fm, t, note.body), argv,
-                int(t["max_iterations"]), float(t["budget_usd"]), PLAN_CHECKIN_EVERY, protected)
+                int(t["max_iterations"]), float(t["budget_usd"]), PLAN_CHECKIN_EVERY, protected,
+                t["agent"], red, tuple(t["files"]), tuple(t["after"]))
 
 
 def task_text(slug: str, n: int, fm: dict, t: dict, body: str) -> str:
     """What the coding agent reads as its goal: the task, the plan's binding decisions, and its context."""
     lines = [f"# Task {t['id']} of plan {slug} v{n}: {t['summary']}", "",
              f"Plan: [[plans/{slug}-v{n}]] (approved). Spec: {fm.get('spec')} (read it with read_note).", "",
-             f"- Files to start from: {', '.join(t.get('files') or [])}",
-             f"- Red test (fails before the change, passes after): {', '.join(t['red_test'])}"
+             f"- Your files, the only ones you may change: {', '.join(t.get('files') or [])}",
+             ("- Your job: write a test that fails because the behaviour is missing: " if t["goal"] == "red" else
+              "- Red test (fails before the change, passes after): ") + ", ".join(t["red_test"])
              + (f" ({t['red_test_note']})" if t.get("red_test_note") else ""),
+             "- Done when: that test fails, and everything that passed before still passes" if t["goal"] == "red" else
              f"- Done when: `{t['done_when']}`",
              f"- At most {t['max_iterations']} iterations and ${float(t['budget_usd']):.2f}"]
     if t.get("protected"):
@@ -519,7 +578,14 @@ def task_text(slug: str, n: int, fm: dict, t: dict, body: str) -> str:
         for d in decisions:
             cite = d.get("note") if str(d.get("basis")).strip() == "new" else d.get("basis")
             lines.append(f"- {d.get('category')}: {d.get('choice')} ({cite})")
-    lines += ["", "If you find this goal already holds at the commit the task started from (the red test passes there "
-              "with no change), call report_already_satisfied with your evidence instead of changing code. Never fake "
-              "a red test.", "", "## The plan's context", "", body.strip()]
+    if t["goal"] == "red":
+        lines += ["", "You write the test and nothing else: another agent makes it pass afterwards, and can't change it. "
+                  "It counts only if it fails when it runs (an assertion, or an import of something that isn't there "
+                  "yet), not if it's skipped or marked xfail. If it passes, the behaviour already exists, and Mohamed "
+                  "is asked."]
+    else:
+        lines += ["", "If you find this goal already holds at the commit the task started from (the red test passes "
+                  "there with no change), call report_already_satisfied with your evidence instead of changing code. "
+                  "Never fake a red test."]
+    lines += ["", "## The plan's context", "", body.strip()]
     return "\n".join(lines) + "\n"

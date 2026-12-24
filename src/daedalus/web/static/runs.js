@@ -5,7 +5,7 @@
 // it never adds one (a config check-in has no Accept).
 export const LABELS = {
   checkin: { c: "Continue", r: "Redirect", s: "Stop" },
-  satisfied: { a: "Accept as satisfied", s: "Stop" },
+  satisfied: { a: "Accept as satisfied", r: "Redirect", s: "Stop" },
   merge: { y: "Merge anyway", n: "Don't merge" },
 };
 

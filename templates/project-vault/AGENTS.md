@@ -12,6 +12,7 @@ This vault is the project's knowledge graph. Agents read it before acting. Agent
 |---|---|---|
 | `AGENTS.md` | These rules | Human only |
 | `CONTEXT.md` | Running log, decisions index, where things live, Up Next | Agents propose, human approves |
+| `agents/` | One note per agent: what it owns and how it works | Human only |
 | `goals/` | One note per goal with a done-condition and caps | Human, or a run of an approved plan |
 | `sources/` | Uploaded documents as markdown | Uploads only, added by the human |
 | `logs/` | One summary per agent iteration | Agents, create-only |
@@ -43,6 +44,7 @@ question:   options, answered # answered: false until resolved
 plan:       spec, decisions, tasks
 practice:   applies_to
 lesson:     applies_to
+agent:      name, specialty, owns, can_run # status: active or paused; no shared_refs or project_refs; only the human writes one
 ```
 
 ## 4. Design choices

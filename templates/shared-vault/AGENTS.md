@@ -54,4 +54,5 @@ question:   options, answered # answered: false until resolved
 plan:       spec, decisions, tasks
 practice:   applies_to
 lesson:     applies_to
+agent:      name, specialty, owns, can_run # status: active or paused; no shared_refs or project_refs; only the human writes one
 ```

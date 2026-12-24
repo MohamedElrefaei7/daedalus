@@ -13,7 +13,7 @@ import json
 import logging
 from typing import Any
 
-from daedalus.core import accept, activity, context, gate, plans, queue, tools
+from daedalus.core import accept, activity, context, gate, plans, policy, queue, tools
 from daedalus.core.schema import DESIGN_CATEGORIES
 from daedalus.core.notes import NoteSchemaError
 from daedalus.core.policy import Op, PolicyError, authorize
@@ -368,6 +368,7 @@ def run(s: Session, argv: list[str]) -> dict[str, Any]:
     if s.worktree is None:
         raise WorktreeError("no worktree is active, and commands run only in a worktree")
     try:
+        policy.check_role_program(argv, s.can_run)
         result = runner.run(s, argv, s.worktree)
     except Exception as e:
         log.info("run %s (%d args) refused: %s", argv[0] if argv and isinstance(argv[0], str) else "?",
@@ -439,7 +440,8 @@ DESCRIPTIONS = {
         "the active project, whole, in one call: every note and code file in it, notes then code, each sorted by path "
         f"under its own header line, at most {context.HARD_CAP:,} characters (anything over is omitted whole and "
         "listed by name, never cut). It also returns a manifest of hints, not contents: the links and code: links "
-        "of the set's notes that point outside it, and every CONTEXT.md in the vault and the code. Each call starts a "
+        "of the set's notes that point outside it, and every CONTEXT.md in the vault and the code; and the "
+        "agents a plan can give tasks to, each with its specialty, the files it owns and the programs it can run. Each call starts a "
         "new read window, which the server uses to record what you read; one daedalus-mcp process can serve several "
         "conversations, so a window can also hold another conversation's reads. A plan you submit lists everything "
         "read in the window as its context_used."
@@ -516,15 +518,24 @@ DESCRIPTIONS = {
         "an accepted note in this project's decisions/ or an accepted shared practice) or \"new\" when there is "
         "none. Proposed, draft, superseded, ambiguous, missing, and pulled-project notes are refused. Every 'new' "
         "decision becomes binding when he approves the plan, so he sees them first. "
-        "tasks: a non-empty list of {id, summary, files, red_test, done_when, max_iterations, budget_usd, "
-        "protected?, red_test_note?}: id t1, t2, ... unique; summary one line; files a non-empty list of "
+        "tasks: a non-empty list of {id, agent, after, goal, summary, files, red_test, done_when, max_iterations, "
+        "budget_usd, protected?, red_test_note?}: id t1, t2, ... unique; "
+        "agent the one who does it, by its name in the agents list (read_context's manifest and plan_status have it, "
+        "with each one's specialty, the files it owns and the programs it can run): every file in files must be one it "
+        "owns, except that a green task may list its own red-test file, and done_when's program must be one it can run; "
+        "after the ids of the tasks this one waits for, [] if it can start at once: tasks that don't wait for each "
+        "other, directly or through another, may run at the same time, so they may not list the same file; "
+        "goal \"green\" (make the red test pass) or \"red\" (write a test that fails because the behaviour isn't there "
+        "yet: it lists only test files, and a green task must wait for it and list those files in protected); "
+        "summary one line; files a non-empty list of "
         "repo-relative paths (never under vault/ or .git, never escaping the repo); red_test a LIST of the tests that "
         "fail before the change and pass after, each \"path.py\" or \"path.py::test_name\" (e.g. "
-        "[\"tests/test_x.py::test_add\"]), each existing already or listed in this task's or an earlier task's "
-        "files; red_test_note (optional) any prose about them; done_when the command that proves it (split like a shell, e.g. \"pytest -q "
-        "tests/test_x.py\"; its program must be in the project's daedalus.toml allow list); max_iterations 1 to "
-        "10; budget_usd above 0 and at most the session cap; protected (optional) a list of repo paths that already "
-        "exist and the task may not change. related, shared_refs, project_refs are optional lists of quoted "
+        "[\"tests/test_x.py::test_add\"]), each existing already or listed in the files of this task or one "
+        "it waits for; red_test_note (optional) any prose about them; done_when the command that proves it (split like a shell, e.g. \"pytest -q "
+        "tests/test_x.py\"; its program must be in the project's daedalus.toml allow list; if another task's red test is still failing "
+        "then, name this task's own tests rather than the whole suite); max_iterations 1 to "
+        "10; budget_usd above 0 and at most the session cap; protected (optional) a list of repo paths the "
+        "task may not change, each there already or created by a task it waits for. related, shared_refs, project_refs are optional lists of quoted "
         "wikilinks; the spec is added to related for you. Before submitting, read every file a task's files names that "
         "already exists (read_context covers the set's own files): the server refuses a task that changes an existing "
         "file nobody read in this read window, and a task whose goal already holds can at best end as "
@@ -544,7 +555,7 @@ DESCRIPTIONS = {
     "plan_status": (
         "Read-only. A plan's status (pending, rejected, superseded, applied, ...), Mohamed's reason if he rejected "
         "it, its whole version chain, oldest first, and for an approved plan its run status (read_runs has the "
-        "detail). plan_ref is the slug (its latest version), a proposal id, "
+        "detail); and the agents a plan can give tasks to now, each with its specialty, owns and can_run. plan_ref is the slug (its latest version), a proposal id, "
         "or <slug>-v<N>. Call it to learn why a plan was rejected before revising it."
     ),
     "read_runs": (

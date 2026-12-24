@@ -24,12 +24,12 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Iterator
 
-from . import activity, index, links, schema
+from . import activity, index, links, roles, schema
 from .lifecycle import OBSIDIAN_TYPES, OBSIDIAN_TYPES_FILE, TEMPLATES
 from .notes import load_frontmatter, split_frontmatter
 from .policy import secret_match
 from .registry import SHARED_NAME, Registry
-from .schema import LINK_KEYS, LIST_KEYS, PROJECT_TYPED_FOLDERS, SCHEMA, SHARED_TYPED_FOLDERS, STRING_LIST_KEYS
+from .schema import LINK_KEYS, LIST_KEYS, PROJECT_TYPED_FOLDERS, SHARED_TYPED_FOLDERS, STRING_LIST_KEYS
 
 SEVERITIES = ("error", "warning", "info")
 LINK_CHECKS = ("link-dangling", "link-ambiguous", "link-root")  # also run by apply on the note it writes (16.0)
@@ -327,7 +327,7 @@ def _template_keys() -> dict[str, list[str]]:
 def fm_required(ctx: Context) -> Iterator[Finding]:
     keys = _template_keys()
     for d in _typed(ctx):
-        need = keys.get(d.typed) or SCHEMA["base"] + SCHEMA["extra"].get(d.typed, [])
+        need = keys.get(d.typed) or schema.required_keys(d.typed)
         missing = [k for k in need if k not in d.fm]
         if missing:
             yield _f("fm-required", d, d.rel, 1, f"a {d.typed} note needs {', '.join(missing)}",
@@ -342,7 +342,7 @@ def fm_value(ctx: Context) -> Iterator[Finding]:
                                                                        and DATE.match(created.strip()))):
             yield _f("fm-value", d, d.rel, d.key_line("created"), f"'created' is {created!r}, not a date",
                      "set created to a date (YYYY-MM-DD); Obsidian's Date property writes one")
-        for key, allowed in SCHEMA["enums"].items():
+        for key, allowed in schema.enums(d.typed).items():
             if key in d.fm and d.fm[key] not in allowed:
                 yield _f("fm-value", d, d.rel, d.key_line(key), f"'{key}' is {d.fm[key]!r}",
                          f"use one of {', '.join(allowed)}")
@@ -379,6 +379,28 @@ def name_plan(ctx: Context) -> Iterator[Finding]:
         if title is None or title.strip() != want:
             line = d.body_line_of(d.body.find(title)) if title else None
             yield _f("name-plan", d, d.rel, line, f"the title is {title!r}, not {want!r}", f"make the title {want}")
+
+
+# Roles ---------------------------------------------------------------------------------------------------
+
+@check("role", "error")
+def role(ctx: Context) -> Iterator[Finding]:
+    """What only an agent's note can get wrong, and a project with no orchestrator."""
+    for v in ctx.vaults:
+        if v.kind != "project" or v.repo is None:
+            continue
+        allow = roles.allowed_programs(v.repo)
+        mine = [d for d in ctx.docs if d.vault == v.name and d.folder == roles.FOLDER]
+        for d in mine:
+            if d.rel.count("/") > 1:
+                yield _f("role", d, d.rel, None, "an agent's note must be directly in agents/", "move it up a folder")
+            elif d.raw_fm is not None and d.fm_error is None:
+                for problem in roles.role_problems(d.stem, d.fm, d.body, allow):
+                    yield _f("role", d, d.rel, None, problem, "change the note in Obsidian; the agent does no work "
+                                                              "until it's right")
+        if not any(d.rel == f"{roles.FOLDER}/{roles.ORCHESTRATOR}.md" for d in mine):
+            yield _f("role", v, f"{roles.FOLDER}/{roles.ORCHESTRATOR}.md", None, "the orchestrator has no note",
+                     "copy it from the package's templates/project-vault/agents/")
 
 
 # Precedent -----------------------------------------------------------------------------------------------

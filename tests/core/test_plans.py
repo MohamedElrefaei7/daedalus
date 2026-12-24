@@ -17,7 +17,7 @@ CAP = 1.00
 
 def plan_world(w):
     """gworld plus what a plan needs: daedalus.toml, code, a spec, and notes to cite (good and bad)."""
-    write_raw(w.alpha_repo, "daedalus.toml", '[sandbox]\nallow = ["pytest"]\n')
+    write_raw(w.alpha_repo, "daedalus.toml", '[sandbox]\nallow = ["pytest", "ruff"]\n')
     write_raw(w.alpha_repo, "src/mathx.py", "def add(a, b):\n    return a + b\n")
     write_raw(w.alpha_repo, "tests/test_mathx.py", "def test_add():\n    pass\n")
     write_note(w.alpha, "concepts/mathx-cli-spec.md", "concept", "# mathx CLI spec\n", related=["[[usgs-fetcher]]"])
@@ -43,10 +43,10 @@ def good() -> dict:
             {"category": "interface", "choice": "python -m scratch2.mathx add 2 3", "basis": "new"},
         ],
         "tasks": [
-            {"id": "t1", "summary": "add multiply(a, b)", "files": ["src/mathx.py", "tests/test_mathx.py"],
+            {"id": "t1", "agent": "backend", "after": [], "goal": "green", "summary": "add multiply(a, b)", "files": ["src/mathx.py", "tests/test_mathx.py"],
              "red_test": ["tests/test_mathx.py::test_multiply"],
              "done_when": "pytest -q tests/test_mathx.py", "max_iterations": 3, "budget_usd": 0.25},
-            {"id": "t2", "summary": "a tiny CLI", "files": ["src/__main__.py", "tests/test_cli.py"],
+            {"id": "t2", "agent": "backend", "after": ["t1"], "goal": "green", "summary": "a tiny CLI", "files": ["src/__main__.py", "tests/test_cli.py"],
              "red_test": ["tests/test_cli.py::test_add_prints_5"],
              "done_when": "pytest -q", "max_iterations": 4, "budget_usd": 0.30, "protected": ["tests/test_mathx.py"]},
         ],
@@ -147,7 +147,7 @@ def test_git_and_symlink_escapes(pw) -> None:
 
 
 def test_a_done_when_program_not_in_allow(pw) -> None:
-    e = only_error(pw, edit(lambda fm: fm["tasks"][0].update(done_when="ruff check .")))
+    e = only_error(pw, edit(lambda fm: fm["tasks"][0].update(done_when="mypy .")))
     assert e.startswith("tasks[t1].done_when:") and "rule 7" in e and "allow list" in e
 
 
@@ -188,6 +188,7 @@ def test_a_later_task_may_protect_a_file_an_earlier_task_lists(pw) -> None:
     """t1 creates tests/test_multiply.py, so t2 may protect it though it isn't on main yet (A2)."""
     def change(fm):
         fm["tasks"][0]["files"].append("tests/test_multiply.py")
+        fm["tasks"][0]["red_test"].append("tests/test_multiply.py")
         fm["tasks"][1].update(protected=["tests/test_mathx.py", "tests/test_multiply.py"])
     plans.submit(pw.session, "claude", "mathx", edit(change), BODY, session_cap_usd=CAP)
 
@@ -197,12 +198,12 @@ def test_an_earlier_task_may_not_protect_a_file_a_later_task_lists(pw) -> None:
         fm["tasks"][1]["files"].append("tests/test_cli.py")
         fm["tasks"][0].update(protected=["tests/test_cli.py"])
     e = only_error(pw, edit(change))
-    assert e.startswith("tasks[t1].protected:") and "doesn't exist" in e and "no earlier task lists it in files" in e
+    assert e.startswith("tasks[t1].protected:") and "doesn't exist" in e and "no task this one waits for (after) lists it in files" in e
 
 
 def test_a_protected_file_no_task_lists_is_refused(pw) -> None:
     e = only_error(pw, edit(lambda fm: fm["tasks"][1].update(protected=["tests/test_nobody.py"])))
-    assert e.startswith("tasks[t2].protected:") and "no earlier task lists it in files" in e
+    assert e.startswith("tasks[t2].protected:") and "no task this one waits for (after) lists it in files" in e
 
 
 def test_protected_typed_into_one_item_is_refused(pw) -> None:
@@ -230,8 +231,8 @@ def test_task_shape_errors_name_the_task(pw) -> None:
         fm["tasks"][1].update(id="task-2", budget_usd=0)
 
     errors = submit_errors(pw, edit(change))
-    assert "tasks[t1].colour: unknown key; a task has id, summary, files, red_test, done_when, max_iterations, " \
-           "budget_usd, and optionally protected and red_test_note" in errors
+    assert "tasks[t1].colour: unknown key; a task has id, agent, after, goal, summary, files, red_test, done_when, " \
+           "max_iterations, budget_usd, and optionally protected and red_test_note" in errors
     assert "tasks[t1].red_test: missing" in errors
     assert "tasks[t1].summary: must be one line" in errors
     assert any(e.startswith("tasks[t1].files: must be a non-empty list") for e in errors)
@@ -257,7 +258,7 @@ def test_one_call_returns_every_error(pw) -> None:
     def change(fm):
         fm["decisions"][0].update(category="storage", basis="[[maybe-postgres]]")
         fm["decisions"][1]["basis"] = "[[beta-cli]]"
-        fm["tasks"][0].update(files=["vault/x.md", "../x.py"], done_when="ruff check .", budget_usd=9)
+        fm["tasks"][0].update(files=["vault/x.md", "../x.py"], done_when="mypy .", budget_usd=9)
         fm["tasks"][1].update(id="t1", max_iterations=11, protected=["tests/nope.py"])
 
     errors = submit_errors(pw, edit(change))
@@ -403,7 +404,7 @@ def test_a_text_red_test_gets_its_own_error(pw) -> None:
     ("tests/test_mathx.txt", "must name a .py test file"),
     ("tests/../tests/test_mathx.py", "no '..' or './'"),
     (".git/hooks/test_x.py", "under .git"),
-    ("tests/test_nobody.py::test_x", "neither this task nor an earlier one lists it in files"),
+    ("tests/test_nobody.py::test_x", "neither this task nor one it waits for (after) lists it in files"),
 ])
 def test_red_test_entries_are_checked(pw, entry, words) -> None:
     e = only_error(pw, edit(lambda fm: fm["tasks"][0].update(red_test=[entry])))
@@ -413,6 +414,8 @@ def test_red_test_entries_are_checked(pw, entry, words) -> None:
 def test_a_red_test_an_earlier_task_creates_is_allowed_and_a_note_is_prose(pw) -> None:
     def change(fm):
         fm["tasks"][0]["files"].append("tests/test_multiply.py")
+        fm["tasks"][0]["red_test"].append("tests/test_multiply.py")
+        fm["tasks"][1]["files"].remove("tests/test_cli.py")
         fm["tasks"][1].update(red_test=["tests/test_multiply.py::test_big"],
                               red_test_note="reads [tool.pytest.ini_options] and nothing.py")
     e = only_error(pw, edit(lambda fm: fm["tasks"][0].update(red_test_note="  ")))

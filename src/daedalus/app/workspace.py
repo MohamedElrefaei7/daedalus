@@ -8,7 +8,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from daedalus.core import activity, index, lint, planruns, queue
+from daedalus.core import activity, index, lint, planruns, queue, roles
 from daedalus.core.policy import secret_match
 from daedalus.core.registry import SHARED_NAME
 from daedalus.core.session import Session
@@ -17,7 +17,7 @@ from . import describe, layout, panels
 
 COLLAPSE_AT = 400  # a folder with more files is one shape with a count
 CLAUDE_MINUTES = 10  # Claude is here while its last read is this recent
-ORCHESTRATOR = "orchestrator"
+ORCHESTRATOR = roles.ORCHESTRATOR
 
 
 # The graph ------------------------------------------------------------------------------------------
@@ -87,7 +87,7 @@ def graph(session: Session) -> dict[str, Any]:
     folders: dict[str, list[str]] = {}
     for f in sorted(known):
         folders.setdefault(folder_of(f), []).append(f)
-    at = layout.place(folders, list(describe.AGENTS))
+    at = layout.place(folders, team(session))
     out = []
     for folder in sorted(folders):
         collapsed = len(folders[folder]) > COLLAPSE_AT
@@ -102,63 +102,95 @@ def graph(session: Session) -> dict[str, Any]:
 
 # The agents -----------------------------------------------------------------------------------------
 
-def _coder_state(session: Session, waiting: bool, working: bool) -> tuple[str, str]:
+def _working_on(session: Session) -> tuple[planruns.PlanRun | None, dict[str, tuple[planruns.PlanTask, int | None]]]:
+    """The latest plan run, and each agent's task in it: the one it's on, else the last one that stopped."""
+    from daedalus.terminal import planrun
+
     run = planruns.latest(session.active)
+    if run is None or run.closed:
+        return None, {}
+    try:
+        fields = {str(f.get("id")): f for f in planrun._task_fields(session, queue.get(run.plan_change_id))}
+    except (queue.ProposalError, OSError, ValueError):
+        return run, {}
+    out: dict[str, tuple[planruns.PlanTask, int | None]] = {}
+    for t in planruns.tasks(run.id):
+        f = fields.get(t.task_id, {})
+        if t.status == "running" or (t.status in ("stopped", "failed") and str(f.get("agent")) not in out):
+            out[str(f.get("agent"))] = (t, f.get("max_iterations"))
+    return run, out
+
+
+def _worker_state(run: planruns.PlanRun | None, mine: tuple[planruns.PlanTask, int | None] | None, waiting: bool,
+                  working: bool) -> tuple[str, str]:
     if waiting:
         return "Waiting for you", "warn"
-    if run is not None and run.status == "running":
-        from daedalus.terminal import planrun
-
-        for t in planruns.tasks(run.id):
-            if t.status == "running":
-                try:
-                    limits = {str(f.get("id")): f.get("max_iterations")
-                              for f in planrun._task_fields(session, queue.get(run.plan_change_id))}
-                except (queue.ProposalError, OSError, ValueError):
-                    limits = {}
-                of = limits.get(t.task_id)
-                n = t.iterations + 1
-                return describe.try_count(t.task_id, min(n, of) if of else n, of), "good"
-        return "Working", "good"
-    if working:
-        return "Working", "good"
-    if run is not None and run.status in ("stopped", "failed") and not run.closed:
-        return describe.stopped_run(f"{run.slug} v{run.version}", run.stop_reason), "warn"
-    return "Idle", "dim"
+    if run is not None and mine is not None:
+        t, of = mine
+        if t.status == "running":
+            return describe.try_count(t.task_id, min(t.iterations + 1, of or t.iterations + 1), of), "good"
+        if not working:
+            return describe.stopped_run(t.task_id, t.stop_reason), "warn"
+    return ("Working", "good") if working else ("Idle", "dim")
 
 
-def agents(session: Session, *, cards: int = 0, confirm: str | None = None, lint_text: str = "") -> dict[str, Any]:
-    """Who is here, and what each is doing. ``cards``: action cards nobody has answered. ``confirm``: the panel of an
-    open question (``""`` for a plain one), or None. ★ The coder at a check-in is waiting, not working."""
+def team(session: Session) -> list[str]:
+    """Who the graph and the cards show: every role there's a note for, and Claude while its last read is recent."""
+    return [r.slug for r in roles.load(session)] + (["claude"] if _claude_age(session.active) is not None else [])
+
+
+def _claude_age(project: str) -> timedelta | None:
+    seen = activity.last_read(project, "claude")
+    if not seen:
+        return None
+    age = datetime.now(timezone.utc) - datetime.fromisoformat(seen.replace("Z", "+00:00"))
+    return age if age <= timedelta(minutes=CLAUDE_MINUTES) else None
+
+
+def agents(session: Session, *, cards: int = 0, questions: tuple[str | None, ...] = (),
+           lint_text: str = "") -> dict[str, Any]:
+    """Who is here, and what each is doing. ★ The roles are read from their notes every time, so a new one appears
+    without a restart, and one that's wrong says why. ``cards``: action cards nobody has answered. ``questions``: who
+    asked each open question (None: not an agent's). ★ An agent waiting for an answer isn't working."""
     project = session.active
     spans = activity.open_spans(project)
-    coder_waits = confirm in ("checkin", "satisfied", "guidance")
-    waiting = cards + (confirm is not None)
-    here = [ORCHESTRATOR, "coder"]
-    seen = activity.last_read(project, "claude")
-    now = datetime.now(timezone.utc)
-    age = (now - datetime.fromisoformat(seen.replace("Z", "+00:00"))) if seen else None
-    if age is not None and age <= timedelta(minutes=CLAUDE_MINUTES):
-        here.append("claude")
-    out = []
-    for slug in here:
-        name, specialty = describe.AGENTS[slug]
+    waiting = cards + len(questions)
+    age = _claude_age(project)
+    team_now = roles.load(session)
+    at = layout.team([r.slug for r in team_now] + (["claude"] if age is not None else []))
+    run, tasks = _working_on(session)
+
+    def doing(slug: str) -> list[dict[str, Any]]:
         mine = [e for e in spans if e["agent"] == slug]
-        working = bool(mine) and not (slug == "coder" and coder_waits)
-        acts = [e for e in mine if e["kind"] != "say"] or mine
-        if slug == ORCHESTRATOR:
-            state, tone = describe.waiting_for_you(waiting), "warn" if waiting else "good" if working else "dim"
-        elif slug == "coder":
-            state, tone = _coder_state(session, coder_waits, working)
+        return [] if slug in questions else [e for e in mine if e["kind"] != "say"] or mine
+
+    out = []
+    for r in team_now:
+        acts = doing(r.slug)
+        asking = r.slug in questions
+        now = acts[-1]["label"] if acts else describe.NOTHING
+        if r.problems:
+            state, tone, now = describe.NEEDS_FIXING, "warn", describe.one_line("; ".join(r.problems), 300)
+        elif r.slug == ORCHESTRATOR:
+            state, tone = describe.waiting_for_you(waiting), "warn" if waiting else "good" if acts else "dim"
+            asking = asking or (cards > 0 and not acts)
+        elif r.paused and not acts:
+            state, tone = describe.PAUSED, "dim"
         else:
-            state, tone = describe.ago(age.total_seconds() if age else 0), "good" if working else "dim"
-        out.append({"slug": slug, "name": name, "specialty": specialty, "working": working,
-                    # ★ Waiting on Mohamed: its arrow points at him, and it isn't idle.
-                    "asking": cards > 0 and not working if slug == ORCHESTRATOR else slug == "coder" and coder_waits,
-                    "doing": acts[-1]["label"] if working else describe.NOTHING, "state": state, "tone": tone,
-                    "lint": "" if slug == ORCHESTRATOR else lint_text, "about": describe.about(slug)})
+            state, tone = _worker_state(run, tasks.get(r.slug), asking, bool(acts))
+        out.append({"slug": r.slug, "name": r.name, "specialty": r.specialty, "working": bool(acts), "asking": asking,
+                    "doing": now, "state": state, "tone": tone, "lint": "" if r.slug == ORCHESTRATOR else lint_text,
+                    "about": describe.about(r.slug, r.specialty), "at": at[r.slug]})
+    count = describe.chipping(sum(a["working"] for a in out), len(out))
+    if age is not None:
+        name, specialty = describe.CLAUDE
+        acts = doing("claude")
+        out.append({"slug": "claude", "name": name, "specialty": specialty, "working": bool(acts), "asking": False,
+                    "doing": acts[-1]["label"] if acts else describe.NOTHING, "state": describe.ago(age.total_seconds()),
+                    "tone": "good" if acts else "dim", "lint": "", "about": describe.about("claude", specialty),
+                    "at": at["claude"]})
     return {"project": project, "agents": out, "waiting": waiting, "waiting_text": describe.waiting_for_you(waiting),
-            "count": describe.chipping(sum(a["working"] for a in out), len(out))}
+            "count": count}
 
 
 # The windows ----------------------------------------------------------------------------------------

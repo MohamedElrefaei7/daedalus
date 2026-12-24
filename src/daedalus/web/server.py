@@ -60,7 +60,7 @@ from python_multipart.multipart import MultipartParser, parse_options_header
 from daedalus import secrets
 from daedalus.app import acts, commands, describe, frontend, panels, picker, refs, startup, workspace
 from daedalus.app.state import App
-from daedalus.core import activity, context, lint, playbook, queue, worktree
+from daedalus.core import activity, context, lint, playbook, queue, roles, worktree
 from daedalus.core.ingest import MAX_INPUT_BYTES
 from daedalus.core.registry import SHARED_NAME, RegistryError, load_registry
 from daedalus.core.state import StateError, load_session, set_active
@@ -280,13 +280,15 @@ class WebUI:
             raise EOFError("the panel's answer was for another question")
         rid = queue.new_id()
         done = threading.Event()
+        agent = activity.who()  # whose question it is: the loop's, on the loop's own thread
+        heading = describe.question(panel, prompt, self.server.agent_name(agent))
         facts = describe.checkin_facts(panel, self.progress[panel]) if panel in self.progress else []
         with self._lock:
             if self.server.closing:
                 raise EOFError("the server is stopping")
             self.pending = {"id": rid, "prompt": prompt, "choices": list(choices), "done": done, "answer": None,
-                            "panel": panel, "facts": facts}
-        self.send(p.ConfirmRequest(rid, prompt, list(choices), panel, facts, describe.question(panel, prompt)))
+                            "panel": panel, "facts": facts, "agent": agent, "heading": heading}
+        self.send(p.ConfirmRequest(rid, prompt, list(choices), panel, facts, heading))
         while not done.wait(0.1):
             if self.server.closing:
                 break
@@ -333,7 +335,12 @@ class WebUI:
                 return None
             return p.ConfirmRequest(self.pending["id"], self.pending["prompt"], list(self.pending["choices"]),
                                     self.pending.get("panel", ""), list(self.pending.get("facts", [])),
-                                    describe.question(self.pending.get("panel", ""), self.pending["prompt"]))
+                                    self.pending["heading"])
+
+    def asking(self) -> tuple[str | None, ...]:
+        """Who asked each open question."""
+        with self._lock:
+            return () if self.pending is None else (self.pending["agent"],)
 
 
 # The server's state ----------------------------------------------------------------------------------
@@ -732,14 +739,18 @@ class Server:
 
     # The workspace's cards (commit 17b)
     def agents_now(self) -> dict[str, Any]:
-        req = self.ui.pending_request()
         cards_open = len(self.desk.open_cards()) + len(self.desk.waiting)
         if self.lint_project != self.app.session.active:
             self.lint_text = "Lint: checking"
-        found = workspace.agents(self.app.session, cards=cards_open, confirm=None if req is None else req.panel,
+        found = workspace.agents(self.app.session, cards=cards_open, questions=self.ui.asking(),
                                  lint_text=self.lint_text)
         return p.Agents(found["project"], found["agents"], found["count"], found["waiting"], found["waiting_text"],
                         describe.BEHIND if activity.behind() is not None else "").to_json()
+
+    def agent_name(self, slug: str | None) -> str:
+        if slug == "claude":
+            return describe.CLAUDE[0]
+        return next((r.name for r in roles.load(self.app.session) if r.slug == slug), "The agent")
 
     async def push_agents(self) -> None:
         if not self.workspace or not self.feed:
@@ -975,7 +986,7 @@ def create_app(server: Server) -> Any:
     @api.get("/api/transcript")
     def api_transcript(request: Request, agent: str, event: int = 0, row: int = 0) -> Response:
         def show() -> dict:
-            if agent not in describe.AGENTS:
+            if agent != "claude" and agent not in {r.slug for r in roles.load(server.app.session)}:
                 raise ValueError(f"no agent {agent!r}")
             # ★ untrusted text: cleaned here, shown as text by the page
             return html_render.clean_data(workspace.transcript(server.app.session, agent, event, row))
@@ -1075,7 +1086,8 @@ async def _close(ws: WebSocket, code: int, reason: str) -> None:
 async def _handle(server: Server, ws: WebSocket, msg: p.Message) -> None:
     if isinstance(msg, p.Say) and msg.to != workspace.ORCHESTRATOR:
         # ★ Commit 17b: the orchestrator is the only agent Mohamed talks to. Checked here, not only in the page.
-        await ws.send_json(p.Error(f"{describe.AGENTS.get(msg.to, (msg.to[:40],))[0]} is view only: talk to it "
+        known = msg.to in {"claude", *(r.slug for r in roles.load(server.app.session))}
+        await ws.send_json(p.Error(f"{server.agent_name(msg.to) if known else msg.to[:40]} is view only: talk to it "
                                    "through the orchestrator. Nothing was sent.").to_json())
     elif isinstance(msg, p.Say):
         said = msg.text.strip()
@@ -1177,7 +1189,7 @@ class ActionRefused(ValueError):
 _ID = re.compile(r"^[0-9a-z]{4,40}$")
 _SET = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 ACTIONS = ("context_add", "context_rm", "context_use", "context_save", "context_clear", "context_pick",
-           "context_undo", "approve", "reject", "run", "resume", "wt_merge", "wt_drop")
+           "context_undo", "approve", "reject", "run", "resume", "wt_merge", "wt_drop", "agent_new")
 LIVE_ACTIONS = ("run", "resume")  # their output goes to the chat and the live view, as a typed /run's does
 _REF = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,90}$")
 
@@ -1280,6 +1292,13 @@ def action_line(server: Server, name: str, args: dict) -> tuple[str, tuple[str, 
             raise ActionRefused(f"{w['branch']} has work that isn't merged: type the branch name exactly to drop it. "
                                 "Nothing was dropped.")
         return f"/wt drop {slug} --force", None
+    if name == "agent_new":  # commit 18b: Mohamed adds an agent; the command makes the note and opens it in Obsidian
+        _keys(args, {"name"})
+        called = args["name"]
+        if not isinstance(called, str) or not re.search(r"[A-Za-z0-9]", called) or len(called) > 40 \
+                or any(ord(c) < 32 for c in called):
+            raise ActionRefused("name: what the agent is called, at most 40 characters")
+        return f"/agent new {called}", None
     raise ActionRefused(f"no panel action {name!r}")
 
 

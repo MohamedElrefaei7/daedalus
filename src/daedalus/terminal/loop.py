@@ -44,7 +44,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Callable, Protocol
 
-from daedalus.core import activity, goals, queue, tools, worktree
+from daedalus.core import activity, goals, queue, roles, tools, worktree
 from daedalus.core.goals import Baseline, Counts, Goal, GoalError
 from daedalus.core.session import Session
 from daedalus.sandbox import runner as sandbox_runner
@@ -82,7 +82,7 @@ class LoopUI(Protocol):
 
     def say(self, text: str, style: str | None = None) -> None: ...
     def checkin(self, info: "CheckIn") -> tuple[str, str | None]: ...  # ("continue" | "redirect" | "stop", text)
-    def satisfied(self, info: "Satisfied") -> str: ...  # "accept" | "stop"
+    def satisfied(self, info: "Satisfied") -> tuple[str, str | None]: ...  # ("accept" | "redirect" | "stop", text)
 
 
 @dataclass(frozen=True)
@@ -127,6 +127,7 @@ class Satisfied:
     iteration: int
     diff_stat: str
     guards: tuple = ()  # the claim's verification, each {name, held, detail}
+    red: bool = False  # a red task's own test already passes: it may be redirected, since it may just prove nothing
 
 
 def spend(state: dict) -> tuple[float, float, int]:
@@ -298,14 +299,32 @@ def iteration_view(state: dict, r: dict, session: Session) -> dict[str, Any]:
     }
 
 
-def _as_coder(fn: Callable) -> Callable:
-    """A Loop method whose first argument is the run's state (or, for ``start``, a goal): the coder does it, in the
-    state's plan run and task, and while it iterates, in that iteration (``core.activity``)."""
+RED_ITERATION = """\
+You are writing a test that fails, in iteration {n} of at most {max}. Each iteration starts with a fresh conversation: \
+what earlier iterations did is in their logs below, and the worktree holds their committed work.
+
+Write the test, then run it yourself with `{check}` and read why it fails. The loop runs it after your turn, against \
+the code as it was before you started, with only your test files copied in.
+
+It counts as done only honestly: it must fail there because the behaviour is missing; you may change only your test \
+files{protected}; and every test that existed at the start must still exist, and still pass if it passed. If it \
+passes, the behaviour already exists or the test proves nothing, and Mohamed is asked which.
+
+End your reply with exactly these three lines:
+PLAN: <what you planned this iteration>
+DONE: <one line, at most 60 characters: what you changed>
+NEXT: <what the next iteration should try, or "nothing" if the test is right>"""
+
+
+def _as_agent(fn: Callable) -> Callable:
+    """A Loop method whose first argument is the run's state (or, for ``start``, a goal): the run's agent does it, in
+    the state's plan run and task, and while it iterates, in that iteration (``core.activity``)."""
 
     @functools.wraps(fn)
     def inner(self: "Loop", first: Any, *args: Any, **kwargs: Any) -> Any:
         state = first if isinstance(first, dict) else {}
-        with activity.acting("coder", self.session, plan_run=state.get("plan_run"), task=state.get("task_id"),
+        who = state.get("agent") or kwargs.get("agent") or roles.DEFAULT
+        with activity.acting(who, self.session, plan_run=state.get("plan_run"), task=state.get("task_id"),
                              iteration=state.get("next") if fn.__name__ == "iterate" else None):
             return fn(self, first, *args, **kwargs)
 
@@ -313,7 +332,7 @@ def _as_coder(fn: Callable) -> Callable:
 
 
 def _with_its_result(runner: Runner) -> Runner:
-    """The loop's own checks aren't tool calls, so nothing else puts their result in the coder's transcript."""
+    """The loop's own checks aren't tool calls, so nothing else puts their result in the agent's transcript."""
     @functools.wraps(runner)
     def run(session: Session, argv: Any, wt: Any) -> Any:
         with activity.tool_call() as calls:
@@ -339,12 +358,14 @@ class Loop:
         self.after_iteration: Callable[[dict], None] | None = None
         # A plan task's report_already_satisfied: the guards that verify the claim. /run sets it.
         self.verify_satisfied: Callable[[dict], list[goals.Guard]] | None = None
+        # A red task's whole check (commit 18b): (its guards, whether the red test passed, the run's result). /run sets it.
+        self.check_red: Callable[[dict], tuple[list[goals.Guard], bool, Any]] | None = None
 
     # Start ------------------------------------------------------------------------------
 
-    def prepare(self, ref: str) -> tuple[Goal, Path]:
-        """Every refusal that needs nothing created: the goal note, then done_when under rule 7."""
-        goal = goals.load(self.session, ref)
+    def prepare(self, ref: str, agent: str | None = None) -> tuple[Goal, Path]:
+        """Every refusal that needs nothing created: the goal note, who does it, then done_when under rule 7."""
+        goal = goals.load(self.session, ref, agent)
         for s in resumable(self.session.active):
             if s["goal_ref"] == goal.ref:
                 raise GoalError(f"run {s['run_id']} of this goal is {s['status']}; /goal resume continues it")
@@ -363,6 +384,8 @@ class Loop:
         return {
             "run_id": run_id, "project": self.session.active, "goal_ref": goal.ref, "goal_slug": goal.slug,
             "wt_slug": rec.slug, "wt_path": rec.path, "branch": rec.branch, "base": base or rec.base,
+            "agent": goal.agent, "goal": "red" if goal.red else "green",
+            "files": None if goal.files is None else list(goal.files),
             "argv": list(goal.argv), "protected": list(goal.protected), "max_iterations": goal.max_iterations,
             "budget_usd": goal.budget_usd, "checkin_every": goal.checkin_every,
             "limit_iterations": goal.max_iterations, "limit_budget": goal.budget_usd, "log_offset": offset,
@@ -409,7 +432,21 @@ class Loop:
         if goal.is_pytest:
             baseline["test_files"] = list(goals.base_test_files(wt, state["base"]))
         baseline.update(self.collect_suite(s, wt))
+        if goal.red:  # a red task leaves the suite failing, so what passed before is checked test by test
+            passing = self.passing(s, wt)
+            if passing is None:
+                raise GoalError("the whole suite couldn't be run at the start, so nothing could show that the new test "
+                                "breaks no other")
+            baseline["passing"] = list(passing)
         return baseline, output
+
+    def passing(self, s: Session, wt: Path) -> tuple[str, ...] | None:
+        """Every test in the suite that passes in ``wt``, or None if that can't be told."""
+        try:
+            result = self.runner(s, list(goals.PASSING_ARGV), wt)
+        except (PolicyError, SandboxError):
+            return None
+        return None if result.timed_out else goals.parse_passing(result.exit_code, result.stdout_tail)
 
     def collect_suite(self, s: Session, wt: Path) -> dict[str, Any]:
         """The whole suite's test IDs and the files that failed to collect, or why they couldn't be listed."""
@@ -421,7 +458,7 @@ class Loop:
         return {"suite_node_ids": list(parsed.node_ids), "suite_collection_errors": list(parsed.errors),
                 "suite_error": None}
 
-    @_as_coder
+    @_as_agent
     def begin(self, state: dict, baseline: dict, output: str) -> dict:
         """Record the baseline, say it, and run the iterations."""
         state["baseline"] = baseline
@@ -430,9 +467,9 @@ class Loop:
         self.ui.say(f"  baseline: {baseline_text(baseline)}", "dim")
         return self.go(state)
 
-    @_as_coder
-    def start(self, ref: str) -> dict:
-        goal, _ = self.prepare(ref)
+    @_as_agent
+    def start(self, ref: str, *, agent: str | None = None) -> dict:
+        goal, _ = self.prepare(ref, agent)
         made = worktree.create(self.session, goal.slug)
         rec = made.record
         if made.warning:
@@ -449,6 +486,13 @@ class Loop:
 
     def run_session(self, state: dict) -> Session:
         return replace(self.session, worktree=Path(state["wt_path"]), protected=tuple(state["protected"]))
+
+    def agent_session(self, state: dict, role: roles.Role) -> Session:
+        """★ What the agent itself works with: it writes only its task's files (or, for a goal, what its role owns), and
+        runs only what its role may."""
+        files = state.get("files")
+        return replace(self.run_session(state), writes=role.owns if files is None else tuple(files),
+                       can_run=role.can_run)
 
     # Resume -----------------------------------------------------------------------------
 
@@ -476,7 +520,7 @@ class Loop:
             return "satisfied"
         return None
 
-    @_as_coder
+    @_as_agent
     def continue_run(self, state: dict, guidance: str | None = None) -> dict:
         """Resume a paused or stopped run from its saved state (its baseline is the one in ``state``)."""
         last = state["iterations"][-1] if state["iterations"] else None
@@ -588,7 +632,10 @@ class Loop:
                 return self.finish(state, "satisfied_at_base")
             if choice == "paused":
                 return state
-            return self.finish(state, "stopped at a check-in")
+            if choice != "redirect":
+                return self.finish(state, "stopped at a check-in")
+            last["satisfied"], redirected = False, True  # answered: write a test that proves something
+            save(state)
         if last["done"] and not redirected:
             return self.finish(state, "done")
         if resumed:
@@ -618,7 +665,9 @@ class Loop:
                      if state["protected"] else "")
         already = (" Note: the check already passed at the start, so passing alone shows nothing; finish the whole "
                    "goal, with tests that cover it." if base["exit_code"] == 0 else "")
-        head = ITERATION.format(n=n, max=state["limit_iterations"], check=" ".join(state["argv"]), counts=counts,
+        head = RED_ITERATION.format(n=n, max=state["limit_iterations"], check=" ".join(state["argv"]), protected=(
+            f" (never {', '.join(state['protected'])})" if state["protected"] else "")) if state.get("goal") == "red" \
+            else ITERATION.format(n=n, max=state["limit_iterations"], check=" ".join(state["argv"]), counts=counts,
                                 protected=protected, already=already)
         goal_text = state.get("goal_text") or tools.authorize(
             self.session.active_vault / state["goal_ref"].split(":", 1)[1], tools.Op.READ,
@@ -643,21 +692,29 @@ class Loop:
         path = self.session.active_vault / "logs" / f"{state['goal_slug']}-{nn:02d}.md"
         return path.read_text("utf-8") if path.is_file() else f"(log {nn:02d} is missing)"
 
-    @_as_coder
+    @_as_agent
     def iterate(self, state: dict) -> str:
         """One iteration. Returns "ok", "paused", or "finished" (a cap stopped the run)."""
         n = state["next"]
         nn = state["log_offset"] + n
         s = self.run_session(state)
+        try:
+            role = roles.get(self.session, state.get("agent") or roles.DEFAULT)
+        except roles.RoleError as e:  # paused or broken since the run began: nothing is spent, and it can resume
+            state["status"], state["pause"] = "paused", "interrupted"
+            save(state)
+            self.ui.say(f"Paused {state['run_id']}: {e}. {_resume(state)} goes on.", "yellow")
+            return "paused"
         spent = ledger.spent(run_id=state["run_id"])
         self.ui.say(f"\n── iteration {n} of {state['limit_iterations']} · ${spent:.4f} "
                     f"of ${state['limit_budget']:.2f} ── {state['run_id']}", "bold cyan")
         progress(self.ui, "iteration_start", {"run_id": state["run_id"], "n": n, "of": state["limit_iterations"],
                                                "spent": spent, "budget": state["limit_budget"],
                                                "task": state.get("task_id") or state["goal_slug"]})
-        agent = Agent(s, self.ds, self.cfg, self.session_id, meter=self.meter, profile="coder",
-                      run_id=state["run_id"], run_cap=state["limit_budget"],
-                      claims=self.verify_satisfied is not None and bool(state.get("red")))
+        agent = Agent(self.agent_session(state, role), self.ds, self.cfg, self.session_id, meter=self.meter,
+                      profile="coder", role=role, run_id=state["run_id"], run_cap=state["limit_budget"],
+                      claims=self.verify_satisfied is not None and bool(state.get("red"))
+                      and state.get("goal") != "red")
         text = self.message(state, n)
         state["redirect"] = None
         save(state)
@@ -734,7 +791,29 @@ class Loop:
                     f"commits them as iter {state['log_offset'] + n:02d} (interrupted) and goes on.", "yellow")
         return "paused"
 
+    def _check_red(self, state: dict, record: dict) -> None:
+        """★ A red task (commit 18b): done when its test fails against the code before it, and nothing else changed. A
+        test that passes there isn't done and isn't a failure: Mohamed is asked."""
+        guards, passed, result = self.check_red(state)
+        out = "" if result is None else result.stdout_tail + (
+            ("\n" + result.stderr_tail) if result.stderr_tail.strip() else "")
+        state["last_output"] = out[-MESSAGE_TAIL_CHARS:]
+        failed = [g.detail for g in guards if not g.held]
+        record["satisfied"] = passed and all(g.held for g in guards if g.name != "red_fails")
+        if record["satisfied"]:
+            record["claim"] = "the new test passes with no change to the code"
+        counts = goals.parse_pytest(out)
+        record.update(exit_code=None if result is None else result.exit_code, counts=counts.__dict__ if counts else None,
+                      guards=[g.__dict__ for g in guards], done=not failed,
+                      verdict="the test fails, for the right reason" if not failed else "; and ".join(failed),
+                      timed_out=bool(result and result.timed_out), output_tail=_tail_lines(out, LOG_TAIL_LINES),
+                      missing_node_ids=None,
+                      protected_changed=goals.protected_changes(state["wt_path"], state["base"],
+                                                                tuple(state["protected"])))
+
     def _check(self, state: dict, record: dict, claim: bool = False) -> None:
+        if state.get("goal") == "red":
+            return self._check_red(state, record)
         s = self.run_session(state)
         result = self.runner(s, list(state["argv"]), Path(state["wt_path"]))
         out = result.stdout_tail + (("\n" + result.stderr_tail) if result.stderr_tail.strip() else "")
@@ -871,9 +950,13 @@ class Loop:
         """"t1 says the goal already holds at <sha12>: <evidence>. The red test passes there." Accept or stop."""
         info = Satisfied(state.get("task_id") or state["goal_slug"], state["base"][:12], last.get("claim", ""),
                          len(state["iterations"]), goals.diff_stat(state["wt_path"], state["base"]),
-                         tuple(last.get("guards") or ()))
+                         tuple(last.get("guards") or ()), state.get("goal") == "red")
         try:
-            return self.ui.satisfied(info)
+            choice, text = self.ui.satisfied(info)
+            if choice == "redirect":
+                state["redirect"] = text
+                save(state)
+            return choice
         except (EOFError, KeyboardInterrupt):
             state["status"], state["pause"] = "paused", "checkin"
             save(state)
@@ -917,7 +1000,7 @@ class Loop:
                   *("    " + line for line in (committed or "(no committed changes)").splitlines())]
         slug = state["wt_slug"]
         if state.get("plan_run"):
-            lines.append("  Next: " + ("the plan's next task." if state["done"] else
+            lines.append("  Next: " + ("the plan goes on." if state["done"] else
                                        f"{_resume(state)} (/runs shows the plan's run)."))
             return "\n".join(lines)
         lines.append(f"  Next: /wt diff {slug}, then /wt merge {slug}" if state["done"] else

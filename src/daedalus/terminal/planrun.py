@@ -42,7 +42,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from daedalus.core import activity, goals, planruns, plans, queue, worktree
+from daedalus.core import activity, goals, planruns, plans, queue, roles, worktree
 from daedalus.core.goals import Goal, GoalError
 from daedalus.core.planruns import PlanRun, PlanTask, RunError
 from daedalus.core.policy import PolicyError, check_argv
@@ -67,7 +67,6 @@ STOP_TEXTS = {
     "session_cap": "the session cap stopped it; it resumes in a new terminal session",
     "checkin_stop": "Mohamed stopped it at",
 }
-OLD_RED_TEST = "submitted before structured red tests; revise it"
 
 
 def red_test_refs(red_test: list[str]) -> list[tuple[str, str]]:
@@ -165,6 +164,30 @@ def _task_fields(session: Session, rec: queue.Proposal) -> list[dict[str, Any]]:
     return [t for t in fm.get("tasks") or [] if isinstance(t, dict)]
 
 
+def in_order(fields: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The tasks in an order where each comes after everything it waits for, as listed where that leaves a choice."""
+    left, out, done = list(fields), [], set()
+    while left:
+        ready = next((t for t in left if set(t.get("after") or []) <= done), None)
+        if ready is None:
+            raise RunError(f"tasks {', '.join(str(t.get('id')) for t in left)} wait for each other, so none can start")
+        left.remove(ready)
+        out.append(ready)
+        done.add(ready.get("id"))
+    return out
+
+
+def files_before(fields: list[dict[str, Any]], t: dict[str, Any]) -> set[str]:
+    """What the tasks ``t`` waits for, directly or through others, list in files (case-folded)."""
+    by_id, todo, seen = {f.get("id"): f for f in fields}, list(t.get("after") or []), set()
+    while todo:
+        tid = todo.pop()
+        if tid in by_id and tid not in seen:
+            seen.add(tid)
+            todo += by_id[tid].get("after") or []
+    return {posixpath.normpath(x).casefold() for tid in seen for x in by_id[tid].get("files") or [] if isinstance(x, str)}
+
+
 def launchable(session: Session, plan_ref: str) -> tuple[queue.Proposal, str, int, list[dict[str, Any]], PlanRun | None]:
     """What /run checks before it touches anything: the plan is approved, its red tests are structured, and its run
     (if any) isn't closed, done, or failed. Raises RunError saying why not. The browser's Run and Resume check the
@@ -172,13 +195,11 @@ def launchable(session: Session, plan_ref: str) -> tuple[queue.Proposal, str, in
     reconcile_merged(session)
     rec, slug, n = approved_plan(session, plan_ref)
     fields = _task_fields(session, rec)
-    old = [str(t.get("id")) for t in fields if not isinstance(t.get("red_test"), list)]
-    if old:
-        raise RunError(f"plan {slug} v{n}'s {', '.join(old)} {'has' if len(old) == 1 else 'have'} a text red_test: "
-                       f"{OLD_RED_TEST}")
     run = planruns.for_plan(session.active, rec.id)
     if run is not None and run.closed:
         raise RunError(f"plan {slug} v{n}: branch merged at {run.merged_sha[:7]}; revise the plan for further work")
+    if goals.before_roles(fields):  # history, whether or not it ran
+        raise RunError(f"plan {slug} v{n}: {goals.BEFORE_ROLES}")
     if run is not None and run.status == "done":
         if run.wt_slug in worktree.records(session.active):
             raise RunError(f"plan {slug} v{n} already ran to done on {run.branch}; /wt diff {run.wt_slug}, then "
@@ -222,6 +243,7 @@ class PlanRunner:
         self.loop.after_check = self.counterfactual  # A4: checked whenever every other guard held
         self.loop.after_iteration = self._record_progress  # ★ cumulative counts, stored after every iteration
         self.loop.verify_satisfied = self.verify_satisfied  # Part C: report_already_satisfied's four checks
+        self.loop.check_red = self.check_red  # commit 18b: a task whose job is the failing test
         self.session, self.cfg, self.ui = session, cfg, ui
 
     @property
@@ -232,6 +254,7 @@ class PlanRunner:
 
     def run(self, plan_ref: str) -> PlanRun:
         rec, slug, n, fields, run = launchable(self.session, plan_ref)
+        fields = in_order(fields)
         tasks = [goals.load(self.session, f"plan:{rec.id}#{t.get('id')}") for t in fields]  # the launch rule
         if run is None:
             made = worktree.create(self.session, f"plan-{slug}-v{n}")
@@ -247,13 +270,11 @@ class PlanRunner:
             self.ui.say(f"Resuming plan run {run.id}: {slug} v{n} on {run.branch}.", "bold")
         with planruns.claim(self.session.active, run.id):
             goal_loop.progress(self.ui, "run", {"run_id": run.id, "plan": f"{slug}-v{n}", "branch": run.branch})
-            for i, (goal, t, f) in enumerate(zip(tasks, planruns.tasks(run.id), fields)):
+            for goal, t, f in zip(tasks, planruns.tasks(run.id), fields):
                 if t.finished:
                     continue  # done (or satisfied) tasks never run again
-                earlier = {posixpath.normpath(x).casefold() for e in fields[:i] for x in e.get("files") or []
-                           if isinstance(x, str)}
                 try:
-                    status, reason, text = self.run_task(run, goal, t, f, earlier)
+                    status, reason, text = self.run_task(run, goal, t, f, files_before(fields, f))
                 except RunError:  # refused before the task ran (e.g. its question is unanswered): as it was
                     planruns.set_run(run.id, "stopped", reason=run.stop_reason, text=run.stop_text, ended=True)
                     raise
@@ -292,7 +313,7 @@ class PlanRunner:
         wt = Path(run.worktree_path)
         self.ui.say(f"Final gate: the full suite (`pytest -q`) on {run.branch} …", "bold")
         try:
-            with activity.acting("coder", self.session, plan_run=run.id):
+            with activity.acting(roles.ORCHESTRATOR, self.session, plan_run=run.id):
                 result = self.loop.runner(replace(self.session, worktree=wt), list(FINAL_SUITE), wt)
         except (PolicyError, SandboxError) as e:
             return f"the full suite couldn't run on {run.branch}: {e}", ""
@@ -338,7 +359,7 @@ class PlanRunner:
 
     def run_task(self, run: PlanRun, goal: Goal, t: PlanTask, f: dict,
                  earlier: set[str] = frozenset()) -> tuple[str, str | None, str | None]:
-        with activity.acting("coder", self.session, plan_run=run.id, task=t.task_id):
+        with activity.acting(goal.agent, self.session, plan_run=run.id, task=t.task_id):
             if t.run_id is None:
                 return self._start_task(run, goal, t, f, earlier)
             return self._resume_task(run, goal, t)
@@ -436,7 +457,8 @@ class PlanRunner:
         wt = Path(run.worktree_path)
         refs = red_test_refs(list(f.get("red_test") or []))
         red: dict[str, Any] = {"status": None, "exit_code": None, "refs": [ref for _, ref in refs],
-                               "files": sorted({file for file, _ in refs})}
+                               "files": sorted({file for file, _ in refs}
+                               | ({x for x in goal.files or () if roles.is_test_file(x)} if goal.red else set()))}
         missing = [p for p in goal.protected if not os.path.lexists(wt / p.rstrip("/"))]
         if missing:
             return (f"protected {', '.join(missing)} doesn't exist on {run.branch}, and a protected path must "
@@ -449,8 +471,8 @@ class PlanRunner:
         absent = [file for file, _ in refs if not (wt / file).is_file()]
         stray = [file for file in absent if not created(file)]
         if stray:
-            return (f"the red test's {', '.join(stray)} doesn't exist on {run.branch}, and neither this task nor an "
-                    "earlier one lists it in files, so nothing will write it"), red
+            return (f"the red test's {', '.join(stray)} doesn't exist on {run.branch}, and neither this task nor one "
+                    "it waits for lists it in files, so nothing will write it"), red
         try:
             config = load_config(self.session.active_repo)
             goals.check_argv_only(goal, config)
@@ -481,7 +503,7 @@ class PlanRunner:
             if not_created:
                 what = "no such file or test" if result.exit_code == 4 else "no tests collected"
                 return (f"the red test isn't red, it's absent (`{' '.join(argv)}` exited {result.exit_code}: {what}), "
-                        f"and neither this task nor an earlier one lists {', '.join(not_created)} in files"), red
+                        f"and neither this task nor one it waits for lists {', '.join(not_created)} in files"), red
             red.update(status="created_by_task")
             return None, red
         return f"the red test couldn't run (`{' '.join(argv)}` exited {result.exit_code})", red
@@ -509,7 +531,8 @@ class PlanRunner:
         ran = self._run_at_base(state)
         if isinstance(ran, goals.Guard):
             return ran
-        kind, exit_code, where = ran
+        kind, result, where = ran
+        exit_code = result.exit_code
         if kind == "red":
             return goals.Guard("counterfactual", True, f"the red test fails against the code before your change "
                                                        f"({where}: exit {exit_code}), as it must")
@@ -524,13 +547,14 @@ class PlanRunner:
         return sorted({p for p in _git(wt, "diff", "--name-only", "--no-renames", base).splitlines() +
                        _git(wt, "ls-files", "--others", "--exclude-standard").splitlines() if p})
 
-    def _run_at_base(self, state: dict) -> tuple[str, int, str] | goals.Guard:
+    def _run_at_base(self, state: dict) -> tuple[str, Any, str] | goals.Guard:
         """The red test in a temporary detached worktree at the task's start commit, with only the final red-test
-        files (and any conftest.py the task added or changed) copied in: (classify_run's kind, exit, where)."""
+        files (and any conftest.py the task added or changed) copied in: (classify_run's kind, the run's result, where)."""
         red, wt, base = state["red"], Path(state["wt_path"]), state["base"]
         files = list(red["files"])
         conftests = [p for p in self._net_changes(wt, base) if posixpath.basename(p) == "conftest.py"
                      and (wt / p).is_file()]
+        files = [f for f in files if (wt / f).is_file()]
         copied = [*files, *[c for c in conftests if c not in files]]
         root = Path(os.path.realpath(worktree.WORKTREE_ROOT)) / self.session.active
         root.mkdir(parents=True, exist_ok=True)
@@ -551,7 +575,45 @@ class PlanRunner:
             subprocess.run(["git", "-C", str(repo), "worktree", "prune"], capture_output=True)
             shutil.rmtree(tmp, ignore_errors=True)
         where = f"`{' '.join(argv)}` at {base[:7]} with only {', '.join(copied)} copied in"
-        return goals.classify_run(result.exit_code, result.stdout_tail, result.stderr_tail), result.exit_code, where
+        return goals.classify_run(result.exit_code, result.stdout_tail, result.stderr_tail), result, where
+
+    # A red task: its job is the failing test (commit 18b) -------------------------------------
+
+    def check_red(self, state: dict) -> tuple[list[goals.Guard], bool, Any]:
+        """★ (the guards, whether the red test passed, its run). All must hold: the red test fails against the code
+        before the task, with only its test files copied in, so a change to the code can't be what makes it fail;
+        nothing but those files and conftest.py changed; every test from the start is still collected; every test that
+        passed then still passes; no protected path changed."""
+        red, wt, base = state["red"], Path(state["wt_path"]), state["base"]
+        s, baseline = self.loop.run_session(state), goals.Baseline.from_dict(state["baseline"])
+        named = sorted({ref.split("::", 1)[0] for ref in red["refs"]})
+        missing = [f for f in named if not (wt / f).is_file()]
+        kind, result, passed = None, None, False
+        if missing:
+            fails = goals.Guard("red_fails", False, f"the red test's {', '.join(missing)} doesn't exist yet")
+        else:
+            ran = self._run_at_base(state)
+            if isinstance(ran, goals.Guard):
+                fails = goals.Guard("red_fails", False, ran.detail)
+            else:
+                kind, result, where = ran
+                passed = kind == "pass"
+                fails = goals.Guard("red_fails", kind == "red", {
+                    "red": f"the red test fails against the code as it was ({where}: exit {result.exit_code}), as it must",
+                    "pass": f"the red test passes against the code as it was ({where}: exit 0), so the behaviour "
+                            "already exists or the test proves nothing",
+                }.get(kind, f"the red test didn't run ({where}: exit {result.exit_code})"))
+        mine = {f.casefold() for f in state.get("files") or []}
+        extra = [p for p in self._net_changes(wt, base)
+                 if p.casefold() not in mine and posixpath.basename(p) != "conftest.py"]
+        suite = self.loop.collect_suite(s, wt)
+        return [fails,
+                goals.Guard("red_only_tests", not extra, "only the task's test files changed" if not extra else
+                            f"the task also changed {', '.join(extra)}, and a red task changes only its test files"),
+                goals.suite_guard(baseline, None if suite["suite_error"] else tuple(suite["suite_node_ids"]),
+                                  tuple(suite["suite_collection_errors"]), wt, tuple(red["files"])),
+                goals.passing_guard(state["baseline"].get("passing"), self.loop.passing(s, wt)),
+                goals.protected_guard(goals.protected_changes(wt, base, tuple(state["protected"])))], passed, result
 
     # Part C: a goal that already holds ----------------------------------------------------
 
@@ -575,7 +637,8 @@ class PlanRunner:
         if isinstance(ran, goals.Guard):
             at_base = goals.Guard("passes_at_base", False, ran.detail)
         else:
-            kind, exit_code, where = ran
+            kind, result, where = ran
+            exit_code = result.exit_code
             at_base = goals.Guard("passes_at_base", kind == "pass",
                                   f"the red test passes at the start commit ({where}: exit 0)" if kind == "pass" else
                                   f"the red test doesn't pass at the start commit ({where}: exit {exit_code}), so the "

@@ -28,7 +28,7 @@ from contextlib import closing
 from dataclasses import dataclass, field, replace
 from typing import Any, Iterable
 
-from . import activity, index, notes, queue, schema, tools
+from . import activity, index, notes, queue, roles, schema, tools
 from .links import link_scope, resolve
 from .policy import Op, PolicyError, authorize, hidden, secret_match
 from .registry import SHARED_NAME
@@ -905,7 +905,7 @@ def manifest(session: Session, entries: Iterable[Entry]) -> dict[str, Any]:
             if item not in code:
                 code.append(item)
     return {"links": links, "code_links": code, "context_files": _context_files(claude),
-            "allowed_commands": allowed_commands(session),
+            "allowed_commands": allowed_commands(session), "agents": roles.summary(session),
             "note": "Hints only, not contents. Reading any of these is a read outside the set: give a reason."}
 
 

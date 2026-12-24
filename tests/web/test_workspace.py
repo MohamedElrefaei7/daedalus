@@ -53,14 +53,14 @@ def test_the_graph_has_the_notes_the_tracked_code_and_the_links(gworld) -> None:
     links = {tuple(p) for p in g["links"]}
     assert ("alpha:components/usgs-fetcher.md", "alpha:concepts/mathx-cli-spec.md") in links, "a wikilink"
     assert ("alpha:concepts/mathx-cli-spec.md", "src/scratch2/mathx.py") in links, "a code: path"
-    assert set(g["agents"]) == set(describe.AGENTS)
+    assert set(g["agents"]) == {"orchestrator", "backend", "tests"}, "who has a note, and not Claude yet"
 
 
 def test_no_secrets_file_is_drawn(gworld) -> None:
     """Break 5 target: a tracked one, and one an agent touched."""
     code_world(gworld)
     write_note(gworld.alpha, "concepts/api-secrets.md", "concept", "# Keys\n")
-    act("coder", "read_code", "file", "config/.env.local")
+    act("backend", "read_code", "file", "config/.env.local")
     g = workspace.graph(gworld.session)
     drawn = repr(g)
     assert "config/settings.py" in drawn
@@ -68,8 +68,8 @@ def test_no_secrets_file_is_drawn(gworld) -> None:
 
 
 def test_a_file_an_agent_just_made_is_drawn_before_its_on_main(gworld) -> None:
-    act("coder", "write_code", "file", "src/brand/new.py")
-    act("coder", "read_code", "file", "/etc/passwd")
+    act("backend", "write_code", "file", "src/brand/new.py")
+    act("backend", "read_code", "file", "/etc/passwd")
     at = spots(workspace.graph(gworld.session))
     assert "src/brand/new.py" in at and not [f for f in at if "outside" in f or "passwd" in f]
 
@@ -112,20 +112,79 @@ def test_two_thousand_files_are_one_shape_with_a_count(gworld) -> None:
 
 def test_who_is_here_and_what_each_is_doing(gworld) -> None:
     idle = workspace.agents(gworld.session, lint_text="Lint: clean")
-    assert [a["slug"] for a in idle["agents"]] == ["orchestrator", "coder"]
-    assert idle["count"] == "0 of 2 agents chipping away"
+    assert [a["slug"] for a in idle["agents"]] == ["orchestrator", "backend", "tests"]
+    assert idle["count"] == "0 of 3 agents chipping away"
     assert {a["doing"] for a in idle["agents"]} == {"Nothing to do right now"}
-    assert [a["lint"] for a in idle["agents"]] == ["", "Lint: clean"]
+    assert [a["lint"] for a in idle["agents"]] == ["", "Lint: clean", "Lint: clean"]
     act("claude", "read_code", "file", "src/a.py")
-    who, doing = did("coder", "edit_code", "file", "src/a.py")
+    who, doing = did("backend", "edit_code", "file", "src/a.py")
     with who, doing:
         now = workspace.agents(gworld.session)
     assert [(a["slug"], a["working"], a["doing"]) for a in now["agents"]] == [
-        ("orchestrator", False, "Nothing to do right now"), ("coder", True, "Editing src/a.py"),
+        ("orchestrator", False, "Nothing to do right now"), ("backend", True, "Editing src/a.py"),
+        ("tests", False, "Nothing to do right now"),
         ("claude", False, "Nothing to do right now")]
-    assert now["count"] == "1 of 3 agents chipping away"
-    assert now["agents"][2]["state"] == "Active just now" and "View only" in now["agents"][1]["about"]
-    assert now["agents"][2]["about"].endswith("talk to it in the Claude app"), "the orchestrator can't message Claude"
+    assert now["count"] == "1 of 3 agents chipping away", "the roster; Claude isn't in it"
+    assert now["agents"][3]["state"] == "Active just now" and "View only" in now["agents"][1]["about"]
+    assert now["agents"][3]["about"].endswith("talk to it in the Claude app"), "the orchestrator can't message Claude"
+
+
+def new_role(w, slug: str, text=lambda t: t) -> None:
+    note = (w.alpha / "agents/backend.md").read_text().replace("name: Backend", f"name: {slug.title()}")
+    write_raw(w.alpha, f"agents/{slug}.md", text(note))
+
+
+def test_a_new_agent_shows_without_a_restart_and_a_wrong_one_says_why(gworld, fake) -> None:
+    """Break 7 target, on the page: the server is running the whole time."""
+    srv = make_server(gworld, fake)
+    with client(srv) as c, tab(c) as (ws, _):
+        first = c.get("/api/graph", headers=BEARER).json()
+        assert set(first["agents"]) == {"orchestrator", "backend", "tests"}
+        new_role(gworld, "docs")
+        assert "docs" in [a["slug"] for a in srv.agents_now()["agents"]], "it needs a restart"
+        m = until(ws, lambda m: m["type"] == "agents" and len(m["agents"]) == 4)
+        docs = next(a for a in m["agents"] if a["slug"] == "docs")
+        assert (docs["name"], docs["state"], m["count"]) == ("Docs", "Idle", "0 of 4 agents chipping away")
+        new_role(gworld, "docs", lambda t: t.replace('owns: ["src/**"]', "owns: []"))
+        m = until(ws, lambda m: m["type"] == "agents" and "fixing" in m["agents"][2]["state"])
+        assert m["agents"][2]["doing"] == "owns is empty: list the files it may write, e.g. src/**"
+        assert c.get("/api/transcript?agent=docs", headers=BEARER).status_code == 200
+
+
+def test_add_an_agent_makes_its_note_and_opens_it(gworld, fake) -> None:
+    srv = make_server(gworld, fake)
+    opened: list = []
+    srv.app.bridge = type("B", (), {"opener": staticmethod(opened.append)})()
+    with client(srv) as c, tab(c) as (ws, _):
+        for bad in ("", "  ", "x" * 41, "a\nb", 3):
+            ws.send_json({"v": 1, "type": "action", "id": "a0", "name": "agent_new", "args": {"name": bad}})
+            assert until(ws, "action_done")["ok"] is False
+        ws.send_json({"v": 1, "type": "action", "id": "a1", "name": "agent_new", "args": {"name": "Docs Writer"}})
+        done = until(ws, "action_done")
+    assert done["ok"] and "agents/docs-writer.md" in done["html"]
+    assert (gworld.alpha / "agents/docs-writer.md").is_file()
+    assert len(opened) == 1 and "agents%2Fdocs-writer.md" in opened[0][1]
+
+
+def test_deepseek_cant_add_an_agent() -> None:
+    from daedalus.app import acts
+
+    assert acts.MOHAMEDS == ("/agent",)
+    assert not [a.name for a in acts.ACTS.values() if "/agent" in a.commands or a.name.startswith("agent")]
+
+
+def test_agents_sit_evenly_round_the_orchestrator() -> None:
+    import math
+
+    for n in range(1, 9):
+        at = layout.team([f"a{i}" for i in range(n)])
+        assert at["a0"] == list(layout.MIDDLE) and len({tuple(p) for p in at.values()}) == n
+        turns = sorted(math.atan2((y - layout.MIDDLE[1]) / layout.ROUND[1], (x - layout.MIDDLE[0]) / layout.ROUND[0])
+                       for a, (x, y) in at.items() if a != "a0")
+        gaps = [b - a for a, b in zip(turns, turns[1:])]
+        assert all(abs(g - 2 * math.pi / (n - 1)) < .01 for g in gaps), "evenly"
+        assert not [p for a, p in at.items() if a != "a0" and p[1] > layout.MIDDLE[1] and abs(p[0] - .5) < .05], \
+            "none in the way of the line to Mohamed"
 
 
 def test_claude_leaves_after_ten_minutes(gworld) -> None:
@@ -137,20 +196,20 @@ def test_claude_leaves_after_ten_minutes(gworld) -> None:
     con.execute("UPDATE events SET at = '2026-01-01T00:00:00.000Z' WHERE kind = 'read'")
     con.commit()
     con.close()
-    assert [a["slug"] for a in workspace.agents(gworld.session)["agents"]] == ["orchestrator", "coder"]
+    assert [a["slug"] for a in workspace.agents(gworld.session)["agents"]] == ["orchestrator", "backend", "tests"]
 
 
 def test_an_agent_waiting_on_mohamed_isnt_chipping_away(gworld) -> None:
     """Break 7 target, even with something of its own still open."""
-    who, doing = did("coder", "run", "command", "pytest -q")
+    who, doing = did("backend", "run", "command", "pytest -q")
     with who, doing:
-        waits = workspace.agents(gworld.session, confirm="checkin")
-        assert waits["count"] == "0 of 2 agents chipping away"
-        coder = waits["agents"][1]
-        assert (coder["working"], coder["state"], coder["tone"]) == (False, "Waiting for you", "warn")
+        waits = workspace.agents(gworld.session, questions=("backend",))
+        assert waits["count"] == "0 of 3 agents chipping away"
+        backend = waits["agents"][1]
+        assert (backend["working"], backend["state"], backend["tone"]) == (False, "Waiting for you", "warn")
         assert waits["agents"][0]["state"] == waits["waiting_text"] == "1 waiting for you"
-        assert [a["asking"] for a in waits["agents"]] == [False, True], "its arrow points at Mohamed"
-        assert workspace.agents(gworld.session)["count"] == "1 of 2 agents chipping away"
+        assert [a["asking"] for a in waits["agents"]] == [False, True, False], "its arrow points at Mohamed"
+        assert workspace.agents(gworld.session)["count"] == "1 of 3 agents chipping away"
 
 
 def test_a_real_run_and_its_check_in_reach_the_workspace(proj, fake) -> None:
@@ -162,16 +221,16 @@ def test_a_real_run_and_its_check_in_reach_the_workspace(proj, fake) -> None:
         c.get("/api/graph", headers=BEARER)
         ws.send_json({"v": 1, "type": "action", "id": "r1", "name": "run", "args": {"plan": "mathx"}})
         asked = until(ws, "confirm_request", timeout=30)
-        assert asked["heading"] == "The coder has stopped to check in with you. How should it go on?"
+        assert asked["heading"] == "Backend has stopped to check in with you. How should it go on?"
         assert asked["facts"][0] == "Why now: config changed: tests/conftest.py"
         assert asked["facts"][1].startswith("Try 1 of 2") and any("+# a config edit" in f for f in asked["facts"])
         waits = until(ws, lambda m: m["type"] == "agents" and m["waiting"] == 1)
-        assert waits["count"] == "0 of 2 agents chipping away" and waits["agents"][1]["state"] == "Waiting for you"
-        got = c.get("/api/transcript?agent=coder", headers=BEARER).json()
+        assert waits["count"] == "0 of 3 agents chipping away" and waits["agents"][1]["state"] == "Waiting for you"
+        got = c.get("/api/transcript?agent=backend", headers=BEARER).json()
         ws.send_json({"v": 1, "type": "confirm_response", "id": asked["id"], "answer": "s"})
         until(ws, "action_done", timeout=30)
         after = until(ws, lambda m: m["type"] == "agents" and m["waiting"] == 0)
-    assert after["agents"][1]["state"] == "mathx v1: stopped at a check-in"
+    assert after["agents"][1]["state"] == "t1: stopped at a check-in"
     wrote = [e for e in got["entries"] if e["kind"] == "write" and e["label"].endswith("conftest.py")]
     assert len(wrote) == 1 and {"result", "add"} <= {ln["cls"] for ln in wrote[0]["lines"]}
 
@@ -194,7 +253,7 @@ def test_the_cards_come_over_the_socket_with_lint_and_the_meter_in_pieces(gworld
     with client(srv) as c, tab(c) as (ws, hello):
         c.get("/api/graph", headers=BEARER)
         m = until(ws, lambda m: m["type"] == "agents" and "error" in m["agents"][1]["lint"])
-    assert m["count"] == "0 of 2 agents chipping away" and m["behind"] == ""
+    assert m["count"] == "0 of 3 agents chipping away" and m["behind"] == ""
     bar = hello["meter"]["bar"]
     assert bar["session"] == "$0.0000 of $1.00" and bar["share"] == 0 and bar["up"] == "↑ 0"
     assert [p["note"] for p in hello["projects"] if p["active"]] == ["Open now"]
@@ -205,43 +264,43 @@ def test_the_cards_come_over_the_socket_with_lint_and_the_meter_in_pieces(gworld
 def test_a_window_has_every_action_in_its_real_order(gworld, fake) -> None:
     """With the JS test "past five waiting…", break 3's target: what the graph skips is still here."""
     for n in range(20):
-        act("coder", "read_code", "file", f"src/f{n:02}.py", f"✓ Read f{n:02}.py")
+        act("backend", "read_code", "file", f"src/f{n:02}.py", f"✓ Read f{n:02}.py")
     act("claude", "read_code", "file", "src/claudes.py")
     srv = make_server(gworld, fake)
     with client(srv) as c:
         def get(**q):
-            return c.get("/api/transcript", params={"agent": "coder", **q}, headers=BEARER).json()
+            return c.get("/api/transcript", params={"agent": "backend", **q}, headers=BEARER).json()
 
         got = get()
         assert [e["label"] for e in got["entries"]] == [f"Reading src/f{n:02}.py" for n in range(20)]
         assert got["entries"][3]["lines"] == [{"cls": "result", "text": "✓ Read f03.py"}]
         assert get(event=got["event"], row=got["row"])["entries"] == []
-        act("coder", "write_code", "file", "src/new.py", "✓ Wrote new.py\n+X = 1")
+        act("backend", "write_code", "file", "src/new.py", "✓ Wrote new.py\n+X = 1")
         (new,) = get(event=got["event"], row=got["row"])["entries"]
         assert [ln["cls"] for ln in new["lines"]] == ["result", "add"] and new["outcome"] == "ok"
         assert c.get("/api/transcript?agent=nobody", headers=BEARER).status_code == 404
-        assert c.get("/api/transcript?agent=coder").status_code == 401
+        assert c.get("/api/transcript?agent=backend").status_code == 401
         assert c.get("/api/graph").status_code == 401
 
 
 def test_a_long_window_says_what_it_leaves_out(gworld) -> None:
     for n in range(4):
-        act("coder", "read_code", "file", f"src/f{n}.py")
-    got = activity.transcript("alpha", "coder", limit=3)
+        act("backend", "read_code", "file", f"src/f{n}.py")
+    got = activity.transcript("alpha", "backend", limit=3)
     assert len(got["actions"]) == 3 and got["earlier"] == 1
     assert describe.earlier(1) == "1 earlier action not shown here"
-    assert workspace.transcript(gworld.session, "coder")["earlier"] == ""
+    assert workspace.transcript(gworld.session, "backend")["earlier"] == ""
 
 
 def test_a_transcript_is_cleaned_text(gworld, fake) -> None:
-    act("coder", "run", "command", "pytest -q", "✓ Ran\n\x1b[31mFAILED\x1b[0m <img src=x onerror=alert(1)>\x07")
+    act("backend", "run", "command", "pytest -q", "✓ Ran\n\x1b[31mFAILED\x1b[0m <img src=x onerror=alert(1)>\x07")
     srv = make_server(gworld, fake)
     with client(srv) as c:
-        (e,) = c.get("/api/transcript?agent=coder", headers=BEARER).json()["entries"]
+        (e,) = c.get("/api/transcript?agent=backend", headers=BEARER).json()["entries"]
     assert e["lines"][1] == {"cls": "more", "text": "FAILED <img src=x onerror=alert(1)>"}
 
 
-@pytest.mark.parametrize("to", ["coder", "claude", "picker", "backend", "", "Orchestrator"])
+@pytest.mark.parametrize("to", ["tests", "claude", "picker", "backend", "", "Orchestrator"])
 def test_only_the_orchestrator_takes_a_message(gworld, fake, to) -> None:
     """Break 6 target."""
     srv = make_server(gworld, fake)
@@ -318,7 +377,7 @@ def test_what_the_page_does_goes_through_the_command_layer(gworld, fake) -> None
         until(ws, lambda m: m["type"] == "hello" and m["project"] == "beta")
     assert calls == [("/wt", "new tidy"), ("/vault", "beta")]
     sent = set(re.findall(r'send\(\{ type: "(\w+)"', (srv_mod.STATIC / "workspace.js").read_text()))
-    assert sent == {"command", "say", "cancel", "confirm_response", "show_drafts"}, "a new way to act needs a test here"
+    assert sent == {"command", "say", "cancel", "confirm_response", "show_drafts", "action"}, "a new way to act needs a test here"
 
 
 def test_the_loops_own_checks_show_their_result(gworld) -> None:
@@ -330,16 +389,17 @@ def test_the_loops_own_checks_show_their_result(gworld) -> None:
     def check(session, argv, wt):
         return SimpleNamespace(exit_code=1, timed_out=False, stdout_tail="1 failed in 0.04s\n")
 
-    with activity.acting("coder", gworld.session):
+    with activity.acting("backend", gworld.session):
         assert _with_its_result(check)(gworld.session, ["pytest", "-q"], gworld.alpha_repo).exit_code == 1
-    (e,) = workspace.transcript(gworld.session, "coder")["entries"]
+    (e,) = workspace.transcript(gworld.session, "backend")["entries"]
     assert [ln["text"] for ln in e["lines"]] == ["• Ran `pytest -q`: exit 1", "1 failed in 0.04s"]
 
 
 def test_a_question_reads_without_the_terminals_keys() -> None:
     assert describe.question("merge", "Merge an unfinished plan run? [y/N] ") == "Merge an unfinished plan run?"
-    assert describe.question("satisfied", "It holds. [a]ccept as satisfied / [s]top? ") == \
-        "It holds. accept as satisfied / stop?"
+    assert describe.question("", "Drop it / [s]top? ") == "Drop it / stop?"
+    assert describe.question("satisfied", "It holds. [a]ccept / [s]top? ", "Backend") == \
+        "Backend says there's nothing to change. Is that right?"
 
 
 def test_every_card_reads_as_plain_words() -> None:

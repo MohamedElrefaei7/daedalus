@@ -17,7 +17,7 @@ from daedalus.core.registry import load_registry
 
 SPEC = "# Spec\n\nThe app adds numbers.\n"
 DECISION = "# Storage\n\n## Context\n\nWe need one file.\n\n## Decision\n\nSQLite.\n\n## Consequences\n\nOne file to back up.\n"
-TASK = {"id": "t1", "summary": "add", "files": ["src/app.py"], "red_test": ["tests/test_app.py"],
+TASK = {"id": "t1", "agent": "backend", "after": [], "goal": "green", "summary": "add", "files": ["src/app.py"], "red_test": ["tests/test_app.py"],
         "done_when": "pytest -q", "max_iterations": 2, "budget_usd": 0.2}
 
 
@@ -172,7 +172,13 @@ def v_note_stray(w):
     write_note(w.vault, "concepts/extra.md", "concept", "# Extra\n\nSee [[blank]].\n", related=["[[spec]]"])
 
 
+def v_role(w):
+    note = w.vault / "agents/backend.md"
+    note.write_text(note.read_text().replace('owns: ["src/**"]', 'owns: ["../elsewhere/**"]'))
+
+
 VIOLATIONS = {
+    "role": v_role,
     "link-dangling": v_link_dangling, "link-ambiguous": v_link_ambiguous, "link-root": v_link_root,
     "fm-list": v_fm_list, "fm-required": v_fm_required, "fm-value": v_fm_value, "name-question": v_name_question,
     "name-plan": v_name_plan, "precedent": v_precedent, "code-forbidden": v_code_forbidden,

@@ -48,7 +48,7 @@ daedalus/
 │   ├── mcp_server.py         # daedalus-mcp: the stdio MCP server for the Claude desktop app
 │   ├── activity_cli.py       # `daedalus activity [project] [--follow]` (commit 17a): the feed as sentences; read-only
 │   ├── lint_cli.py           # `daedalus lint [project] [--all] [--json]` (commit 15): read-only; exit 1 on errors
-│   ├── toolset.py            # the agent tools: daedalus-mcp (sixteen), the terminal agent (twelve; plus act in the browser; fifteen in coder mode)
+│   ├── toolset.py            # the agent tools: daedalus-mcp (sixteen), the terminal agent (twelve; plus act in the browser; fifteen for an agent with a worktree)
 │   ├── secrets.py            # API keys in the macOS Keychain (`python -m daedalus.secrets set|status`)
 │   ├── queue_cli.py          # debug CLI for the queue (list/diff/apply/reject); the REPL replaces it
 │   ├── state.py              # `python -m daedalus.state` entry point (logic in core/state.py)
@@ -93,6 +93,7 @@ daedalus/
 │   └── core/                 # the safety core
 │       ├── schema.py         # SCHEMA: single source of truth for frontmatter
 │       ├── registry.py       # vaults.toml loading + validation; register/unregister_project (tomlkit)
+│       ├── roles.py          # commit 18b: the agents, read from the vault's agents/ notes every time
 │       ├── session.py        # Session dataclass, Area enum
 │       ├── state.py          # state.json -> Session (load_session, save_state, set_active/pull/drop) + CLI
 │       ├── lifecycle.py      # /new: vault from template, path-limited init commit, register; full rollback
@@ -144,13 +145,13 @@ Every read and write goes through `daedalus.core.policy.authorize(path, op, sess
 
 **Deny by default.** Every op has an explicit list of allowed areas and folders, and anything not listed is refused. Never write "allow unless it's X".
 
-`Op`: `READ`, `PROPOSE`, `CREATE_LOG`, `WRITE_PLAN`, `USER_ACTION`, `WRITE_CODE`.
+`Op`: `READ`, `PROPOSE`, `CREATE_LOG`, `WRITE_PLAN`, `USER_ACTION`, `WRITE_CODE`, `CREATE_ROLE`.
 
 1. **Location.** Inside a registered vault, the active repo, or the worktree. The repo is read-only; its only write is `WRITE_CODE` in the worktree.
 2. **Shared vault.** `READ`; `PROPOSE` into `inbox/`; `USER_ACTION` into `practices/` and `lessons/`.
 3. **Pulled vaults.** `READ` only.
 4. **Off limits for every op.** Any `.obsidian` or `.git` component (case-folded), and anything in `<worktree>/vault/`.
-5. **Active vault writes.** `PROPOSE`: `inbox/`, `questions/`, `CONTEXT.md`, and (commit 16f) **edits to existing notes** in `decisions/`, `concepts/`, `components/`, within the edit scope below. `CREATE_LOG`: new files in `logs/`. `WRITE_PLAN`: `plans/`. `USER_ACTION`: `goals/`, `sources/`, `decisions/`, `components/`, `experiments/`, `concepts/`, `questions/` (since commit 8, so `/answer` can mark a question answered), `CONTEXT.md`. Never `AGENTS.md` or `templates/`. No proposal creates a note in `decisions/`, `concepts/` or `components/` (`policy.PROPOSE_EDIT_ONLY`: the target must exist), and none goes to `plans/` (approved plans are immutable), `logs/` (create-only), `experiments/`, `goals/`, `sources/` or a root file other than `CONTEXT.md`.
+5. **Active vault writes.** `PROPOSE`: `inbox/`, `questions/`, `CONTEXT.md`, and (commit 16f) **edits to existing notes** in `decisions/`, `concepts/`, `components/`, within the edit scope below. `CREATE_LOG`: new files in `logs/`. `WRITE_PLAN`: `plans/`. `USER_ACTION`: `goals/`, `sources/`, `decisions/`, `components/`, `experiments/`, `concepts/`, `questions/` (since commit 8, so `/answer` can mark a question answered), `CONTEXT.md`. Never `AGENTS.md`, `templates/` or (commit 18b) `agents/`: ★ roles are Mohamed's, because an agent that could change its own `owns` could write anywhere. `CREATE_ROLE`, his "Add an agent", makes a new note in `agents/` and changes none. No proposal creates a note in `decisions/`, `concepts/` or `components/` (`policy.PROPOSE_EDIT_ONLY`: the target must exist), and none goes to `plans/` (approved plans are immutable), `logs/` (create-only), `experiments/`, `goals/`, `sources/` or a root file other than `CONTEXT.md`.
 
    ★ **The edit scope** (`core.scope`, commit 16f). The rule used to be inbox-only because nothing stood between a proposal and the vault but the queue. Now every proposal is a card only Mohamed's click completes, so an agent may propose edits to accepted notes. **Precedent stays locked**: what a decision decided changes only through a new decision that supersedes it, through the gate.
 
@@ -162,8 +163,8 @@ Every read and write goes through `daedalus.core.policy.authorize(path, op, sess
    | Shared vault | Unchanged: `inbox/` only (rule 2) | |
 
    A section runs from its `## ` heading to the next; the `## Decision` section and the H1 are compared byte for byte, except blank lines at a section's end (so a section can be added after it); frontmatter keys are compared as parsed values. The check runs when the proposal is made (`tools._propose`), and **again at apply** (`apply.apply`) against the file on disk, so a queue row changed in between is refused and stays pending. The refusal is rule 5 and says what's allowed; for a decision's choice it adds "To change what was decided, propose a new decision that supersedes this one." The scope applies to every proposal, whatever its source (a human edits in Obsidian).
-6. **Code.** `WRITE_CODE` only in the worktree, never in your own checkout.
-7. **Commands.** `authorize_command(argv, project_config, venv) -> Path`. `argv` is a non-empty list of strings with no NUL bytes; `argv[0]` is a bare name (no `/`) in `daedalus.toml`'s `allow`; and it runs **only** as `<venv>/bin/<name>`, which must exist and be executable. The host's `PATH` never matters, so `/tmp/evil/pytest` is unreachable. The pinned path is returned unresolved, because a venv's `bin/python` is a symlink and Python finds its venv from the path it was started as.
+6. **Code.** `WRITE_CODE` only in the worktree, never in your own checkout, and only the files the agent was given (`Session.writes`, commit 18b): its task's `files`, or its role's `owns` for a goal or `/code`. The refusal names them.
+7. **Commands.** `authorize_command(argv, project_config, venv) -> Path`. `argv` is a non-empty list of strings with no NUL bytes; `argv[0]` is a bare name (no `/`) in `daedalus.toml`'s `allow`; and it runs **only** as `<venv>/bin/<name>`, which must exist and be executable. The host's `PATH` never matters, so `/tmp/evil/pytest` is unreachable. An agent may also run only its role's `can_run` (`check_role_program`, commit 18b). The pinned path is returned unresolved, because a venv's `bin/python` is a symlink and Python finds its venv from the path it was started as.
 
 8. **Secrets** (commit 13). A **Claude-facing** read never reads a path whose basename, or any segment below its area's root, matches the deny list, compared case-folded: `.env`, `.env.*`, `*.pem`, `*.key`, `id_rsa*`, `id_ed25519*`, `*credentials*`, `*secret*`, `.netrc`, `.npmrc`, `.pypirc` (`policy.SECRET_PATTERNS`). A Claude-facing read is one whose `Session` has `deny_secrets` set, and daedalus-mcp builds every session that way. `authorize(…, Op.READ, …)` refuses with rule 8, so it holds for every daedalus-mcp read tool, not only sets. The listing tools (`list_files`, `list_notes`, `search`, `backlinks`, `find_precedent`, link resolution) leave such paths out (`policy.hidden`), so they list only what can be read. The list didn't exist before commit 13. It doesn't apply to the DeepSeek agent (Up Next). It's overbroad by design: a note named `api-secrets.md` is unreadable to Claude.
 
@@ -192,11 +193,12 @@ question:   options, answered # answered: false until resolved
 plan:       spec, decisions, tasks
 practice:   applies_to
 lesson:     applies_to
+agent:      name, specialty, owns, can_run # status: active or paused; no shared_refs or project_refs; only the human writes one
 ```
 
 **`code:` on any note** (commit 13). `code` was a component's required key. Since commit 13 any note may carry it: a YAML list of paths, files or folders, relative to the project's checkout. Each path is checked when the note is proposed, and again when the proposal is applied. It's refused if it's absolute, escapes with `..`, is under `.git` or `.obsidian`, is under the checkout's `vault/`, or matches the secrets list. A path that doesn't exist yet is only a warning (`tools.code_link_problems`), because a note can describe code that's coming; dangling `code:` links are commit 15's lint. `where_is`, `read_context`'s manifest, and `/context add --with-code` use these links. `code` was already in `LIST_KEYS` and in every `types.json` (`multitext`), so it's still nine list keys and no vault changed.
 
-**List-valued keys must be YAML lists:** `related`, `shared_refs`, `project_refs`, `protected`, `code`, `options`, `applies_to`, `decisions`, and `tasks` (`schema.LIST_KEYS`). A string fails, even one that looks like `["x"]`, and so does a list item that is a whole list typed into one item (what Obsidian's Properties panel writes when the property's type isn't List). Both errors say to set the Obsidian property type to List and add each entry as its own item.
+**List-valued keys must be YAML lists:** `related`, `shared_refs`, `project_refs`, `protected`, `code`, `options`, `applies_to`, `owns`, `can_run`, `decisions`, and `tasks` (`schema.LIST_KEYS`). A string fails, even one that looks like `["x"]`, and so does a list item that is a whole list typed into one item (what Obsidian's Properties panel writes when the property's type isn't List). Both errors say to set the Obsidian property type to List and add each entry as its own item.
 
 ## Rule
 
@@ -257,8 +259,9 @@ The desktop app's entry, merged into `~/Library/Application Support/Claude/claud
 - `/new <name> --repo <path>`, `/vaults`, `/vault <name>`, `/pull <name>`, `/drop <name>`, `/end`;
 - `/open <note>`, `/here`, `/add <file>` (also `/upload <file>`, commit 14a);
 - `/answer <question-id> <option-number | "free text">`, `/promote <inbox-note> [folder]`;
-- `/wt new <slug>`, `/wt list`, `/wt diff <slug>`, `/wt merge <slug>`, `/wt drop <slug> [--force]`, `/code <slug>`, `/code off`;
-- `/goal <note>`, `/goal resume [guidance]`, `/goal list`, `/review lessons`;
+- `/wt new <slug>`, `/wt list`, `/wt diff <slug>`, `/wt merge <slug>`, `/wt drop <slug> [--force]`, `/code <slug> [agent]`, `/code off`;
+- `/agent new <name>` (commit 18b);
+- `/goal <note> [agent]`, `/goal resume [guidance]`, `/goal list`, `/review lessons`;
 - `/context`, `/context add <entry>… [--with-code]`, `/context rm <entry>…`, `/context clear`, `/context save <name>`, `/context use <name>`, `/context list`, `/context log`, `/context adopt` (commit 13; below);
 - `/cost`, `/pending`, `/plans`, `/diff <id>`, `/approve <id>`, `/reject <id> <reason>`, `/run <plan>`, `/runs [plan]`, `/lint [project] [--all]`, `/help`, `/quit`.
 
@@ -274,7 +277,7 @@ The desktop app's entry, merged into `~/Library/Application Support/Claude/claud
 1. The name is valid under the registry's rules and not registered yet.
 2. `--repo` is an existing git repo's top level, with no `.obsidian/` at its root (refused with the commit-1 message).
 3. `<repo>/vault/` doesn't exist, or is empty.
-4. `templates/project-vault/` is copied into `<repo>/vault/`, and `vault/.obsidian/types.json` is written: `created` a Date, and `related`, `shared_refs`, `project_refs`, `protected`, `code`, `options`, `applies_to` Lists (`multitext`), so Obsidian's Properties panel writes real YAML lists. It's written byte for byte as Obsidian serializes it (2-space indent, no trailing newline). The templates hold no `.obsidian/`, so `/new` writes it.
+4. `templates/project-vault/` is copied into `<repo>/vault/`, and `vault/.obsidian/types.json` is written: `created` a Date, and `related`, `shared_refs`, `project_refs`, `protected`, `code`, `options`, `applies_to`, `owns`, `can_run` Lists (`multitext`), so Obsidian's Properties panel writes real YAML lists. It's written byte for byte as Obsidian serializes it (2-space indent, no trailing newline). The templates hold no `.obsidian/`, so `/new` writes it.
 5. Exactly `vault/` is committed (`git add -- vault`, then `git commit --only -- vault`) as `init: daedalus vault from template`, plus the repo's `.gitignore` when /new adds `__pycache__/` and `.pytest_cache/` to it (only the missing lines; a `.gitignore` with uncommitted changes, or one git doesn't track, is yours and left alone; rollback restores it). Anything else staged or modified in that repo stays as it was.
 6. The project is registered.
 7. The manual Obsidian step is printed: Open folder as vault on `<repo>/vault`, then turn on Templates and set Deleted files to system trash.
@@ -490,6 +493,7 @@ Each finding has a check id, a severity, the vault and path, a line where there 
 | `code-dangling` | warning | A `code:` path not tracked on the checkout's HEAD (a file, or a folder holding one). |
 | `section-empty` | warning | An empty `##` section in a decision note. |
 | `types-json` | error / info | `created` or a list property missing from `.obsidian/types.json` or of the wrong type (error); extra properties Mohamed added in Obsidian (info). **Never byte-exact**: Obsidian rewrites the file whenever a property is added. |
+| `role` | error | A note in `agents/` that can't work as an agent (a bad name, `owns` or `can_run`, a missing or too long "How this agent works"), or a project with no `orchestrator`. |
 | `template-drift` | info | A vault template that differs from (or is missing beside) the package's, with `+n −m` lines. |
 | `vault-shape` | error | `.obsidian` at the checkout's root, a symlink anywhere in a vault, or a `.git` inside a vault (the shared vault's own root `.git` excepted). |
 | `note-stray` | error / warning | An empty note (zero bytes, or whitespace only) that a link resolves to (error, with how many): clicking a link that leads nowhere in Obsidian creates one at the vault's root, and the dangling link then resolves to it and stops being reported. An empty note nothing links to (warning). A note with only frontmatter isn't empty: it's a note started from a template. A written note at the vault's root beside the root files (warning). |
@@ -510,7 +514,7 @@ Each check is a generator registered with `@check(id, severity)` over one parsed
 
 ★ **Recorded at the lowest shared point**: the core functions (`@activity.recorded`, or `with activity.action(...)`) and the model client (`metered_call`, for `say`), never in each tool. A recorded function called by another is part of that action. The exceptions (`through=True`) are `read_context`, which also records each file it hands over, and a free `act`, whose command's own reads show. A search records the folder searched, never its hits. A command that exits nonzero is `ok`, because it ran; its exit is in the transcript (the coding loop's own checks included, `loop._with_its_result`). **A new tool needs a row in `tests/web/test_activity_feed.py`'s tables**, which call every tool of every client and expect a start and an end.
 
-★ **Who is acting is context** (a `contextvar`), set where a session or a loop starts: `activity.acting(agent, session, plan_run=, task=, iteration=)`. Agents today: `orchestrator` (the chat, in the browser and the REPL), `coder` (coder mode and the coding loop), `picker` (the Context tab's prompt bar), `claude` (daedalus-mcp). `activity.mohamed()` is his own work (a panel, a command he typed), which isn't an agent's and isn't recorded. With neither, the event says `unknown`, and `state_root` in `tests/core/conftest.py` fails any browser or MCP test that leaves one.
+★ **Who is acting is context** (a `contextvar`), set where a session or a loop starts: `activity.acting(agent, session, plan_run=, task=, iteration=)`. Agents today: `orchestrator` (the chat, in the browser and the REPL), the role doing the work (`backend`, `tests`, …: coder mode and the coding loop; `coder` before 18b), `picker` (the Context tab's prompt bar), `claude` (daedalus-mcp). `activity.mohamed()` is his own work (a panel, a command he typed), which isn't an agent's and isn't recorded. With neither, the event says `unknown`, and `state_root` in `tests/core/conftest.py` fails any browser or MCP test that leaves one.
 
 ★ **The feed never stops an agent.** Nothing in it raises into an action. A write that fails is kept in memory (the newest 2,000) and tried again, in order, before the next one; `activity.behind()` says why, and the page shows it. `end` is written when the action raises, too. A process that dies mid-action leaves its spans open; each process holds an OS lock on `activity-procs/<id>.lock`, so `close_dead` can end a dead one's as `failed`, at startup and every 10 seconds while a tab is open.
 
@@ -521,10 +525,10 @@ Each check is a generator registered with `@check(id, severity)` over one parsed
 `/` is the workspace: the active project's graph with its agents in the middle, a card per agent, and a window per agent. The page from 14a to 16f is at `/classic`, unchanged and linked from the project menu; `/classic#plans` opens its Plans tab (a view, never an act). Where this file says "the page" for commits 14 to 16, it means `/classic`. Both are front ends of the same server, session and protocol, and every rule of "The browser" holds for both.
 
 - **`app/workspace.py`** says what's shown, read-only: `graph` (`GET /api/graph`), `agents` (the `agents` message, sent when it changes once a workspace page has opened) and `transcript` (`GET /api/transcript?agent=&event=&row=`, with cursors). Every sentence is `describe.py`'s.
-- ★ **`app/layout.py` decides every position**, agents included, and nothing else does. Positions come from sorted folder and file names, so a file added to one folder moves nothing in another.
+- ★ **`app/layout.py` decides every position**, agents included (the orchestrator in the middle, the rest evenly round it), and nothing else does. Positions come from sorted folder and file names, so a file added to one folder moves nothing in another.
 - **What's drawn:** the project's and the shared vault's notes, the checkout's tracked files, and files agents touched lately that aren't on main yet. ★ Never a secrets-list file; an action on one points at its folder. Links are folder membership, wikilinks and `code:` paths. A folder with more than 400 files is one shape with a count, and only its active files appear.
 - **The arrows** (`static/turn.js`, commit 18.0) and **the slots** (`static/slots.js`) are pure functions tested with `node --test` over thousands of random frames. ★ One arrow per open action, up to 6; one action also has a full-size arrow straight across; with nothing open for 1.2 s the two turn slowly. Arrows share the space fairly, never rest smaller than 18° a side, and ★ never overlap in any frame: an arrow that starts inside another's space has no size until the older one has eased aside. An agent waiting on Mohamed points at him instead (`asking`). Each action is visible at least 1.2 s, and with more than 5 waiting the graph skips to the newest. ★ Only the graph skips: a window reads the feed's file, which has every action in its real order.
-- **Who appears:** `orchestrator` (today's chat session), `coder`, and `claude` while its last read is under 10 minutes old. "X of Y agents chipping away" counts agents with an open span. ★ An agent waiting on Mohamed isn't working.
+- **Who appears:** every note in `agents/` (commit 18b), working or not, `orchestrator` first (today's chat session), then `claude` while its last read is under 10 minutes old. "X of Y agents chipping away" counts the roles with an open span, never Claude. ★ An agent waiting on Mohamed isn't working.
 - ★ **Only the orchestrator takes a message.** `say` carries `to`, and the server refuses anyone else; the other windows are view only. Unanswered cards and check-ins are at the top of the orchestrator's window, with the server's facts (`confirm_request`'s `heading` and `facts`). They're answered by the same `card_response` and `confirm_response` as before, so nothing here is a new way to act.
 - ★ **Window contents are untrusted text**, set with `textContent`. The drawer (`static/drawer.js`, shared with `/classic`) is the only place that inserts HTML, and only the server's rendering of a note.
 - ★ **Every colour is a variable in `static/colors.css`**, and a test scans the workspace's CSS and JS for any other. `ui.css` still overrides them. The colours are placeholders.
@@ -720,7 +724,7 @@ Once a program runs, the path policy no longer applies: it can do anything your 
 
 ★ **A clean environment.** The child's whole environment is built from scratch, never inherited: `PATH=<venv>/bin:/usr/bin:/bin`, `HOME=<run tmp>`, `TMPDIR=<run tmp>`, `LANG=en_US.UTF-8`, `PYTHONDONTWRITEBYTECODE=1`, `PYTEST_ADDOPTS=-p no:cacheprovider`. Nothing else, so `DEEPSEEK_API_KEY` and `SSH_AUTH_SOCK` never reach it.
 
-**Limits and the timeout** (`sandbox/exec.py`). The child gets `RLIMIT_CPU = timeout_s`, at most 1,024 open files, a 512 MB file-size cap, and no core files. On timeout the whole process group gets SIGTERM, 2 s to exit, then SIGKILL. Whatever the outcome, the group is SIGKILLed once the leader is done, so no background child outlives its run, and the runner confirms the group is gone. ★ **There's no memory cap:** macOS doesn't reliably enforce memory rlimits, so none is claimed. The timeout and the CPU limit are the real protection. 
+**Limits and the timeout** (`sandbox/exec.py`). The child gets `RLIMIT_CPU = timeout_s`, at most 1,024 open files, a 512 MB file-size cap, and no core files. On timeout the whole process group gets SIGTERM, 2 s to exit, then SIGKILL. Whatever the outcome, the group is SIGKILLed once the leader is done, so no background child outlives its run, and the runner confirms the group is gone. ★ **There's no memory cap:** macOS doesn't reliably enforce memory rlimits, so none is claimed. The timeout and the CPU limit are the real protection.
 
 ★ **Stop** (commit 18a, `exec.stopping`) ends a running command the same way, at once: SIGTERM to its group, up to 2 s, SIGKILL. It raises `Stopped`, a `KeyboardInterrupt`, so nothing takes it for the command's own failure, and a run or goal pauses as `interrupted`. Its event ends as `failed`, with "stopped".
 
@@ -766,7 +770,7 @@ An optional `[context]` table (commit 13) takes `context_soft_cap` (default 60,0
 **The coder profile.** Exactly `get_scope`, `list_notes`, `read_note`, `search`, `backlinks`, `list_files`, `read_code`, `propose_note`, `edit_code`, `write_code`, `delete_code`, `run`, `find_precedent`, `ask_user`, `report_already_satisfied`: fifteen, with its own preamble (block 1 of the system prompt) and its own wording for `read_code` and `list_files`. The chat profile's twelve and daedalus-mcp's sixteen each have an exact-set test.
 
 **Coder mode in the REPL.**
-- `/code <slug>` sets `Session.worktree`, switches to the coder profile, starts a fresh conversation, and shows `[coding <project> · agent/<slug>] › ` as the prompt. Each `run` prints its exit code, its time, and the last 12 lines of its output.
+- `/code <slug> [agent]` (`backend` if you don't say) sets `Session.worktree`, `writes` and `can_run` from the role, switches to the coder profile, starts a fresh conversation, and shows `[coding <project> · agent/<slug>] › ` as the prompt. Each `run` prints its exit code, its time, and the last 12 lines of its output.
 - `/code off` offers to commit the worktree's uncommitted changes. The default message is written by a separate, tool-less one-shot call (metered and capped like any other, outside the conversation, so it can't act); Enter accepts it. Declining leaves the changes in the worktree. Then it's back to the chat profile, with a fresh conversation.
 - `/end` in coder mode does the same, then the usual `CONTEXT.md` proposal, written by a chat-profile agent (coder mode has no `propose_edit`) from a summary of the coding session: the branch, the edits, the runs, and the commit.
 - `/vault` in coder mode leaves coder mode first. `/pull` and `/drop` keep it. `/wt drop` of the worktree you're coding in is refused.
@@ -817,15 +821,16 @@ An optional `[context]` table (commit 13) takes `context_soft_cap` (default 60,0
 - ★ `summary` (commit 16c): required, 1 to 400 characters, in plain language about **what changes for Mohamed**, not how: the note's first paragraph. `validate_plan` reports a missing or too-long title or summary like any other error, so approval re-validating refuses a pending plan without them (it stays pending; Claude revises it). They're plan keys, not in the generic frontmatter `SCHEMA`, so plans from before 16c don't start failing lint.
 - `spec`: a wikilink that resolves, unambiguously, to an existing note in the **active** vault.
 - `decisions`: a list of `{category, choice, basis}`, plus an optional `consequences` (non-empty text, written into the decision note's Consequences section); any other key is an error, and `note` is the server's. `category` is one of `DESIGN_CATEGORIES`; `choice` is one line. ★ `basis` is `"new"` or a wikilink that `gate.check_basis` returns `OK` for. Any other basis refuses the whole plan: proposed, draft, pulled, superseded, ambiguous, missing, or anything else `check_basis` refuses. Each basis is judged even when its category is bad, so neither error hides the other.
-- `tasks`: a non-empty list of `{id, summary, files, red_test, done_when, max_iterations, budget_usd}`, plus an optional `protected`. Any other key is an error.
+- `tasks`: a non-empty list of `{id, agent, after, goal, summary, files, red_test, done_when, max_iterations, budget_usd}`, plus an optional `protected`. Any other key is an error.
+  - `agent`, `after` and `goal`: see "Agent roles" (commit 18b).
   - `id` matches `t\d+` and is unique within the plan.
   - `summary` is one line.
-  - ★ `red_test` is a **non-empty list** of `path.py` or `path.py::test_name` (commit 12c): relative, inside the repo (checked again after `realpath`), ending in `.py`, with no `..` and no `.git`; each path exists already, or this task or an earlier one lists it in `files`. Text gets its own error saying to use the list and put any prose in the optional `red_test_note`. **Nothing parses paths out of prose**: `red_test_note` is never read for paths. An approved plan in the old text format is history: `/run` refuses it with "submitted before structured red tests; revise it".
+  - ★ `red_test` is a **non-empty list** of `path.py` or `path.py::test_name` (commit 12c): relative, inside the repo (checked again after `realpath`), ending in `.py`, with no `..` and no `.git`; each path exists already, or this task or one it waits for lists it in `files`. Text gets its own error saying to use the list and put any prose in the optional `red_test_note`. **Nothing parses paths out of prose**: `red_test_note` is never read for paths. An approved plan in the old text format is history: `/run` refuses it with "submitted before structured red tests; revise it".
   - `files` is a non-empty list of repo-relative paths. None may be absolute, under `vault/` (case-folded), under any `.git`, or escape the repo with `..` or through a symlink (each path is checked again after `realpath`).
   - `done_when` is split with `shlex`, then checked against rule 7's shape and allow list (`check_argv`), using `daedalus.toml` **read from the checkout**. The venv pin isn't checked: that would mean building a venv, which needs the network, from a validation call. A missing or invalid `daedalus.toml` is an error on each task.
   - `max_iterations` is an integer from 1 to 10.
   - `budget_usd` is above 0 and at most the session cap.
-  - `protected` is a list (a list typed into one item fails it). Each path must already exist in the checkout, **or** be listed in `files` by a task with a lower index, so a later task can protect what an earlier one creates; otherwise the error says it "doesn't exist and no earlier task lists it in files". `/run` re-checks existence at each task's start, which is where the rule is enforced for real. `red_test` is free text and has no existence check here; `/run`'s preflight checks the tests it names.
+  - `protected` is a list (a list typed into one item fails it). Each path must already exist in the checkout, **or** be listed in `files` by a task this one waits for (`after`, directly or through another; commit 18b), so a task can protect what an earlier one creates. `/run` re-checks existence at each task's start, which is where the rule is enforced for real. `red_test` is free text and has no existence check here; `/run`'s preflight checks the tests it names.
 - `supersedes`: on a revision only, `"[[<slug>-v<N>]]"`.
 
 The body is free markdown under `## Context and non-obvious decisions`, which must be present and not empty. The link rule applies as to any typed note, and the plan links its spec, so it always has one link.
@@ -850,6 +855,26 @@ The body is free markdown under `## Context and non-obvious decisions`, which mu
 - **`/plans`** lists pending plans: id, slug and version, task count, and decisions marked `cited` or `NEW`. Earlier versions are listed under each one, with their status, and a rejection's reason. Rejected plans awaiting a revision come next, then approved plans, each with its run status (or "not run yet").
 - **`/diff <plan-id>`** renders the plan, not raw YAML: the spec link (and `supersedes`); **the decisions first**, as a table with every `new` one highlighted and a line counting how many approval would make binding; then the tasks, with files, red test, done-when, caps, and protected paths; then `context_used`, outside reads first and highlighted with their reasons; then "Refused reads in this window", if any, apart from `context_used`; then the body. Every other proposal's `/diff` is unchanged.
 - **`/approve <plan-id>`** re-checks the plan, shows its decisions again (NEW ones highlighted; under the table, each note approval will write, whole, on its own line: a file name is never put in a table cell or cut, at any width), and asks `Accept N new decisions as precedent? [y/N]` (or `Approve plan <slug>-v<N>? [y/N]` with none). Anything but `y` writes nothing. `/end`'s review never approves plans: it lists them as "plans waiting — use /approve". `python -m daedalus.queue_cli … apply <plan-id>` refuses without `--accept-decisions`.
+
+## Agent roles (commit 18b)
+
+★ **A role is a note in the project vault's `agents/`, and nothing in the code lists the roles there are** (`core.roles`). The folder is read every time, so a new or changed note takes effect without a restart. The package has `orchestrator`, `backend` and `tests`; `/new` copies them. The file name is the agent's name in plans and in the feed.
+- `status`: `active` or `paused`. `name` and `specialty`: what the page shows. `owns`: patterns of files it may write (`src/**`). `can_run`: programs it may run, each on `daedalus.toml`'s list. `source` is always `human`.
+- ★ `## How this agent works` goes into its prompt, just before `CONTEXT.md` (so agents share the cached prefix). At most 4,000 characters: **a longer one makes the note invalid; it's never cut**.
+- `orchestrator` must exist and owns nothing. `backend` takes a `/goal` or `/code` that names nobody.
+- An invalid note is still shown, with a card that says what's wrong, and takes no work. Lint's `role` check says the same.
+- ★ **Only Mohamed changes roles.** Every proposal into `agents/` is refused, when it's made and when it's applied (rule 5), a draft with `type: agent` is refused anywhere, and `/promote` refuses one. "Add an agent" in the project menu (`/agent new <name>`) makes a note from the vault's template, commits it and opens it in Obsidian. It has no act, not even a card, so DeepSeek can't ask for it (`acts.MOHAMEDS`).
+
+**Plans give tasks to roles.** Each task has `agent`, `after` (the task ids it waits for; it replaces list order) and `goal` (`green`: make the red test pass; `red`: write a failing test). `validate_plan` also refuses:
+- an agent that's unknown, paused, invalid or the orchestrator, and a cycle in `after`;
+- a file outside the agent's `owns` (a green task may still list its own red-test file), and a `done_when` program outside its `can_run`;
+- ★ **the same file in two tasks that could run at the same time**, that is, when neither waits for the other, directly or through other tasks;
+- a red task that lists anything but test files, or with no green task that waits for it and protects its test files;
+- a green task whose `done_when` would also run a red test nobody has made pass yet.
+
+`read_context`'s manifest and `plan_status` list the agents that can take work. A plan approved before 18b stays as history; `/run` refuses it.
+
+★ **When a red task is done** (`planrun.check_red`; its `done_when` isn't the judge). All must hold: the red test fails (12b's classification) in a temporary worktree at the task's start commit with only the test files copied in, so a change to the code can't be why it fails; only its listed test files and `conftest.py` changed; every test from the start is still collected, and every one that passed still passes; no protected path changed. **A red test that already passes is a check-in**: Accept (the behaviour is there: `satisfied_at_base`), Redirect (try again, with guidance) or Stop.
 
 ## Approving a plan
 

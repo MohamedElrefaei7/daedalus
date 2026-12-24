@@ -13,6 +13,7 @@ Commands are Mohamed's: text sent to Claude names one only in a sentence address
 from __future__ import annotations
 
 import datetime as dt
+import re
 import shlex
 from dataclasses import dataclass
 from pathlib import Path
@@ -20,7 +21,7 @@ from typing import Any, Callable
 
 import yaml
 
-from daedalus.core import accept, activity, context, notes, plans, queue, worktree
+from daedalus.core import accept, activity, context, notes, plans, queue, roles, worktree
 from daedalus.core.apply import apply, diff, is_plan_proposal, pending, reject
 from daedalus.core.goals import GoalError
 from daedalus.core.ingest import ingest
@@ -54,11 +55,12 @@ HELP = """\
 /wt diff <slug>        what agent/<slug> changes, against its merge base with HEAD
 /wt merge <slug>       merge agent/<slug> into your checkout (--no-ff); refused if your checkout is dirty
 /wt drop <slug> [--force]  remove the worktree and its branch; unmerged work needs --force
-/code <slug>           coder mode: the agent edits and runs checks in that worktree (fresh conversation)
+/code <slug> [agent]   coder mode: an agent (backend, if you don't say) edits and runs checks in that worktree
 /code off              leave coder mode, offering to commit the worktree's changes
-/goal <note>           run the coding loop on a goal note you wrote (goals/<note>.md) in a fresh worktree
+/goal <note> [agent]   an agent (backend, if you don't say) works on a goal note you wrote, in a fresh worktree
 /goal resume [text]    continue a paused or stopped run; text is guidance for the next iteration
 /goal list             goal runs and their state
+/agent new <name>      add an agent: its note in agents/, from the template, opened in Obsidian for you to fill in
 /review lessons        walk pending lessons in the shared inbox: approve, reject, or skip
 /context               Claude's context set for this project: each entry, its size, ≈ tokens, and the total
 /context add <entry>…  add notes (a stem or vault path) or code paths (a file, or a folder: its tracked files);
@@ -388,15 +390,17 @@ def code(app: App, a: Args) -> None:
         app.leave_coding()
         app.say("Left coder mode. Fresh conversation, chat tools.", "bold")
         return
-    slug = _id(a.rest, "/code <slug> | /code off")
+    slug, _, who = a.rest.partition(" ")
+    slug = _id(slug, "/code <slug> [agent] | /code off")
+    role = roles.get(app.session, who.strip() or roles.DEFAULT)
     if app.coding is not None:
         raise ValueError(f"already coding in {app.coding.slug}; /code off first")
     rec = worktree.get(app.session.active, slug)
     if not Path(rec.path).is_dir():
         raise ValueError(f"{rec.path} is missing; /wt list shows the worktrees")
-    app.enter_coding(rec)
+    app.enter_coding(rec, role)
     app.say(f"Coding {app.session.active} on {rec.branch} in {rec.path}. Fresh conversation; "
-            "the agent can edit_code, write_code, delete_code, and run checks there, sandboxed. "
+            f"{role.name} can change {', '.join(role.owns)} and run checks there, sandboxed. "
             "/code off leaves.", "bold")
 
 
@@ -406,7 +410,7 @@ def goal(app: App, a: Args) -> None:
         raise ValueError("leave coder mode (/code off) before running a goal")
     sub, _, more = a.rest.partition(" ")
     if not sub:
-        raise ValueError("usage: /goal <note> | /goal resume [guidance] | /goal list")
+        raise ValueError("usage: /goal <note> [agent] | /goal resume [guidance] | /goal list")
     if sub == "list":
         runs = goal_loop.all_runs(app.session.active)
         for s in runs:
@@ -419,12 +423,29 @@ def goal(app: App, a: Args) -> None:
     run = goal_loop.Loop(app.session, app.ds, app.cfg, app.session_id, LoopView(app), meter=app.agent.meter,
                          runner=app.runner)
     try:
-        state = run.resume(guidance=more.strip() or None) if sub == "resume" else run.start(a.rest.strip())
+        state = (run.resume(guidance=more.strip() or None) if sub == "resume" else
+                 run.start(sub, agent=more.strip() or None))
     finally:
         app.carried_proposals += run.proposals
     if state["status"] == "stopped":
         app.coded.append(f"Goal run {state['run_id']} ({state['goal_ref']}, {state['branch']}): "
                          f"{state['stop_reason']} after {len(state['iterations'])} iteration(s).")
+
+
+@command("/agent")
+def agent(app: App, a: Args) -> None:
+    """★ Mohamed's alone (commit 18b): no act runs it, so DeepSeek can't even put it on a card."""
+    sub, _, name = a.rest.partition(" ")
+    slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
+    if sub != "new" or not slug:
+        raise ValueError("usage: /agent new <name>")
+    rel = roles.create(app.session, slug)
+    app.say(f"Added {app.session.active}:{rel}. It takes work once you've filled in what it's for, which files it owns "
+            f"and how it works.", "green")
+    try:
+        obsidian.open_note(app.session, f"{app.session.active}:{rel}", app.bridge)
+    except (obsidian.ObsidianError, OSError) as e:  # the note is there either way
+        app.say(f"Couldn't open it in Obsidian: {e}", "yellow")
 
 
 @command("/review")
@@ -778,6 +799,8 @@ def show_plan(app: App, rec) -> None:
     app.say(f"Tasks ({len(pv.tasks)})", "bold")
     for t in pv.tasks:
         app.say(f"{t.id}  {t.summary}", "bold")
+        if t.agent:
+            say(f"    agent:      {t.agent} ({t.goal or '?'})" + (f", after {', '.join(t.after)}" if t.after else ""))
         say(f"    files:      {', '.join(t.files)}")
         say(f"    red test:   {', '.join(t.red_test)}")
         if t.red_test_note:

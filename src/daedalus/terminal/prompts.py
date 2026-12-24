@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import re
 
-from daedalus.core import index, notes, playbook
+from daedalus.core import index, notes, playbook, roles
 from daedalus.core.policy import Op, authorize
 from daedalus.core.registry import SHARED_NAME
 from daedalus.core.session import Session
@@ -57,13 +57,14 @@ practices, pulled projects' indexes, then the active project's CONTEXT.md. Follo
 
 
 CODER_PREAMBLE = """\
-You are the Daedalus coding agent. You work in a git worktree of the active project: your own checkout, on its \
+You are one of the agents working on the active project. You work in a git worktree of the active project: your own checkout, on its \
 own agent/ branch. The user's checkout is never written by you; merging your branch into it is the user's action \
 alone, and so is committing (they're offered a commit when coder mode ends).
 
 read_code and list_files read the worktree, your edits included. Change code with edit_code: it replaces text that \
 must occur exactly once, so copy it exactly from read_code, with enough surrounding lines to be unique. Create new \
-files with write_code. Paths are relative to the worktree root; vault/ and .git are off limits.
+files with write_code. Paths are relative to the worktree root; vault/ and .git are off limits, and so is every file \
+that isn't yours to change (your own section below says which are).
 
 run runs a command the project allows (see its daedalus.toml), sandboxed: no network, no writes anywhere (the \
 worktree is read-only to it, so a test can't change the code it tests), a clean environment, and a timeout. Run \
@@ -216,7 +217,8 @@ def pulled_block(session: Session, name: str) -> str:
         _cap(body, MAX_PULLED_CHARS, f"{name}'s CONTEXT.md sections")
 
 
-def sourced_blocks(session: Session, profile: str = "chat") -> list[tuple[str, str]]:
+def sourced_blocks(session: Session, profile: str = "chat",
+                   role: roles.Role | None = None) -> list[tuple[str, str]]:
     """The system prompt's blocks, each with the file it came from (the preamble's source is ""): what ``blocks``
     sends and what the switch message names (commit 16e), from one list so the two can't drift."""
     if profile == "picker":  # lean: what the project is and where things live; no practices, no pulled projects
@@ -239,19 +241,28 @@ def sourced_blocks(session: Session, profile: str = "chat") -> list[tuple[str, s
         ("the accepted shared practices", practices_block(session)),
     ]
     out += [(f"{name}'s indexes (pulled)", pulled_block(session, name)) for name in sorted(session.pulled)]
+    if role is not None:  # after everything the agents share, so they share its cached prefix too
+        out.append((f"{role.slug}'s note", role_block(role)))
     context = recent_log(_read(session, session.active_vault / "CONTEXT.md"), session.active)
     out.append((f"{session.active}'s CONTEXT.md",
                 f"# Active project ({session.active}): CONTEXT.md\n\n{context.strip()}"))
     return out
 
 
-def blocks(session: Session, profile: str = "chat") -> list[str]:
+def role_block(role: roles.Role) -> str:
+    """Who this agent is, from its note in agents/ (commit 18b). Its text is Mohamed's, and capped there, not here."""
+    return (f"# You are {role.name} ({role.slug}): {role.specialty}\n\n"
+            f"- You may write: {', '.join(role.owns)}. A task may narrow that to its own files.\n"
+            f"- You may run: {', '.join(role.can_run) or 'nothing'}\n\n{role.how}")
+
+
+def blocks(session: Session, profile: str = "chat", role: roles.Role | None = None) -> list[str]:
     """The six blocks, in order (block 5 is one entry per pulled project, so there may be more or fewer).
 
     Coder mode swaps block 1 for CODER_PREAMBLE; the rest is the same. The browser chat (``ui``) swaps it for
     UI_PREAMBLE and adds the playbook right after the shared AGENTS.md: both stable, so the cached prefix holds.
     """
-    return [text for _source, text in sourced_blocks(session, profile)]
+    return [text for _source, text in sourced_blocks(session, profile, role)]
 
 
 def sources(session: Session, profile: str = "chat") -> list[str]:
@@ -259,6 +270,6 @@ def sources(session: Session, profile: str = "chat") -> list[str]:
     return [source for source, _text in sourced_blocks(session, profile) if source]
 
 
-def system_prompt(session: Session, profile: str = "chat") -> str:
+def system_prompt(session: Session, profile: str = "chat", role: roles.Role | None = None) -> str:
     """The system message for ``session``; identical bytes for identical files."""
-    return SEPARATOR.join(blocks(session, profile)) + "\n"
+    return SEPARATOR.join(blocks(session, profile, role)) + "\n"

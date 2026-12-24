@@ -18,7 +18,7 @@ import yaml
 # The frontmatter schema, defined once in daedalus.core.schema. The schema
 # blocks in both AGENTS.md files and in CLAUDE.md must say exactly this
 # (test_schema_block_matches_docs).
-from daedalus.core.schema import SCHEMA
+from daedalus.core.schema import SCHEMA, enums, required_keys
 
 REPO = Path(__file__).resolve().parent.parent
 TEMPLATES = REPO / "templates"
@@ -28,10 +28,10 @@ VAULTS = {
     "project-vault": {
         "folders": [
             "goals", "sources", "logs", "inbox", "questions", "decisions",
-            "components", "experiments", "concepts", "plans", "templates",
+            "components", "experiments", "concepts", "plans", "agents", "templates",
         ],
         "files": ["AGENTS.md", "CONTEXT.md", ".gitignore"],
-        "types": ["decision", "component", "experiment", "concept", "goal", "question", "plan"],
+        "types": ["decision", "component", "experiment", "concept", "goal", "question", "plan", "agent"],
         "gitignore": [".obsidian/workspace.json", ".obsidian/workspace-mobile.json", ".daedalus/"],
     },
     "shared-vault": {
@@ -62,7 +62,11 @@ def _is_empty_list(v: object) -> bool:
 # The value each template ships with, checked only when the key is present
 # (presence is checked by the base-key and type-specific-key tests).
 TEMPLATE_VALUES = {
-    "status": (lambda v: v == "draft", '"draft"'),
+    "status": (lambda v: v in ("draft", "active"), '"draft", or "active" for an agent'),
+    "owns": (_is_empty_list, "an empty list []"),
+    "can_run": (_is_empty_list, "an empty list []"),
+    "name": (lambda v: v == "", "empty"),
+    "specialty": (lambda v: v == "", "empty"),
     "source": (lambda v: v == "human", '"human"'),
     "created": (lambda v: v == "{{date}}", 'the string "{{date}}"'),
     "related": (_is_empty_list, "an empty list []"),
@@ -195,7 +199,7 @@ def test_frontmatter_parses(path: Path) -> None:
 @by_template
 def test_base_keys_present(path: Path) -> None:
     fm = load_frontmatter(path)
-    missing = [k for k in SCHEMA["base"] if k not in fm]
+    missing = [k for k in SCHEMA["base"] if k in required_keys(path.stem) and k not in fm]
     assert not missing, f"{rel(path)}: missing base key(s) {missing}"
 
 
@@ -231,7 +235,7 @@ def test_type_specific_keys_present(path: Path) -> None:
 @pytest.mark.parametrize("key", list(SCHEMA["enums"]))
 def test_enum_value_valid(path: Path, key: str) -> None:
     fm = load_frontmatter(path)
-    allowed = SCHEMA["enums"][key]
+    allowed = enums(path.stem)[key]
     assert fm.get(key) in allowed, (
         f"{rel(path)}: key '{key}' is {fm.get(key)!r}, expected one of {allowed}"
     )

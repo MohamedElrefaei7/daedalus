@@ -17,11 +17,16 @@ SCHEMA = {
         "plan": ["spec", "decisions", "tasks"],
         "practice": ["applies_to"],
         "lesson": ["applies_to"],
+        "agent": ["name", "specialty", "owns", "can_run"],
     },
+    # An agent's note (commit 18b) describes the agent, not knowledge: it needs no links out of the project.
+    "optional": {"agent": ["shared_refs", "project_refs"]},
     "enums": {
         "status": ["draft", "proposed", "accepted", "superseded"],
         "source": ["human", "deepseek", "claude"],
     },
+    # Where a type's values differ from the ones above.
+    "enums_of": {"agent": {"status": ["active", "paused"], "source": ["human"]}},
 }
 
 # Design choices that need precedent (an accepted decision or shared practice) or the human's answer.
@@ -40,9 +45,10 @@ ROOT_FILES = ("AGENTS.md", "CONTEXT.md", "PLAYBOOK.md")
 # Frontmatter keys that hold lists of quoted wikilinks.
 LINK_KEYS = ("related", "shared_refs", "project_refs")
 # Every list-valued key: each must be a YAML list, never a string (Obsidian writes a Text property as one).
-LIST_KEYS = LINK_KEYS + ("protected", "code", "options", "applies_to", "decisions", "tasks")
+LIST_KEYS = LINK_KEYS + ("protected", "code", "options", "applies_to", "owns", "can_run", "decisions",
+                         "tasks")
 # Lists whose items are strings (decisions and tasks hold mappings).
-STRING_LIST_KEYS = LINK_KEYS + ("protected", "code", "options", "applies_to")
+STRING_LIST_KEYS = LINK_KEYS + ("protected", "code", "options", "applies_to", "owns", "can_run")
 
 # Folders whose notes are schema-validated, and the type each one holds.
 # Every other location (root files, inbox/, logs/, sources/, ...) is not.
@@ -54,6 +60,7 @@ PROJECT_TYPED_FOLDERS = {
     "goals": "goal",
     "questions": "question",
     "plans": "plan",
+    "agents": "agent",
 }
 SHARED_TYPED_FOLDERS = {
     "practices": "practice",
@@ -63,4 +70,10 @@ SHARED_TYPED_FOLDERS = {
 
 def required_keys(note_type: str) -> list[str]:
     """Base keys plus the extra keys for ``note_type``."""
-    return SCHEMA["base"] + SCHEMA["extra"].get(note_type, [])
+    optional = SCHEMA["optional"].get(note_type, [])
+    return [k for k in SCHEMA["base"] if k not in optional] + SCHEMA["extra"].get(note_type, [])
+
+
+def enums(note_type: str) -> dict[str, list[str]]:
+    """Each enum key's values for ``note_type``."""
+    return SCHEMA["enums"] | SCHEMA["enums_of"].get(note_type, {})

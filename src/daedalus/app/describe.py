@@ -113,11 +113,16 @@ def done_when_phrase(cmd: str) -> str:
 def task_sentence(t: dict[str, Any]) -> str:
     """"Add a `div` subcommand. Done when: the tests in `tests/test_cli.py` pass"."""
     summary = one_line(t.get("summary"), 300).rstrip(".")
-    return f"{summary}. Done when: {done_when_phrase(t.get('done_when') or '')}"
+    done = "the new test fails, as it should until the next task" if t.get("goal") == "red" else \
+        done_when_phrase(t.get("done_when") or "")
+    return f"{summary}. Done when: {done}"
 
 
 def task_facts(t: dict[str, Any]) -> list[str]:
     out = []
+    if t.get("agent"):
+        after = list(t.get("after") or [])
+        out.append(f"Done by {t['agent']}" + (f", after {' and '.join(after)}." if after else ", from the start."))
     files = list(t.get("files") or [])
     if files:
         out.append("Changes " + ", ".join(files) + ".")
@@ -255,6 +260,9 @@ GUARDS: dict[str, tuple[str, str]] = {
     "red_test_exists": ("The red test exists.", "The red test doesn't exist."),
     "passes_at_base": ("The goal already held before any change.", "The goal didn't hold before any change."),
     "satisfied": ("It can be reported as already satisfied.", "It can't be reported as already satisfied."),
+    "red_fails": ("The new test fails, as it should at this point.", "The new test doesn't fail against the code as it was."),
+    "red_only_tests": ("Only test files changed.", "The task changed more than its test files."),
+    "still_passing": ("Every test that passed still passes.", "Tests that used to pass don't any more."),
     "only_tests_changed": ("Only the red test's files changed.", "Files besides the red test's changed too."),
 }
 
@@ -378,6 +386,7 @@ LINT_NOUNS: dict[str, tuple[str, str]] = {
     "name-question": ("misnamed question", "misnamed questions"),
     "note-stray": ("note outside the typed folders", "notes outside the typed folders"),
     "precedent": ("decision without precedent", "decisions without precedent"),
+    "role": ("agent note that needs fixing", "agent notes that need fixing"),
     "section-empty": ("empty section", "empty sections"),
     "template-drift": ("template that drifted", "templates that drifted"),
     "types-json": ("Obsidian property-type problem", "Obsidian property-type problems"),
@@ -647,19 +656,18 @@ def activity_line(e: dict[str, Any]) -> str:
 
 # The workspace (commit 17b): its top bar, its cards, its windows ---------------------------------------------
 
-AGENTS = {  # who can appear in the workspace today: the name, then what it's for
-    "orchestrator": ("Orchestrator", "Answers you and gets things ready"),
-    "coder": ("Coder", "Builds approved plans, task by task"),
-    "claude": ("Claude", "Writes plans in the Claude app"),
-}
+CLAUDE = ("Claude", "Writes plans in the Claude app")  # every other agent is a note in agents/ (commit 18b)
 NOTHING = "Nothing to do right now"
 WINDOW_NOTE = {"claude": "View only: talk to it in the Claude app"}  # the orchestrator can't message Claude
 VIEW_ONLY = "View only: talk to it through the orchestrator"
 BEHIND = "The activity feed is behind: what you see here may be late"
 
 
-def about(slug: str) -> str:
-    specialty = AGENTS[slug][1]
+PAUSED = "Paused"
+NEEDS_FIXING = "Its note needs fixing"
+
+
+def about(slug: str, specialty: str) -> str:
     return specialty if slug == "orchestrator" else f"{specialty}. {WINDOW_NOTE.get(slug, VIEW_ONLY)}"
 
 
@@ -709,10 +717,14 @@ def folder_label(name: str, files: int, collapsed: bool) -> str:
     return f"{name} · {files:,} files" if collapsed else name
 
 
-def question(panel: str, prompt: str) -> str:
-    """An open question's heading in the workspace: the prompt without the keys a terminal needs."""
+def question(panel: str, prompt: str, name: str = "The agent") -> str:
+    """An open question's heading in the workspace: the prompt without the keys a terminal needs. ``name``: who asks."""
     if panel == "checkin":
-        return "The coder has stopped to check in with you. How should it go on?"
+        return f"{name} has stopped to check in with you. How should it go on?"
+    if panel == "satisfied":
+        return f"{name} says there's nothing to change. Is that right?"
+    if panel == "guidance":
+        return f"What should {name} do instead?"
     text = re.sub(r"\[([a-z])\](?=\w)", r"\1", prompt)  # [a]ccept
     return re.sub(r"\s*\[[a-zA-Z/]+\]", "", text).strip()  # [y/N]
 
@@ -725,7 +737,8 @@ def checkin_facts(panel: str, d: dict[str, Any]) -> list[str]:
         out.append(f"Try {d.get('iteration')} of {d.get('max_iterations')}, {money(d.get('total_spent'))} spent so far")
         out.append(f"Last try: {d.get('last_summary')}")
     elif panel == "satisfied":
-        out.append(f"{d.get('task')} says the goal already holds: {d.get('evidence')}")
+        out.append(f"{d.get('task')}'s new test already passes: the behaviour is there, or the test proves nothing"
+                   if d.get("red") else f"{d.get('task')} says the goal already holds: {d.get('evidence')}")
         out += [f"{'✓' if g['held'] else '✗'} {g['detail'] or g['name']}" for g in d.get("guards") or []]
     elif panel == "merge":
         out += [str(x).strip() for x in d.get("lines") or []]

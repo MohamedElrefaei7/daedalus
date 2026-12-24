@@ -11,10 +11,13 @@ Rules (the number is PolicyError.rule):
   4. Off limits for every op: any .obsidian or .git component (case-folded),
      and anything inside <worktree>/vault/.
   5. Active vault writes, per op (see ACTIVE_VAULT_ALLOW). Never AGENTS.md or templates/.
+     ★ Never agents/ either (commit 18b): an agent that could change its own `owns` could write anywhere.
+     CREATE_ROLE, Mohamed's "Add an agent", makes a new note there and changes none.
      PROPOSE into decisions/, concepts/ or components/ only edits a note that exists (commit 16f), and
      only within core.scope's edit scope: never a decision's title, its ## Decision section, or a
      non-link frontmatter key.
-  6. WRITE_CODE only in the worktree, never in your own checkout.
+  6. WRITE_CODE only in the worktree, never in your own checkout, and (commit 18b) only the files the
+     session's `writes` names: a plan task's files, or what its role may write.
   7. Commands: argv[0] is a bare name on the project's allow list, and runs only
      as <venv>/bin/<name>; the host's PATH never matters.
   8. Secrets (commit 13): a Claude-facing read (a session with deny_secrets, as
@@ -26,8 +29,11 @@ from __future__ import annotations
 
 import fnmatch
 import os
+import posixpath
+import re
 from dataclasses import dataclass
 from enum import Enum
+from functools import lru_cache
 from pathlib import Path
 from typing import Iterable, Mapping, Protocol
 
@@ -41,6 +47,7 @@ class Op(Enum):
     WRITE_PLAN = "write_plan"
     USER_ACTION = "user_action"
     WRITE_CODE = "write_code"
+    CREATE_ROLE = "create_role"  # Mohamed adds an agent (commit 18b); no agent and no proposal has it
 
 
 class PolicyError(Exception):
@@ -72,6 +79,7 @@ ACTIVE_VAULT_ALLOW: Mapping[Op, tuple[str, ...]] = {
     Op.USER_ACTION: (
         "goals/", "sources/", "decisions/", "components/", "experiments/", "concepts/", "questions/", "CONTEXT.md",
     ),
+    Op.CREATE_ROLE: ("agents/",),
 }
 SHARED_ALLOW: Mapping[Op, tuple[str, ...]] = {
     Op.READ: ANYWHERE,
@@ -87,7 +95,7 @@ WORKTREE_ALLOW: Mapping[Op, tuple[str, ...]] = {Op.READ: ANYWHERE, Op.WRITE_CODE
 PROPOSE_EDIT_ONLY = ("decisions/", "concepts/", "components/")
 
 # Human-only paths in a vault: no op writes them, whatever the tables say.
-HUMAN_ONLY = ("AGENTS.md", "templates/")
+HUMAN_ONLY = ("AGENTS.md", "templates/", "agents/")
 
 # Path components that are off limits everywhere (rule 4), compared case-folded:
 # macOS file systems ignore case, so .OBSIDIAN/app.json *is* .obsidian/app.json.
@@ -140,6 +148,10 @@ def authorize(path: str | os.PathLike[str], op: Op, session: Session) -> Authori
         raise PolicyError(1, real, "outside every registered vault, the active repo, and the worktree")
     if area is Area.WORKTREE and rel.split("/", 1)[0].casefold() == "vault":
         raise PolicyError(4, real, "the worktree's vault/ is off limits; vault notes go through the active vault")
+    if area is Area.WORKTREE and op is Op.WRITE_CODE and session.writes is not None \
+            and not path_matches(rel, session.writes):
+        may = ", ".join(session.writes) or "none"
+        raise PolicyError(6, real, f"{rel} isn't yours to change here; the files you may change: {may}")
 
     if op is Op.READ and session.deny_secrets:
         hit = secret_match(rel) or secret_match(os.path.basename(raw))  # a symlink named .env counts too
@@ -163,6 +175,21 @@ def _check_off_limits(path: str) -> None:
     for part in path.split(os.sep):
         if part.casefold() in OFF_LIMITS:
             raise PolicyError(4, path, f"'{part}' paths are off limits")
+
+
+def path_matches(path: str, patterns: Iterable[str]) -> bool:
+    """True if a checkout-relative path is one of ``patterns``: ``**`` is any depth, ``*`` and ``?`` stay inside one
+    name, a trailing ``/`` is everything below, and case doesn't count, as on macOS."""
+    norm = posixpath.normpath(path)
+    return any(_pattern(p).fullmatch(norm) for p in patterns)
+
+
+@lru_cache(maxsize=512)
+def _pattern(pattern: str) -> re.Pattern[str]:
+    out = ""
+    for part in re.split(r"(\*\*/|\*\*|\*|\?)", pattern + "**" if pattern.endswith("/") else pattern):
+        out += {"**/": "(?:.+/)?", "**": ".+", "*": "[^/]*", "?": "[^/]"}.get(part, re.escape(part))
+    return re.compile(out, re.IGNORECASE)
 
 
 def _matches(rel: str, targets: Iterable[str]) -> bool:
@@ -194,11 +221,14 @@ def _check_area(area: Area, op: Op, rel: str, raw: str, real: str) -> None:
     if area is Area.ACTIVE_VAULT:
         if op is Op.WRITE_CODE:
             raise PolicyError(6, real, "WRITE_CODE is allowed only in the worktree")
-        if op is not Op.READ and _matches(rel, HUMAN_ONLY):
-            raise PolicyError(5, real, "AGENTS.md and templates/ are human-only")
+        if op not in (Op.READ, Op.CREATE_ROLE) and _matches(rel.casefold(), [p.casefold() for p in HUMAN_ONLY]):
+            raise PolicyError(5, real, "roles are Mohamed's: he writes the notes in agents/ himself, in Obsidian"
+                              if rel.casefold().startswith("agents/") else "AGENTS.md and templates/ are human-only")
         _allow(5, op, rel, real, ACTIVE_VAULT_ALLOW, "the active vault")
         if op is Op.CREATE_LOG and (os.path.lexists(raw) or os.path.lexists(real)):
             raise PolicyError(5, real, "logs are create-only, and this log already exists")
+        if op is Op.CREATE_ROLE and (os.path.lexists(raw) or os.path.lexists(real)):
+            raise PolicyError(5, real, "this agent already has a note; change it in Obsidian")
         if op is Op.PROPOSE and _matches(rel, PROPOSE_EDIT_ONLY) and not os.path.isfile(real):
             raise PolicyError(5, real, "a proposal may edit an existing note in decisions/, concepts/ or components/, "
                                        "but not create one there; draft a new note in inbox/")
@@ -242,6 +272,12 @@ def check_argv(argv: object, config: CommandConfig) -> str:
         raise PolicyError(7, name, f"program {name!r} isn't in this project's daedalus.toml allow list "
                                    f"({', '.join(allow) or 'empty'})")
     return name
+
+
+def check_role_program(argv: object, can_run: tuple[str, ...] | None) -> None:
+    """Rule 7, for an agent at work (commit 18b): only the programs its role may run. ``None``: no role is acting."""
+    if can_run is not None and isinstance(argv, (list, tuple)) and argv and argv[0] not in can_run:
+        raise PolicyError(7, str(argv[0]), f"your role can't run {argv[0]!r}; it can run {', '.join(can_run) or 'nothing'}")
 
 
 def authorize_command(argv: object, config: CommandConfig, venv: str | os.PathLike[str]) -> Path:

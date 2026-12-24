@@ -111,20 +111,39 @@ export function createGraph({ doc, svg, still, feed, onAgent, onNote, onUnknown,
     draw();
   }
 
+  const spot = (x, y) => `translate(${x} ${y}) scale(${small() ? 0.62 : 1})`;
+
+  // When another agent joins, the rest move round to their new places instead of jumping there.
+  function slide(dt) {
+    let moved = false;
+    for (const s of symbols.values()) {
+      const [dx, dy] = [s.to[0] - s.x, s.to[1] - s.y];
+      if (!dx && !dy) continue;
+      const part = still.matches || Math.hypot(dx, dy) < 0.5 ? 1 : Math.min(1, dt * 5);
+      [s.x, s.y] = [s.x + dx * part, s.y + dy * part];
+      s.g.setAttribute("transform", spot(s.x, s.y));
+      moved = true;
+    }
+    if (moved) draw(); // every line's end moves with them
+  }
+
   function drawAgents() {
     if (!layers.agents) return;
     layers.agents.replaceChildren();
     layers.beams.replaceChildren();
+    const was = new Map([...symbols].map(([slug, s]) => [slug, [s.x / W, s.y / H]]));
     symbols.clear();
     for (const a of agents) {
       const at = ix.graph.agents[a.slug];
       if (!at) continue;
-      const [x, y] = [at[0] * W, at[1] * H];
-      const g = el("g", { class: "ag", transform: `translate(${x} ${y}) scale(${small() ? 0.62 : 1})`, tabindex: 0, role: "button", "aria-label": `${a.name}: open its window` }, layers.agents);
+      const to = [at[0] * W, at[1] * H];
+      const from = was.get(a.slug);
+      const [x, y] = from ? [from[0] * W, from[1] * H] : to; // it slides from where it was
+      const g = el("g", { class: "ag", transform: spot(x, y), tabindex: 0, role: "button", "aria-label": `${a.name}: open its window` }, layers.agents);
       el("circle", { class: "hit", r: 56 }, g);
       el("circle", { class: "ring", r: 18 }, g);
       if (!arrows.has(a.slug)) arrows.set(a.slug, createArrows());
-      symbols.set(a.slug, { g, x, y, drawn: new Map(), acts: new Map() });
+      symbols.set(a.slug, { g, x, y, to, drawn: new Map(), acts: new Map() });
       const show = () => { called = a.slug; callout(); };
       const hide = () => { called = null; callout(); };
       g.addEventListener("pointerenter", show);
@@ -192,6 +211,7 @@ export function createGraph({ doc, svg, still, feed, onAgent, onNote, onUnknown,
   // One frame: every arrow moves a little, and every line starts at its arrow's tip.
   function frame(dt) {
     if (!layers.beams) return;
+    slide(dt);
     const k = small() ? 0.62 : 1;
     for (const [slug, s] of symbols) {
       const state = arrows.get(slug);
@@ -282,6 +302,7 @@ export function createGraph({ doc, svg, still, feed, onAgent, onNote, onUnknown,
       const same = list.map((a) => a.slug).join() === agents.map((a) => a.slug).join();
       agents = list;
       if (!ix || !layers.agents) return;
+      ix.graph.agents = Object.fromEntries(list.map((a) => [a.slug, a.at])); // the layout's, for whoever is here now
       if (same) draw();
       else {
         drawAgents();

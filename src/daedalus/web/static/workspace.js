@@ -31,6 +31,7 @@ let project = null;
 let agents = [];
 let streaming = null; // the reply being written, until the transcript has it
 let question = null; // the open confirm: {id, box}
+let adding = null; // the agent being added: {id, said}
 const cards = new Map(); // unanswered action cards, by id
 const can = () => controls({ role, ended, busy });
 
@@ -149,7 +150,32 @@ function renderProjects(projects) {
   const classic = el("a", "", "The classic page");
   classic.href = "/classic";
   classic.append(el("small", "", "Context, reads, plans, runs, worktrees and lint"));
-  $("project-menu").replaceChildren(...items, classic);
+  const add = el("button", "", "Add an agent");
+  add.type = "button";
+  add.append(el("small", "", "Makes its note and opens it in Obsidian"));
+  const form = el("form", "add");
+  const name = el("input");
+  const make = el("button", "btn", "Add");
+  const said = el("small");
+  form.hidden = true;
+  name.placeholder = "What it's called";
+  name.setAttribute("aria-label", "What the new agent is called");
+  name.maxLength = 40;
+  form.append(name, make, said);
+  add.addEventListener("click", (e) => {
+    e.stopPropagation();
+    form.hidden = false;
+    name.focus();
+  });
+  form.addEventListener("click", (e) => e.stopPropagation());
+  form.addEventListener("submit", (e) => { // ★ only a real submit: the command writes a note
+    e.preventDefault();
+    if (!e.isTrusted || !name.value.trim() || !can().actions) return;
+    adding = { id: `a${Date.now()}`, said };
+    send({ type: "action", id: adding.id, name: "agent_new", args: { name: name.value.trim() } });
+    name.value = "";
+  });
+  $("project-menu").replaceChildren(...items, add, form, classic);
 }
 
 $("project").addEventListener("click", (e) => {
@@ -401,7 +427,15 @@ const handlers = {
   drafts_waiting: onDrafts,
   confirm_request: onConfirm,
   confirm_done: (m) => closeQuestion(m.id),
-  error: (m) => aside(m.message),
+  error: (m) => {
+    if (adding) adding.said.textContent = m.message;
+    adding = null;
+    aside(m.message);
+  },
+  action_done: (m) => {
+    if (adding && adding.id === m.id) adding.said.textContent = textOf(m.html);
+    adding = null;
+  },
   notice: (m) => {
     aside(textOf(m.html));
     if (m.level !== "ended") return;

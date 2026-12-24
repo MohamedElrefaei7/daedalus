@@ -330,6 +330,8 @@ def promote(session: Session, ref: str, folder: str | None = None) -> Promoted:
             raise PromoteError(f"shared:{match.rel_path} is type {note_type!r}; the shared inbox promotes only "
                                "practice (to practices/) or lesson (to lessons/)")
     else:
+        if note_type == "agent":
+            raise PromoteError("roles are yours to write: make the agent with “Add an agent”, not from a draft")
         mapping = {t: f for f, t in PROJECT_TYPED_FOLDERS.items()}
         if note_type not in mapping:
             hint = " Practices and lessons belong in the shared inbox." if note_type in SHARED_TYPED_FOLDERS.values() else ""

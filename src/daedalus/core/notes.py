@@ -1,7 +1,7 @@
 """Reading notes: frontmatter parsing and schema validation.
 
 Notes in typed folders are validated against SCHEMA: in project vaults,
-decisions/, components/, experiments/, concepts/, goals/, questions/, plans/;
+decisions/, components/, experiments/, concepts/, goals/, questions/, plans/, agents/;
 in the shared vault, practices/ and lessons/. Root files (AGENTS.md,
 CONTEXT.md), inbox/, logs/, sources/ and everything else are not validated.
 """
@@ -18,7 +18,8 @@ import yaml
 
 from .links import Link, extract_links
 from .policy import Authorized, Op, authorize
-from .schema import LINK_KEYS, LIST_KEYS, PROJECT_TYPED_FOLDERS, SCHEMA, SHARED_TYPED_FOLDERS, STRING_LIST_KEYS
+from .schema import (LINK_KEYS, LIST_KEYS, PROJECT_TYPED_FOLDERS, SCHEMA, SHARED_TYPED_FOLDERS, STRING_LIST_KEYS, enums,
+                     required_keys)
 from .session import Area, Session
 
 FRONTMATTER = re.compile(r"\A---[ \t]*\r?\n(.*?)^---[ \t]*(?:\r?\n|\Z)", re.DOTALL | re.MULTILINE)
@@ -81,7 +82,8 @@ def expected_type(auth: Authorized) -> tuple[str, str] | None:
 
 def validate(frontmatter: dict[str, Any], note_type: str, folder: str | None = None) -> list[str]:
     """Every way ``frontmatter`` breaks SCHEMA for ``note_type``; each message names its key."""
-    errors = [f"missing base key '{k}'" for k in SCHEMA["base"] if k not in frontmatter]
+    needed = required_keys(note_type)
+    errors = [f"missing base key '{k}'" for k in SCHEMA["base"] if k in needed and k not in frontmatter]
     errors += [
         f"missing key '{k}' required for type '{note_type}'"
         for k in SCHEMA["extra"].get(note_type, [])
@@ -90,7 +92,7 @@ def validate(frontmatter: dict[str, Any], note_type: str, folder: str | None = N
     if "type" in frontmatter and frontmatter["type"] != note_type:
         where = f"notes in {folder}/" if folder else "this note"
         errors.append(f"key 'type' is {frontmatter['type']!r}, but {where} must have type '{note_type}'")
-    for key, allowed in SCHEMA["enums"].items():
+    for key, allowed in enums(note_type).items():
         if key in frontmatter and frontmatter[key] not in allowed:
             errors.append(f"key '{key}' is {frontmatter[key]!r}, expected one of {allowed}")
     for key in LIST_KEYS:
@@ -190,6 +192,8 @@ def draft_errors(content: str, auth: Authorized) -> list[str]:
     if "type" not in frontmatter:
         return []
     declared = frontmatter["type"]
+    if declared == "agent":  # ★ not even as a draft: Mohamed's click on /promote must not make one a role
+        return ["key 'type' is 'agent', and roles are Mohamed's: he writes the notes in agents/ himself, in Obsidian"]
     if declared not in KNOWN_TYPES:
         return [f"key 'type' is {declared!r}, expected one of {sorted(KNOWN_TYPES)}"]
     return validate(frontmatter, declared)

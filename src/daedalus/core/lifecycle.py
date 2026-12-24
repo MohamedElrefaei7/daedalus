@@ -23,6 +23,7 @@ your own staged work stays staged); remove the copied folder.
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 import os
 import shutil
@@ -38,7 +39,7 @@ TEMPLATES = Path(__file__).resolve().parents[3] / "templates"  # the daedalus re
 # Obsidian's property types for a new vault: "multitext" is Obsidian's List type. The list keys that hold strings
 # (schema.STRING_LIST_KEYS); decisions and tasks hold mappings, which Obsidian's list editor can't edit.
 OBSIDIAN_TYPES = {"created": "date", **{key: "multitext" for key in (
-    "related", "shared_refs", "project_refs", "protected", "code", "options", "applies_to")}}
+    "related", "shared_refs", "project_refs", "protected", "code", "options", "applies_to", "owns", "can_run")}}
 OBSIDIAN_TYPES_FILE = ".obsidian/types.json"
 INIT_MESSAGE = "init: daedalus vault from template"
 VAULT_DIR = "vault"
@@ -129,6 +130,8 @@ def _check_vault_dir(vault: Path) -> bool:
 
 def copy_template(vault: Path, templates: Path = TEMPLATES) -> None:
     shutil.copytree(templates / "project-vault", vault, ignore=_SKIP, dirs_exist_ok=True)
+    for note in sorted((vault / "agents").glob("*.md")):  # the first agents are notes, not templates: dated today
+        note.write_text(note.read_text("utf-8").replace("{{date}}", dt.date.today().isoformat()), encoding="utf-8")
 
 
 def obsidian_types_json() -> bytes:

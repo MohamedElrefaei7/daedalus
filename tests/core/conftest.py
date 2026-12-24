@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import atexit
 import hashlib
+import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -22,7 +24,7 @@ from typing import Any
 import pytest
 import yaml
 
-from daedalus.core import activity, index, queue
+from daedalus.core import activity, index, lifecycle, queue
 from daedalus.core.registry import Registry, load_registry
 from daedalus.core.schema import SCHEMA
 from daedalus.core.session import Session
@@ -53,6 +55,10 @@ DEFAULTS: dict[str, Any] = {
     "protected": [],
     "options": [],
     "answered": False,
+    "name": "An agent",
+    "specialty": "one thing",
+    "owns": ["src/**"],
+    "can_run": [],
     "spec": "",
     "decisions": [],
     "tasks": [],
@@ -64,7 +70,7 @@ DEFAULTS: dict[str, Any] = {
 # conftest re-exports exactly this list (`export_helpers`), never a hand-kept subset.
 HELPERS = ("DROP", "TEMPLATES", "REPO", "frontmatter", "note_text", "draft_text", "write_note", "write_raw", "spawn",
            "git", "git_init", "git_commit_all", "make_project", "make_shared", "write_registry", "tree_hash",
-           "vault_digest", "head", "build_world", "open_world", "World", "clone_tree")
+           "vault_digest", "head", "build_world", "open_world", "World", "clone_tree", "own")
 
 
 def export_helpers(namespace: dict) -> None:
@@ -219,6 +225,16 @@ def git_commit_all(repo: Path, message: str = "fixture") -> None:
     git(repo, "commit", "-q", "-m", message)
 
 
+def own(w: Any, slug: str, owns: list[str]) -> None:
+    """Mohamed changes which files a role owns, in its note."""
+    note = w.alpha / "agents" / f"{slug}.md"
+    text, n = re.subn(r"^owns: .*$", f"owns: {json.dumps(owns)}", note.read_text(), flags=re.M)
+    assert n == 1
+    if text != note.read_text():
+        note.write_text(text)
+        git(w.alpha_repo, "commit", "-q", "-m", f"{slug} owns {owns}", "--", "vault/agents")
+
+
 def make_project(root: Path, name: str, real_git: bool = False) -> Path:
     """A repo whose vault/ is a copy of the project template; returns the vault."""
     repo = root / name
@@ -229,7 +245,7 @@ def make_project(root: Path, name: str, real_git: bool = False) -> Path:
         (repo / ".git").mkdir()
         (repo / ".git" / "config").write_text("[core]\n")
     vault = repo / "vault"
-    shutil.copytree(TEMPLATES / "project-vault", vault)
+    lifecycle.copy_template(vault)
     return vault
 
 

@@ -164,7 +164,7 @@ def test_every_deepseek_tool_is_recorded(pw, fake, profile, tool) -> None:
     fake.responses += [reply_chunks(tool_calls=[{"name": tool, "args": args}]), reply_chunks("done")]
     ag = Agent(s, fake.client(), Config(), "s", profile=profile, claims=True)
     alone(ag.turn, "go")
-    e = check(tool, {"chat": "orchestrator"}.get(profile, profile), want)
+    e = check(tool, {"chat": "orchestrator", "coder": "backend"}[profile], want)
     assert [r for r, _ in said(e["span"])] == ["tool"]
 
 
@@ -217,32 +217,33 @@ def test_the_transcript_has_what_mohamed_said_and_the_reply(pw, fake) -> None:
     assert said(start["span"]) == [("mohamed", "Why?"), ("agent", "Two notes say so.")]
 
 
-def test_a_plan_run_is_the_coders_with_its_run_task_and_iteration(proj, fake) -> None:
+def test_a_plan_run_is_its_agents_with_its_run_task_and_iteration(proj, fake) -> None:
     make_plan(proj, task("t1"))
     fake.responses += [*turn(("write_code", {"rel_path": "src/x.py", "content": "X = 1\n"}), done="t1 done")]
     runner = Runner(RED, RED, pytest_out(passed=2), pytest_out(passed=2))
     recorded = activity.recorded("run", lambda s, argv, *a, **k: ("command", " ".join(argv)))(runner)
 
-    def slash_run():  # as /run does: Mohamed's command, and the coder's work inside it
+    def slash_run():  # as /run does: Mohamed's command, and the agent's work inside it
         with activity.mohamed():
             return runner_for(proj, fake, UI(), recorded).run("mathx")
 
     run = alone(slash_run)
     assert statuses(run.id) == [("t1", "done", None)]
-    evs = [e for e in activity.since(0, "alpha") if e["agent"] == "coder" and e["phase"] == "end"]
+    evs = [e for e in activity.since(0, "alpha") if e["agent"] == "backend" and e["phase"] == "end"]
     assert {e["plan_run"] for e in evs} == {run.id}
     inside = [(e["kind"], e["target"]) for e in evs if e["iteration"] == 1]
     assert {e["task"] for e in evs if e["iteration"] == 1} == {"t1"}
     assert ("write", "src/x.py") in inside and ("say", None) in inside
     assert ("write", "alpha:logs/plan-mathx-v1-t1-01.md") in inside
-    assert [(e["kind"], e["task"], e["target"]) for e in evs][-1] == ("run", None, "pytest -q"), "the final suite"
+    last = [e for e in activity.since(0, "alpha") if e["agent"] == "orchestrator"][-1]
+    assert (last["kind"], last["task"], last["target"]) == ("run", None, "pytest -q"), "the final suite is no agent's"
     (wrote,) = [e for e in evs if e["target"] == "src/x.py"]
     assert said(wrote["span"]) == [("tool", "✓ Wrote x.py\n+X = 1")]
 
 
 # The browser ----------------------------------------------------------------------------------------
 
-def did(w, target: str, project: str = "alpha", agent: str = "coder") -> None:
+def did(w, target: str, project: str = "alpha", agent: str = "backend") -> None:
     with activity.acting(agent), activity.action(None, "read_code", "file", target, project=project):
         pass
 
@@ -291,7 +292,7 @@ def test_a_reconnected_tab_misses_nothing_and_repeats_nothing(gworld, fake) -> N
 
 def test_a_snapshot_has_the_open_spans(gworld, fake) -> None:
     srv = make_server(gworld, fake)
-    with client(srv) as c, activity.acting("coder"):
+    with client(srv) as c, activity.acting("backend"):
         with activity.action(None, "read_code", "file", "long.py", project="alpha"):
             for n in range(activity.SNAPSHOT):
                 with activity._set(activity._inside, False):
@@ -366,6 +367,6 @@ def test_the_command_prints_sentences_and_follows(gworld) -> None:
         step()
 
     assert activity_cli.main(["alpha", "--follow", *where], out=lines.append, sleep=sleep) == 0
-    assert [ln.split(" ", 1)[1] for ln in lines] == ["coder · Reading a.py", "coder · Reading a.py: done",
-                                                     "coder · Reading b.py", "coder · Reading b.py: done"]
+    assert [ln.split(" ", 1)[1] for ln in lines] == ["backend · Reading a.py", "backend · Reading a.py: done",
+                                                     "backend · Reading b.py", "backend · Reading b.py: done"]
     assert activity_cli.main(["nope", *where], out=lines.append) == 2

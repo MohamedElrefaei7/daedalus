@@ -84,6 +84,7 @@ _SLUG = {"type": "string", "pattern": "^" + PROJECT_NAME.pattern + "$", "maxLeng
 _PLAN = {"type": "string", "pattern": r"^[A-Za-z0-9][A-Za-z0-9_-]{0,90}$",
          "description": "a plan: its slug, <slug>-v<N>, or its proposal id"}
 _NAME = {"type": "string", "pattern": r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"}
+_NOTE = {"type": "string", "minLength": 1, "maxLength": 200, "pattern": r"^[^\s\x00]+$"}  # an agent's name may follow it
 _TEXT = {"type": "string", "minLength": 1, "maxLength": 2000}
 _LINE = {"type": "string", "minLength": 1, "maxLength": 500, "pattern": r"^[^\r\n\x00]*$"}
 _ENTRIES = {"type": "array", "items": {"type": "string", "minLength": 1, "maxLength": 500,
@@ -617,8 +618,10 @@ _act(Act("new_project", ("/new",), "card", "Create a project vault in a git repo
          lambda a: f"/new {a['name']} --repo {_q(a['repo'])}", _d_new,
          lambda a, app: [f"Repo: {a['repo']}"],
          lambda a, app: {"projects": sorted(app.session.registry.projects), "repo": a["repo"]}))
-_act(Act("goal_run", ("/goal",), "card", "Run the coding loop on a goal note Mohamed wrote. Spends money.",
-         _obj({"note": _LINE}, ("note",)), lambda a: f"/goal {a['note']}", _d_goal, _f_goal, _bind_note("note"),
+_act(Act("goal_run", ("/goal",), "card", "Have an agent (backend, if you don't say) work on a goal note Mohamed wrote. "
+         "Spends money.",
+         _obj({"note": _NOTE, "agent": _SLUG}, ("note",)),
+         lambda a: f"/goal {a['note']}" + (f" {a['agent']}" if a.get("agent") else ""), _d_goal, _f_goal, _bind_note("note"),
          live=True))
 _act(Act("goal_resume", ("/goal",), "card", "Resume the latest paused or stopped goal run. Spends money.",
          _obj({"guidance": _LINE}), lambda a: "/goal resume" + (f" {a['guidance']}" if a.get("guidance") else ""),
@@ -643,8 +646,10 @@ _act(Act("quit", ("/quit", "/exit"), "card", "Stop the session without a log ent
          lambda a: "/quit", _plain("Stop the session now, without a log entry or a review of its proposals."),
          lambda a, app: [f"Proposals left pending: {len(app.agent.proposals) + len(app.carried_proposals)}."],
          lambda a, app: {"proposals": list(app.agent.proposals)}))
-_act(Act("code_start", ("/code",), "card", "Enter coder mode in a worktree: a fresh coding conversation.",
-         _obj({"slug": _SLUG}, ("slug",)), lambda a: f"/code {a['slug']}",
+_act(Act("code_start", ("/code",), "card", "Enter coder mode in a worktree, with an agent (backend, if you "
+         "don't say): a fresh coding conversation.",
+         _obj({"slug": _SLUG, "agent": _SLUG}, ("slug",)),
+         lambda a: f"/code {a['slug']}" + (f" {a['agent']}" if a.get("agent") else ""),
          _plain("Enter coder mode in the worktree {slug}: this conversation ends, and a coding agent that edits "
                 "files on agent/{slug} takes Mohamed's next messages."),
          bind=lambda a, app: {"coding": None if app.coding is None else app.coding.slug,
@@ -663,10 +668,14 @@ NEVER_CONTROLS = ("answering a check-in", "the acceptance tick", "typing a branc
                   "confirming a card")
 
 
+# ★ Commands with no act on purpose (commit 18b): roles are Mohamed's, so DeepSeek can't even prepare a card for one.
+MOHAMEDS = ("/agent",)
+
+
 def uncovered(registry: dict | None = None) -> list[str]:
     """★ Commands in the registry with no act: each needs a tier, an argument schema and a describe. A new command
     without them fails the registry walk (tests/web/test_cards.py)."""
-    covered = {c for a in ACTS.values() for c in a.commands}
+    covered = {c for a in ACTS.values() for c in a.commands} | set(MOHAMEDS)
     return [n for n in commands.names(registry) if n not in covered]
 
 
@@ -853,7 +862,7 @@ def utc_stamp() -> str:
     return dt.datetime.now(dt.timezone.utc).strftime("%H:%M UTC")
 
 
-__all__ = ["ACTS", "NEVER_CONTROLS", "Act", "ActRefused", "Card", "TIERS", "CARD_TTL_S", "STALE",
+__all__ = ["ACTS", "MOHAMEDS", "NEVER_CONTROLS", "Act", "ActRefused", "Card", "TIERS", "CARD_TTL_S", "STALE",
            "check_args", "card_hash", "description", "tool_spec", "run_free", "prepare_card", "still_bound",
            "expired", "card_acts", "uncovered", "room", "worst_case_line"]
 

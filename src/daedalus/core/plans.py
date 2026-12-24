@@ -45,7 +45,7 @@ from typing import Any
 
 import yaml
 
-from . import activity, context, gate, notes, planruns, queue, schema, tools
+from . import activity, context, gate, notes, planruns, queue, roles, schema, tools
 from .apply import repo_for
 from .errors import DraftInvalid, ProposalError
 from .policy import Authorized, Op, PolicyError, authorize, check_argv
@@ -62,7 +62,11 @@ VERSIONED = re.compile(r"(?P<slug>.+)-v(?P<n>[1-9]\d*)")
 MAX_SLUG = 64
 MAX_ITERATIONS = 10
 
-TASK_REQUIRED = ("id", "summary", "files", "red_test", "done_when", "max_iterations", "budget_usd")
+TASK_REQUIRED = ("id", "agent", "after", "goal", "summary", "files", "red_test", "done_when", "max_iterations",
+                 "budget_usd")
+# Commit 18b: who does it, what it waits for, and what done means: green makes the red test pass, red writes it.
+ROLE_KEYS = ("agent", "after", "goal")
+GOALS = ("green", "red")
 TASK_OPTIONAL = ("protected", "red_test_note")
 DECISION_KEYS = ("category", "choice", "basis")
 DECISION_OPTIONAL = ("consequences",)  # commit 12b: what follows from the choice; written into the note
@@ -250,7 +254,8 @@ def _task_errors(session: Session, tasks: Any, cap: float) -> list[str]:
     errors: list[str] = []
     seen: dict[str, int] = {}
     commands = _Commands(session)
-    earlier_files: set[str] = set()  # files listed by tasks with a lower index (A2: they may be protected later)
+    order = _Order(tasks)
+    team = {r.slug: r for r in roles.load(session)}
     for i, t in enumerate(tasks, 1):
         if not isinstance(t, dict):
             errors.append(f"tasks[#{i}]: must be a mapping with {', '.join(TASK_REQUIRED)}, not {type(t).__name__}")
@@ -273,10 +278,19 @@ def _task_errors(session: Session, tasks: Any, cap: float) -> list[str]:
                 errors.append(f"{where}.{key}: missing")
         if "summary" in t and not _one_line(t["summary"]):
             errors.append(f"{where}.summary: must be one line")
+        waited = order.files_before(tid)  # what the tasks this one waits for create
+        errors += _agent_errors(session, where, t, team, commands)
+        if "after" in t:
+            errors += order.errors(where, t)
+        if "goal" in t and t["goal"] not in GOALS:
+            errors.append(f"{where}.goal: {t['goal']!r} must be green (make the red test pass) or red (write a test "
+                          "that fails)")
         if "files" in t:
             errors += _file_errors(session, where, t["files"])
         if "red_test" in t:
-            errors += _red_test_errors(session, where, t["red_test"], _norm_files(t.get("files")) | earlier_files)
+            errors += _red_test_errors(session, where, t["red_test"], _norm_files(t.get("files")) | waited)
+        if t.get("goal") == "red":
+            errors += _red_goal_errors(where, t, tasks, order)
         if "red_test_note" in t and (not isinstance(t["red_test_note"], str) or not t["red_test_note"].strip()):
             errors.append(f"{where}.red_test_note: must be non-empty text, or left out")
         if "done_when" in t:
@@ -293,8 +307,153 @@ def _task_errors(session: Session, tasks: Any, cap: float) -> list[str]:
                 errors.append(f"{where}.budget_usd: {b!r} is above the session cap (${cap:.2f}); a task can't "
                               "budget more than one session may spend")
         if "protected" in t:
-            errors += _protected_errors(session, where, t["protected"], earlier_files)
-        earlier_files |= _norm_files(t.get("files"))
+            errors += _protected_errors(session, where, t["protected"], waited)
+        errors += _suite_errors(where, t, tasks, order)
+    return errors + order.shared_file_errors()
+
+
+class _Order:
+    """What waits for what: each task's ``after``, followed through other tasks. A cycle can't loop it."""
+
+    def __init__(self, tasks: list[Any]) -> None:
+        named = [t["id"] for t in tasks if isinstance(t, dict) and isinstance(t.get("id"), str)]
+        self.twice = {i for i in named if named.count(i) > 1}  # its own error; what waits for what can't be told
+        self.tasks = {t["id"]: t for t in tasks if isinstance(t, dict) and isinstance(t.get("id"), str)}
+        self.after = {tid: [a for a in t["after"] if isinstance(a, str) and a in self.tasks]
+                      if isinstance(t.get("after"), list) else [] for tid, t in self.tasks.items()}
+
+    def before(self, tid: Any) -> set[str]:
+        """Every task ``tid`` waits for, directly or through another."""
+        seen: set[str] = set()
+        todo = list(self.after.get(tid, []) if isinstance(tid, str) else [])
+        while todo:
+            a = todo.pop()
+            if a not in seen:
+                seen.add(a)
+                todo += self.after[a]
+        return seen
+
+    def files_before(self, tid: Any) -> set[str]:
+        return {f for a in self.before(tid) for f in _norm_files(self.tasks[a].get("files"))}
+
+    def errors(self, where: str, t: dict[str, Any]) -> list[str]:
+        after, tid = t["after"], t.get("id")
+        if not isinstance(after, list) or not all(isinstance(a, str) for a in after):
+            return [f"{where}.after: must be a list of the task ids this one waits for, e.g. [\"t1\"], or [] if it "
+                    "can start at once"]
+        errors = [f"{where}.after: {a!r} isn't a task in this plan" for a in after if a not in self.tasks]
+        if isinstance(tid, str) and tid not in self.twice and tid in self.before(tid):
+            errors.append(f"{where}.after: {tid} waits for itself"
+                          + ("" if tid in after else f", through {', '.join(sorted(self.before(tid) - {tid}))}")
+                          + ", so it could never start")
+        return errors
+
+    def shared_file_errors(self) -> list[str]:
+        """★ Two tasks that could run at the same time never write the same file."""
+        errors, ids = [], list(self.tasks)
+        for i, a in enumerate(ids):
+            for b in ids[i + 1:]:
+                if a in self.before(b) or b in self.before(a):
+                    continue
+                both = sorted(f for f in _norm_files(self.tasks[a].get("files"))
+                              if _overlaps(f, _norm_files(self.tasks[b].get("files"))))
+                if both:
+                    errors.append(f"tasks[{b}].files: {', '.join(both)} is also in {a}'s files, and the two could run "
+                                  f"at the same time; make one wait for the other (after), or split the file's work")
+        return errors
+
+
+def _overlaps(path: str, others: set[str]) -> bool:
+    """``path`` is one of ``others``, or a folder holding one, or inside one."""
+    return any(path == o or path.startswith(o + "/") or o.startswith(path + "/") for o in others)
+
+
+def _agent_errors(session: Session, where: str, t: dict[str, Any], team: dict[str, roles.Role],
+                  commands: _Commands) -> list[str]:
+    """The role exists and can take work, owns every file (or it's a green task's own red test), and may run
+    done_when's program. What another check already refuses isn't said twice."""
+    if "agent" not in t:
+        return []
+    slug = t["agent"]
+    if (why := roles.why_not(session, slug)) is not None:
+        return [f"{where}.agent: {why}"]
+    role, errors = team[slug], []
+    own_red = {r.split("::", 1)[0].strip().casefold() for r in t.get("red_test") or [] if isinstance(r, str)} \
+        if t.get("goal") == "green" and isinstance(t.get("red_test"), list) else set()
+    unread = t.get("goal") == "green" and "red_test" not in t or bool(
+        _red_test_errors(session, where, t.get("red_test"), _norm_files(t.get("files"))))
+    for f in t.get("files") if isinstance(t.get("files"), list) else []:
+        if _file_errors(session, where, [f]) or (unread and roles.is_test_file(str(f))):
+            continue  # said already; or a test file that may be this task's red test, once red_test can be read
+        norm = posixpath.normpath(f.strip())
+        folder = f.strip().endswith("/") or os.path.isdir(session.active_repo / norm)
+        # A folder is owned only if anything below it is, however deep.
+        if not role.may_write(f"{norm}/_/_/_/_" if folder else norm) and norm.casefold() not in own_red:
+            errors.append(f"{where}.files: {f!r} isn't {slug}'s to write ({slug} owns {', '.join(role.owns)}); give the "
+                          "task to the agent that owns it, or split it")
+    try:
+        program = shlex.split(t["done_when"])[0] if isinstance(t.get("done_when"), str) else None
+    except (ValueError, IndexError):
+        program = None  # done_when's own check says what's wrong
+    allowed = commands.get()
+    if allowed is not None and program in allowed.allow and program not in role.can_run:
+        errors.append(f"{where}.done_when: {slug} can't run {program} (it can run {', '.join(role.can_run) or 'nothing'})")
+    return errors
+
+
+def _red_files(t: dict[str, Any]) -> set[str]:
+    """The test files a red task writes, case-folded."""
+    named = [r.split("::", 1)[0] for r in t.get("red_test") if isinstance(r, str)] \
+        if isinstance(t.get("red_test"), list) else []
+    return _norm_files(named) | {f for f in _norm_files(t.get("files")) if roles.is_test_file(f)}
+
+
+def _closes(t: dict[str, Any], red: dict[str, Any], order: _Order) -> bool:
+    """``t`` is a green task that waits for the red one and can't change what it wrote."""
+    protected = _norm_files(t.get("protected"))
+    return t.get("goal") == "green" and red["id"] in order.before(t.get("id")) \
+        and all(f in protected or any(f.startswith(p + "/") for p in protected) for f in _red_files(red))
+
+
+def _red_goal_errors(where: str, t: dict[str, Any], tasks: list[Any], order: _Order) -> list[str]:
+    errors = []
+    listed = _norm_files(t.get("files"))
+    if extra := sorted(f for f in listed if not roles.is_test_file(f)):
+        errors.append(f"{where}.files: a red task writes only tests, and {', '.join(extra)} isn't a test file "
+                      "(test_*.py, *_test.py or conftest.py)")
+    if unlisted := sorted(_red_files(t) - listed):
+        errors.append(f"{where}.files: must list {', '.join(unlisted)}, which this task writes its red test in")
+    if isinstance(t.get("id"), str) and not any(_closes(o, t, order) for o in tasks if isinstance(o, dict)):
+        errors.append(f"{where}.goal: nothing makes this red test pass: a green task must wait for it (after) and list "
+                      f"{', '.join(sorted(_red_files(t))) or 'its test files'} in protected")
+    return errors
+
+
+def _suite_errors(where: str, t: dict[str, Any], tasks: list[Any], order: _Order) -> list[str]:
+    """A green task whose done_when would also run another task's red test, before the task that makes it pass, could
+    never finish: which tests are there when it starts depends on what else has finished."""
+    from . import goals
+
+    if t.get("goal") != "green" or not isinstance(t.get("id"), str) or not isinstance(t.get("done_when"), str):
+        return []
+    try:
+        argv = shlex.split(t["done_when"])
+    except ValueError:
+        return []
+    if argv[:1] != ["pytest"]:
+        return []
+    named = {posixpath.normpath(argv[i].split("::", 1)[0]).casefold() for i in goals.named_paths(argv)}
+    mine = {t["id"], *order.before(t["id"])}
+    errors = []
+    for red in tasks:
+        if not isinstance(red, dict) or red.get("goal") != "red" or not isinstance(red.get("id"), str):
+            continue
+        if t["id"] in order.before(red["id"]) or (named and "." not in named
+                                                  and not any(_overlaps(f, named) for f in _red_files(red))):
+            continue
+        if not any(isinstance(o, dict) and o.get("id") in mine and _closes(o, red, order) for o in tasks):
+            errors.append(f"{where}.done_when: {t['done_when']!r} also runs {red['id']}'s red test, which fails until "
+                          "another task makes it pass; name this task's own tests, e.g. pytest -q tests/test_x.py")
     return errors
 
 
@@ -334,8 +493,8 @@ def _red_test_errors(session: Session, where: str, raw: Any, creators: set[str])
             if real != repo and not real.startswith(repo + os.sep):
                 errors.append(f"{where}.red_test: {item!r} escapes the repo (it resolves to {real})")
             elif not os.path.lexists(os.path.join(repo, norm)) and norm.casefold() not in creators:
-                errors.append(f"{where}.red_test: {path!r} doesn't exist, and neither this task nor an earlier one "
-                              "lists it in files")
+                errors.append(f"{where}.red_test: {path!r} doesn't exist, and neither this task nor one it waits for "
+                              "(after) lists it in files")
     return errors
 
 
@@ -346,7 +505,7 @@ def _norm_files(files: Any) -> set[str]:
 
 
 def _created_earlier(path: str, earlier_files: set[str]) -> bool:
-    """A protected path an earlier task creates: the file itself, or (for a folder) a file inside it."""
+    """A protected path a task this one waits for creates: the file itself, or (for a folder) a file inside it."""
     norm = posixpath.normpath(path.rstrip("/")).casefold()
     return norm in earlier_files or any(f.startswith(norm + "/") for f in earlier_files)
 
@@ -359,9 +518,9 @@ def _protected_errors(session: Session, where: str, raw: Any, earlier_files: set
         protected = normalize_protected(raw)
     except SessionError as e:
         return [f"{where}.protected: {e}"]
-    return [f"{where}.protected: {p!r} doesn't exist in {session.active_repo} and no earlier task lists it in "
-            "files; a protected path must name a file or folder that's already there, or one an earlier task "
-            "creates (add each path as its own list item)"
+    return [f"{where}.protected: {p!r} doesn't exist in {session.active_repo} and no task this one waits "
+            "for (after) lists it in files; a protected path must name a file or folder that's already there, or one "
+            "such a task creates (add each path as its own list item)"
             for p in protected
             if not os.path.lexists(session.active_repo / p.rstrip("/")) and not _created_earlier(p, earlier_files)]
 
@@ -755,6 +914,9 @@ class TaskView:
     budget_usd: Any
     protected: tuple[str, ...]
     red_test_note: str | None = None
+    agent: str = ""  # these three are empty for a plan from before commit 18b
+    after: tuple[str, ...] = ()
+    goal: str = ""
 
 
 @dataclass(frozen=True)
@@ -788,7 +950,8 @@ def view(text: str, rel_path: str) -> PlanView:
     tasks = tuple(TaskView(str(t.get("id", "?")), str(t.get("summary", "")), _strs(t.get("files")),
                            _strs(t.get("red_test")), str(t.get("done_when", "")), t.get("max_iterations"),
                            t.get("budget_usd"), _strs(t.get("protected")),
-                           t["red_test_note"] if isinstance(t.get("red_test_note"), str) else None)
+                           t["red_test_note"] if isinstance(t.get("red_test_note"), str) else None,
+                           str(t.get("agent", "")), _strs(t.get("after")), str(t.get("goal", "")))
                   for t in fm.get("tasks") or [] if isinstance(t, dict))
     lines = body.strip().splitlines()
     if lines and lines[0].startswith("# "):
@@ -822,7 +985,7 @@ def status(session: Session, plan_ref: str) -> dict[str, Any]:
         "latest_version": latest.version, "latest_status": latest.status,
         "chain": [_version_dict(c) for c in chain],
         "run": planruns.summary_for(session.active, v.id) if v.status == "applied" else None,
-        "allowed_commands": context.allowed_commands(session),
+        "allowed_commands": context.allowed_commands(session), "agents": roles.summary(session),
     }
 
 

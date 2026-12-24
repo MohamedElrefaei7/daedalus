@@ -27,7 +27,7 @@ from test_context_repl import claude_read  # noqa: E402
 from test_context_repl import make_repl as context_repl  # noqa: E402
 from test_context_repl import setup as context_setup  # noqa: E402
 from test_loop import Runner, proj, pytest_out, turn  # noqa: E402, F401  (proj is a fixture)
-from test_planrun import RED, make_plan, task  # noqa: E402
+from test_planrun import RED, make_plan, red_task, task  # noqa: E402
 from test_plans import BODY, good, plan_world  # noqa: E402
 from test_run_integrity import CONFTEST, PASSES, _stopped_with_a_commit, claim, claim_turn, repl_for  # noqa: E402
 
@@ -163,6 +163,20 @@ def decline_satisfied(request):
     _run_to_checkin(request, "[a]ccept as satisfied", satisfied=True)
 
 
+def decline_red_passes(request):
+    """Commit 18b: a red task whose new test already passes."""
+    w, fake = request.getfixturevalue("proj"), request.getfixturevalue("fake")
+    make_plan(w, red_task(), task("t2", protected=["tests/test_new.py"]))
+    fake.responses += [*turn(real_test("def test_new():\n    pass\n")), *turn(done="must not run")]
+    repl, _ = repl_for(w, fake, Runner(PASSES, pytest_out(passed=3), cf=lambda tmp: PASSES))
+    script = Decline("[a]ccept as satisfied, [r]edirect", "/run mathx")
+    repl.run(script)
+    assert script.declined, script.prompts
+    t1 = planruns.task(planruns.latest("alpha").id, "t1")
+    assert (t1.status, t1.stop_reason, t1.satisfied_sha) == ("stopped", "checkin", None), t1.text
+    assert len(fake.responses) == 1, "no further model call"
+
+
 def decline_checkin(request):
     _run_to_checkin(request, "[c]ontinue, [r]edirect, or [s]top?")
 
@@ -210,11 +224,13 @@ TABLE: dict[str, tuple[str, object]] = {
     "app/state.py:App.review#2": ("the rejection's reason → not rejected; it stays pending", decline_review_reason),
     "app/state.py:App.merge_worktree#1": ("merge an unfinished plan run → no: not merged, the run stays open",
                                           decline_merge),
-    "app/state.py:LoopView.satisfied#1": ("a satisfied check-in → stop, held; resume asks again; never accept",
+    "app/state.py:LoopView.satisfied#2": ("a satisfied check-in → stop, held; resume asks again; never accept",
                                           decline_satisfied),
+    "app/state.py:LoopView.satisfied#1": ("a red task's new test already passes → stop, held; never accept",
+                                          decline_red_passes),
     "app/state.py:LoopView.checkin#1": ("a check-in (scheduled or config) → stop, held; resume asks again (config)",
                                         decline_checkin),
-    "app/state.py:LoopView.checkin#2": ("a redirect's guidance → stop (held at the check-in), no guidance stored",
+    "app/state.py:LoopView.guidance#1": ("a redirect's guidance → stop (held at the check-in), no guidance stored",
                                         decline_guidance),
     "app/commands.py:context_adopt#1": ("/context adopt → no, for this path and every remaining one",
                                         decline_adopt),

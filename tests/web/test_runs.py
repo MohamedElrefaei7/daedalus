@@ -284,7 +284,7 @@ def test_stop_ends_the_command_an_agent_is_running(proj, fake) -> None:
         assert time.monotonic() - pressed < 3
     run = planruns.latest("alpha")
     assert (run.status, run.stop_reason) == ("stopped", "interrupted")
-    (start, end, said), *_ = activity.transcript("alpha", "coder")["actions"]
+    (start, end, said), *_ = activity.transcript("alpha", "backend")["actions"]
     assert end["outcome"] == "failed" and ("tool", "stopped") in said
     assert activity.open_spans("alpha") == []
 

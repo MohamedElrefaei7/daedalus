@@ -12,11 +12,11 @@ import json
 from pathlib import Path
 
 import pytest
-from core_conftest import git, head, write_note, write_raw
+from core_conftest import git, head, own, write_note, write_raw
 from fakes import reply_chunks, usage
 from rich.console import Console
 
-from daedalus.core import accept, queue, worktree
+from daedalus.core import accept, goals, queue, worktree
 from daedalus.core.goals import GoalError
 from daedalus.core.session import Session
 from daedalus.sandbox.exec import Stopped
@@ -57,10 +57,13 @@ class Runner:
     """Answers each sandboxed check with the next scripted result; records what was run, and where.
 
     `pytest --collect-only` runs (the node-ID baseline and check) are answered from ``collects`` if scripted,
-    else from the worktree's real files, and recorded apart in ``collect_calls``.
+    else from the worktree's real files, and recorded apart in ``collect_calls``. So is the list of tests that pass
+    (a red task's): every test there is but ``failing``.
     """
 
-    def __init__(self, *results: RunResult, collects: list[RunResult] | None = None, cf=None) -> None:
+    def __init__(self, *results: RunResult, collects: list[RunResult] | None = None, cf=None,
+                 failing: tuple[str, ...] = ("tests/test_x.py::test_x", "tests/test_new.py::test_new")) -> None:
+        self.failing = failing
         self.results, self.calls = list(results), []
         self.collects, self.collect_calls = list(collects or []), []
         self.cf, self.cf_calls = cf, []  # /run's counterfactual runs (a cf-* worktree); red unless scripted
@@ -72,6 +75,12 @@ class Runner:
         if "--collect-only" in argv:
             self.collect_calls.append(list(argv))
             return self.collects.pop(0) if self.collects else collected(Path(wt), argv)
+        if tuple(argv) == goals.PASSING_ARGV:
+            ids = goals.parse_collect(collected(Path(wt), argv).stdout_tail).node_ids
+            ok, bad = [i for i in ids if i not in self.failing], [i for i in ids if i in self.failing]
+            said = "".join(f"PASSED {i}\n" for i in ok) + ", ".join(
+                f"{len(x)} {w}" for x, w in ((bad, "failed"), (ok, "passed")) if x) + " in 0.01s\n"
+            return RunResult(1 if bad else 0, said, "", 0.1, False)
         self.calls.append((list(argv), Path(wt), session.protected))
         if not self.results:
             raise AssertionError("an unscripted check ran")
@@ -96,7 +105,8 @@ class UI:
 
     def satisfied(self, info):
         self.satisfied_checkins.append(info)
-        return self.satisfied_choices.pop(0) if self.satisfied_choices else "accept"
+        got = self.satisfied_choices.pop(0) if self.satisfied_choices else "accept"
+        return got if isinstance(got, tuple) else (got, None)
 
 
 # The scripted model -------------------------------------------------------------------------
@@ -131,6 +141,7 @@ def proj(gworld, tmp_path, monkeypatch):
     (repo / "uv.lock").write_text("version = 1\n")
     write_raw(repo, "tests/test_x.py", FAILING)
     write_raw(repo, "tests/test_y.py", "def test_y():\n    assert True\n")
+    own(gworld, "backend", ["**"])  # these tests are the loop's; what a role may write has its own (test_roles)
     git(repo, "add", "-A")
     git(repo, "commit", "-q", "-m", "a project with tests")
     built = venv.venv_path("alpha", repo)

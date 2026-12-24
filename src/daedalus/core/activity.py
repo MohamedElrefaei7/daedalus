@@ -192,6 +192,11 @@ def acting_unless_set(agent: str, session: "Session"):
     return acting(_who.get().agent or agent, session)
 
 
+def who() -> str | None:
+    """The agent acting here, or None."""
+    return _who.get().agent
+
+
 def mohamed():
     """Mohamed's own work: not recorded. Inside an agent's turn it changes nothing (an agent's ``act`` runs his
     commands, and stays the agent's)."""

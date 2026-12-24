@@ -12,7 +12,7 @@ import secrets as _stdlib_secrets
 from pathlib import Path
 from typing import Any, Callable
 
-from daedalus.core import activity, planruns, plans, queue, worktree
+from daedalus.core import activity, planruns, plans, queue, roles, worktree
 from daedalus.core.apply import apply, diff, is_plan_proposal, reject
 from daedalus.core.policy import PolicyError
 from daedalus.core.session import Session
@@ -210,7 +210,7 @@ class App:
                     self.say(f"committed {sha[:7]} on {rec.branch}: {message}", "green")
             if not yes:
                 self.plain(f"Left them uncommitted in the worktree; /code {rec.slug} picks them up again.")
-        self.session = dataclasses.replace(self.session, worktree=None)
+        self.session = dataclasses.replace(self.session, worktree=None, writes=None, can_run=None)
         self.agent = self.chat_agent(coder.meter)
         self.coding = None
         self.carried_proposals += coder.proposals
@@ -322,9 +322,12 @@ class App:
                      "revise the plan for further work.", "dim")
         self.say(f"  /wt drop {slug} removes the worktree and its branch.", "dim")
 
-    def enter_coding(self, rec: worktree.Record) -> None:
-        self.session = dataclasses.replace(self.session, worktree=Path(rec.path))
-        self.agent = Agent(self.session, self.ds, self.cfg, self.session_id, meter=self.agent.meter, profile="coder")
+    def enter_coding(self, rec: worktree.Record, role: roles.Role | None = None) -> None:
+        role = role or roles.get(self.session, roles.DEFAULT)
+        self.session = dataclasses.replace(self.session, worktree=Path(rec.path), writes=role.owns,
+                                           can_run=role.can_run)
+        self.agent = Agent(self.session, self.ds, self.cfg, self.session_id, meter=self.agent.meter, profile="coder",
+                           role=role)
         self.attached = None
         self.coding = rec
 
@@ -347,22 +350,28 @@ class LoopView:
             self.app.live_run = data.get("run_id")
         self.app.progress(kind, data)
 
-    def satisfied(self, info: goal_loop.Satisfied) -> str:
+    def satisfied(self, info: goal_loop.Satisfied) -> tuple[str, str | None]:
         app = self.app
         self.events.end()
-        app.say(f"\n── check-in ── {info.task} says the goal already holds at {info.sha12}: {info.evidence} "
+        app.say(f"\n── check-in ── {info.task}'s new test already passes at {info.sha12}: the behaviour is there, or the "
+                "test proves nothing." if info.red else
+                f"\n── check-in ── {info.task} says the goal already holds at {info.sha12}: {info.evidence} "
                 "The red test passes there.", "bold magenta")
         app.say(info.diff_stat, "dim")
         app.progress("satisfied", {"task": info.task, "sha12": info.sha12, "evidence": info.evidence,
-                                   "iteration": info.iteration, "diff_stat": info.diff_stat,
+                                   "iteration": info.iteration, "diff_stat": info.diff_stat, "red": info.red,
                                    "guards": [{"name": g["name"], "held": bool(g["held"]), "detail": g["detail"]}
                                               for g in info.guards]})
         while True:
-            choice = app.ask_line("[a]ccept as satisfied / [s]top? ", frontend.ACCEPT_STOP, "satisfied").strip().lower()
+            choice = (app.ask_line("[a]ccept as satisfied, [r]edirect, or [s]top? ", frontend.ACCEPT_REDIRECT_STOP,
+                                   "satisfied") if info.red else
+                      app.ask_line("[a]ccept as satisfied / [s]top? ", frontend.ACCEPT_STOP, "satisfied")).strip().lower()
             if choice in ("a", "accept"):
-                return "accept"
+                return "accept", None
             if choice in ("s", "stop"):
-                return "stop"
+                return "stop", None
+            if info.red and choice in ("r", "redirect"):
+                return "redirect", self.guidance()
 
     def checkin(self, info: goal_loop.CheckIn) -> tuple[str, str | None]:
         app = self.app
@@ -395,10 +404,13 @@ class LoopView:
             if choice in ("s", "stop"):
                 return "stop", None
             if choice in ("r", "redirect"):
-                text = ""
-                while not text:
-                    text = app.ask_line("guidance for the next iteration: ", frontend.FREE_TEXT, "guidance").strip()
-                return "redirect", text
+                return "redirect", self.guidance()
+
+    def guidance(self) -> str:
+        text = ""
+        while not text:
+            text = self.app.ask_line("guidance for the next iteration: ", frontend.FREE_TEXT, "guidance").strip()
+        return text
 
 
 __all__ = ["App", "LoopView", "COMMIT_SYSTEM", "Say", "Plain", "Markdown", "Table"]

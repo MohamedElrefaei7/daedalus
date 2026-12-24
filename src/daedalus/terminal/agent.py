@@ -28,7 +28,7 @@ from typing import Any, Callable, Protocol
 from daedalus import toolset
 from daedalus.app import describe
 from daedalus.app.describe import failure_line
-from daedalus.core import activity, tools
+from daedalus.core import activity, roles, tools
 from daedalus.core.schema import DESIGN_CATEGORIES
 from daedalus.core.session import Session
 
@@ -148,7 +148,7 @@ def tools_for(profile: str) -> list[dict[str, Any]]:
 TOOLSETS: dict[str, list[dict[str, Any]]] = {profile: tools_for(profile) for profile in PROFILES}
 TOOLS = TOOLSETS["chat"]
 # Who a profile's conversation is in the activity feed (commit 17a), unless a loop around it already said.
-FEED_NAMES = {"chat": "orchestrator", "ui": "orchestrator", "coder": "coder", "picker": "picker"}
+FEED_NAMES = {"chat": "orchestrator", "ui": "orchestrator", "coder": roles.DEFAULT, "picker": "picker"}
 PROPOSING = ("propose_note", "propose_edit", "propose_lesson", "ask_user")
 DRAFTING = ("propose_note", "propose_edit", "propose_lesson")  # commit 16e: in the browser, each gets its card
 ENDS_TURN = ("ask_user", "report_already_satisfied")
@@ -296,7 +296,8 @@ class Agent:
 
     def __init__(self, session: Session, ds: DeepSeek, cfg: Config, session_id: str,
                  meter: Meter | None = None, profile: str = "chat", run_id: str | None = None,
-                 run_cap: float | None = None, claims: bool = False, actor: Actor | None = None) -> None:
+                 run_cap: float | None = None, claims: bool = False, actor: Actor | None = None,
+                 role: roles.Role | None = None) -> None:
         if profile not in PROFILES:
             raise ValueError(f"unknown agent profile {profile!r}")
         if (profile in ACTOR_PROFILES) != (actor is not None):
@@ -313,7 +314,9 @@ class Agent:
         self.claims = claims  # report_already_satisfied works only in a plan task's run
         self.actor = actor
         self.tools = TOOLSETS[profile] + (actor.specs() if actor is not None else [])
-        self.system = system_prompt(session, profile)
+        self.role = role  # which agent this is, when it works in code (commit 18b): its note goes into the prompt
+        self.feed_name = role.slug if role is not None else FEED_NAMES[profile]
+        self.system = system_prompt(session, profile, role)
         self.history: list[dict[str, Any]] = []
         self.tool_calls = 0  # tools run this conversation
         self.proposals: list[str] = []  # ids of proposals made this conversation, in order
@@ -323,11 +326,11 @@ class Agent:
     def rebuild(self, session: Session) -> None:
         """Point at a new session (a /pull or /drop) and rebuild the system prompt; history is kept."""
         self.session = session
-        self.system = system_prompt(session, self.profile)
+        self.system = system_prompt(session, self.profile, self.role)
 
     def one_shot(self, system: str, user: str) -> str:
         """One metered call outside the conversation, with no tools: it can't act, and history is untouched."""
-        with activity.acting_unless_set(FEED_NAMES[self.profile], self.session):
+        with activity.acting_unless_set(self.feed_name, self.session):
             reply, reading = metered_call(self.ds, self.meter, self.cfg, self.session_id,
                                           [{"role": "system", "content": system}, {"role": "user", "content": user}],
                                           None, run_id=self.run_id, run_cap=self.run_cap)
@@ -343,7 +346,7 @@ class Agent:
         If anything raises (a cap, an API error, an interrupt), the turn is
         rolled back out of history so the next turn starts clean.
         """
-        with activity.acting_unless_set(FEED_NAMES[self.profile], self.session):
+        with activity.acting_unless_set(self.feed_name, self.session):
             return self._turn(text, events)
 
     def _turn(self, text: str, events: Events | None) -> TurnResult:

@@ -936,6 +936,17 @@ Stop ends a running command at once, stray processes are found and killed, and t
 - **Also fixed:** Ctrl-C during the loop's own check left a goal's run "running" for good, so nothing could resume it. It pauses now. Stopping during the final suite left a plan's run the same way until the next start.
 - **Tests:** 1,505 by default, 62 JS, 18 live sandbox. **Breaks, all red and restored:** check and reserve in two transactions, Stop waiting for the command, killing only the group, a reservation kept for good, apps openable from the sandbox.
 
+### 2026-12-24 — Commit 18b: agent roles
+
+An agent is a note in the vault's `agents/`, only Mohamed writes one, and a plan gives each task to one.
+
+- **What's new:** `core/roles.py` and three role notes in the package; `/agent new` behind "Add an agent"; `agent`, `after` and `goal` on every plan task; red tasks, judged by their own rule; `/goal` and `/code` take a role (`backend` by default); the page shows whoever has a note, evenly round the orchestrator. Tasks still run one at a time, in `after` order, until 18c.
+- **Decided here, not in the prompt:** a role's note needs no `shared_refs` or `project_refs`; `claude`, `coder`, `mohamed`, `picker` and `unknown` can't be role names; DeepSeek can't even prepare a card for adding an agent; a red test that already passes can also be sent back with guidance, so `assert True` isn't a dead end; a red task lists only test files and its `done_when` isn't the judge; a green task may not run a red test nobody has made pass yet; the role's text sits just before `CONTEXT.md` in the prompt, so agents share the cached prefix; the plan's final suite is recorded as the orchestrator's.
+- **The words in the three notes** are a first draft for Mohamed to change.
+- **Live vaults:** scratch and scratch2 got `agents/`, `templates/agent.md`, the `AGENTS.md` lines and two list types; the shared vault got the schema line and the types.
+- **Tests:** 1,583 by default, 62 JS, 18 live sandbox.
+- **Breaks, all red and restored:** a proposal into `agents/` (proposed, applied), a file outside `owns`, two parallel tasks sharing a file (and the indirect case refused), a red task with nothing after it, `assert True` as done, a red task that changes `src/`, roles read once or listed in code, a body over the limit accepted.
+
 ## Key decisions
 
 - ★ **The workspace draws and decides nothing** (commit 17b): positions come from one layout module, sentences from `describe.py`, and every act goes through the cards, prompts and commands that already existed. Only the orchestrator takes a message, checked on the server.
@@ -1115,7 +1126,7 @@ Stop ends a running command at once, stray processes are found and killed, and t
 
 The overhaul (commit 17.0; direction in CLAUDE.md, "Where Daedalus is going"), in this order:
 
-1. **18:** agent roles as vault notes, and several agents at once, each in its own worktree.
+1. **18c:** several agents at once, each in its own worktree.
 2. **19:** the orchestrator, messages between agents, free working notes, and the condensed list for Mohamed.
 3. **20:** the Plans page, with runs and merging inside it, and saved questions for Claude.
 4. **21:** lint fixed by the agents themselves; context chosen from the graph; the old page removed.

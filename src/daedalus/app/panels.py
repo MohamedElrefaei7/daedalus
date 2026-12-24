@@ -376,7 +376,8 @@ def _plan_dict(text: str, rel_path: str) -> dict[str, Any]:
     return {"title": pv.title, "summary": pv.summary,
             "tasks": [{"id": t.id, "summary": t.summary, "files": t.files, "red_test": t.red_test,
                        "done_when": t.done_when, "max_iterations": t.max_iterations, "budget_usd": t.budget_usd,
-                       "protected": t.protected} for t in pv.tasks],
+                       "protected": t.protected, "agent": t.agent, "after": t.after, "goal": t.goal}
+                      for t in pv.tasks],
             "decisions": [{"category": d.category, "choice": d.choice, "basis": d.basis} for d in pv.decisions]}
 
 
@@ -429,7 +430,8 @@ def plan_detail(session: Session, plan_id: str) -> dict[str, Any]:
         "new": new, "question": approval_question(new, pv.slug, pv.version),
         "tasks": [{"id": t.id, "summary": t.summary, "files": list(t.files), "red_test": list(t.red_test),
                    "red_test_note": t.red_test_note, "done_when": t.done_when,
-                   "max_iterations": t.max_iterations, "budget_usd": t.budget_usd, "protected": list(t.protected)}
+                   "max_iterations": t.max_iterations, "budget_usd": t.budget_usd, "protected": list(t.protected),
+                   "agent": t.agent, "after": list(t.after), "goal": t.goal}
                   for t in pv.tasks],
         "context_used": {
             "outside": [{"target": str(u.get("note") or u.get("path")), "reason": u.get("reason")}
@@ -446,9 +448,10 @@ def plan_detail(session: Session, plan_id: str) -> dict[str, Any]:
         "decision_sentences": [{"new": d.is_new, "text": describe.decision_sentence(
             {"choice": d.choice, "basis": d.basis, "consequences": d.consequences})}
             for d in sorted(pv.decisions, key=lambda d: not d.is_new)],
-        "task_sentences": [{"id": t.id, "text": describe.task_sentence({"summary": t.summary,
+        "task_sentences": [{"id": t.id, "text": describe.task_sentence({"summary": t.summary, "goal": t.goal,
                                                                         "done_when": t.done_when}),
-                            "facts": describe.task_facts({"files": t.files, "red_test": t.red_test,
+                            "facts": describe.task_facts({"agent": t.agent, "after": t.after, "files": t.files,
+                                                          "red_test": t.red_test,
                                                           "red_test_note": t.red_test_note,
                                                           "max_iterations": t.max_iterations,
                                                           "budget_usd": t.budget_usd, "protected": t.protected})}

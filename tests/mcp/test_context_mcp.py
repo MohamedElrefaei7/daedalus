@@ -189,7 +189,7 @@ def test_refused_reads_are_logged_over_mcp_and_the_plan_keeps_them_apart(mcp, mw
             return ctx, ok
 
     ctx, ok = run(go())
-    assert ctx["manifest"]["allowed_commands"]["programs"] == ["pytest"]
+    assert ctx["manifest"]["allowed_commands"]["programs"] == ["pytest", "ruff"]
     refused = context.reads("alpha", ctx["window"], refused=True)
     assert [(r.target, r.chars, r.reason) for r in refused] == [("config/.env.local", 0, "the key"),
                                                                  ("src/mathx.py", 0, None)]

@@ -34,9 +34,10 @@ def test_missing_base_key(world, key) -> None:
 
 @pytest.mark.parametrize("note_type,key", [(t, k) for t, keys in SCHEMA["extra"].items() for k in keys])
 def test_missing_type_specific_key(world, note_type, key) -> None:
+    status = {"status": "active"} if note_type == "agent" else {}
     folders = {**{v: k for k, v in PROJECT_TYPED_FOLDERS.items()}, **{v: k for k, v in SHARED_TYPED_FOLDERS.items()}}
     vault = world.shared if note_type in SHARED_TYPED_FOLDERS.values() else world.alpha
-    path = write_note(vault, f"{folders[note_type]}/n.md", note_type, **{key: DROP})
+    path = write_note(vault, f"{folders[note_type]}/n.md", note_type, **{key: DROP}, **status)
     assert errors_for(world, path) == [f"missing key '{key}' required for type '{note_type}'"]
 
 

@@ -172,7 +172,8 @@ def test_revalidation_reports_every_error_at_once(pw) -> None:
     with pytest.raises(PlanInvalid) as exc:
         approve(pw, p.id)
     fields = sorted({e.split(":")[0] for e in exc.value.errors})
-    assert fields == ["decisions[1].basis", "tasks[t1].done_when", "tasks[t2].done_when"], exc.value.errors
+    assert fields == ["decisions[1].basis", "tasks[t1].agent", "tasks[t1].done_when", "tasks[t2].agent",
+                      "tasks[t2].done_when"], exc.value.errors
 
 
 @pytest.mark.parametrize("how", ["superseded", "rejected", "older", "applied", "not_a_plan", "unknown"])

@@ -121,7 +121,9 @@ OBSIDIAN_TYPES_BYTES = (
     b'    "protected": "multitext",\n'
     b'    "code": "multitext",\n'
     b'    "options": "multitext",\n'
-    b'    "applies_to": "multitext"\n'
+    b'    "applies_to": "multitext",\n'
+    b'    "owns": "multitext",\n'
+    b'    "can_run": "multitext"\n'
     b'  }\n'
     b'}'
 )

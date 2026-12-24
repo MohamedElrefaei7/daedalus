@@ -12,7 +12,7 @@ import logging
 from pathlib import Path
 
 import pytest
-from core_conftest import git, head
+from core_conftest import git, head, own
 from fakes import reply_chunks, usage
 from rich.console import Console
 
@@ -73,6 +73,7 @@ def runs(monkeypatch) -> list:
 
 
 def make_repl(w, fake):
+    own(w, "backend", ["**"])  # these tests write at the root; what a role may write has its own tests (test_roles)
     state = w.root / "state.json"
     state.write_text(json.dumps({"active": "alpha", "pulled": []}))
     buf = io.StringIO()
@@ -122,7 +123,7 @@ def test_coder_mode_end_to_end(gworld, fake, runs) -> None:
 
     bodies = fake.bodies()
     assert [t["function"]["name"] for t in bodies[0]["tools"]] == list(CODER)
-    assert bodies[0]["messages"][0]["content"].startswith("You are the Daedalus coding agent.")
+    assert bodies[0]["messages"][0]["content"].startswith("You are one of the agents working on the active project.")
     assert "tools" not in bodies[3], "the commit message comes from a tool-less one-shot call"
     assert runs == [(["pytest", "-q"], rec_path)], "run used the session's worktree"
     assert "→ run pytest -q  · sandboxed · exit 0 in 0.42 s" in out and "│ 2 passed in 0.01s" in out

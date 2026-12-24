@@ -62,6 +62,12 @@ class Session:
     # Worktree-relative paths a goal run protects (commit 10c): the edit tools refuse them, rule 6. An entry
     # ending in "/" protects everything under it.
     protected: tuple[str, ...] = ()
+    # ★ What the agent at work may write in the worktree (commit 18b), as policy.path_matches reads patterns: rule 6
+    # refuses anything else. None: nobody's work in particular, so the whole worktree.
+    writes: tuple[str, ...] | None = None
+    # The programs its role may run, a subset of daedalus.toml's (rule 7). None: whatever daedalus.toml allows, as for
+    # daedalus's own checks.
+    can_run: tuple[str, ...] | None = None
     # ★ Claude-facing (commit 13): daedalus-mcp builds every session with this set, so rule 8 refuses reads of
     # anything on the secrets deny list, and the listing tools leave such paths out.
     deny_secrets: bool = False

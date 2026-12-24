@@ -21,11 +21,23 @@ from daedalus.terminal import ledger, loop, planrun
 from daedalus.terminal.config import Config
 
 
+# Everything these tests' agents touch: a plan's agent may write only its task's files (commit 18b).
+FILES = ["src/x.py", "src/y.py", "tests/test_x.py", "tests/test_y.py", "tests/test_y2.py", "tests/conftest.py",
+         "pyproject.toml"]
+
+
 def task(tid="t1", **kw) -> dict:
-    base = {"id": tid, "summary": f"task {tid}", "files": ["src/x.py", "tests/test_x.py"],
+    base = {"id": tid, "agent": "backend", "goal": "green",
+            "after": [f"t{int(tid[1:]) - 1}"] if tid != "t1" else [], "summary": f"task {tid}", "files": FILES,
             "red_test": ["tests/test_x.py::test_x"], "done_when": "pytest -q",
             "max_iterations": 2, "budget_usd": 0.5}
     return {**base, **kw}
+
+
+def red_task(tid="t1", **kw) -> dict:
+    """The tests agent writes a failing test."""
+    return task(tid, **{"agent": "tests", "goal": "red", "files": ["tests/test_new.py"],
+                        "red_test": ["tests/test_new.py::test_new"], "done_when": "pytest -q tests/test_new.py", **kw})
 
 
 def make_plan(w, *tasks_, slug="mathx", approve=True):
@@ -393,6 +405,6 @@ def test_an_approved_plan_with_a_text_red_test_is_refused(proj, fake) -> None:
     text, n = re.subn(r"red_test: \[[^\]]*\]", "red_test: tests/test_x.py fails, then passes", note.read_text())
     assert n == 1
     note.write_text(text)
-    with pytest.raises(RunError, match="t1 has a text red_test: submitted before structured red tests; revise it"):
+    with pytest.raises(RunError, match="written before agent roles; ask Claude to revise it"):
         runner_for(proj, fake, UI(), Runner()).run("mathx")
     assert planruns.for_plan("alpha", p.id) is None

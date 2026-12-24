@@ -55,7 +55,9 @@ the project, in one call, which keeps usage down. The set is a soft boundary. Be
 it, use read_context's manifest and where_is to find what you need. Give a real reason for each outside read \
 (read_note and read_code take reason): it's logged, and Mohamed sees it. If a result starts with the \
 exploration-budget warning, ask Mohamed in chat whether to add those paths to the set. Read every existing \
-file a plan's task changes before submitting it: the server checks. Notes are addressed as \
+file a plan's task changes before submitting it: the server checks. Each task in a plan goes to one of the \
+project's agents, listed in read_context's manifest; give tasks that don't depend on each other to different \
+agents, so they can work at the same time. Notes are addressed as \
 vault:path/to/note.md (for example shared:practices/red-test-first.md) or by bare wikilink target \
 (red-test-first)."""
 
