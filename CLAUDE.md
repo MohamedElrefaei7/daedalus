@@ -2,6 +2,20 @@
 
 Daedalus is a personal knowledge-graph and agent system built on Obsidian. Each project gets a vault of markdown notes (goals, decisions, components, experiments, concepts, plans) that agents read before they act. Agents propose changes, and the human approves them or promotes them into accepted notes. A separate shared vault holds practices and lessons that apply across projects. Later commits build the CLI, the safety core, and the MCP server for Claude on top of these vaults.
 
+## Where Daedalus is going (commit 17.0)
+
+Daedalus is being overhauled. Today it feels like a chat wrapper around one agent. Mohamed wants several specialized, persistent agents working under one orchestrator, and he wants to **watch** them: which files each one reads and writes, and who is asking whom. The visual reference is `docs/design/workspace-prototype.html`: its layout, motion and wording are the reference; its data is made up, and **its colours are not final**.
+
+- **The goal:** see a project's life cycle through agents that work together, not through text.
+- **The first roster:** orchestrator, backend, tests. Mohamed adds more later, so a role is data (a note in the vault), never a hard-coded list.
+- **The orchestrator is the only agent Mohamed talks to.** Every other agent's window is view only. There's no separate general chat.
+- **Agents write working notes and logs without a click.** Three things always need Mohamed: design decisions the plan or precedent doesn't settle, additions to shared practices, and merges. Agents send those to the orchestrator, which condenses them for him.
+- **A condensed item always shows the facts behind it, written by the server** from the real records. The orchestrator's summary sits beside those facts and never replaces them. This is 16a's action-card rule carried over.
+- **The orchestrator can't message Claude.** Questions for Claude are saved, and Claude picks them up through `daedalus-mcp` when Mohamed next talks to it.
+- **Projects are general.** Nothing may assume a particular kind of project.
+
+★ **This is direction, not current behaviour.** In particular, agents writing working notes without a click is where Daedalus is going, not what it does: the path policy (the eight rules below) and the action cards stay exactly as they are until the commit that changes them, and that commit changes this file. The order is in `CONTEXT.md`'s Up Next (18 to 22).
+
 ## ★ Naming contract
 
 Every commit uses these names. Don't invent alternatives.
@@ -23,6 +37,9 @@ daedalus/
 ├── CONTEXT.md                # running log, key decisions, Up Next
 ├── pyproject.toml            # hatchling build, src/ layout; deps pyyaml, fastmcp (pinned), openai, keyring, prompt_toolkit, rich, markitdown (pinned, 4 local extras), fastapi, uvicorn, markdown-it-py, python-multipart
 ├── uv.lock
+├── docs/
+│   └── design/
+│       └── workspace-prototype.html  # commit 17.0: the workspace's visual reference (sample data, colours not final)
 ├── config/
 │   └── vaults.example.toml   # shape of ~/.config/daedalus/vaults.toml
 ├── scripts/

@@ -880,6 +880,14 @@ From Mohamed's 16e live check: 16e's automatic card worked (an inbox draft arriv
 - **Proved red** before each fix: the thread test (`[ProgrammingError('SQLite objects created in a thread can only be used in that same thread…')]`); the browser test (`'Searched the notes for “practice”: 0 hits: failed', '✗', 'internal error in search (ProgrammingError: …)'`); the refusal line (`assert 'created is set by the server' in 'scratch2:inbox/x.md: draft refused:'`).
 - **Step 4 done:** the redundant inbox draft, deleted in Obsidian, committed in scratch2 as `b3f1ab7` (that path only). The live check is complete.
 
+### 2026-12-24 — Commit 17.0: the direction (docs only)
+
+Daedalus is being overhauled from a chat wrapper around one agent into several specialized, persistent agents under one orchestrator, which Mohamed watches working. Commit 17 builds the part everything else draws from (17a, a recorded activity feed) and the first view of it (17b, the workspace).
+
+- The prototype Mohamed made is in the repo as `docs/design/workspace-prototype.html`: the reference for layout, motion and wording. Its data is made up and its colours aren't final.
+- CLAUDE.md has a new section, "Where Daedalus is going": the goal, the first roster (orchestrator, backend, tests; a role is a vault note, never a hard-coded list), the orchestrator as the only agent Mohamed talks to, what always needs Mohamed (undecided design decisions, shared practices, merges), condensed items that always carry the server's facts, saved questions for Claude, and projects being general. It says that free working notes are direction, not current behaviour: the path policy and the cards are unchanged until the commit that changes them.
+- Up Next is now the overhaul's order, 18 to 22 and Later; the older items are under "Carried over".
+
 ## Key decisions
 
 - ★ **One command layer, two front ends** (commit 14a). Every slash command is registered once in `daedalus.app.commands` and reaches a screen only through `emit`, `confirm` and `stream`; the REPL and the browser dispatch through the same registry, and a parity test fails if either accepts a command the other doesn't.
@@ -1055,7 +1063,16 @@ From Mohamed's 16e live check: 16e's automatic card worked (an inbox draft arriv
 
 ## Up Next
 
-The build plan is complete; review Up Next.
+The overhaul (commit 17.0; direction in CLAUDE.md, "Where Daedalus is going"), in this order:
+
+1. **18:** agent roles as vault notes, and several agents at once, each in its own worktree.
+2. **19:** the orchestrator, messages between agents, free working notes, and the condensed list for Mohamed.
+3. **20:** the Plans page, with runs and merging inside it, and saved questions for Claude.
+4. **21:** lint fixed by the agents themselves; context chosen from the graph; the old page removed.
+5. **22:** a real project, start to finish.
+6. **Later:** a frontend agent, which needs JavaScript support in the sandbox and in the "done" checks. Also a better graph layout, and possibly agents that move.
+
+### Carried over
 
 Lint fix proposals, with a source of their own (lint finds; today Mohamed fixes by hand in Obsidian).
 
