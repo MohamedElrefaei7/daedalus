@@ -878,7 +878,7 @@ From Mohamed's 16e live check: 16e's automatic card worked (an inbox draft arriv
 - **Found: a draft refusal's chat line said only "draft refused:".** `DraftInvalid`'s first line is its header, with each reason on its own line, and `describe.tool_line` (and the log's line) kept the first line only. DeepSeek got the whole text and fixed the draft on its next call; Mohamed couldn't see why. Now `describe.failure_line` puts the whole refusal on one line (300 characters in the chat, 400 in `ui.log`). The reason for that refusal isn't recoverable: neither line recorded it.
 - **Tests:** 1358 by default (1355 before): `test_the_index_works_from_any_thread` (tests/core/test_search.py), `test_a_refusals_line_says_why` and `test_search_works_on_every_turn` (tests/web/test_browser_text.py; it opens the index from the test's thread first, since a finished worker's thread id can be reused by the next one and the test then proved nothing).
 - **Proved red** before each fix: the thread test (`[ProgrammingError('SQLite objects created in a thread can only be used in that same thread…')]`); the browser test (`'Searched the notes for “practice”: 0 hits: failed', '✗', 'internal error in search (ProgrammingError: …)'`); the refusal line (`assert 'created is set by the server' in 'scratch2:inbox/x.md: draft refused:'`).
-- **Still open from the live check:** step 4's commit. `inbox/consequences-cli-parses-each-operand.md` is deleted in Obsidian but not yet committed in scratch2.
+- **Step 4 done:** the redundant inbox draft, deleted in Obsidian, committed in scratch2 as `b3f1ab7` (that path only). The live check is complete.
 
 ## Key decisions
 
