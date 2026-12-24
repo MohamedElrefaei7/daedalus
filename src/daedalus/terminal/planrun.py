@@ -42,7 +42,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from daedalus.core import goals, planruns, plans, queue, worktree
+from daedalus.core import activity, goals, planruns, plans, queue, worktree
 from daedalus.core.goals import Goal, GoalError
 from daedalus.core.planruns import PlanRun, PlanTask, RunError
 from daedalus.core.policy import PolicyError, check_argv
@@ -286,7 +286,8 @@ class PlanRunner:
         wt = Path(run.worktree_path)
         self.ui.say(f"Final gate: the full suite (`pytest -q`) on {run.branch} …", "bold")
         try:
-            result = self.loop.runner(replace(self.session, worktree=wt), list(FINAL_SUITE), wt)
+            with activity.acting("coder", self.session, plan_run=run.id):
+                result = self.loop.runner(replace(self.session, worktree=wt), list(FINAL_SUITE), wt)
         except (PolicyError, SandboxError) as e:
             return f"the full suite couldn't run on {run.branch}: {e}", ""
         output = result.stdout_tail + (("\n" + result.stderr_tail) if result.stderr_tail.strip() else "")
@@ -331,9 +332,10 @@ class PlanRunner:
 
     def run_task(self, run: PlanRun, goal: Goal, t: PlanTask, f: dict,
                  earlier: set[str] = frozenset()) -> tuple[str, str | None, str | None]:
-        if t.run_id is None:
-            return self._start_task(run, goal, t, f, earlier)
-        return self._resume_task(run, goal, t)
+        with activity.acting("coder", self.session, plan_run=run.id, task=t.task_id):
+            if t.run_id is None:
+                return self._start_task(run, goal, t, f, earlier)
+            return self._resume_task(run, goal, t)
 
     def _stop(self, run: PlanRun, t: PlanTask, status: str, reason: str, text: str) -> tuple[str, str, str]:
         planruns.set_task(run.id, t.task_id, status=status, stop_reason=reason, text=text, ended_at=queue._now())
@@ -709,6 +711,8 @@ def task_summary(session: Session, t: PlanTask, limits: dict[str, Any] | None = 
     return out
 
 
+@activity.recorded("read_runs", lambda s, plan_ref=None: (
+    ("plan", plan_ref) if plan_ref else ("folder", f"{s.active}:plans/")))
 def read_runs(session: Session, plan_ref: str | None = None) -> dict[str, Any]:
     """How a plan run went, as JSON for Claude (and /runs), at most 12,000 characters."""
     reconcile_merged(session)

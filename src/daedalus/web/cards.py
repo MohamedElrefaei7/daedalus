@@ -25,7 +25,7 @@ import threading
 from typing import TYPE_CHECKING, Any
 
 from daedalus.app import acts, commands
-from daedalus.core import queue
+from daedalus.core import activity, queue
 from daedalus.terminal.agent import AWAITING, ToolOutcome, cap_result
 
 from . import protocol as p
@@ -99,12 +99,18 @@ class Actor:
             return ToolOutcome("act", data, False, f"act {command}: " + "; ".join(errors) + ". Nothing ran.")
         app = self.server.app
         if act.tier == "free":
-            ok, text = acts.run_free(app, act, args, self.server.registry)
+            with activity.action(app.session, "act", "command", command, command.replace("_", " "),
+                                 through=True) as span:  # what the command reads is recorded too, as DeepSeek's
+                ok, text = acts.run_free(app, act, args, self.server.registry)
+                span.outcome = "ok" if ok else "refused"
             result = {"command": command, "ok": ok, "output": text}
             return ToolOutcome("act", data, ok, cap_result(json.dumps(result, ensure_ascii=False)), result=result)
         # ★ A card act: prepared and shown, never run here. Only Mohamed's click runs it (Desk.respond).
         try:
-            card = acts.prepare_card(app, act, args, note, queue.new_id(), self.server.clock())
+            with activity.action(app.session, "card", "agent", "mohamed", command.replace("_", " ")) as span:
+                span.outcome = "refused"
+                card = acts.prepare_card(app, act, args, note, queue.new_id(), self.server.clock())
+                span.outcome = "ok"
         except acts.ActRefused as e:
             return ToolOutcome("act", data, False, f"act {command}: {e}. No card was made.")
         self.server.desk.open(card)

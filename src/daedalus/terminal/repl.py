@@ -25,7 +25,7 @@ from daedalus import secrets
 from daedalus.app import commands, frontend
 from daedalus.app.commands import CONTEXT_SUBCOMMANDS, HELP  # noqa: F401  (re-exported for tests and docs)
 from daedalus.app.state import App, LoopView  # noqa: F401
-from daedalus.core import queue
+from daedalus.core import activity, queue
 from daedalus.core.registry import RegistryError
 from daedalus.core.session import Session
 from daedalus.core.state import StateError, load_session, set_active
@@ -296,6 +296,10 @@ def main(argv: list[str] | None = None, *, transport=None, read_line: Callable[.
         from daedalus.lint_cli import main as lint_main
 
         return lint_main(argv[1:])
+    if argv[:1] == ["activity"]:  # `daedalus activity [project] [--follow]` (commit 17a): the feed, as sentences
+        from daedalus.activity_cli import main as activity_main
+
+        return activity_main(argv[1:])
     parser = argparse.ArgumentParser(prog="daedalus", description="The Daedalus terminal.")
     parser.add_argument("project", nargs="?", help="make this the active project first")
     parser.add_argument("--registry", help=argparse.SUPPRESS)
@@ -321,6 +325,7 @@ def main(argv: list[str] | None = None, *, transport=None, read_line: Callable[.
         return fail(secrets.missing_key_message("deepseek"))  # before any client exists: nothing is sent
 
     undo_logging = setup_logging()
+    activity.startup()
     ds = DeepSeek(key, transport=transport)
     try:
         repl = Repl(session, cfg, ds, out, registry_path=args.registry, state_path=args.state)

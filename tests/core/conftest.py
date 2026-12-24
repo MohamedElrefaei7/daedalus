@@ -20,7 +20,7 @@ from typing import Any
 import pytest
 import yaml
 
-from daedalus.core import index, queue
+from daedalus.core import activity, index, queue
 from daedalus.core.registry import Registry, load_registry
 from daedalus.core.schema import SCHEMA
 from daedalus.core.session import Session
@@ -121,12 +121,22 @@ def _spawned_git(init):
     return wrapped
 
 
+def unknown_events() -> list[str]:
+    with activity._reading() as con:
+        return [] if con is None else [r[0] for r in con.execute(
+            "SELECT kind || ': ' || label FROM events WHERE agent = ? AND phase = 'start'", (activity.UNKNOWN,))]
+
+
 @pytest.fixture(autouse=True)
-def state_root(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
+def state_root(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
     """A fresh queue (and write lock) per test, so tests never touch ~/.local/state."""
     root = tmp_path_factory.mktemp("state")
     monkeypatch.setattr(queue, "STATE_ROOT", root)
     yield root
+    # ★ Commit 17a: through a front end, somebody is always acting. Core tests call the core directly, so no one is.
+    lost = unknown_events() if request.node.path.parent.name in ("web", "mcp") else []
+    activity.close()
+    assert not lost, f"actions ran with no agent set: {lost}"
     shutil.rmtree(root, ignore_errors=True)  # here, in this worker, not in one long pass when the run ends
 
 

@@ -26,8 +26,9 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Protocol
 
 from daedalus import toolset
+from daedalus.app import describe
 from daedalus.app.describe import failure_line
-from daedalus.core import tools
+from daedalus.core import activity, tools
 from daedalus.core.schema import DESIGN_CATEGORIES
 from daedalus.core.session import Session
 
@@ -146,6 +147,8 @@ def tools_for(profile: str) -> list[dict[str, Any]]:
 # The tools arrays, built once in a fixed order: they're part of the cached prefix.
 TOOLSETS: dict[str, list[dict[str, Any]]] = {profile: tools_for(profile) for profile in PROFILES}
 TOOLS = TOOLSETS["chat"]
+# Who a profile's conversation is in the activity feed (commit 17a), unless a loop around it already said.
+FEED_NAMES = {"chat": "orchestrator", "ui": "orchestrator", "coder": "coder", "picker": "picker"}
 PROPOSING = ("propose_note", "propose_edit", "propose_lesson", "ask_user")
 DRAFTING = ("propose_note", "propose_edit", "propose_lesson")  # commit 16e: in the browser, each gets its card
 ENDS_TURN = ("ask_user", "report_already_satisfied")
@@ -324,9 +327,10 @@ class Agent:
 
     def one_shot(self, system: str, user: str) -> str:
         """One metered call outside the conversation, with no tools: it can't act, and history is untouched."""
-        reply, reading = metered_call(self.ds, self.meter, self.cfg, self.session_id,
-                                      [{"role": "system", "content": system}, {"role": "user", "content": user}],
-                                      None, run_id=self.run_id, run_cap=self.run_cap)
+        with activity.acting_unless_set(FEED_NAMES[self.profile], self.session):
+            reply, reading = metered_call(self.ds, self.meter, self.cfg, self.session_id,
+                                          [{"role": "system", "content": system}, {"role": "user", "content": user}],
+                                          None, run_id=self.run_id, run_cap=self.run_cap)
         log.info("session %s one-shot call: %s", self.session_id, render(reading))
         return reply.content.strip()
 
@@ -339,6 +343,10 @@ class Agent:
         If anything raises (a cap, an API error, an interrupt), the turn is
         rolled back out of history so the next turn starts clean.
         """
+        with activity.acting_unless_set(FEED_NAMES[self.profile], self.session):
+            return self._turn(text, events)
+
+    def _turn(self, text: str, events: Events | None) -> TurnResult:
         ev = events or Events()
         mark = len(self.history)
         self.history.append({"role": "user", "content": text})
@@ -368,11 +376,12 @@ class Agent:
                                              NOT_RUN_CLAIM if claimed is not None else
                                              NOT_RUN_CARD if carded.get("status") == AWAITING else NOT_RUN_PICK})
                         continue
-                    if self.actor is not None and call.name in self.actor.names():
-                        outcome = self.actor.run(call.name, call.arguments)
-                    else:
-                        outcome = run_tool(self.session, call.name, call.arguments, self.profile, self.edit_log,
-                                           self.claims)
+                    with activity.tool_call() as acted:
+                        if self.actor is not None and call.name in self.actor.names():
+                            outcome = self.actor.run(call.name, call.arguments)
+                        else:
+                            outcome = run_tool(self.session, call.name, call.arguments, self.profile, self.edit_log,
+                                               self.claims)
                     for_model = getattr(self.actor, "for_model", None)
                     if for_model is not None:
                         outcome.text = for_model(outcome.text)
@@ -381,6 +390,8 @@ class Agent:
                                          | {"argv": outcome.args.get("argv")})
                     log.info("session %s %s %s", self.session_id, tool_label(outcome.name, outcome.args),
                              "ok" if outcome.ok else f"refused: {failure_line(outcome.text, 400)}")
+                    activity.result(acted, self.session, outcome.name, describe.tool_result(
+                        outcome.name, outcome.args, outcome.ok, outcome.result, outcome.text), outcome.ok)
                     ev.tool(outcome)
                     self.tool_calls += 1
                     if outcome.ok and outcome.name in PROPOSING and outcome.result:
@@ -402,7 +413,8 @@ class Agent:
                 if drafts and drafted is not None:
                     # ★ Commit 16e: what this round drafted gets its cards now, and the turn ends, as with any card.
                     # The cards are the server's (apply_proposal's), never DeepSeek's; only Mohamed's click applies.
-                    carded = drafted(drafts) or carded
+                    with activity.quiet():
+                        carded = drafted(drafts) or carded
                 if asked is not None:  # no further model call this turn
                     ev.asked(asked)
                     return TurnResult(reply.content, rounds, False, asked)

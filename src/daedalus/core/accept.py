@@ -28,7 +28,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import gate, notes, queue, tools
+from . import activity, gate, notes, queue, tools
 from .apply import Change, apply, apply_changes, repo_for, vault_root
 from .errors import DraftInvalid, ProposalError
 from .policy import Op, authorize
@@ -151,6 +151,7 @@ def question_note(question: str, category: str, options: list[str], context_refs
             f"{numbered}\n\n## Context\n\n{context}\n\n{why}\n\n## Answer\n")
 
 
+@activity.recorded("ask_user", lambda s, source, question, *a, **k: ("agent", "mohamed", question))
 def ask_user(session: Session, source: str, question: str, category: str, options: list[str],
              context_refs: list[str]) -> Asked:
     """Propose a question note into the active project's questions/; the caller ends the agent's turn."""

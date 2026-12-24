@@ -110,6 +110,20 @@ class ToolCall(Message):
 
 
 @dataclass(frozen=True)
+class Activity(Message):
+    """The activity feed (commit 17a). A tab gets a ``snapshot`` first (the spans open now and the last events), then
+    every event after ``last``, each once. ``behind``: this server's own events aren't reaching the file."""
+
+    TYPE: ClassVar[str] = "activity"
+    project: str
+    snapshot: bool
+    events: list[dict]  # core.activity.COLUMNS, oldest first
+    open: list[dict]  # a snapshot's open spans, each its start event; empty otherwise
+    last: int
+    behind: bool
+
+
+@dataclass(frozen=True)
 class Meter(Message):
     """The session meter (``meter.session_meter``): the same numbers as the REPL's, never counted here."""
 
@@ -360,7 +374,7 @@ SERVER: dict[str, type[Message]] = {c.TYPE: c for c in (Hello, Token, Usage, Mes
                                                          ConfirmRequest, ConfirmDone, Status, Error, Notice,
                                                          ContextChanged, ReadsChanged, PlansChanged, ActionDone,
                                                          RunProgress, RunsChanged, Card, CardDone, PickerProgress,
-                                                         PickerDone, Said, DraftsWaiting)}
+                                                         PickerDone, Said, DraftsWaiting, Activity)}
 CLIENT: dict[str, type[Message]] = {c.TYPE: c for c in (Auth, Say, Command, ConfirmResponse, Cancel, Action,
                                                          CardResponse, PickerAsk, ShowDrafts)}
 

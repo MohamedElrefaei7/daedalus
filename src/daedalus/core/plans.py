@@ -45,7 +45,7 @@ from typing import Any
 
 import yaml
 
-from . import context, gate, notes, planruns, queue, schema, tools
+from . import activity, context, gate, notes, planruns, queue, schema, tools
 from .apply import repo_for
 from .errors import DraftInvalid, ProposalError
 from .policy import Authorized, Op, PolicyError, authorize, check_argv
@@ -668,6 +668,7 @@ def read_before_plan_errors(session: Session, tasks: Any, read: set[str]) -> lis
     return errors
 
 
+@activity.recorded("submit_plan", lambda s, source, slug, *a, **k: ("plan", slug))
 def submit(session: Session, source: str, slug: str, frontmatter: Any, body: Any,
            session_cap_usd: float | None = None, *, context_used: list[dict[str, Any]] | None = None,
            read_paths: set[str] | None = None,
@@ -697,6 +698,7 @@ def submit(session: Session, source: str, slug: str, frontmatter: Any, body: Any
     return Submitted(proposal=p, slug=slug, version=1)
 
 
+@activity.recorded("revise_plan", lambda s, source, plan_ref, *a, **k: ("plan", plan_ref))
 def revise(session: Session, source: str, plan_ref: str, frontmatter: Any, body: Any,
            session_cap_usd: float | None = None, *, context_used: list[dict[str, Any]] | None = None,
            read_paths: set[str] | None = None,
@@ -808,6 +810,7 @@ def _version_dict(v: Version) -> dict[str, Any]:
             "supersedes": v.supersedes, "updated_at": v.updated_at}
 
 
+@activity.recorded("plan_status", lambda s, plan_ref: ("plan", plan_ref))
 def status(session: Session, plan_ref: str) -> dict[str, Any]:
     """The named version's status, its rejection reason if any, and the whole version chain."""
     slug, v = resolve(session, plan_ref)
@@ -833,6 +836,7 @@ def summary_of(p: queue.Proposal) -> dict[str, Any]:
     }
 
 
+@activity.recorded("list_plans", lambda s: ("folder", f"{s.active}:plans/"))
 def list_plans(session: Session) -> dict[str, Any]:
     """Pending and approved plans in the active project, plus rejected ones not yet revised."""
     pending, rejected = [], []

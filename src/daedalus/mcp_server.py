@@ -33,7 +33,8 @@ from fastmcp.exceptions import ToolError
 from pydantic import Field
 
 from daedalus import toolset
-from daedalus.core import context, queue
+from daedalus.app import describe as sentences
+from daedalus.core import activity, context, queue
 from daedalus.core.state import load_session
 from daedalus.terminal.config import load_config
 
@@ -64,15 +65,31 @@ refusal = toolset.refusal
 Reason = Annotated[str | None, Field(description=toolset.REASON_DESCRIPTION)]
 
 
-def _tool_errors(name: str) -> Callable[[F], F]:
-    """Turn every refusal into a tool error; the server never crashes on one."""
+def _tool_errors(name: str, session: Callable[[], Any]) -> Callable[[F], F]:
+    """Turn every refusal into a tool error; the server never crashes on one. Each call is Claude's in the activity
+    feed, with its result as one sentence, never what it read."""
+
+    def told(calls: list, kwargs: dict[str, Any], ok: bool, result: Any, text: str, outcome: str = "ok") -> None:
+        try:
+            body = sentences.tool_result(name, kwargs, ok, result if isinstance(result, dict) else None, text)
+            activity.result(calls, None if calls or ok else session(), name, body, ok, outcome)
+        except Exception:  # noqa: BLE001 - the feed never stops an agent
+            log.debug("couldn't record the result of %s", name, exc_info=True)
 
     def wrap(fn: F) -> F:
         @functools.wraps(fn)
         def inner(*args: Any, **kwargs: Any) -> Any:
             log.info("call %s %s", name, _brief(kwargs))
             try:
-                return fn(*args, **kwargs)
+                with activity.acting(SOURCE), activity.tool_call() as calls:
+                    try:
+                        result = fn(*args, **kwargs)
+                    except Exception as e:
+                        told(calls, kwargs, False, None, toolset.error_text(e) or type(e).__name__,
+                             activity.outcome_of(e))
+                        raise
+                    told(calls, kwargs, True, result, "")
+                return result
             except ToolError:
                 raise
             except Exception as e:
@@ -117,55 +134,55 @@ def build_server(registry_path: str | os.PathLike[str] | None = None,
 
     @mcp.tool(name="get_scope", description=describe("get_scope") + (
         " The scope follows the user's current project, so it can change between calls."))
-    @_tool_errors("get_scope")
+    @_tool_errors("get_scope", session)
     def get_scope() -> dict[str, Any]:
         return toolset.get_scope(session())
 
     @mcp.tool(name="list_notes", description=describe("list_notes"))
-    @_tool_errors("list_notes")
+    @_tool_errors("list_notes", session)
     def list_notes(folder: str | None = None, type: str | None = None, status: str | None = None) -> dict[str, Any]:
         return toolset.list_notes(session(), folder, type, status)
 
     @mcp.tool(name="read_note", description=describe("read_note"))
-    @_tool_errors("read_note")
+    @_tool_errors("read_note", session)
     def read_note(ref: str, reason: Reason = None) -> dict[str, Any]:
         return toolset.read_note(session(), ref, reason, reader)
 
     @mcp.tool(name="search", description=describe("search"))
-    @_tool_errors("search")
+    @_tool_errors("search", session)
     def search(query: str, limit: int = 20) -> dict[str, Any]:
         return toolset.search(session(), query, limit)
 
     @mcp.tool(name="backlinks", description=describe("backlinks"))
-    @_tool_errors("backlinks")
+    @_tool_errors("backlinks", session)
     def backlinks(ref: str) -> dict[str, Any]:
         return toolset.backlinks(session(), ref)
 
     @mcp.tool(name="list_files", description=describe("list_files"))
-    @_tool_errors("list_files")
+    @_tool_errors("list_files", session)
     def list_files(subdir: str = "") -> dict[str, Any]:
         return toolset.list_files(session(), subdir)
 
     @mcp.tool(name="read_code", description=describe("read_code"))
-    @_tool_errors("read_code")
+    @_tool_errors("read_code", session)
     def read_code(rel_path: str, start_line: int | None = None, end_line: int | None = None,
                   reason: Reason = None) -> dict[str, Any]:
         return toolset.read_code(session(), rel_path, start_line, end_line, reason, reader)
 
     @mcp.tool(name="propose_note", description=describe("propose_note"))
-    @_tool_errors("propose_note")
+    @_tool_errors("propose_note", session)
     def propose_note(rel_path: str, content: str, summary: str, vault: str | None = None) -> dict[str, Any]:
         result = toolset.propose_note(session(), SOURCE, rel_path, content, summary, vault)
         log.info("proposed %s -> %s:%s", result["id"], result["vault"], result["rel_path"])
         return result
 
     @mcp.tool(name="find_precedent", description=describe("find_precedent"))
-    @_tool_errors("find_precedent")
+    @_tool_errors("find_precedent", session)
     def find_precedent(topic: str, category: str | None = None) -> dict[str, Any]:
         return toolset.find_precedent(session(), topic, category, asker=SOURCE)
 
     @mcp.tool(name="read_context", description=describe("read_context"))
-    @_tool_errors("read_context")
+    @_tool_errors("read_context", session)
     def read_context() -> dict[str, Any]:
         result = toolset.read_context(session(), reader)
         log.info("read_context %s: window %s, %d files, %d chars", result["project"], result["window"],
@@ -173,36 +190,36 @@ def build_server(registry_path: str | os.PathLike[str] | None = None,
         return result
 
     @mcp.tool(name="where_is", description=describe("where_is"))
-    @_tool_errors("where_is")
+    @_tool_errors("where_is", session)
     def where_is(query: str) -> dict[str, Any]:
         return toolset.where_is(session(), query)
 
     @mcp.tool(name="submit_plan", description=describe("submit_plan"))
-    @_tool_errors("submit_plan")
+    @_tool_errors("submit_plan", session)
     def submit_plan(slug: str, frontmatter: dict[str, Any], body: str) -> dict[str, Any]:
         result = toolset.submit_plan(session(), SOURCE, slug, frontmatter, body, session_cap(), reader)
         log.info("submit_plan %s: %s", slug, result.get("id") or f"invalid, {len(result.get('errors', []))} errors")
         return result
 
     @mcp.tool(name="revise_plan", description=describe("revise_plan"))
-    @_tool_errors("revise_plan")
+    @_tool_errors("revise_plan", session)
     def revise_plan(plan_ref: str, frontmatter: dict[str, Any], body: str) -> dict[str, Any]:
         result = toolset.revise_plan(session(), SOURCE, plan_ref, frontmatter, body, session_cap(), reader)
         log.info("revise_plan %s: %s", plan_ref, result.get("id") or f"invalid, {len(result.get('errors', []))} errors")
         return result
 
     @mcp.tool(name="plan_status", description=describe("plan_status"))
-    @_tool_errors("plan_status")
+    @_tool_errors("plan_status", session)
     def plan_status(plan_ref: str) -> dict[str, Any]:
         return toolset.plan_status(session(), plan_ref)
 
     @mcp.tool(name="list_plans", description=describe("list_plans"))
-    @_tool_errors("list_plans")
+    @_tool_errors("list_plans", session)
     def list_plans() -> dict[str, Any]:
         return toolset.list_plans(session())
 
     @mcp.tool(name="read_runs", description=describe("read_runs"))
-    @_tool_errors("read_runs")
+    @_tool_errors("read_runs", session)
     def read_runs(plan_ref: str | None = None) -> dict[str, Any]:
         return toolset.read_runs(session(), plan_ref)
 
@@ -241,6 +258,7 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
 
     setup_logging(Path(os.path.expanduser(args.log_file)) if args.log_file else default_log_path())
+    activity.startup()
     server = build_server(args.registry, args.state, args.config)
     log.info("daedalus-mcp starting (pid %d)", os.getpid())
     try:

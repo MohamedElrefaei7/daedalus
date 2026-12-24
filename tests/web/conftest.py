@@ -31,6 +31,7 @@ gworld = core_conftest.gworld
 
 from fakes import FakeDeepSeek, MemoryKeyring  # noqa: E402
 
+from daedalus.core import activity  # noqa: E402
 from daedalus.terminal import obsidian  # noqa: E402
 
 
@@ -55,6 +56,14 @@ def no_real_obsidian(monkeypatch):
     import webbrowser
 
     monkeypatch.setattr(webbrowser, "open", lambda *a, **k: (_ for _ in ()).throw(AssertionError("a real browser")))
+
+
+@pytest.fixture(autouse=True)
+def the_test_is_mohamed():
+    """What a test does itself is set-up, like Mohamed's own work. A reply or a command runs in the server's worker
+    thread, which inherits none of this, so core_conftest.state_root still catches one with no agent set."""
+    with activity.mohamed():
+        yield
 
 
 @pytest.fixture

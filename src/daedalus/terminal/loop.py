@@ -34,6 +34,7 @@ after a restart. Merging stays your command (/wt merge).
 from __future__ import annotations
 
 import datetime as dt
+import functools
 import json
 import os
 import re
@@ -43,7 +44,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Callable, Protocol
 
-from daedalus.core import goals, queue, tools, worktree
+from daedalus.core import activity, goals, queue, tools, worktree
 from daedalus.core.goals import Baseline, Counts, Goal, GoalError
 from daedalus.core.session import Session
 from daedalus.sandbox import runner as sandbox_runner
@@ -295,6 +296,20 @@ def iteration_view(state: dict, r: dict, session: Session) -> dict[str, Any]:
     }
 
 
+def _as_coder(fn: Callable) -> Callable:
+    """A Loop method whose first argument is the run's state (or, for ``start``, a goal): the coder does it, in the
+    state's plan run and task, and while it iterates, in that iteration (``core.activity``)."""
+
+    @functools.wraps(fn)
+    def inner(self: "Loop", first: Any, *args: Any, **kwargs: Any) -> Any:
+        state = first if isinstance(first, dict) else {}
+        with activity.acting("coder", self.session, plan_run=state.get("plan_run"), task=state.get("task_id"),
+                             iteration=state.get("next") if fn.__name__ == "iterate" else None):
+            return fn(self, first, *args, **kwargs)
+
+    return inner
+
+
 class Loop:
     def __init__(self, session: Session, ds: DeepSeek, cfg: Config, session_id: str, ui: LoopUI,
                  meter: Meter | None = None, runner: Runner | None = None) -> None:
@@ -392,6 +407,7 @@ class Loop:
         return {"suite_node_ids": list(parsed.node_ids), "suite_collection_errors": list(parsed.errors),
                 "suite_error": None}
 
+    @_as_coder
     def begin(self, state: dict, baseline: dict, output: str) -> dict:
         """Record the baseline, say it, and run the iterations."""
         state["baseline"] = baseline
@@ -400,6 +416,7 @@ class Loop:
         self.ui.say(f"  baseline: {baseline_text(baseline)}", "dim")
         return self.go(state)
 
+    @_as_coder
     def start(self, ref: str) -> dict:
         goal, _ = self.prepare(ref)
         made = worktree.create(self.session, goal.slug)
@@ -445,6 +462,7 @@ class Loop:
             return "satisfied"
         return None
 
+    @_as_coder
     def continue_run(self, state: dict, guidance: str | None = None) -> dict:
         """Resume a paused or stopped run from its saved state (its baseline is the one in ``state``)."""
         last = state["iterations"][-1] if state["iterations"] else None
@@ -611,6 +629,7 @@ class Loop:
         path = self.session.active_vault / "logs" / f"{state['goal_slug']}-{nn:02d}.md"
         return path.read_text("utf-8") if path.is_file() else f"(log {nn:02d} is missing)"
 
+    @_as_coder
     def iterate(self, state: dict) -> str:
         """One iteration. Returns "ok", "paused", or "finished" (a cap stopped the run)."""
         n = state["next"]

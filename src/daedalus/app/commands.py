@@ -20,7 +20,7 @@ from typing import Any, Callable
 
 import yaml
 
-from daedalus.core import accept, context, notes, plans, queue, worktree
+from daedalus.core import accept, activity, context, notes, plans, queue, worktree
 from daedalus.core.apply import apply, diff, is_plan_proposal, pending, reject
 from daedalus.core.goals import GoalError
 from daedalus.core.ingest import ingest
@@ -150,7 +150,8 @@ def dispatch(app: App, line: str, registry: dict[str, Command] | None = None) ->
         if found is None:
             app.say(f"unknown command {name}; /help lists them", "yellow")
             return None
-        return found.run(app, Args(name, rest.strip()))
+        with activity.mohamed():  # his command, unless an agent's act is what runs it
+            return found.run(app, Args(name, rest.strip()))
     except PolicyError as e:
         app.say(f"error: {refusal(e)}", "red")
     except worktree.MergeConflict as e:

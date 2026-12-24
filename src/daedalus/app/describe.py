@@ -524,3 +524,108 @@ def tool_line(name: str, args: dict[str, Any], ok: bool, result: dict[str, Any] 
         return {"text": f"{verb}: failed", "mark": MARK_FAILED, "detail": failure_line(text)}
     line, mark = _done_line(name, args, result)
     return {"text": line, "mark": mark, "detail": ""}
+
+
+# The activity feed (commit 17a): what an agent is doing right now --------------------------------------------
+
+_NOUNS = {"decisions": "decision", "concepts": "concept", "components": "component", "practices": "practice",
+          "lessons": "lesson", "questions": "question", "plans": "plan", "logs": "log", "goals": "goal",
+          "experiments": "experiment", "sources": "source", "inbox": "draft"}
+
+
+def note_name(target: str | None) -> str:
+    """A note in words: ``alpha:concepts/search-contract.md`` is "the search contract concept"."""
+    rel = str(target or "").rpartition(":")[2]
+    if not rel or rel.startswith("("):
+        return "a note outside the project" if rel else "a note"
+    folder, _, file = rel.rpartition("/")
+    stem = file.removesuffix(".md")
+    if not folder and stem.isupper():
+        return file if file.endswith(".md") else stem
+    words = stem.removeprefix("q-").replace("-", " ").replace("_", " ").strip() or stem
+    noun = _NOUNS.get(folder.split("/")[0], "note")
+    return f"the {words if len(words) <= 60 else words[:59] + '…'} {noun}"
+
+
+def _folder_name(target: str | None) -> str:
+    vault, colon, rel = str(target or "").rpartition(":")
+    rel = rel.strip("/")
+    if not colon:
+        return rel if rel and rel != "." else "the code"
+    return f"{vault}'s {rel}" if rel else f"{vault}'s notes"
+
+
+# One sentence for each of core.activity.ACTIONS, from its target and its detail (a query, a folder, a command).
+DOING = {
+    "read_note": lambda t, d: f"Reading {note_name(t)}",
+    "read_code": lambda t, d: f"Reading {t}",
+    "read_head": lambda t, d: f"Reading the start of {t}",
+    "read_context": lambda t, d: "Reading the context set",
+    "plan_status": lambda t, d: f"Checking how the {t} plan stands",
+    "list_plans": lambda t, d: "Looking at the plans",
+    "read_runs": lambda t, d: "Reading how the plan runs went",
+    "list_files": lambda t, d: f"Listing the files in {_folder_name(t)}",
+    "find_files": lambda t, d: f"Looking for files named {_quoted(d)}",
+    "code_links": lambda t, d: f"Looking up the code behind {note_name(t)}",
+    "list_notes": lambda t, d: f"Listing {_folder_name(t)}",
+    "search": lambda t, d: f"Searching the notes for {_quoted(d)}",
+    "search_code": lambda t, d: f"Searching the code for {_quoted(d)}",
+    "backlinks": lambda t, d: f"Looking up what links to {note_name(t)}",
+    "find_precedent": lambda t, d: f"Looking for precedent on {_quoted(d)}",
+    "where_is": lambda t, d: f"Finding where {_quoted(d)} is",
+    "propose_note": lambda t, d: f"Drafting {note_name(t)}",
+    "propose_edit": lambda t, d: f"Drafting an edit to {note_name(t)}",
+    "propose_context": lambda t, d: "Choosing what Claude should see",
+    "submit_plan": lambda t, d: f"Submitting the {t} plan",
+    "revise_plan": lambda t, d: f"Revising the {t} plan",
+    "write_log": lambda t, d: f"Writing {note_name(t)}",
+    "edit_code": lambda t, d: f"Editing {t}",
+    "write_code": lambda t, d: f"Writing {t}",
+    "delete_code": lambda t, d: f"Deleting {t}",
+    "ask_user": lambda t, d: f"Asking you: {_quoted(d, 100)}",
+    "card": lambda t, d: f"Putting up a card to {d}",
+    "run": lambda t, d: f"Running `{t}`",
+    "lint": lambda t, d: "Running lint",
+    "say": lambda t, d: "Thinking",
+    "get_scope": lambda t, d: "Checking what's in scope",
+    "act": lambda t, d: f"Running {d}",
+    "report_already_satisfied": lambda t, d: "Saying the task is already done",
+    "failed_call": lambda t, d: f"Tried {d}",
+}
+
+
+def doing(name: str, target: str | None, detail: str = "") -> str:
+    return one_line(DOING[name](target, detail))
+
+
+OUTCOME_WORDS = {"ok": "done", "refused": "refused", "failed": "failed"}
+
+
+def tool_result(name: str, args: dict[str, Any], ok: bool, result: dict[str, Any] | None, text: str) -> str:
+    """A tool call's transcript body: the chat's own line, then a run's last lines or an edit's changed lines."""
+    line = tool_line(name, args, ok, result, text)
+    out = [f"{line['mark']} {line['text']}"]
+    if line["detail"]:
+        out.append(line["detail"])
+    if ok and name == "run":
+        out += str((result or {}).get("stdout_tail") or "").rstrip("\n").splitlines()[-12:]
+    elif ok and name == "edit_code":
+        out += changed_lines(str(args.get("old", "")), str(args.get("new", "")))
+    elif ok and name == "write_code":
+        out += changed_lines("", str(args.get("content", "")))
+    return "\n".join(out)
+
+
+def changed_lines(old: str, new: str) -> list[str]:
+    import difflib
+
+    diff = difflib.unified_diff(old.splitlines(), new.splitlines(), lineterm="", n=1)
+    return [d for d in diff if not d.startswith(("---", "+++", "@@"))]
+
+
+def activity_line(e: dict[str, Any]) -> str:
+    """One event as ``daedalus activity`` prints it."""
+    where = "".join(f" {x}" for x in (e.get("task"), f"iteration {e['iteration']}" if e.get("iteration") else None)
+                    if x)
+    end = f": {OUTCOME_WORDS[e['outcome']]}" if e["phase"] == "end" else ""
+    return f"{e['at'][11:19]} {e['agent']}{f' ({where.strip()})' if where else ''} · {e['label']}{end}"

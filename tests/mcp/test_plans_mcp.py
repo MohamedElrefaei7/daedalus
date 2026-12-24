@@ -12,7 +12,7 @@ from mcp_helpers import run as run_  # noqa: E402
 from test_plans import BODY, good, plan_world  # noqa: E402
 
 from daedalus import toolset  # noqa: E402
-from daedalus.core import queue  # noqa: E402
+from daedalus.core import activity, queue  # noqa: E402
 from daedalus.core.apply import reject  # noqa: E402
 
 
@@ -127,12 +127,14 @@ def test_read_runs_over_daedalus_mcp(mcp, mworld) -> None:
     from daedalus.core import planruns, plans
 
     plan_world(mworld)
-    p = plans.submit(mworld.session, "claude", "mathx", good(), BODY, session_cap_usd=1.0).proposal
+    with activity.mohamed():  # set-up, not a call of Claude's
+        p = plans.submit(mworld.session, "claude", "mathx", good(), BODY, session_cap_usd=1.0).proposal
 
     async def go():
         async with mcp:
             none = await mcp.refused("read_runs")
-            plans.approve_plan(mworld.session, p.id, session_cap_usd=1.0)
+            with activity.mohamed():
+                plans.approve_plan(mworld.session, p.id, session_cap_usd=1.0)
             run = planruns.create(plan_change_id=p.id, project="alpha", slug="mathx", version=1,
                                   branch="agent/plan-mathx-v1", worktree_path=str(mworld.root / "wt"),
                                   wt_slug="plan-mathx-v1", task_rows=[("t1", "add multiply(a, b)"),

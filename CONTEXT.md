@@ -898,8 +898,18 @@ Mohamed asked for the suite in ~30 s instead of minutes. It took 245 s; two full
 - **The benchmark** takes the fastest search, sampled for up to 3 s, instead of a median; the budgets are unchanged.
 - **What's left** is mostly git work the product really does, so going well under 30 s would mean cutting end-to-end run tests.
 
+### 2026-12-24 — Commit 17a: the activity feed
+
+Everything an agent does is now recorded, action by action, for the workspace (17b) to show. `core/activity.py`, `daedalus activity`, and an `activity` message over the WebSocket; CLAUDE.md has the contract ("The activity feed").
+
+- **Tests:** 1,464 by default (1,368 before), 39 s; 42 JS; 14 live sandbox. New: `tests/core/test_activity.py`, `tests/web/test_activity_feed.py`, whose tables call every tool of every client (daedalus-mcp, chat, browser, coder, picker). `state_root` now fails any browser or MCP test that leaves an event with `agent = unknown`.
+- **Breaks, each shown red and restored:** a read tool that bypasses the recorded function, a tool with no row, no `end` when an action raises, a secret in a transcript, a write failure that propagates, an absolute target, an event repeated or skipped after a reconnect, a silent cut, no agent set, another project's events.
+- **Found by the tests:** a feed file that turns read-only stayed behind after it was writable again, because a reader had made its `-wal` and `-shm` files read-only too; the store resets those when it opens. And a refusal's text can name an absolute path, so failed results are scrubbed before they're stored.
+- **Decided where the spec was silent:** Mohamed's own commands and panels aren't recorded (no agent did them). Nested core calls are one action, except `read_context`'s files and what a free `act` reads. A command that exits nonzero is `ok`, since it ran. A secrets-list file never gets a transcript, whichever agent read it. A tool call that fails before any action is a `state` event, "Tried …". `/goal` runs leave `task` empty. `answer` exists as a kind, but nothing emits it yet.
+
 ## Key decisions
 
+- ★ **The activity feed is recorded at the core, says who from context, and never stops an agent** (commit 17a). It holds no file contents and no absolute paths.
 - ★ **One command layer, two front ends** (commit 14a). Every slash command is registered once in `daedalus.app.commands` and reaches a screen only through `emit`, `confirm` and `stream`; the REPL and the browser dispatch through the same registry, and a parity test fails if either accepts a command the other doesn't.
 - ★ **Panels change nothing themselves** (commit 14b): every panel action is a slash command through the one registry, and the approval tick is checked on the server.
 - ★ **The browser server trusts nothing it didn't hand out** (commit 14a): loopback only, a per-launch token, exact Host and Origin, a strict CSP with no CORS, and model output rendered to safe HTML on the server.

@@ -25,6 +25,7 @@ that it can stop:
 from __future__ import annotations
 
 import os
+import shlex
 import shutil
 import stat
 import sys
@@ -33,6 +34,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Sequence
 
+from ..core import activity
 from ..core.policy import authorize_command, check_argv
 from ..core.session import Session
 from . import profile, venv as venvs
@@ -134,6 +136,7 @@ def _profile_failed(done: Completed) -> bool:
     return done.exit_code in (65, 71) and done.stderr_tail.lstrip().startswith("sandbox-exec:")
 
 
+@activity.recorded("run", lambda s, argv, *a, **k: ("command", shlex.join(argv)))
 def run(session: Session, argv: Sequence[str], worktree: str | os.PathLike[str], *,
         config: ProjectConfig | None = None, executor: Executor | None = None) -> RunResult:
     """Run ``argv`` sandboxed in ``worktree``, for the session's active project. Front ends never pass ``config``."""

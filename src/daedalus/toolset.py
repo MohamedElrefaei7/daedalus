@@ -13,7 +13,7 @@ import json
 import logging
 from typing import Any
 
-from daedalus.core import accept, context, gate, plans, queue, tools
+from daedalus.core import accept, activity, context, gate, plans, queue, tools
 from daedalus.core.schema import DESIGN_CATEGORIES
 from daedalus.core.notes import NoteSchemaError
 from daedalus.core.policy import Op, PolicyError, authorize
@@ -88,6 +88,7 @@ def json_safe(value: Any) -> Any:
     return str(value)
 
 
+@activity.recorded("get_scope")
 def get_scope(s: Session) -> dict[str, Any]:
     scope = {
         "active": s.active,
@@ -121,8 +122,10 @@ def _refused(reader: context.Reader, s: Session, kind: str, target: str, tool: s
 
 def read_note(s: Session, ref: str, reason: str | None = None,
               reader: context.Reader | None = None) -> dict[str, Any]:
-    match = tools.resolve_ref(s, ref)
-    if reader is not None:  # daedalus-mcp: the soft boundary, checked before anything is read
+    target, inside = ref, False
+
+    def boundary(match) -> None:  # daedalus-mcp: the soft boundary, checked before anything is read
+        nonlocal target, inside
         target = f"{match.vault}:{match.rel_path}"
         try:
             auth = authorize(s.vault_root(match.vault) / match.rel_path, Op.READ, s)
@@ -131,7 +134,8 @@ def read_note(s: Session, ref: str, reason: str | None = None,
         except (PolicyError, context.ContextError) as e:
             _refused(reader, s, "note", target, "read_note", reason, e)
             raise
-    note, errors = tools.read_note(s, f"{match.vault}:{match.rel_path}", strict=False)
+
+    match, (note, errors) = tools.open_note(s, ref, strict=False, before=boundary if reader is not None else None)
     out = {
         "vault": match.vault,
         "rel_path": match.rel_path,
@@ -161,15 +165,18 @@ def list_files(s: Session, subdir: str = "") -> dict[str, Any]:
 
 def read_code(s: Session, rel_path: str, start_line: int | None = None, end_line: int | None = None,
               reason: str | None = None, reader: context.Reader | None = None) -> dict[str, Any]:
-    if reader is not None:  # daedalus-mcp: the policy first (rule 8 included), then the boundary; nothing read yet
-        target = rel_path
+    target, inside = rel_path, False
+
+    def boundary() -> None:  # daedalus-mcp: the policy first (rule 8 included), then the boundary; nothing read yet
+        nonlocal target, inside
         try:
             target = tools._repo_target(s, rel_path, "rel_path").rel
             inside = reader.check(s, "code", target, reason)
         except (PolicyError, context.ContextError) as e:
             _refused(reader, s, "code", target, "read_code", reason, e)
             raise
-    chunk = tools.read_code(s, rel_path, start_line, end_line)
+
+    chunk = tools.read_code(s, rel_path, start_line, end_line, before=boundary if reader is not None else None)
     out = chunk._asdict()
     if reader is None:
         return out
@@ -316,6 +323,7 @@ def read_runs(s: Session, plan_ref: str | None = None) -> dict[str, Any]:
 MAX_EVIDENCE = 2000
 
 
+@activity.recorded("report_already_satisfied")
 def report_already_satisfied(s: Session, evidence: str, allowed: bool = False) -> dict[str, Any]:
     """A plan task's claim that its goal already held at its start commit. The loop verifies it, not the agent."""
     if not allowed:

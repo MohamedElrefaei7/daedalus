@@ -46,6 +46,7 @@ daedalus/
 │   └── smoke_read.py         # live read-layer smoke test against the real registry
 ├── src/daedalus/
 │   ├── mcp_server.py         # daedalus-mcp: the stdio MCP server for the Claude desktop app
+│   ├── activity_cli.py       # `daedalus activity [project] [--follow]` (commit 17a): the feed as sentences; read-only
 │   ├── lint_cli.py           # `daedalus lint [project] [--all] [--json]` (commit 15): read-only; exit 1 on errors
 │   ├── toolset.py            # the agent tools: daedalus-mcp (sixteen), the terminal agent (twelve; plus act in the browser; fifteen in coder mode)
 │   ├── secrets.py            # API keys in the macOS Keychain (`python -m daedalus.secrets set|status`)
@@ -108,6 +109,7 @@ daedalus/
 │       ├── plans.py          # plans from Claude: validate_plan (every error at once), submit, revise, status, list, approve_plan
 │       ├── planruns.py       # plan run state in the queue (schema v5): runs, tasks, stored baselines, the run lock
 │       ├── context.py        # context sets (commit 13): entries, the store, read_context, where_is, the read log, read windows
+│       ├── activity.py       # the activity feed (commit 17a): who does what, recorded at the core; its own SQLite file
 │       ├── lint.py           # lint (commit 15): every check, read-only; Finding(check, severity, path, line, message, fix)
 │       └── tools.py          # note read tools; list_files/read_code; propose_*; write_log; edit/write/delete_code
 ├── templates/
@@ -490,6 +492,24 @@ Each finding has a check id, a severity, the vault and path, a line where there 
 ★ **One list of root files** (`schema.ROOT_FILES`, commit 16.0): `link-root`, `note-stray` and the propose-time link rule all read it at call time, and a test adds a file to it and checks that both checks agree.
 
 Each check is a generator registered with `@check(id, severity)` over one parsed `Context` (every note read once, every registered vault's link catalog, each checkout's files on HEAD); 1,000 notes lint in well under 3 seconds. **Where it shows up:** `daedalus lint [project] [--all] [--json]` prints findings grouped by severity, then by file, and exits 1 if any is an error (0 otherwise; 2 for a bad project); `--all` lints every registered project and the shared vault once; `--json` is for scripts. `/lint [project] [--all]` is in the command registry, so the REPL and the browser's input box run it. The browser's **Lint** tab reads `/api/lint` (lint is read-only, so a GET), filters by severity and check, and opens each finding's note in the drawer, or in Obsidian through the app's own link; Re-run runs it again.
+
+## The activity feed (commit 17a)
+
+`daedalus.core.activity` records what each agent does, action by action, for the workspace to show. It has its own SQLite file, `~/.local/state/daedalus/activity.sqlite` (WAL, mode 0600), apart from the queue: it's written constantly and is safe to lose.
+
+**What's stored.** `events`: a `start` row before each action and an `end` row after it, sharing a `span`, with the time (UTC, milliseconds), `project`, `agent`, `plan_run`, `task`, `iteration`, `kind` (`read`, `write`, `search`, `ask`, `answer`, `run`, `lint`, `say`, `state`), the end's `outcome` (`ok`, `refused`, `failed`), `target_kind`, `target`, and a `label`: one plain sentence from `describe.DOING`. The enum-like columns are foreign keys to reference tables, so a new value is a row. `transcript`: what the agent said, what Mohamed said, and a tool's result as the chat shows it. `open_spans` holds each start with no end yet, and the process that owes it.
+- ★ **File contents never go into `events`, and no path is absolute.** A target is `vault:path` or relative to the checkout, or `(outside the project)`.
+- ★ **An action on a file on the secrets list has no transcript**, whichever agent it was and however it ended.
+- ★ **A transcript body is at most 4,000 characters, and a cut one says so** in its last line.
+- Events are kept 30 days, pruned only when a front end starts (`activity.startup`), never during a run.
+
+★ **Recorded at the lowest shared point**: the core functions (`@activity.recorded`, or `with activity.action(...)`) and the model client (`metered_call`, for `say`), never in each tool. A recorded function called by another is part of that action. The exceptions (`through=True`) are `read_context`, which also records each file it hands over, and a free `act`, whose command's own reads show. A search records the folder searched, never its hits. A command that exits nonzero is `ok`, because it ran; its exit is in the transcript. **A new tool needs a row in `tests/web/test_activity_feed.py`'s tables**, which call every tool of every client and expect a start and an end.
+
+★ **Who is acting is context** (a `contextvar`), set where a session or a loop starts: `activity.acting(agent, session, plan_run=, task=, iteration=)`. Agents today: `orchestrator` (the chat, in the browser and the REPL), `coder` (coder mode and the coding loop), `picker` (the Context tab's prompt bar), `claude` (daedalus-mcp). `activity.mohamed()` is his own work (a panel, a command he typed), which isn't an agent's and isn't recorded. With neither, the event says `unknown`, and `state_root` in `tests/core/conftest.py` fails any browser or MCP test that leaves one.
+
+★ **The feed never stops an agent.** Nothing in it raises into an action. A write that fails is kept in memory (the newest 2,000) and tried again, in order, before the next one; `activity.behind()` says why, and the page shows it. `end` is written when the action raises, too. A process that dies mid-action leaves its spans open; each process holds an OS lock on `activity-procs/<id>.lock`, so `close_dead` can end a dead one's as `failed`, at startup and every 10 seconds while a tab is open.
+
+**Reading.** `activity.since(id, project)`, `open_spans(project)` and `snapshot(project)`. Ids are given in commit order, so reading on from the last id seen misses nothing and repeats nothing. The browser gets an `activity` message: first a snapshot (the open spans, the last 200 events, and the last id), then every later event once. The server's own events wake the watcher at once, and other processes' (daedalus-mcp, the REPL) are looked for every 500 ms. Switching projects sends a new snapshot. `daedalus activity [project] [--follow]` prints the feed as sentences; like `ui` and `lint`, `activity` as the first argument is always the command.
 
 ## The Obsidian bridge: `/open`, `/here`
 

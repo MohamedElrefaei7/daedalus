@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import fcntl
 import hmac
 import json
@@ -59,7 +60,7 @@ from python_multipart.multipart import MultipartParser, parse_options_header
 from daedalus import secrets
 from daedalus.app import acts, commands, describe, frontend, panels, picker, refs
 from daedalus.app.state import App
-from daedalus.core import context, playbook, queue, worktree
+from daedalus.core import activity, context, playbook, queue, worktree
 from daedalus.core.ingest import MAX_INPUT_BYTES
 from daedalus.core.registry import SHARED_NAME, RegistryError, load_registry
 from daedalus.core.state import StateError, load_session, set_active
@@ -97,6 +98,7 @@ IDLE_CHECK_S = 15.0
 RAW_MAX = 8_000  # a tool call's raw result, behind its chevron in the chat (commit 16e)
 TRANSCRIPT = 2000  # settled events kept for a tab that takes over
 RUN_TAIL_LINES = 12
+ACTIVITY_S = 0.5  # how often the activity file is checked for other processes' events (this one's wake it at once)
 WATCH_S = 2.0  # how often the queue database is checked for changes other processes made
 UPLOAD_OVERHEAD = 64 * 1024  # multipart headers and boundaries, on top of the file's own limit
 
@@ -378,6 +380,9 @@ class Server:
         self.upload_max_bytes = upload_max_bytes  # commit 9's limit (25 MB): /add refuses anything bigger anyway
         self.upload_root = upload_root  # None: the system's temp folder
         self._fp: dict[str, Any] | None = None
+        # Commit 17a: where each tab is in the activity feed: (project, the last event id it was sent, behind)
+        self.feed: dict[WebSocket, tuple[str, int, bool]] = {}
+        self.feed_wake: asyncio.Event | None = None
         self._fp_lock = threading.Lock()
 
     # Hosts and origins
@@ -457,6 +462,7 @@ class Server:
 
     def detach(self, ws: WebSocket) -> None:
         self.tabs.discard(ws)
+        self.feed.pop(ws, None)
         if self.live is ws:
             self.live = None
         self.last_active = self.clock()
@@ -476,7 +482,8 @@ class Server:
         def work() -> None:
             result = None
             try:
-                result = fn()
+                with activity.mohamed():  # this thread starts with no context; an agent's turn sets its own
+                    result = fn()
             except Exception as e:  # noqa: BLE001 - shown, never a crash
                 log.exception("job failed")
                 self.ui.send(p.Error(f"{type(e).__name__}: {e}"))
@@ -496,10 +503,10 @@ class Server:
         self.worker.start()
         return True
 
-    def say(self, text: str, said: Callable[[], dict] | None = None) -> bool:
+    def say(self, text: str, said: Callable[[], dict] | None = None, typed: str | None = None) -> bool:
         """``said`` (commit 16e): the chat's echo of Mohamed's message, posted once the job is taken, before any of
         the reply, so its place in the transcript is fixed."""
-        return self.run_job(lambda: self.app.ask(text), start=(lambda: self.post(said())) if said else None)
+        return self.run_job(lambda: self.app.ask(text, said=typed), start=(lambda: self.post(said())) if said else None)
 
     def message_id(self, role: str, text: str) -> str:
         """A new chat message's id: ``m-<n>``, unique for this server, kept with its text (the last TRANSCRIPT)."""
@@ -648,6 +655,48 @@ class Server:
             sent.append("runs_changed")
         return sent
 
+    # The activity feed (commit 17a)
+    def wake_feed(self) -> None:
+        """From any thread: this process wrote an event."""
+        if self.loop is not None and self.feed_wake is not None:
+            with contextlib.suppress(RuntimeError):  # the loop is closed: the server is gone
+                self.loop.call_soon_threadsafe(self.feed_wake.set)
+
+    async def send_snapshot(self, ws: WebSocket) -> None:
+        """★ A new or reloaded tab, or a switched project: the open spans and the last events. The tab joins the feed
+        at the snapshot's last id, and only once it has the snapshot, so nothing is repeated and nothing is missed."""
+        project = self.app.session.active
+        run = asyncio.get_running_loop().run_in_executor
+        late = await run(None, activity.behind) is not None
+        try:
+            snap = await run(None, activity.snapshot, project)
+        except sqlite3.Error as e:
+            log.warning("couldn't read the activity feed: %s", e)
+            snap, late = {"open": [], "events": [], "last": 0}, True
+        await ws.send_json(p.Activity(project, True, snap["events"], snap["open"], snap["last"], late).to_json())
+        self.feed[ws] = (project, snap["last"], late)
+
+    async def push_activity(self) -> None:
+        """Every tab's events since its last one."""
+        run = asyncio.get_running_loop().run_in_executor
+        for ws, (project, last, was) in list(self.feed.items()):
+            if project != self.app.session.active:
+                await self.send_snapshot(ws)
+                continue
+            late = await run(None, activity.behind) is not None
+            try:
+                events = await run(None, activity.since, last, project)
+            except sqlite3.Error:
+                events, late = [], True
+            if (not events and late == was) or ws not in self.feed:
+                continue
+            last = events[-1]["id"] if events else last
+            self.feed[ws] = (project, last, late)
+            try:
+                await ws.send_json(p.Activity(project, False, events, [], last, late).to_json())
+            except Exception:  # noqa: BLE001 - a tab that went away; it detaches itself
+                self.feed.pop(ws, None)
+
     # Idle and exit
     def idle_due(self) -> bool:
         working = self.busy and not self.ui.waiting()  # a run waiting on a prompt nobody can see is idle
@@ -727,10 +776,13 @@ def create_app(server: Server) -> Any:
         server.start()
         idle = asyncio.get_running_loop().create_task(_idle_watch(server))
         watch = asyncio.get_running_loop().create_task(_change_watch(server)) if server.watch_interval > 0 else None
+        feed = asyncio.get_running_loop().create_task(_activity_watch(server))
         try:
-            yield
+            with activity.listening(server.wake_feed):
+                yield
         finally:
             idle.cancel()
+            feed.cancel()
             if watch is not None:
                 watch.cancel()
             await asyncio.get_running_loop().run_in_executor(None, server.shutdown_work)
@@ -784,7 +836,8 @@ def create_app(server: Server) -> Any:
         if not bearer(request):
             return JSONResponse({"error": "unauthorized"}, status_code=401)
         try:
-            return JSONResponse(fn())
+            with activity.mohamed():  # the panels are his
+                return JSONResponse(fn())
         except (panels.PanelError, queue.ProposalError, worktree.WorktreeError, KeyError, ValueError, OSError) as e:
             return JSONResponse({"error": str(e)}, status_code=404)
 
@@ -890,6 +943,7 @@ def create_app(server: Server) -> Any:
                 warn = playbook.warning(server.app.session.registry)
                 if warn is not None:  # ★ never cut silently: Mohamed sees it every time a tab takes the session
                     await ws.send_json(p.Notice(html_render.text(warn, "yellow"), "warn").to_json())
+            await server.send_snapshot(ws)
             while True:
                 text = await ws.receive_text()
                 try:
@@ -909,7 +963,8 @@ def create_app(server: Server) -> Any:
                     await ws.send_json(p.Error("This tab is read-only: another tab has the session. Take over to "
                                                "use it here.").to_json())
                     continue
-                await _handle(server, ws, msg)
+                with activity.mohamed():
+                    await _handle(server, ws, msg)
         except (WebSocketDisconnect, RuntimeError):
             pass
         finally:
@@ -943,7 +998,7 @@ async def _handle(server: Server, ws: WebSocket, msg: p.Message) -> None:
                 await ws.send_json(p.Error(str(e)).to_json())
                 return
         echo = (lambda: p.Said(server.message_id("mohamed", said), html_render.clean(said), ref).to_json())
-        if text and not server.say(text, echo):
+        if text and not server.say(text, echo, typed=said):
             await ws.send_json(p.Error("Busy: wait for the current reply or command, or press stop.").to_json())
     elif isinstance(msg, p.Command):
         line = msg.line.strip()
@@ -993,6 +1048,23 @@ async def _change_watch(server: Server) -> None:
             await loop.run_in_executor(None, server.check_changes)
         except Exception:  # noqa: BLE001 - never stop watching over one bad look
             log.exception("change watch failed")
+
+
+async def _activity_watch(server: Server) -> None:
+    loop = asyncio.get_running_loop()
+    server.feed_wake = asyncio.Event()
+    swept = 0.0
+    while True:
+        with contextlib.suppress(asyncio.TimeoutError):
+            await asyncio.wait_for(server.feed_wake.wait(), ACTIVITY_S)
+        server.feed_wake.clear()
+        try:
+            if server.feed and loop.time() - swept > 10:  # a daedalus-mcp or REPL that died mid-action
+                swept = loop.time()
+                await loop.run_in_executor(None, activity.close_dead)
+            await server.push_activity()
+        except Exception:  # noqa: BLE001 - never stop watching over one bad look
+            log.exception("activity watch failed")
 
 
 # Panel actions: each one a slash command through the registry ----------------------------------------------
@@ -1346,6 +1418,7 @@ def main(argv: list[str] | None = None, *, transport=None, open_browser: Callabl
         return 0
 
     undo_logging = setup_logging()
+    activity.startup()
     ds = DeepSeek(key, transport=transport)
     sock = loopback_socket()
     try:

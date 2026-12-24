@@ -22,7 +22,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import NamedTuple, Union
 
-from . import index, tools
+from . import activity, index, tools
 from .errors import ProposalError
 from .notes import Note
 from .policy import Op, authorize, hidden
@@ -151,6 +151,7 @@ def title_of(note: Note, rel_path: str) -> str:
     return rel_path.rsplit("/", 1)[-1].removesuffix(".md")
 
 
+@activity.recorded("find_precedent", lambda s, topic, *a, **k: ("folder", f"{s.active}:decisions/", topic))
 def find_precedent(session: Session, topic: str, category: str | None = None,
                    limit: int = MAX_PRECEDENTS) -> list[Precedent]:
     """Accepted notes in the active decisions/ and the shared practices/ that match any word of ``topic``.

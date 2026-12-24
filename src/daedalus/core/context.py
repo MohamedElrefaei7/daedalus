@@ -28,7 +28,7 @@ from contextlib import closing
 from dataclasses import dataclass, field, replace
 from typing import Any, Iterable
 
-from . import index, notes, queue, schema, tools
+from . import activity, index, notes, queue, schema, tools
 from .links import link_scope, resolve
 from .policy import Op, PolicyError, authorize, hidden, secret_match
 from .registry import SHARED_NAME
@@ -783,6 +783,19 @@ def _header(kind: str, path: str, chars: int) -> str:
 
 
 def read_context(session: Session, reader: Reader) -> dict[str, Any]:
+    with activity.action(session, "read_context", "folder", f"{session.active}:", through=True):
+        return _read_context(session, reader)
+
+
+def _handed_over(session: Session, item: Item) -> None:
+    """One file of the set in the activity feed: it was read, or refused. A file left out over the cap has no event."""
+    with activity.action(session, "read_note" if item.kind == "note" else "read_code",
+                         "note" if item.kind == "note" else "file", item.path) as span:
+        if item.text is None:
+            span.outcome = "refused" if str(item.problem).startswith("refused by rule") else "failed"
+
+
+def _read_context(session: Session, reader: Reader) -> dict[str, Any]:
     """The active set's contents in one call, in the stable order, with a header per file. ★ Never cut: a file
     that would pass HARD_CAP is omitted whole and listed by name. Opens a new read window."""
     claude = _claude(session)
@@ -796,6 +809,7 @@ def read_context(session: Session, reader: Reader) -> dict[str, Any]:
     left_out: set[Entry] = set()
     for it in found:
         if it.text is None:
+            _handed_over(claude, it)
             unavailable.append({"kind": it.kind, "path": it.path, "why": it.problem})
             continue
         piece = _header(it.kind, it.path, len(it.text)) + "\n" + it.text
@@ -803,6 +817,7 @@ def read_context(session: Session, reader: Reader) -> dict[str, Any]:
             omitted.append({"kind": it.kind, "path": it.path, "chars": len(it.text)})
             left_out.add(it.entry)
             continue
+        _handed_over(claude, it)
         parts.append(piece)
         used += len(piece)
         listed.append({"kind": it.kind, "path": it.path, "chars": len(it.text)})
@@ -961,6 +976,7 @@ def _norm_code(p: str) -> str | None:
         return None
 
 
+@activity.recorded("where_is", lambda s, query: ("folder", ".", query))
 def where_is(session: Session, query: str) -> dict[str, Any]:
     """Where X is implemented, as ranked candidates with why each was found; no contents. Given a code path,
     the notes that point at it instead."""

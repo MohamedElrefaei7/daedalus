@@ -25,6 +25,8 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any, Callable
 
+from daedalus.core import activity
+
 from . import ledger
 from .config import Config
 from .deepseek import Accumulator, DeepSeek, DeepSeekError, Reply, StreamInterrupted, request_chars
@@ -133,7 +135,26 @@ def _streamed_usage(meter: Meter, input_tokens: int, reply: Reply) -> Usage:
     return Usage(prompt_cache_hit=0, prompt_cache_miss=input_tokens, completion=reasoning + other, reasoning=reasoning)
 
 
-def metered_call(
+def metered_call(*args: Any, **kwargs: Any) -> tuple[Reply, Reading]:
+    """``_metered_call``, recorded in the activity feed: what Mohamed said to start the turn, then what the agent
+    said, or why there was no answer."""
+    with activity.action(None, "say") as span:
+        said = activity.take_said()
+        if said:
+            span.say("mohamed", said)
+        try:
+            reply, reading = _metered_call(*args, **kwargs)
+        except Interrupted as e:
+            span.say("agent", e.partial.content + "\n[interrupted]")
+            raise
+        except (ledger.CapExceeded, DeepSeekError) as e:
+            span.say("tool", str(e))
+            raise
+        span.say("agent", reply.content)
+        return reply, reading
+
+
+def _metered_call(
     ds: DeepSeek, meter: Meter, cfg: Config, session_id: str, messages: list[dict], tools: list[dict] | None,
     on_reading: Callable[[Reading], None] = lambda r: None,
     on_delta: Callable[[str, str], None] = lambda kind, text: None,

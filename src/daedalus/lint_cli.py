@@ -8,7 +8,7 @@ import argparse
 import json
 from typing import Callable
 
-from daedalus.core import lint
+from daedalus.core import activity, lint
 from daedalus.core.registry import RegistryError, load_registry
 from daedalus.core.state import StateError, load_session
 
@@ -32,7 +32,8 @@ def main(argv: list[str] | None = None, out: Callable[[str], None] | None = None
     except (RegistryError, StateError) as e:
         out(f"error: {e}")
         return 2
-    findings = lint.lint(registry, project, everything=args.all)
+    with activity.mohamed():
+        findings = lint.lint(registry, project, everything=args.all)
     if args.json:
         out(json.dumps({"findings": [f.as_dict() for f in findings], "summary": lint.summary(findings)}, indent=2))
     else:

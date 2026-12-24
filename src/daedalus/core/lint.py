@@ -24,7 +24,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Iterator
 
-from . import index, links, schema
+from . import activity, index, links, schema
 from .lifecycle import OBSIDIAN_TYPES, OBSIDIAN_TYPES_FILE, TEMPLATES
 from .notes import load_frontmatter, split_frontmatter
 from .policy import secret_match
@@ -201,7 +201,8 @@ def lint(registry: Registry, project: str | None, *, everything: bool = False) -
     """The findings for ``project`` (its vault, the shared vault, its checkout), or with ``everything`` for every
     registered project and the shared vault."""
     projects = sorted(registry.projects) if everything else [project] if project else []
-    return run(context(registry, projects))
+    with activity.action(None, "lint", "folder", f"{project}:" if project else ".", project=project):
+        return run(context(registry, projects))
 
 
 # Links ---------------------------------------------------------------------------------------------------

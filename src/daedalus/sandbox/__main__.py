@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import sys
 
+from ..core import activity
 from ..core.policy import PolicyError
 from ..core.registry import RegistryError, load_registry
 from ..core.session import Session, SessionError
@@ -33,7 +34,8 @@ def main(argv: list[str] | None = None) -> int:
         registry = load_registry(args.registry)
         worktree = args.worktree
         session = Session(registry, args.project, worktree=worktree) if worktree else Session(registry, args.project)
-        result = run(session, command, worktree or session.active_repo)
+        with activity.mohamed():
+            result = run(session, command, worktree or session.active_repo)
     except PolicyError as e:
         print(f"refused: {e}", file=sys.stderr)
         return 2

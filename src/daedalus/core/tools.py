@@ -23,9 +23,9 @@ import re
 import stat
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import NamedTuple
+from typing import Callable, NamedTuple
 
-from . import index, notes, queue, scope
+from . import activity, index, notes, queue, scope
 from .apply import repo_for, vault_root
 from .vaultio import (
     atomic_write_at, check_still_authorized, commit_path, git, open_dir_nofollow, read_at, restore_at, unstage,
@@ -81,6 +81,8 @@ def _catalogs(session: Session) -> dict[str, Catalog]:
     }
 
 
+@activity.recorded("list_notes", lambda s, folder=None, type=None, status=None: (
+    "folder", f"{s.active}:{folder.strip('/') + '/' if folder else ''}"))
 def list_notes(
     session: Session, folder: str | None = None, type: str | None = None, status: str | None = None
 ) -> list[NoteEntry]:
@@ -132,10 +134,25 @@ def resolve_ref(session: Session, ref: str, catalogs: dict[str, Catalog] | None 
 
 def read_note(session: Session, ref: str, strict: bool = True):
     """Read one note by ``vault:rel/path.md`` or by bare wikilink target; refuses ambiguous targets."""
-    m = resolve_ref(session, ref)
-    return notes.read_note(session.vault_root(m.vault) / m.rel_path, session, strict=strict)
+    return open_note(session, ref, strict)[1]
 
 
+def open_note(session: Session, ref: str, strict: bool = True, before: Callable[[Match], None] | None = None):
+    """``(match, what notes.read_note returns)``. ``before(match)`` can still refuse, once the note is known and
+    before anything is read (daedalus-mcp's soft boundary); a refusal there is part of the recorded read."""
+    try:
+        m, problem = resolve_ref(session, ref), None
+    except RefError as e:
+        m, problem = None, e
+    with activity.action(session, "read_note", "note", f"{m.vault}:{m.rel_path}" if m else ref):
+        if problem is not None:
+            raise problem
+        if before is not None:
+            before(m)
+        return m, notes.read_note(session.vault_root(m.vault) / m.rel_path, session, strict=strict)
+
+
+@activity.recorded("backlinks", lambda s, ref: ("note", ref))
 def backlinks(session: Session, ref: str) -> list[Backlink]:
     """Every note in scope that links to ``ref``, from its body or its frontmatter."""
     catalogs = _catalogs(session)
@@ -164,6 +181,8 @@ def backlinks(session: Session, ref: str) -> list[Backlink]:
     return hits
 
 
+# ★ The folder searched is the event, never every hit.
+@activity.recorded("search", lambda s, query, limit=20: ("folder", f"{s.active}:", query))
 def search(session: Session, query: str, limit: int = 20) -> list[SearchHit]:
     """Full-text search across scope, best matches first."""
     ranked = []
@@ -231,6 +250,7 @@ def _repo_target(session: Session, rel_path: str, what: str):
     return auth
 
 
+@activity.recorded("list_files", lambda s, subdir="": ("folder", (subdir or "").strip() or "."))
 def list_files(session: Session, subdir: str = "") -> FileList:
     """The code root's files (the worktree's while one is active, else the active repo's), as git sees them:
     tracked plus untracked, minus .gitignore'd, minus vault/.
@@ -262,14 +282,18 @@ def list_files(session: Session, subdir: str = "") -> FileList:
     return FileList(files, truncated)
 
 
+@activity.recorded("read_code", lambda s, rel_path, *a, **k: ("file", rel_path))
 def read_code(session: Session, rel_path: str, start_line: int | None = None,
-              end_line: int | None = None) -> CodeChunk:
+              end_line: int | None = None, before: Callable[[], None] | None = None) -> CodeChunk:
     """Lines ``start_line``..``end_line`` (1-based, inclusive) of a text file in the code root: the
     worktree while one is active, else the active repo.
 
     At most MAX_LINES lines and MAX_CHARS characters per call; page with
     ``next_start_line``. Binary files (a NUL byte in the first 8 KB) are refused.
+    ``before()`` can still refuse before anything is read (daedalus-mcp's soft boundary).
     """
+    if before is not None:
+        before()
     auth = _repo_target(session, rel_path, "rel_path")
     start = 1 if start_line is None else start_line
     if start < 1:
@@ -361,6 +385,10 @@ def stamp_created(content: str, today: dt.date | None = None) -> tuple[str, list
     from .accept import set_frontmatter  # accept imports this module
 
     return set_frontmatter(content, {"created": (today or dt.date.today()).isoformat()}), []
+
+
+def _draft_target(session: Session, vault: str, rel_path: str, *args, **kwargs) -> tuple:
+    return "note", f"{vault}:{rel_path}"
 
 
 def _propose(session: Session, vault: str, rel_path: str, content: str, source: str, summary: str,
@@ -519,6 +547,7 @@ def link_errors(session: Session, auth, content: str) -> list[str]:
     return errors
 
 
+@activity.recorded("propose_note", _draft_target)
 def propose_note(session: Session, vault: str, rel_path: str, content: str, source: str, summary: str, *,
                  server_created: bool = False) -> Proposal:
     """Queue the creation of a new note. Refused if the target exists. ``server_created`` (a model's draft,
@@ -526,6 +555,7 @@ def propose_note(session: Session, vault: str, rel_path: str, content: str, sour
     return _propose(session, vault, rel_path, content, source, summary, "create", server_created)
 
 
+@activity.recorded("propose_edit", _draft_target)
 def propose_edit(session: Session, vault: str, rel_path: str, content: str, source: str, summary: str) -> Proposal:
     """Queue a full replacement of an existing note, recording the hash it was based on."""
     return _propose(session, vault, rel_path, content, source, summary, "edit")
@@ -540,6 +570,7 @@ def propose_lesson(session: Session, rel_path: str, content: str, source: str, s
 
 # Logs -----------------------------------------------------------------------------------
 
+@activity.recorded("write_log", lambda s, run_id, *a, **k: ("note", f"{s.active}:logs/{run_id}.md"))
 def write_log(session: Session, run_id: str, body: str, source: str) -> str:
     """Create logs/<run_id>.md in the active vault and commit it; returns the commit sha.
 
@@ -704,6 +735,7 @@ def _now() -> str:
     return dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
 
 
+@activity.recorded("edit_code", lambda s, rel_path, *a, **k: ("file", rel_path))
 def edit_code(session: Session, rel_path: str, old: str, new: str, log: EditLog | None = None) -> Edit:
     """Replace the one occurrence of ``old`` with ``new`` in a worktree file. ``old`` must occur exactly once."""
     auth = _code_target(session, rel_path)
@@ -726,6 +758,7 @@ def edit_code(session: Session, rel_path: str, old: str, new: str, log: EditLog 
     return log.add(edit) if log is not None else edit
 
 
+@activity.recorded("write_code", lambda s, rel_path, *a, **k: ("file", rel_path))
 def write_code(session: Session, rel_path: str, content: str, log: EditLog | None = None) -> Edit:
     """Create a worktree file, or replace a small one (at most 64 KB, before and after)."""
     auth = _code_target(session, rel_path)
@@ -743,6 +776,7 @@ def write_code(session: Session, rel_path: str, content: str, log: EditLog | Non
     return log.add(edit) if log is not None else edit
 
 
+@activity.recorded("delete_code", lambda s, rel_path, *a, **k: ("file", rel_path))
 def delete_code(session: Session, rel_path: str, log: EditLog | None = None) -> Edit:
     """Delete a file in the worktree."""
     auth = _code_target(session, rel_path)

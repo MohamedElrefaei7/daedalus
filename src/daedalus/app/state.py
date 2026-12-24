@@ -12,7 +12,7 @@ import secrets as _stdlib_secrets
 from pathlib import Path
 from typing import Any, Callable
 
-from daedalus.core import planruns, plans, queue, worktree
+from daedalus.core import activity, planruns, plans, queue, worktree
 from daedalus.core.apply import apply, diff, is_plan_proposal, reject
 from daedalus.core.policy import PolicyError
 from daedalus.core.session import Session
@@ -115,8 +115,10 @@ class App:
 
     # The chat -------------------------------------------------------------------------------
 
-    def ask(self, text: str, attach: bool = True) -> None:
-        """One user message to the DeepSeek agent, with its tools; the same caps and reservations everywhere."""
+    def ask(self, text: str, attach: bool = True, said: str | None = None) -> None:
+        """One user message to the DeepSeek agent, with its tools; the same caps and reservations everywhere.
+        ``said`` is what Mohamed typed, when ``text`` has more around it (a reference), for the activity feed."""
+        said = text if said is None else said
         sent = self.attached if attach else None
         if sent is not None:
             text = f"{obsidian.attachment(sent)}\n\n{text}"
@@ -126,7 +128,8 @@ class App:
                     + "\n".join(f"- {r}" for r in results) + f"\n\n{text}")
         view = self.ui.stream()
         try:
-            self.agent.turn(text, view)
+            with activity.saying(said):
+                self.agent.turn(text, view)
             if sent is not None and self.attached is sent:
                 self.attached = None  # delivered; a failed turn keeps it for the retry
             del self.card_results[:len(results)]  # delivered, the same way

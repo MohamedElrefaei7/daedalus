@@ -24,7 +24,7 @@ from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 from daedalus import toolset
-from daedalus.core import context, tools
+from daedalus.core import activity, context, tools
 from daedalus.core.policy import Op, PolicyError, authorize, secret_match
 from daedalus.core.session import Area, Session
 from daedalus.terminal import prompts
@@ -83,6 +83,7 @@ def _repo_files(session: Session, tracked_only: bool = False) -> list[str]:
     return sorted(p for p, tracked in files.items() if (tracked or not tracked_only) and secret_match(p) is None)
 
 
+@activity.recorded("find_files", lambda s, glob: ("folder", ".", glob))
 def list_files(session: Session, glob: str) -> dict[str, Any]:
     glob = glob.strip().lstrip("./") or "*"
     pat = glob if "/" in glob or glob.startswith("**") else f"**/{glob}"
@@ -90,6 +91,7 @@ def list_files(session: Session, glob: str) -> dict[str, Any]:
     return {"files": found[:MAX_FILES], "truncated": len(found) > MAX_FILES}
 
 
+@activity.recorded("search_code", lambda s, pattern, regex=False: ("folder", ".", pattern))
 def search_code(session: Session, pattern: str, regex: bool = False) -> dict[str, Any]:
     """★ Tracked files only, never one on the secrets deny list (left out of the list itself), never under vault/."""
     if not pattern:
@@ -129,6 +131,7 @@ def search_code(session: Session, pattern: str, regex: bool = False) -> dict[str
     return out
 
 
+@activity.recorded("read_head", lambda s, rel: ("file", rel))
 def read_head(session: Session, rel: str) -> dict[str, Any]:
     claude = _claude(session)
     clean = context._clean_rel(rel)
@@ -144,6 +147,7 @@ def read_head(session: Session, rel: str) -> dict[str, Any]:
     return {"path": auth.rel, "chars": len(text), "head": text[:HEAD_CHARS], "cut": len(text) > HEAD_CHARS}
 
 
+@activity.recorded("code_links", lambda s, note: ("note", note))
 def code_links(session: Session, note: str) -> dict[str, Any]:
     entry = context.resolve_entry(session, note).entry
     if entry.kind != "note":
@@ -223,6 +227,12 @@ class Picker:
         return ToolOutcome(name, args, True, cap_result(json.dumps(result, ensure_ascii=False)), result=result)
 
     def _propose(self, args: dict[str, Any]) -> ToolOutcome:
+        with activity.action(self.app.session, "propose_context") as span:
+            out = self._record(args)
+            span.outcome = "ok" if out.ok else "refused"
+            return out
+
+    def _record(self, args: dict[str, Any]) -> ToolOutcome:
         if self.pick is not None:
             return ToolOutcome("propose_context", args, False, "You already proposed this request's changes.")
         changes, errors = context.check_changes(self.app.session, args.get("changes"))
