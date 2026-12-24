@@ -149,6 +149,7 @@ def test_an_agent_waiting_on_mohamed_isnt_chipping_away(gworld) -> None:
         coder = waits["agents"][1]
         assert (coder["working"], coder["state"], coder["tone"]) == (False, "Waiting for you", "warn")
         assert waits["agents"][0]["state"] == waits["waiting_text"] == "1 waiting for you"
+        assert [a["asking"] for a in waits["agents"]] == [False, True], "its arrow points at Mohamed"
         assert workspace.agents(gworld.session)["count"] == "1 of 2 agents chipping away"
 
 

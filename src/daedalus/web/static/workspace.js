@@ -46,8 +46,7 @@ async function api(path) {
 }
 
 // The graph -------------------------------------------------------------------------------------------------
-const sheet = new CSSStyleSheet(); // the arrows' angles: numbers only
-document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+const still = window.matchMedia("(prefers-reduced-motion: reduce)");
 const feed = createFeed(() => performance.now());
 const openNote = initDrawer({ doc: document, win: window, api });
 let timer = null;
@@ -72,7 +71,7 @@ function paint() {
 }
 
 const graph = createGraph({
-  doc: document, svg: $("graph"), sheet, feed, later,
+  doc: document, svg: $("graph"), still, feed, later,
   onAgent: (slug) => openWindow(slug),
   onNote: (ref) => openNote(ref),
   onUnknown: (target) => {
@@ -81,6 +80,13 @@ const graph = createGraph({
     clearTimeout(refetch);
     refetch = setTimeout(loadGraph, 250);
   },
+});
+let shownAt = 0;
+requestAnimationFrame(function tick(t) { // the browser stops calling this in a hidden tab
+  const dt = Math.min(0.1, (t - shownAt) / 1000);
+  shownAt = t;
+  graph.frame(dt);
+  requestAnimationFrame(tick);
 });
 let missed = new Set();
 let refetch = null;

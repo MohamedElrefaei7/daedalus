@@ -1,38 +1,36 @@
-// The workspace's graph (commit 17b): folders and files round the edge, agents in the middle, each with two arrows.
+// The workspace's graph (commit 17b): folders and files round the edge, agents in the middle, each with an arrow per action.
 // ★ Every position comes from the server's layout module; this file only scales it to the stage and draws. Text is
-// always set with textContent. Moving parts are placed by one constructed stylesheet (the CSP allows no inline style).
+// always set with textContent. Moving parts are placed by SVG attributes, one frame at a time (the CSP allows no inline style).
 import { indexGraph, resolve } from "./targets.js";
-import { turn } from "./turn.js";
+import { SHAPE, aim, createArrows, hub, move, short, sizeOf } from "./turn.js";
 
 const NS = "http://www.w3.org/2000/svg";
 const LIT_MS = 700; // how long a skipped file stays lit
 const EDGE = 16;
-// The symbol, traced from the prototype's drawing: arrow 0 points at -45 degrees, arrow 1 opposite.
-const K = 0.075;
-const points = (p) => p.map((v) => v.map((n) => (n * K).toFixed(1)).join()).join(" ");
-const ARROWS = [[[522, -522], [-27, -372], [459, -459], [372, 29]], [[-522, 522], [27, 372], [-459, 459], [-372, -29]]].map(points);
+const RAD = Math.PI / 180;
+const HOLD = 62; // where a line ends at an agent
 const COLOUR = { write: "write", ask: "ask", answer: "ask" }; // everything else is a kind of reading
 
-export function symbol(doc, parent, id) {
+// The symbol standing still, for the top bar.
+export function symbol(doc, parent) {
   const el = (tag, attrs) => {
     const e = doc.createElementNS(NS, tag);
     for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
     parent.append(e);
-    return e;
   };
   el("circle", { class: "ring", r: 18 });
-  return ARROWS.map((p, i) => el("polygon", { class: "arr", points: p, ...(id ? { id: `arrow-${id}-${i}` } : {}) }));
+  for (const a of [-45, 135]) el("polygon", { class: "arr", points: SHAPE, transform: `rotate(${a})` });
 }
 
-export function createGraph({ doc, svg, sheet, feed, onAgent, onNote, onUnknown, later }) {
+export function createGraph({ doc, svg, still, feed, onAgent, onNote, onUnknown, later }) {
   const layers = {};
   let ix = null;
   let agents = []; // the server's cards
   let W = 0;
   let H = 0;
   const nodes = new Map(); // file or folder id -> {g, shape, label, x, y}
-  const symbols = new Map(); // agent -> {g, arrows, rot}
-  const rot = new Map(); // kept over a redraw, so an arrow turns on from where it was
+  const symbols = new Map(); // agent -> {x, y, ring, drawn: arrow -> {el, beam, …}}
+  const arrows = new Map(); // agent -> turn.js's state; kept over a redraw, so an arrow turns on from where it was
   const lit = new Map(); // skipped files -> until when
   let active = new Set(); // what is lit or coloured now, to put out next time
   let called = null; // the agent whose label shows
@@ -116,6 +114,7 @@ export function createGraph({ doc, svg, sheet, feed, onAgent, onNote, onUnknown,
   function drawAgents() {
     if (!layers.agents) return;
     layers.agents.replaceChildren();
+    layers.beams.replaceChildren();
     symbols.clear();
     for (const a of agents) {
       const at = ix.graph.agents[a.slug];
@@ -123,9 +122,9 @@ export function createGraph({ doc, svg, sheet, feed, onAgent, onNote, onUnknown,
       const [x, y] = [at[0] * W, at[1] * H];
       const g = el("g", { class: "ag", transform: `translate(${x} ${y}) scale(${small() ? 0.62 : 1})`, tabindex: 0, role: "button", "aria-label": `${a.name}: open its window` }, layers.agents);
       el("circle", { class: "hit", r: 56 }, g);
-      const arrows = symbol(doc, g, a.slug);
-      if (!rot.has(a.slug)) rot.set(a.slug, [0, 0]);
-      symbols.set(a.slug, { arrows, x, y });
+      el("circle", { class: "ring", r: 18 }, g);
+      if (!arrows.has(a.slug)) arrows.set(a.slug, createArrows());
+      symbols.set(a.slug, { g, x, y, drawn: new Map(), acts: new Map() });
       const show = () => { called = a.slug; callout(); };
       const hide = () => { called = null; callout(); };
       g.addEventListener("pointerenter", show);
@@ -152,7 +151,6 @@ export function createGraph({ doc, svg, sheet, feed, onAgent, onNote, onUnknown,
 
   function draw() {
     if (!ix || !layers.beams) return;
-    layers.beams.replaceChildren();
     for (const id of active) {
       const n = nodes.get(id);
       if (!n) continue;
@@ -165,51 +163,79 @@ export function createGraph({ doc, svg, sheet, feed, onAgent, onNote, onUnknown,
       }
     }
     const now = new Set();
-    const rules = [];
     const time = Date.now();
     for (const [id, until] of lit) {
       if (until <= time) lit.delete(id);
       else mark(id, ["lit"], now);
     }
-    const k = small() ? 0.62 : 1;
     for (const [slug, s] of symbols) {
-      const acts = [];
-      for (const act of feed.of(slug).view()) {
+      s.acts = new Map();
+      const card = agents.find((a) => a.slug === slug);
+      const acts = card && card.asking ? [{ span: "you", kind: "ask", target: "mohamed", target_kind: "agent" }] : feed.of(slug).view();
+      for (const act of acts) {
         const to = resolve(ix, act);
         if (to && to.unknown) onUnknown(act.target);
         if (!to || (to.agent && !symbols.has(to.agent))) continue;
         const end = to.you ? [ix.graph.you[0] * W, ix.graph.you[1] * H] : to.agent ? [symbols.get(to.agent).x, symbols.get(to.agent).y] : place(to.file || to.folder);
-        acts.push({ to, end, colour: COLOUR[act.kind] || "read", angle: (Math.atan2(end[1] - s.y, end[0] - s.x) * 180) / Math.PI });
+        const colour = COLOUR[act.kind] || "read";
+        s.acts.set(act.span, { colour, end, stop: to.agent ? HOLD : 11, angle: Math.atan2(end[1] - s.y, end[0] - s.x) / RAD });
+        if (to.file) mark(to.file, ["on", `act-${colour}`], now);
+        if (to.folder) mark(to.folder, ["on", `act-${colour}`], now);
       }
-      const t = turn(rot.get(slug), acts.map((a) => a.angle));
-      rot.set(slug, t.rot);
-      for (const p of s.arrows) p.classList.remove("act-read", "act-write", "act-ask");
-      acts.forEach((a, n) => {
-        const i = t.arrow[n];
-        s.arrows[i].classList.add(`act-${a.colour}`);
-        const d = Math.hypot(a.end[0] - s.x, a.end[1] - s.y) || 1;
-        const u = [(a.end[0] - s.x) / d, (a.end[1] - s.y) / d];
-        const ask = a.colour === "ask";
-        const from = (62 + t.push[i] * 1.4) * k;
-        const stop = a.to.agent ? 62 * k : 11;
-        const bend = ask ? 16 : 0;
-        const A = [s.x + u[0] * from, s.y + u[1] * from];
-        const Z = [a.end[0] - u[0] * stop, a.end[1] - u[1] * stop];
-        const mid = [(A[0] + Z[0]) / 2 - u[1] * bend, (A[1] + Z[1]) / 2 + u[0] * bend];
-        // Reading flows toward the agent, writing toward the file.
-        el("path", { class: `beam act-${a.colour}${a.colour === "read" ? " in" : ""}`, d: `M${A}Q${mid} ${Z}` }, layers.beams);
-        if (a.to.file) mark(a.to.file, ["on", `act-${a.colour}`], now);
-        if (a.to.folder) mark(a.to.folder, ["on", `act-${a.colour}`], now);
-      });
-      t.rot.forEach((r, i) => {
-        const out = i ? -t.push[i] : t.push[i];
-        rules.push(`#arrow-${slug}-${i} { transform: rotate(${r}deg) translate(${out}px, ${-out}px); }`);
-      });
+      aim(arrows.get(slug), [...s.acts].map(([key, a]) => ({ key, angle: a.angle })));
     }
-    sheet.replaceSync(rules.join("\n"));
     active = now;
     callout(true);
     if (lit.size) later(LIT_MS);
+  }
+
+  // One frame: every arrow moves a little, and every line starts at its arrow's tip.
+  function frame(dt) {
+    if (!layers.beams) return;
+    const k = small() ? 0.62 : 1;
+    for (const [slug, s] of symbols) {
+      const state = arrows.get(slug);
+      move(state, dt, still.matches);
+      for (const [r, d] of s.drawn) {
+        if (state.arrows.includes(r)) continue;
+        d.el.remove();
+        if (d.beam) d.beam.remove();
+        s.drawn.delete(r);
+      }
+      for (const r of state.arrows) {
+        let d = s.drawn.get(r);
+        if (!d) {
+          d = { el: el("polygon", { points: SHAPE }, s.g), beam: null, key: null, age: 0, last: "" };
+          s.drawn.set(r, d);
+        }
+        const a = r.key === null ? null : s.acts.get(r.key);
+        const size = sizeOf(r.half);
+        const H0 = hub(r.half);
+        const placed = `rotate(${r.ang.toFixed(2)}) translate(${H0.toFixed(2)}) scale(${size.toFixed(4)}) translate(${-H0.toFixed(2)})`;
+        if (placed !== d.last) d.el.setAttribute("transform", d.last = placed);
+        const cls = `arr${a ? ` act-${a.colour}` : ""}`;
+        if (d.el.getAttribute("class") !== cls) d.el.setAttribute("class", cls);
+        if (d.beam && (!a || d.key !== r.key)) {
+          d.beam.remove();
+          d.beam = null;
+        }
+        if (!a) continue;
+        if (!d.beam) { // reading flows toward the agent, writing toward the file
+          Object.assign(d, { key: r.key, age: 0, beam: el("path", { class: `beam act-${a.colour}${a.colour === "read" ? " in" : ""}` }, layers.beams) });
+        }
+        d.age = Math.min(1, d.age + dt * 2.5);
+        const [ux, uy] = [Math.cos(r.ang * RAD), Math.sin(r.ang * RAD)];
+        const tip = (H0 + (55.4 - H0) * size + 6) * k;
+        const A = [s.x + ux * tip, s.y + uy * tip];
+        const far = Math.hypot(a.end[0] - s.x, a.end[1] - s.y) || 1;
+        const stop = a.stop === HOLD ? HOLD * k : a.stop;
+        const Z = a.end.map((v, i) => v - ((v - [s.x, s.y][i]) / far) * stop);
+        const c = Math.hypot(Z[0] - A[0], Z[1] - A[1]) * 0.4; // it leaves along the arrow, then curves to its target
+        d.beam.setAttribute("d", `M${A}Q${A[0] + ux * c},${A[1] + uy * c} ${Z}`);
+        const seen = still.matches ? 1 : d.age * Math.max(0, 1 - Math.abs(short(r.ang, r.to)) / 40);
+        d.beam.setAttribute("opacity", seen.toFixed(2));
+      }
+    }
   }
 
   // The label on hover or focus: a dot, a leader line, the name in a box, the task beneath; it flips to stay on screen.
@@ -246,6 +272,7 @@ export function createGraph({ doc, svg, sheet, feed, onAgent, onNote, onUnknown,
   return {
     redraw,
     draw,
+    frame,
     setGraph(graph) {
       if (ix && ix.project !== graph.project) lit.clear();
       ix = indexGraph(graph);
@@ -255,7 +282,7 @@ export function createGraph({ doc, svg, sheet, feed, onAgent, onNote, onUnknown,
       const same = list.map((a) => a.slug).join() === agents.map((a) => a.slug).join();
       agents = list;
       if (!ix || !layers.agents) return;
-      if (same) callout(true);
+      if (same) draw();
       else {
         drawAgents();
         draw();

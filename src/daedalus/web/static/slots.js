@@ -1,13 +1,16 @@
-// What an agent's two arrows show, and for how long (commit 17b). Pure, with an injected clock.
+// What an agent's arrows show, and for how long (commit 17b; one arrow per open action since 18.0). Pure, with an
+// injected clock.
 //
-// ★ Every action stays visible for at least MIN_MS, however fast it was. It takes a free slot or waits its turn; past
-// MAX_WAITING, the graph skips ahead to the newest one and lights the skipped files briefly. Only the graph skips: the
-// windows read the feed's file, which has every action.
+// ★ Every action stays visible for at least MIN_MS, however fast it was. It takes a free slot, up to turn.js's MAX, or
+// waits its turn; with more than MAX_WAITING waiting, the graph skips ahead to the newest one and lights the skipped files
+// briefly. Only the graph skips: the windows read the feed's file, which has every action.
+import { MAX } from "./turn.js";
+
 export const MIN_MS = 1200;
 export const MAX_WAITING = 5;
 
 export function createSlots(now) {
-  const slots = [null, null];
+  const slots = Array(MAX).fill(null); // commit 18.0: an arrow each
   let queue = [];
 
   const over = (a) => a.ended && now() - a.shownAt >= MIN_MS;

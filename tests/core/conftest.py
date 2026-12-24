@@ -8,10 +8,12 @@ makes real git repos with a test user, for tests that write and commit.
 
 from __future__ import annotations
 
+import atexit
 import hashlib
 import os
 import shutil
 import subprocess
+import tempfile
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -24,6 +26,12 @@ from daedalus.core import activity, index, queue
 from daedalus.core.registry import Registry, load_registry
 from daedalus.core.schema import SCHEMA
 from daedalus.core.session import Session
+
+# ★ No test process ever starts with the real state folder: a module-wide fixture runs before `state_root` does, and
+# the search benchmark's wrote its warm-up searches into Mohamed's own activity feed until commit 18.
+REAL_STATE = queue.STATE_ROOT
+queue.STATE_ROOT = Path(tempfile.mkdtemp(prefix="daedalus-tests-"))
+atexit.register(shutil.rmtree, queue.STATE_ROOT, ignore_errors=True)
 
 REPO = Path(__file__).resolve().parents[2]
 TEMPLATES = REPO / "templates"

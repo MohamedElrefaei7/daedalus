@@ -10,6 +10,7 @@ import subprocess
 import sys
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import pytest
 from conftest import write_note, write_raw
@@ -275,3 +276,15 @@ def test_a_new_kind_is_a_row_not_a_new_table(world, monkeypatch) -> None:
     with activity.acting("coder", world.session), activity.action(world.session, "say"):
         pass
     assert events()[-1]["kind"] == "merge" and rows("SELECT sql FROM sqlite_master ORDER BY name") == ddl
+
+
+@pytest.fixture(scope="module")
+def before_any_test_started() -> Path:
+    from daedalus.core import queue
+
+    return queue.STATE_ROOT
+
+
+def test_a_module_wide_fixture_never_sees_the_real_state(before_any_test_started) -> None:
+    assert before_any_test_started != Path("~/.local/state/daedalus").expanduser()
+    assert "daedalus-tests-" in before_any_test_started.name

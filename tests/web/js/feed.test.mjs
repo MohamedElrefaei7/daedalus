@@ -3,6 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { createFeed } from "../../../src/daedalus/web/static/feed.js";
+import { MAX } from "../../../src/daedalus/web/static/turn.js";
 import { MAX_WAITING, MIN_MS, createSlots } from "../../../src/daedalus/web/static/slots.js";
 
 function clock() {
@@ -31,20 +32,21 @@ test("a 5 ms read stays visible for at least 1.2 s", () => {
   assert.equal(s.due(), null);
 });
 
-test("a third action waits for a slot: it never replaces one still showing", () => {
+test("a seventh action waits for a slot: it never replaces one still showing", () => {
   const now = clock();
   const s = createSlots(now);
-  for (const n of ["a", "b", "c"]) {
+  const seven = [..."abcdefg"];
+  for (const n of seven) {
     s.start({ span: n, target: n });
     s.end(n);
   }
-  assert.deepEqual(shown(s), ["a", "b"]);
+  assert.deepEqual(shown(s), seven.slice(0, MAX));
   now.now = 1200;
   s.settle();
-  assert.deepEqual(shown(s), ["c"]);
+  assert.deepEqual(shown(s), ["g"]);
   now.now = 2399;
   s.settle();
-  assert.deepEqual(shown(s), ["c"], "it gets its own 1.2 s, from when it was shown");
+  assert.deepEqual(shown(s), ["g"], "it gets its own 1.2 s, from when it was shown");
 });
 
 test("a long action keeps its slot until it ends", () => {
@@ -72,8 +74,8 @@ test("past five waiting, the graph skips to the newest; every event still refres
   }
   assert.equal(refreshed, 40, "an event the graph skipped never reached its window");
   const waits = MAX_WAITING + 1; // the sixth to wait skips the five before it
-  assert.equal(feed.of("coder").waiting(), 1 + ((20 - 2 - waits) % MAX_WAITING));
-  assert.deepEqual(skipped.slice(0, 5), ["f3.py", "f4.py", "f5.py", "f6.py", "f7.py"]);
+  assert.equal(feed.of("coder").waiting(), 1 + ((20 - MAX - waits) % MAX_WAITING));
+  assert.deepEqual(skipped.slice(0, 5), ["f7.py", "f8.py", "f9.py", "f10.py", "f11.py"]);
   now.now = 1200;
   feed.settle();
   assert.ok(!shown(feed.of("coder")).some((t) => skipped.includes(t)));

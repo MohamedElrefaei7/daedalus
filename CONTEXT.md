@@ -917,6 +917,15 @@ Everything an agent does is now recorded, action by action, for the workspace (1
 - **Decided where the spec was silent:** the picker isn't an agent on the page. The lint line is the project's, on every card but the orchestrator's. Asking Mohamed points at the stage's bottom edge. A check-in counts under the orchestrator's "waiting for you", while the coder shows "Waiting for you". A window opens on the last 500 actions and says how many came before. Uploads and highlight-to-ask stay in `/classic` for now.
 - **Live check: passed** (2026-12-24, with Mohamed). He could tell what the agent was doing without opening its window, and the terminal feed matched the page. Two real plan runs, `pow-cli-subcommand-v1` (92 events in 34 s) and `cli-error-paths-v1` (86 events in 34 s), with 78 events from the chat and 36 from Claude; no action was left open.
 
+### 2026-12-24 — Commit 18.0: arrows
+
+One arrow per open action, up to six, that make room for each other and never overlap; an idle agent turns slowly. Ported from Mohamed's new prototype (`docs/design/workspace-prototype.html`, replaced) into `static/turn.js` as pure functions.
+
+- **Tests:** 1,498 by default; 62 JS (`turn` has 10, over 10,000 random frames each).
+- **Changed from the prototype:** its overlap cut made an older arrow lose up to 87% of its size in one frame when a new one started inside its space. Here the newcomer waits at no size until the other has eased aside; over 590,000 random frames the largest change is 22% of full size. The idle pair's second arrow follows without lagging.
+- **Breaks, each shown red and restored:** no overlap cut, a new arrow at full size, no nudging apart, arrows that stay small, an idle agent holding still, one spinning under reduced motion, and 17b's 5 ms read (whose assertion line hadn't been captured).
+- **Found on the way:** the search benchmark's module-wide fixture ran before the per-test state redirect, so its warm-up searches had been written into Mohamed's own activity feed (18 events for a project called `big`). No test process starts with the real state folder any more, and a test checks.
+
 ## Key decisions
 
 - ★ **The workspace draws and decides nothing** (commit 17b): positions come from one layout module, sentences from `describe.py`, and every act goes through the cards, prompts and commands that already existed. Only the orchestrator takes a message, checked on the server.

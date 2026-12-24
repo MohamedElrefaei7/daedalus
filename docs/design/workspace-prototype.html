@@ -35,7 +35,7 @@ main{flex:1;display:flex;flex-direction:column}
 .lk{stroke:currentColor;stroke-width:1;opacity:.13}.nd{fill:currentColor;opacity:.28;transition:opacity .4s,r .4s,fill .4s}.nl{font-size:13px;fill:currentColor;opacity:0;transition:opacity .4s;paint-order:stroke;stroke:var(--stage);stroke-width:5px;stroke-linejoin:round;pointer-events:none}
 .n.fold .nd{opacity:.4}.n.on .nd{opacity:1;fill:var(--c)}.n.on .nl,.n:hover .nl{opacity:1}.n.on .nl{font-weight:600}
 .n.fold .nl{opacity:.5}
-.ag{cursor:pointer;outline:none}.ag .arr{transition:transform .75s cubic-bezier(.5,0,.2,1),fill .4s}.ring{fill:none;stroke:var(--ring);stroke-width:2.6}.arr{fill:var(--arrow)}.ag:focus-visible .hit{stroke:var(--ask);stroke-width:2}
+.ag{cursor:pointer;outline:none}.ag .arr{transition:fill .4s}.ring{fill:none;stroke:var(--ring);stroke-width:2.6}.arr{fill:var(--arrow)}.ag:focus-visible .hit{stroke:var(--ask);stroke-width:2}
 .hit{fill:var(--stage);fill-opacity:.01}.beam{fill:none;stroke:var(--c);stroke-width:2.2;stroke-linecap:round;stroke-dasharray:7 8;animation:go .8s linear infinite}.beam.in{animation-direction:reverse}@keyframes go{to{stroke-dashoffset:-15}}
 .call{pointer-events:none}.call path{fill:none;stroke:currentColor;stroke-width:2.4;stroke-dasharray:1;animation:dr .28s ease-out both}@keyframes dr{from{stroke-dashoffset:1}to{stroke-dashoffset:0}}
 .call .bx{animation:fi .2s .24s both}@keyframes fi{from{opacity:0}}.call rect.b{fill:var(--stage);stroke:currentColor;stroke-width:2.4}.call .t{font:16px Michroma,sans-serif;fill:currentColor}.call .s{font:13px ui-monospace,Menlo,Consolas,monospace;fill:currentColor;paint-order:stroke;stroke:var(--stage);stroke-width:5px}
@@ -80,58 +80,90 @@ const S={orch:[
  [3.2,'read','book-search','Checking what is left in the plan','Read(plans/book-search.md)','4 tasks: 1 done, 2 running, 1 not started'],
  [3,'read','rank-results','Looking for a past decision on ranking','Read(decisions/rank-results.md)','Accepted: rank by relevance, newest first on ties'],
  [3.4,'ask','back','Answering backend about ties','Answer(backend)','Use the accepted decision: newest first on ties.'],
- [3.2,'write','lessons','Writing up a lesson from the last try','Write(logs/lessons.md)','Added 3 lines',['+ Build the index before timing a query.'],['read','tests-0412','Read(logs/tests-0412.md)','26 lines']],
- [4,'idle','','Condensing 3 items for you','Preparing your summary: 1 decision, 1 shared practice, 1 merge']],
+ [3.2,'write','lessons','Writing up a lesson from the last try','Write(logs/lessons.md)','Added 3 lines',['+ Build the index before timing a query.'],[['read','tests-0412','Read(logs/tests-0412.md)','26 lines']]],
+ [7,'idle','','Condensing 3 items for you','Preparing your summary: 1 decision, 1 shared practice, 1 merge']],
 back:[
- [2.6,'read','api-contract','Reading the search contract','Read(concepts/api-contract.md)','62 lines'],
+ [6,'read','api-contract','Reading the contract and the code around it','Read(concepts/api-contract.md)','62 lines',null,[['read','routes.py','Read(src/api/routes.py)','84 lines'],['read','schema.py','Read(src/store/schema.py)','51 lines'],['read','ranking','Read(concepts/ranking.md)','30 lines'],['read','errors.py','Read(src/api/errors.py)','22 lines']]],
  [2.6,'read','index.py','Reading the index code','Read(src/store/index.py)','118 lines'],
- [3.4,'write','search.py','Building the search endpoint','Edit(src/api/search.py)','2 lines changed',['- return rows','+ return sorted(rows, key=score, reverse=True)'],['read','index.py','Read(src/store/index.py)','118 lines']],
+ [3.4,'write','search.py','Building the search endpoint','Edit(src/api/search.py)','2 lines changed',['- return rows','+ return sorted(rows, key=score, reverse=True)'],[['read','index.py','Read(src/store/index.py)','118 lines']]],
  [3.4,'ask','orch','Asking how to order ties','Ask(orchestrator)','Two books score the same. Which comes first?'],
- [3,'write','search-index','Recording how the index works','Write(components/search-index.md)','Added a section on scoring',null,['read','storage-layer','Read(components/storage-layer.md)','74 lines']],
+ [4.5,'write','search-index','Recording how the index works','Write(components/search-index.md)','Added a section on scoring',null,[['read','storage-layer','Read(components/storage-layer.md)','74 lines'],['read','db.py','Read(src/store/db.py)','96 lines']]],
  [2.8,'read','test_search.py','Checking the red test','Read(tests/test_search.py)','41 lines']],
 test:[
  [2.8,'read','search-spec','Reading what search must do','Read(concepts/search-spec.md)','48 lines'],
- [3.4,'write','test_search.py','Writing the empty-search case','Edit(tests/test_search.py)','6 lines added',['+ def test_empty_query_returns_nothing(client):','+     assert client.get("/search?q=").json() == []'],['read','conftest.py','Read(tests/conftest.py)','33 lines']],
+ [5.5,'write','test_search.py','Writing the empty-search case','Edit(tests/test_search.py)','6 lines added',['+ def test_empty_query_returns_nothing(client):','+     assert client.get("/search?q=").json() == []'],[['read','conftest.py','Read(tests/conftest.py)','33 lines'],['read','test_routes.py','Read(tests/test_routes.py)','57 lines'],['read','small-fixtures','Read(shared/practices/small-fixtures.md)','18 lines']]],
  [2.6,'read','red-test-first','Checking the red-test practice','Read(shared/practices/red-test-first.md)','20 lines'],
  [3,'read','test_search.py','Running the search tests','Run(pytest tests/test_search.py)','1 failed, 3 passed. The new test fails for the right reason.'],
  [3.2,'ask','back','Telling backend the red test is ready','Tell(backend)','test_empty_query_returns_nothing is ready and failing.'],
- [2.8,'write','tests-0412','Logging this round','Write(logs/tests-0412.md)','Added 5 lines']]};
+ [2.8,'write','tests-0412','Logging this round','Write(logs/tests-0412.md)','Added 5 lines'],
+ [7,'idle','','Waiting for backend to finish the endpoint','Waiting for backend']]};
 const PROJ=[{n:'book-search',d:'3 agents, 1 plan running',live:1},{n:'trail-map',d:'Nothing running'},{n:'scratch',d:'Nothing running'}];
 let DIG=[{k:'Decision',t:'How many results should a page show?',s:'Backend suggests 20: the slowest query stays under 200 ms and the page fits one screen. The plan does not say.',b:['Use 20','Use 50','Ask Claude']},{k:'Shared practice',t:'Build the index before timing a query',s:'Two tries failed because timing included the index build. This would apply to every project.',b:['Add it','Not now']},{k:'Merge',t:'Merge the login plan into main',s:'3 of 3 tasks done, all 31 tests pass, 4 files changed. Nothing was removed.',b:['Merge','Hold']}];
 const PLANS=[{t:'Book search',st:'In progress',c:'good',s:'People can search the catalog by title or author and get the best matches first.',now:'The search endpoint returns ranked results, and its tests cover the common cases. Backend is finishing ties while the tests agent adds the empty-search case. Paging has not started, because it needs your decision on page size.',tk:[['Build the search index','Backend','Done','1 try. All 9 index tests pass.'],['Add the search endpoint','Backend','Working','Try 2 of 4. The first try timed out because it rebuilt the index on every query.'],['Cover search with tests','Tests','Working','Try 1 of 3. 3 pass, 1 is failing on purpose until the endpoint handles empty searches.'],['Add paging','Backend','Not started','Waiting on the page-size decision.']],q:['Should an author match count for more than a title match?']},
 {t:'Login',st:'Ready to merge',c:'good',s:'Readers can sign in and stay signed in for a week.',now:'Everything in the plan is done and the full test suite passes. It only needs your merge.',tk:[['Add accounts','Backend','Done','1 try.'],['Add sign-in','Backend','Done','2 tries. The first one let an expired session through.'],['Cover sign-in with tests','Tests','Done','1 try. 11 tests.']],q:[],m:1},
 {t:'Saved shelves',st:'Needs revision',c:'warn',s:'Readers can save books to named shelves and share a shelf by link.',now:'Saving works. Sharing ran out of tries: the plan asks for links that never expire, which conflicts with an earlier decision that links last 30 days. Claude needs to revise that task.',tk:[['Save a book to a shelf','Backend','Done','1 try.'],['Share a shelf by link','Backend','Needs revision','4 of 4 tries used. Conflicts with the decision on link lifetime.']],q:['Should shared links expire after 30 days like other links?']}];
 let cur=0,paused=false,open=null,W=0,H=0,up=184200,dn=22100,cost=.31;const st={},logs={orch:[],back:[],test:[]},P={},N={};
-for(const a in AG)st[a]={i:-1,t:0,rot:[0,0],ev:null};
+for(const a in AG)st[a]={i:-1,t:0,ev:null,arrows:[],sp:0,quiet:0,sig:''};
 const live=()=>!!PROJ[cur].live;
 function layout(){const s=$('stage');W=s.clientWidth;H=s.clientHeight;const g=$('g');g.replaceChildren();g.setAttribute('viewBox',`0 0 ${W} ${H}`);
  const small=W<640,R=small?30:46,L=el('g',{},g),B=el('g',{id:'beams'},g),D=el('g',{},g),G=el('g',{},g);el('g',{id:'call'},g);
  F.forEach(([n,x,y,fs],fi)=>{const X=x*W,Y=y*H;P[n]=[X,Y];node(D,n,X,Y,1);const base=Math.atan2(Y-H/2,X-W/2);fs.forEach((f,i)=>{const a=base+(i-(fs.length-1)/2)*1.25+.35*Math.sin(fi),r=R*(i%2?1:.8),q=[Math.min(W-14,Math.max(14,X+Math.cos(a)*r)),Math.min(H-14,Math.max(14,Y+Math.sin(a)*r))];P[f]=q;el('line',{class:'lk',x1:X,y1:Y,x2:q[0],y2:q[1]},L);node(D,f,...q,0,q[0]<X&&Math.abs(q[1]-Y)<20)})});
  LINKS.forEach(([a,b])=>el('line',{class:'lk',x1:P[a][0],y1:P[a][1],x2:P[b][0],y2:P[b][1]},L));
- for(const a in AG){const A=AG[a];P[a]=[A.x*W,A.y*H];const o=el('g',{class:'ag',transform:`translate(${P[a]}) scale(${small?.62:1})`,tabindex:0,role:'button','aria-label':`${A.n}: open its window`},G);el('circle',{class:'hit',r:56},o);const t=el('g',{},o);t.innerHTML=`<circle class="ring" r="18"/><polygon class="arr" points="${A1}"/><polygon class="arr" points="${A2}"/>`;N[a]=o;o.onpointerenter=o.onfocus=()=>callout(a);o.onpointerleave=o.onblur=()=>{callA=null;$('call').replaceChildren()};o.onclick=()=>show(a);o.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();show(a)}}}
- paint()}
+ for(const a in AG){const A=AG[a];P[a]=[A.x*W,A.y*H];const o=el('g',{class:'ag',transform:`translate(${P[a]}) scale(${small?.62:1})`,tabindex:0,role:'button','aria-label':`${A.n}: open its window`},G);el('circle',{class:'hit',r:56},o);const t=el('g',{},o);el('circle',{class:'ring',r:18},t);st[a].g=t;st[a].sig=null;for(const q of st[a].arrows)q.el=null;N[a]=o;o.onpointerenter=o.onfocus=()=>callout(a);o.onpointerleave=o.onblur=()=>{callA=null;$('call').replaceChildren()};o.onclick=()=>show(a);o.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();show(a)}}}
+ paint();frame(0)}
 function node(D,n,x,y,fold,above){const o=el('g',{class:'n'+(fold?' fold':'')},D);fold?el('rect',{class:'nd',x:x-6,y:y-6,width:12,height:12,rx:3},o):el('circle',{class:'nd',cx:x,cy:y,r:5},o);el('circle',{cx:x,cy:y,r:16,fill:'transparent'},o);const e=x>W*.8;const t=el('text',{class:'nl',x:x+(above?-6:e?-11:11),y:y+(above?-13:4),'text-anchor':e?'end':'start'},o);t.textContent=n;N[n]=o}
-function paint(){for(const n in N)if(!AG[n]){N[n].classList.remove('on');N[n].querySelector('circle.nd')?.setAttribute('r',5)}const B=$('beams');B.replaceChildren();
- const near=(from,to)=>from+((to-from)%360+540)%360-180,turn=(x,y)=>Math.abs(near(x,y)-x);
- for(const a in AG){const s=st[a],v=live()?s.ev:null,ar=[...N[a].querySelectorAll('.arr')],R=s.rot,[x,y]=P[a],k=W<640?.62:1,push=[0,0];ar.forEach(p=>p.style.fill='');
-  const acts=v&&v[2]?[[v[1],v[2]],...(v[7]?[v[7]]:[])].map(([kind,to])=>({kind,to,th:Math.atan2(P[to][1]-y,P[to][0]-x)*180/Math.PI})):[];
-  const want=(i,th)=>th+(i?-135:45);
-  if(!acts.length)R[1]=near(R[1],R[0]);
-  else if(acts.length===1){const i=turn(R[1],want(1,acts[0].th))<turn(R[0],want(0,acts[0].th))?1:0;acts[0].i=i;R[i]=near(R[i],want(i,acts[0].th));R[1-i]=near(R[1-i],R[i])}
-  else{const c=(i,j)=>turn(R[i],want(i,acts[0].th))+turn(R[j],want(j,acts[1].th)),i=c(1,0)<c(0,1)?1:0;acts[0].i=i;acts[1].i=1-i;acts.forEach(q=>R[q.i]=near(R[q.i],want(q.i,q.th)));if(turn(acts[0].th,acts[1].th)<75)push[acts[1].i]=13}
-  for(const q of acts){const[X,Y]=P[q.to],c=`var(--${q.kind})`,ask=q.kind==='ask';ar[q.i].style.fill=c;
-   const d=Math.hypot(X-x,Y-y),u=[(X-x)/d,(Y-y)/d],go=(62+push[q.i]*1.4)*k,A=[x+u[0]*go,y+u[1]*go],e=ask?62*k:11,Z=[X-u[0]*e,Y-u[1]*e],side=ask?16:0;
-   const b=el('path',{class:'beam'+(q.kind==='read'?' in':''),d:`M${A}Q${(A[0]+Z[0])/2-u[1]*side},${(A[1]+Z[1])/2+u[0]*side} ${Z}`},B);b.style.setProperty('--c',c);
-   if(!ask){const f=F.find(f=>f[3].includes(q.to))[0];for(const n of[q.to,f]){N[n].classList.add('on');N[n].style.setProperty('--c',c);N[n].parentNode.append(N[n])}N[q.to].querySelector('circle.nd').setAttribute('r',8)}}
-  ar.forEach((p,i)=>p.style.transform=`rotate(${R[i]}deg) translate(${i?-push[i]:push[i]}px,${i?push[i]:-push[i]}px)`)}
+function paint(){for(const n in N)if(!AG[n]){N[n].classList.remove('on');N[n].querySelector('circle.nd')?.setAttribute('r',5)}
+ for(const a in AG){for(const q of acts(a))if(q.kind!=='ask'){const f=F.find(f=>f[3].includes(q.to))[0];for(const n of[q.to,f]){N[n].classList.add('on');N[n].style.setProperty('--c',`var(--${q.kind})`);N[n].parentNode.append(N[n])}N[q.to].querySelector('circle.nd').setAttribute('r',8)}aim(a)}
  cards();top_();if(callA)callout(callA,1)}
+// What an agent is doing right now. Extra files join and leave one by one.
+function acts(a){const s=st[a],v=live()&&s.ev;if(!v||!v[2])return[];const e=v[0]-s.t,X=v[7]||[];return[[v[1],v[2]],...X.filter((_,j)=>e>=.45*(j+1)&&s.t>.4*(j+1))].map(([kind,to])=>({kind,to}))}
+// ---- arrow motion ----
+// An arrow points along +x. FULL is its half-width in degrees seen from the ring's centre; LEAST is the smallest it rests at.
+const SHAPE='55.4,0 18.3,-21.2 48.7,0 18.3,21.2',FULL=49.3,LEAST=18,PAD=4,MAX=6,D=Math.PI/180,mod=x=>((x%360)+360)%360,short=(f,t)=>mod(t-f+180)-180;
+// Crowded arrows slide a little outward, where the same angle leaves room for a bigger arrow.
+const hub=h=>30+12*Math.min(1,Math.max(0,(FULL-h)/(FULL-LEAST))),sizeOf=h=>{const t=Math.tan(h*D),H=hub(h);return H*t/(21.2+(H-18.3)*t)};
+// Largest fair half-widths such that no two arrows overlap at these angles.
+function fit(ang,w){const n=ang.length,o=ang.map((_,i)=>i).sort((i,j)=>mod(ang[i])-mod(ang[j])),h=ang.map(()=>0),on=ang.map((_,i)=>w[i]>0);if(n<2)return w.map(x=>x*FULL);
+ const P2=o.map((i,k)=>{const j=o[(k+1)%n],g=k===n-1?mod(ang[j])+360-mod(ang[i]):mod(ang[j])-mod(ang[i]);return[i,j,Math.max(0,g-PAD)]});
+ for(let z=0;z<=2*n&&on.some(Boolean);z++){let d=1e9;on.forEach((v,i)=>{if(v)d=Math.min(d,w[i]*FULL-h[i])});for(const[i,j,g]of P2){const c=on[i]+on[j];if(c)d=Math.min(d,(g-h[i]-h[j])/c)}d=Math.max(0,d);on.forEach((v,i)=>{if(v)h[i]+=d});on.forEach((v,i)=>{if(v&&h[i]>=w[i]*FULL-1e-6)on[i]=false});for(const[i,j,g]of P2)if(h[i]+h[j]>=g-1e-6)on[i]=on[j]=false}
+ return h}
+// Ease every width toward its fair share, then cut any pair that would touch. The newer arrow gives way first.
+function ease(A,dt){const on=A.filter(r=>r.tw),now=fit(on.map(r=>r.ang),on.map(()=>1)),then=fit(on.map(r=>r.t??r.ang),on.map(()=>1)),goal=now.map((h,i)=>Math.min(h,then[i])/(1+(on.length>2?Math.abs(on[i].v)/90:0)));A.forEach(r=>{const g=r.tw?goal[on.indexOf(r)]:0;r.half+=(g-r.half)*(1-Math.exp(-dt*(g<r.half?9:5)));r.old=Math.min(1,r.old+dt*2.5)});
+ for(let z=0;z<4;z++)for(let i=0;i<A.length;i++)for(let j=i+1;j<A.length;j++){const p=A[i],q=A[j],x=p.half+q.half-Math.max(0,Math.abs(short(p.ang,q.ang))-PAD*Math.min(1,p.half/9,q.half/9));if(x<=0)continue;const u=p.half*(1.02-p.old),v=q.half*(1.02-q.old),a=Math.min(p.half,Math.max(x*u/(u+v||1),x-q.half));p.half-=a;q.half-=Math.min(q.half,x-a)}}
+// Nudge directions apart just enough that every arrow can rest at the smallest size.
+function spread(t){const a=t.map(mod),n=a.length,G=2*LEAST+PAD;for(let z=0;z<80&&n>1;z++){let hit=0;const o=a.map((_,i)=>i).sort((i,j)=>a[i]-a[j]);for(let k=0;k<n;k++){const i=o[k],j=o[(k+1)%n],g=k===n-1?a[j]+360-a[i]:a[j]-a[i];if(g<G-.01){a[i]-=(G-g)/2;a[j]+=(G-g)/2;hit=1}}for(let i=0;i<n;i++)a[i]=mod(a[i]);if(!hit)break}return a}
+function aim(a){const s=st[a],[x,y]=P[a],q=acts(a).slice(0,MAX),sig=q.map(x=>x.kind+x.to).join();if(sig===s.sig)return;s.sig=sig;
+ const T=spread(q.map(v=>Math.atan2(P[v.to][1]-y,P[v.to][0]-x)/D)),left=new Set(s.arrows);
+ const add=(ang,o)=>{const r=Object.assign({ang,v:0,half:0,old:0,tw:1},o);s.arrows.push(r);return r},near=t=>[...left].sort((m,n)=>Math.abs(short(m.ang,t))-Math.abs(short(n.ang,t)))[0];
+ const todo=[];q.forEach((v,i)=>{const r=s.arrows.find(r=>r.kind===v.kind&&r.to===v.to);if(r&&left.has(r)){left.delete(r);Object.assign(r,{t:T[i],tw:1,mate:0})}else todo.push(i)});
+ for(const i of todo){const r=near(T[i])||add(T[i]);left.delete(r);Object.assign(r,{t:T[i],tw:1,mate:0,kind:q[i].kind,to:q[i].to})}
+ const rest=[...left].sort((m,n)=>n.half-m.half);s.lead=null;
+ if(q.length===1){const r=near(T[0]+180)||add(T[0]+180);left.delete(r);Object.assign(r,{t:T[0]+180,tw:1,kind:0,to:0,mate:1})}
+ if(!q.length){const l=rest[0]||add(-45),m=rest[1]||add(l.ang+180);left.delete(l);left.delete(m);Object.assign(l,{t:null,tw:1,kind:0,to:0});Object.assign(m,{tw:1,kind:0,to:0,mate:1});s.lead=l;s.mate=m;s.quiet=0}
+ for(const r of left)Object.assign(r,{tw:0,t:r.ang,kind:0,to:0})}
+const calm=matchMedia('(prefers-reduced-motion: reduce)');
+function move(s,dt){s.quiet+=dt;const want=s.lead&&s.quiet>1.2?9:0;s.sp+=(want-s.sp)*Math.min(1,dt*1.6);
+ if(calm.matches){for(const r of s.arrows){if(r===s.lead)r.t=r.ang;if(r===s.mate&&s.lead)r.t=s.lead.ang+180;r.ang=r.t;r.half=0;r.old=1}const g=s.arrows.filter(r=>r.tw),f=fit(g.map(r=>r.ang),g.map(()=>1));g.forEach((r,i)=>r.half=f[i])}
+ else for(const r of s.arrows){if(r===s.lead){r.v*=Math.exp(-6*dt);r.ang+=(r.v+s.sp)*dt}else{if(s.lead&&r===s.mate)r.t=s.lead.ang+180;r.v+=(60*short(r.ang,r.t)-15.5*r.v)*dt;r.v=Math.max(-240,Math.min(240,r.v));r.ang+=r.v*dt}}
+ if(!calm.matches)ease(s.arrows,dt);
+ s.arrows=s.arrows.filter(r=>{const k=r.tw||r.half>.4;if(!k){r.el?.remove();r.beam?.remove()}return k})}
+let ft=0;
+function frame(dt){const B=$('beams'),k=W<640?.62:1;for(let n=Math.max(1,Math.ceil(dt/.017)),i=0;i<n;i++)for(const a in AG)move(st[a],dt/n);
+ for(const a in AG){const s=st[a],[x,y]=P[a];s.arrows.forEach(r=>{
+  if(!r.el){r.el=el('polygon',{class:'arr',points:SHAPE},s.g);r.beam=null}const z=sizeOf(r.half),H=hub(r.half);r.size=z;
+  r.el.setAttribute('transform',`rotate(${r.ang.toFixed(2)}) translate(${H.toFixed(2)}) scale(${z.toFixed(4)}) translate(${-H.toFixed(2)})`);r.el.style.fill=r.kind?`var(--${r.kind})`:'';
+  if(!r.to){if(r.beam){r.beam.remove();r.beam=null}return}
+  if(!r.beam||r.bk!==r.kind+r.to||!r.beam.isConnected){r.beam?.remove();r.beam=el('path',{class:'beam'+(r.kind==='read'?' in':'')},B);r.beam.style.setProperty('--c',`var(--${r.kind})`);r.bk=r.kind+r.to;r.age=0}
+  r.age=Math.min(1,r.age+dt*2.5);const[X,Y]=P[r.to],ux=Math.cos(r.ang*D),uy=Math.sin(r.ang*D),g=(H+(55.4-H)*z+6)*k,A=[x+ux*g,y+uy*g],d=Math.hypot(X-x,Y-y),e=r.kind==='ask'?62*k:11,Z=[X-(X-x)/d*e,Y-(Y-y)/d*e],c=Math.hypot(Z[0]-A[0],Z[1]-A[1])*.4;
+  r.beam.setAttribute('d',`M${A}Q${A[0]+ux*c},${A[1]+uy*c} ${Z}`);r.beam.style.opacity=r.age*Math.max(0,1-Math.abs(short(r.ang,r.t))/40)})}}
+requestAnimationFrame(function tick(t){const d=Math.min(.1,(t-ft)/1e3||0);ft=t;if(!$('work').hidden&&!paused)frame(d);requestAnimationFrame(tick)});
 let callA=null;
 function callout(a,keep){callA=a;const c=$('call');c.replaceChildren();const[x,y]=P[a],v=live()&&st[a].ev,sub=v?v[3]:'Nothing to do right now',o=el('g',{class:'call'},c);const t=el('text',{class:'t'}),s=el('text',{class:'s'});t.textContent=AG[a].n.toUpperCase();s.textContent=sub;const bx=el('g',{class:'bx'},o);bx.append(t,s);
  const w=t.getComputedTextLength()+32,sw=s.getComputedTextLength(),need=60+30+Math.max(w,sw+12),dir=x+need>W-8&&x>W/2?-1:1,ux=W<640?26:58,ex=x+dir*ux,ey=Math.max(28,y-62),hx=ex+dir*26,X=Math.max(6,Math.min(dir>0?hx:hx-w,W-Math.max(w,sw+12)-6));
  el('circle',{cx:x,cy:y,r:6,fill:'currentColor'},o);const l=el('path',{d:`M${x} ${y}L${ex} ${ey}L${dir>0?X:X+w} ${ey}`,pathLength:1},o);const r=el('rect',{class:'b',x:X,y:ey-19,width:w,height:38});bx.prepend(r);t.setAttribute('x',X+16);t.setAttribute('y',ey+6);el('rect',{x:X+1,y:ey+27,width:2.5,height:19,fill:'currentColor'},bx);s.setAttribute('x',X+9);s.setAttribute('y',ey+41);if(keep){l.style.animation='none';bx.style.animation='none'}}
 function cards(){const L=live();$('cards').innerHTML=Object.keys(AG).map(a=>{const v=st[a].ev,w=a==='orch'&&L&&DIG.length;return`<button class="card" data-a="${a}"><b>${AG[a].n}</b><span class="dim">${AG[a].r}</span><span style="margin:6px 0">${L&&v?esc(v[3]):'Nothing to do right now'}</span>${w?`<span class="warn">${DIG.length} waiting for you</span>`:`<span class="${L?'good':'dim'}">${L?a==='back'?'Working, try 2 of 4':a==='test'?'Working, try 1 of 3':'Nothing waiting for you':'Idle'}</span>`}${a!=='orch'&&L?`<span class="dim">Lint: ${a==='back'&&st.back.i%6<3?'fixing 1 error':'clean'}</span>`:''}</button>`}).join('')}
 function top_(){$('pname').textContent=PROJ[cur].n;$('tok').textContent=`↑ ${(up/1e3).toFixed(1)}k  ↓ ${(dn/1e3).toFixed(1)}k`;$('sbar').style.width=cost*100+'%';$('scost').textContent=`$${cost.toFixed(2)} of $1`;$('day').textContent=`Today $${(cost+.43).toFixed(2)} of $3`;$('count').textContent=live()?`${Object.values(st).filter(s=>s.ev&&s.ev[1]!=='idle').length} of 3 agents chipping away`:'0 of 3 agents chipping away'}
-function step(a){const s=st[a];s.i=(s.i+1)%S[a].length;s.ev=S[a][s.i];s.t=s.ev[0];const add=[s.ev];if(s.ev[7])add.push([0,s.ev[7][0],s.ev[7][1],'',s.ev[7][2],s.ev[7][3]]);logs[a].push(...add);logs[a].splice(0,logs[a].length-40);up+=1400;dn+=160;cost=Math.min(.94,cost+.0008);if(open===a)add.forEach(line)}
+function step(a){const s=st[a];s.i=(s.i+1)%S[a].length;s.ev=S[a][s.i];s.t=s.ev[0];const add=[s.ev];for(const x of s.ev[7]||[])add.push([0,x[0],x[1],'',x[2],x[3]]);logs[a].push(...add);logs[a].splice(0,logs[a].length-40);up+=1400;dn+=160;cost=Math.min(.94,cost+.0008);if(open===a)add.forEach(line)}
 function line(v){const L=$('log'),end=L.scrollHeight-L.scrollTop-L.clientHeight<60,d=document.createElement('div');if(v.u){d.className='u';d.textContent=v.u}else if(v.r)d.textContent=v.r;else{d.className='a';d.style.setProperty('--c',v[1]==='idle'?'var(--dim)':`var(--${v[1]})`);d.append(v[4]);if(v[5]){const o=document.createElement('span');o.className='o';o.textContent=v[5];d.append(o)}(v[6]||[]).forEach(x=>{const q=document.createElement('span');q.className=x[0]==='+'?'add':'del';q.textContent=x;d.append(q)})}L.append(d);if(end)L.scrollTop=L.scrollHeight}
 function show(a){open=a;$('wt').textContent=AG[a].n;$('ws').textContent=a==='orch'?AG[a].r:`${AG[a].r}. View only: talk to it through the orchestrator.`;$('say').hidden=a!=='orch';$('log').replaceChildren();if(live())logs[a].forEach(line);else line({r:'Nothing has run in this project yet.'});digest();if(!$('win').open)$('win').showModal();$('log').scrollTop=1e6;if(a==='orch')$('msg').focus()}
 function digest(){const on=open==='orch'&&live()&&DIG.length;$('dig').hidden=!on;if(on)$('dig').innerHTML=`<h3>${DIG.length} waiting for you</h3>`+DIG.map((d,i)=>`<article><p><b>${d.k}: ${d.t}</b><br>${d.s}</p><div class="row">${d.b.map((b,j)=>`<button class="btn${j?'':' go'}" data-d="${i}" data-b="${b}">${b}</button>`).join('')}</div></article>`).join('')}
@@ -159,6 +191,6 @@ $('colors').oninput=e=>{mine[e.target.dataset.k]=e.target.value;tint()};
 $('colors').onclick=e=>{if(e.target.id==='cr'){mine={};tint();colors()}if(e.target.id==='cc'){const t=COL.map(([k])=>`--${k}: ${$('c-'+k).value};`).join('\n');navigator.clipboard.writeText(t).then(()=>e.target.textContent='Copied',()=>e.target.textContent='Copy failed')}};
 for(const a in AG){st[a].i=a==='orch'?0:a==='back'?0:-1;for(let k=0;k<2;k++)step(a)}
 let rq;const ro=new ResizeObserver(()=>{cancelAnimationFrame(rq);rq=requestAnimationFrame(()=>{if(!$('work').hidden)layout()})});ro.observe($('stage'));layout();document.fonts.load('16px Michroma','BACKEND').then(()=>{if(callA)callout(callA,1)});
-let last=Date.now();setInterval(()=>{const n=Date.now(),d=Math.min(1,(n-last)/1e3);last=n;if(paused||!live())return;let ch=0;for(const a in AG){st[a].t-=d;if(st[a].t<=0){step(a);ch=1}}if(ch){$('work').hidden?top_():paint()}},200);
+let last=Date.now();setInterval(()=>{const n=Date.now(),d=Math.min(1,(n-last)/1e3);last=n;if(paused||!live())return;let ch=0;for(const a in AG){st[a].t-=d;if(st[a].t<=0){step(a);ch=1}}if(ch||Object.keys(AG).some(a=>acts(a).map(x=>x.kind+x.to).join()!==st[a].sig)){$('work').hidden?top_():paint()}},200);
 }
 </script></body></html>

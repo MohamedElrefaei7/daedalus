@@ -65,7 +65,7 @@ progress::-moz-progress-bar { background: var(--ring); }
 
 .ag { cursor: pointer; outline: none; }
 .ring { fill: none; stroke: var(--ring); stroke-width: 2.6; }
-.arr { fill: var(--arrow); transition: transform .75s cubic-bezier(.5, 0, .2, 1), fill .4s; }
+.arr { fill: var(--arrow); transition: fill .4s; }
 .arr.act-read, .arr.act-write, .arr.act-ask { fill: var(--c); }
 .hit { fill: transparent; }
 .ag:focus-visible .hit { stroke: var(--ask); stroke-width: 2; }

@@ -153,6 +153,8 @@ def agents(session: Session, *, cards: int = 0, confirm: str | None = None, lint
         else:
             state, tone = describe.ago(age.total_seconds() if age else 0), "good" if working else "dim"
         out.append({"slug": slug, "name": name, "specialty": specialty, "working": working,
+                    # ★ Waiting on Mohamed: its arrow points at him, and it isn't idle.
+                    "asking": cards > 0 and not working if slug == ORCHESTRATOR else slug == "coder" and coder_waits,
                     "doing": acts[-1]["label"] if working else describe.NOTHING, "state": state, "tone": tone,
                     "lint": "" if slug == ORCHESTRATOR else lint_text, "about": describe.about(slug)})
     return {"project": project, "agents": out, "waiting": waiting, "waiting_text": describe.waiting_for_you(waiting),
