@@ -19,6 +19,7 @@ from rich.console import Console
 from daedalus.core import accept, queue, worktree
 from daedalus.core.goals import GoalError
 from daedalus.core.session import Session
+from daedalus.sandbox.exec import Stopped
 from daedalus.sandbox import venv
 from daedalus.sandbox.runner import RunResult
 from daedalus.terminal import ledger, loop
@@ -476,6 +477,22 @@ def test_ctrl_c_pauses_and_resume_commits_the_edits_as_interrupted(proj, fake) -
     assert branch_log(proj, done) == ["iter 01 (interrupted)", "iter 02: finish"]
     assert "Interrupted with Ctrl-C" in (proj.alpha / "logs" / "hello-01.md").read_text()
     assert done["stop_reason"] == "done"
+
+
+def test_a_stop_during_the_loops_own_check_pauses_too(proj, fake) -> None:
+    """Commit 18a. It used to leave the run "running" for good, so nothing could resume it."""
+    goal(proj)
+    fake.responses += turn(("write_code", {"rel_path": "src/wip.py", "content": "wip = 1\n"}))
+    ran = Runner(pytest_out(passed=1, failed=1))
+
+    def stopped_in_the_check(session, argv, wt):
+        if (Path(wt) / "src" / "wip.py").exists():
+            raise Stopped()
+        return ran(session, argv, wt)
+
+    state = make_loop(proj, fake, UI(), stopped_in_the_check).start("hello")
+    assert (state["status"], state["pause"], state["iterations"]) == ("paused", "interrupted", [])
+    assert [s["run_id"] for s in loop.resumable("alpha")] == [state["run_id"]]
 
 
 # The REPL: /goal, /goal list, /review lessons ------------------------------------------------

@@ -24,6 +24,9 @@ comes before its exceptions.
     metadata too, since pytest stats every entry it collects. Metadata gives
     existence, size, mode, and times, never contents, a listing, or xattrs.
   * The Keychain: securityd's mach services, as well as the files (under home).
+  * Starting a program outside the sandbox: opening an app (`open`), sending Apple events (telling Terminal to run
+    something), or handing launchd a job. Each would run with none of these rules.
+The run's mark, a mach service name only it has, is denied too: that's how its processes are found (marks.py).
 """
 
 from __future__ import annotations
@@ -50,6 +53,7 @@ class ProfileInputs:
     run_tmp: str
     python_dirs: tuple[str, ...]  # uv's Python folder, and the venv's base Python if it's under home
     allow_localhost: bool = False
+    mark: str = "daedalus.run.none"
 
 
 def ancestors_under_home(home: str, worktree: str) -> list[str]:
@@ -65,10 +69,11 @@ def _key(filename: str) -> str:
 
 
 def params(inputs: ProfileInputs) -> dict[str, str]:
-    """The -D parameters, every path a realpath."""
+    """The -D parameters: every path a realpath, and the run's mark."""
     home, wt = real(inputs.home), real(inputs.worktree)
     out = {"HOME": home, "WORKTREE": wt, "WORKTREE_VAULT": os.path.join(wt, "vault"),
-           "WORKTREE_GIT": os.path.join(wt, ".git"), "VENV": real(inputs.venv), "RUN_TMP": real(inputs.run_tmp)}
+           "WORKTREE_GIT": os.path.join(wt, ".git"), "VENV": real(inputs.venv), "RUN_TMP": real(inputs.run_tmp),
+           "MARK": inputs.mark}
     for i, d in enumerate(dict.fromkeys(real(p) for p in inputs.python_dirs)):
         out[f"PYTHON_{i}"] = d
     for i, folder in enumerate(ancestors_under_home(home, wt)):
@@ -111,6 +116,14 @@ def render(inputs: ProfileInputs) -> str:
 
 ; The Keychain: securityd is reached over mach, not through files.
 (deny mach-lookup {_services(KEYCHAIN_SERVICES)})
+
+; Nothing starts outside this sandbox: no app opened, no Apple event sent, no job given to launchd.
+(deny lsopen)
+(deny appleevent-send)
+(deny job-creation)
+
+; The run's own name, how its processes are found again.
+(deny mach-lookup (global-name (param "MARK")))
 """
 
 

@@ -22,7 +22,7 @@ from rich.table import Table
 from rich.text import Text
 
 from daedalus import secrets
-from daedalus.app import commands, frontend
+from daedalus.app import commands, frontend, startup
 from daedalus.app.commands import CONTEXT_SUBCOMMANDS, HELP  # noqa: F401  (re-exported for tests and docs)
 from daedalus.app.state import App, LoopView  # noqa: F401
 from daedalus.core import activity, queue
@@ -326,6 +326,7 @@ def main(argv: list[str] | None = None, *, transport=None, read_line: Callable[.
 
     undo_logging = setup_logging()
     activity.startup()
+    startup.reconcile()
     ds = DeepSeek(key, transport=transport)
     try:
         repl = Repl(session, cfg, ds, out, registry_path=args.registry, state_path=args.state)

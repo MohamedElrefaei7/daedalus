@@ -19,7 +19,8 @@ that it can stop:
      scratch, rlimits (CPU = timeout_s, open files, 512 MB file size), and the
      timeout. A profile that fails to load (exit 65 or 71 with a
      "sandbox-exec:" message) is SandboxUnavailable, never a result.
-  9. Keep the last 200 KB of stdout and stderr, and delete the run folder.
+  9. ★ Whatever the outcome, kill every process of the run that left its group (marks.py).
+ 10. Keep the last 200 KB of stdout and stderr, and delete the run folder.
 """
 
 from __future__ import annotations
@@ -37,7 +38,7 @@ from typing import Sequence
 from ..core import activity
 from ..core.policy import authorize_command, check_argv
 from ..core.session import Session
-from . import profile, venv as venvs
+from . import marks, profile, venv as venvs
 from .config import ProjectConfig, load_config
 from .errors import SandboxError, SandboxUnavailable
 from .exec import Completed, Executor, Limits, spawn
@@ -84,6 +85,11 @@ def preflight(executor: Executor) -> None:
                     f"the preflight exited {done.exit_code}: {done.stderr_tail.strip()[:300]}")
             except OSError as e:
                 _preflight = f"the preflight couldn't start: {e}"
+            if not _preflight and executor is spawn:  # a fake starts nothing to find
+                try:
+                    marks.prove(SANDBOX_EXEC)
+                except (SandboxError, OSError) as e:
+                    _preflight = str(e)
     if _preflight:
         raise SandboxUnavailable(f"{UNAVAILABLE} ({_preflight})")
 
@@ -155,17 +161,22 @@ def run(session: Session, argv: Sequence[str], worktree: str | os.PathLike[str],
         pythons.append(str(base))
 
     run_dir = Path(profile.real(tempfile.mkdtemp(prefix="daedalus-run-")))  # 7
+    mark = marks.new()
     try:
         run_tmp = run_dir / "tmp"
         run_tmp.mkdir(mode=0o700)
         inputs = profile.ProfileInputs(str(home), str(wt), str(venv), str(run_tmp), tuple(pythons),
-                                       config.allow_localhost)
+                                       config.allow_localhost, mark)
         profile_file = run_dir / "profile.sb"
         profile_file.write_text(profile.render(inputs))
         done = executor(profile.sandbox_argv(profile_file, inputs, program, list(argv[1:])), cwd=wt,  # 8
                         env=child_env(venv, run_tmp), timeout_s=config.timeout_s, limits=Limits(config.timeout_s))
     finally:
-        _force_rmtree(run_dir)  # 9
+        try:
+            marks.kill(mark)  # 9
+            marks.done(mark)
+        finally:
+            _force_rmtree(run_dir)  # 10
     if _profile_failed(done):
         raise SandboxUnavailable(f"{UNAVAILABLE} (the profile didn't load: {done.stderr_tail.strip()[:300]})")
     return RunResult(done.exit_code, done.stdout_tail, done.stderr_tail, round(done.duration_s, 3), done.timed_out)

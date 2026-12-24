@@ -58,12 +58,13 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from python_multipart.multipart import MultipartParser, parse_options_header
 
 from daedalus import secrets
-from daedalus.app import acts, commands, describe, frontend, panels, picker, refs, workspace
+from daedalus.app import acts, commands, describe, frontend, panels, picker, refs, startup, workspace
 from daedalus.app.state import App
 from daedalus.core import activity, context, lint, playbook, queue, worktree
 from daedalus.core.ingest import MAX_INPUT_BYTES
 from daedalus.core.registry import SHARED_NAME, RegistryError, load_registry
 from daedalus.core.state import StateError, load_session, set_active
+from daedalus.sandbox.exec import stopping
 from daedalus.terminal import ledger, obsidian, planrun
 from daedalus.terminal.agent import Agent, Events, ToolOutcome, tool_label
 from daedalus.terminal.deepseek import DeepSeekError
@@ -498,7 +499,8 @@ class Server:
         def work() -> None:
             result = None
             try:
-                with activity.mohamed():  # this thread starts with no context; an agent's turn sets its own
+                # This thread starts with no context: an agent's turn sets its own, and Stop reaches its commands.
+                with activity.mohamed(), stopping(self.ui.cancelled):
                     result = fn()
             except Exception as e:  # noqa: BLE001 - shown, never a crash
                 log.exception("job failed")
@@ -1518,6 +1520,7 @@ def main(argv: list[str] | None = None, *, transport=None, open_browser: Callabl
 
     undo_logging = setup_logging()
     activity.startup()
+    startup.reconcile()
     ds = DeepSeek(key, transport=transport)
     sock = loopback_socket()
     try:

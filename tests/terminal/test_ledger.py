@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime as dt
 import sqlite3
+import threading
 from decimal import Decimal
 
 import pytest
@@ -26,7 +27,7 @@ def test_file_location_and_wal(state_root) -> None:
     assert con.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
     cols = [r[1] for r in con.execute("PRAGMA table_info(calls)")]
     assert cols == ["id", "ts_utc", "model", "peak", "prompt_cache_hit", "prompt_cache_miss", "completion",
-                    "reasoning", "cost_usd", "estimated", "session_id", "run_id"]
+                    "reasoning", "cost_usd", "estimated", "session_id", "run_id", "process", "sent"]
 
 
 V1_DDL = """CREATE TABLE calls (id INTEGER PRIMARY KEY AUTOINCREMENT, ts_utc TEXT NOT NULL, model TEXT NOT NULL,
@@ -46,8 +47,9 @@ def test_a_v1_ledger_gains_run_id_and_keeps_its_rows(state_root) -> None:
     con.close()
     assert ledger.spent(session_id="old") == 0.25
     (row,) = ledger.rows("old")
-    assert row["run_id"] is None
-    assert sqlite3.connect(state_root / "ledger.sqlite").execute("PRAGMA user_version").fetchone()[0] == 2
+    assert row["run_id"] is None and (row["process"], row["sent"]) == (None, 1)
+    assert ledger.reconcile() == 0, "a row from before v3 was billed, and stays"
+    assert sqlite3.connect(state_root / "ledger.sqlite").execute("PRAGMA user_version").fetchone()[0] == 3
 
 
 def run_reserve(run_id, worst, run_cap):
@@ -122,3 +124,39 @@ def test_two_processes_share_the_daily_cap(gworld) -> None:
     results = spawn(reserve_race, [(str(ledger.path().parent), i) for i in range(20)])
     assert sorted(results).count("ok") == 15
     assert ledger.spent() == pytest.approx(3.0)
+
+
+@pytest.mark.parametrize("cap", ["session", "daily", "goal"])
+def test_parallel_calls_never_pass_the_cap(cap) -> None:
+    """Break B1 target: eight agents call at once, and there's room for three calls at their worst case."""
+    caps = {"session": 10.0, "daily": 10.0, "goal": 10.0} | {cap: 0.65}
+    start, got = threading.Barrier(8), []
+
+    def call(i: int) -> None:
+        start.wait()
+        try:
+            got.append(ledger.reserve(
+                session_id="s1", model="deepseek-flash", when=WED_OFF, peak=False, input_tokens=1, max_tokens=1,
+                worst_case=Decimal("0.20"), session_cap=caps["session"], daily_cap=caps["daily"], run_id="t1",
+                run_cap=caps["goal"]))
+        except CapExceeded as e:
+            assert e.cap == cap
+
+    threads = [threading.Thread(target=call, args=(i,)) for i in range(8)]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    assert ledger.spent() <= 0.65, f"{len(got)} calls got through, for ${ledger.spent():.2f} of $0.65"
+    assert len(got) == 3
+
+
+def test_a_crash_before_the_request_leaves_gives_its_reservation_back(state_root) -> None:
+    """Break B4 target. After the request leaves, the call may be billed, so its worst case stays."""
+    from core_conftest import spawn
+    from workers_terminal import reserve_and_die
+
+    spawn(reserve_and_die, [(str(state_root), False)])
+    spawn(reserve_and_die, [(str(state_root), True)])
+    mine = reserve(worst="0.01")  # this process is alive: its call is about to leave
+    assert ledger.spent() == pytest.approx(0.81)
+    assert ledger.reconcile() == 1, "the reservation of a request that never left is still held"
+    assert ledger.spent() == pytest.approx(0.41) and ledger.row(mine) is not None

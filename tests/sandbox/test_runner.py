@@ -57,7 +57,9 @@ def test_profile_text_holds_no_paths_and_every_param_is_a_realpath(proj) -> None
     fake = FakeExecutor()
     runner.run(proj.session, ["pytest"], proj.worktree, executor=fake)
     (call,) = fake.sandboxed
-    values = [b.split("=", 1)[1] for a, b in zip(call.argv, call.argv[1:]) if a == "-D"]
+    given = [b for a, b in zip(call.argv, call.argv[1:]) if a == "-D"]
+    values = [b.split("=", 1)[1] for b in given if not b.startswith("MARK=")]
+    assert call.param("MARK").startswith("daedalus.run.") and call.param("MARK") not in call.profile
     assert {b.split("=", 1)[0] for a, b in zip(call.argv, call.argv[1:]) if a == "-D"} >= {
         "HOME", "WORKTREE", "WORKTREE_VAULT", "WORKTREE_GIT", "VENV", "RUN_TMP", "PYTHON_0"}
     assert all(is_real(v) for v in values), values

@@ -4,7 +4,9 @@ and a scripted sandbox runner, as the coding-loop tests use; real worktrees, com
 from __future__ import annotations
 
 import json
+import threading
 import time
+from pathlib import Path
 
 import httpx2
 from core_conftest import git, head
@@ -18,7 +20,8 @@ from test_run_integrity import CONFTEST, PASSES, _stopped_with_a_commit, claim, 
 from web_helpers import (TOKEN, action, any_of, client, idle_after_job, make_server, spy_registry, tab, text_of, until)
 
 from daedalus.app import panels
-from daedalus.core import planruns, worktree
+from daedalus.core import activity, planruns, worktree
+from daedalus.sandbox.exec import spawn
 from daedalus.terminal import ledger
 
 BEARER = {"authorization": f"Bearer {TOKEN}"}
@@ -256,6 +259,34 @@ def test_a_stopped_run_is_still_metered(proj, fake) -> None:
     assert rows[0]["estimated"] == 1 and rows[0]["cost_usd"] > 0 and rows[0]["completion"] > 0
     assert (t1.status, t1.stop_reason) == ("stopped", "interrupted")
     assert runs["runs"][0]["resumable"] and runs["runs"][0]["resume_blocked"] is None
+
+
+def test_stop_ends_the_command_an_agent_is_running(proj, fake) -> None:
+    """Commit 18a: Stop doesn't wait for the test run. Its event ends as failed, with "stopped"."""
+    make_plan(proj, task("t1", max_iterations=2))
+    running = threading.Event()
+
+    def runner(session, argv, wt):
+        with activity.action(session, "run", "command", " ".join(argv)):
+            if "--collect-only" in argv:
+                return RED
+            running.set()
+            spawn(["/bin/sleep", "20"], cwd=Path("/"), env={}, timeout_s=30, limits=None)
+
+    srv = server(proj, fake, runner)
+    with client(srv) as c, tab(c) as (ws, _):
+        seen: list[dict] = []
+        ws.send_json({"v": 1, "type": "action", "id": "r1", "name": "run", "args": {"plan": "mathx"}})
+        assert running.wait(20)
+        pressed = time.monotonic()
+        ws.send_json({"v": 1, "type": "cancel"})
+        until(ws, lambda m: m["type"] == "action_done", timeout=15, seen=seen)
+        assert time.monotonic() - pressed < 3
+    run = planruns.latest("alpha")
+    assert (run.status, run.stop_reason) == ("stopped", "interrupted")
+    (start, end, said), *_ = activity.transcript("alpha", "coder")["actions"]
+    assert end["outcome"] == "failed" and ("tool", "stopped") in said
+    assert activity.open_spans("alpha") == []
 
 
 # B1, B4: other processes, and runs from the REPL ----------------------------------------------------------

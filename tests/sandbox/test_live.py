@@ -18,6 +18,7 @@ import shutil
 import statistics
 import subprocess
 import textwrap
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -27,9 +28,10 @@ from core_conftest import tree_hash
 
 from daedalus.core.registry import load_registry
 from daedalus.core.session import Session
-from daedalus.sandbox import runner, venv
+from daedalus.core import alive, queue
+from daedalus.sandbox import marks, runner, venv
 from daedalus.sandbox.config import ProjectConfig
-from daedalus.sandbox.exec import spawn
+from daedalus.sandbox.exec import Stopped, spawn, stopping
 
 pytestmark = pytest.mark.sandbox
 
@@ -250,6 +252,103 @@ def test_a_timeout_kills_the_whole_group(live) -> None:
     assert "pids" in result.stdout_tail
     left = subprocess.run(["pgrep", "-f", marker], capture_output=True, text=True)
     assert left.returncode == 1 and left.stdout == "", f"left running: {left.stdout}"
+
+
+# 10b. Stop, and processes that leave the group (commit 18a) ----------------------------------------
+
+ESCAPES = """
+    import os, sys, time
+    if os.fork() == 0:
+        os.setsid()                      # its own session: no longer in the run's process group
+        if os.fork() == 0:
+            os.closerange(0, 3)
+            os.execve(sys.executable, ["harmless", "-c", "import time; time.sleep(30)", sys.argv[1]], {})
+        os._exit(0)
+    os.wait()
+    print("forked", flush=True)
+    time.sleep(float(sys.argv[2]))
+"""
+
+
+def running(marker: str) -> list[str]:
+    return subprocess.run(["pgrep", "-f", marker], capture_output=True, text=True).stdout.split()
+
+
+@pytest.mark.parametrize("how", ["ends", "stopped"])
+def test_a_child_that_double_forks_into_its_own_session_is_killed(live, how) -> None:
+    """Break B3 target. launchd is its parent, its name and environment are changed, and it's in no group of ours."""
+    (live.worktree / "escapes.py").write_text(textwrap.dedent(ESCAPES))
+    marker, stop, seen = f"daedalus-escape-{uuid.uuid4().hex}", threading.Event(), []
+
+    def watch() -> None:
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline and not any("harmless" in line for line in seen):
+            seen.extend(subprocess.run(["pgrep", "-fl", marker], capture_output=True, text=True).stdout.splitlines())
+        stop.set()
+
+    watcher = threading.Thread(target=watch)
+    watcher.start()
+    try:
+        with stopping(stop if how == "stopped" else threading.Event()):
+            if how == "stopped":
+                with pytest.raises(Stopped):
+                    live.run(["python", "escapes.py", marker, "20"])
+            else:
+                assert live.run(["python", "escapes.py", marker, "1"]).exit_code == 0
+        watcher.join()
+        assert any("harmless" in line for line in seen), "the escaped process never ran, so this shows nothing"
+        assert running(marker) == [], "a process that left the group outlived its run"
+    finally:
+        for pid in running(marker):
+            os.kill(int(pid), 9)
+
+
+def test_the_next_start_ends_what_a_crash_left_running(live) -> None:
+    mark = marks.new()
+    proc = subprocess.Popen([runner.SANDBOX_EXEC, "-p", marks.PROFILE, "-D", f"MARK={mark}", "/bin/sleep", "20"],
+                            start_new_session=True)
+    try:
+        while marks.find(mark) != [proc.pid]:
+            time.sleep(0.01)
+        assert marks.reconcile() == 0 and proc.poll() is None, "this process is alive, so its run is left alone"
+        folder = queue.STATE_ROOT / "sandbox-runs"
+        name = mark.removeprefix(marks.PREFIX)
+        dead = "0" * 16 + name[16:]  # the same run, had its daedalus process died: no one holds that id's lock
+        (folder / name).rename(folder / dead)
+        assert alive.is_dead("0" * 16)
+        other = subprocess.Popen([runner.SANDBOX_EXEC, "-p", marks.PROFILE, "-D", f"MARK={marks.PREFIX}{dead}",
+                                  "/bin/sleep", "20"], start_new_session=True)
+        while marks.find(marks.PREFIX + dead) != [other.pid]:
+            time.sleep(0.01)
+        assert marks.reconcile() == 1 and other.wait(2) == -9
+        assert proc.poll() is None and not list(folder.iterdir())
+    finally:
+        proc.kill()
+        proc.wait()
+
+
+def test_nothing_starts_outside_the_sandbox(live) -> None:
+    """`open` hands a program to launchd, which starts it with none of these rules; so do Apple events and jobs."""
+    out = live.worktree.parent / "escaped.txt"
+    app = live.worktree / "Probe.app" / "Contents"
+    (app / "MacOS").mkdir(parents=True)
+    (app / "Info.plist").write_text(
+        '<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleExecutable</key><string>p</string>'
+        f'<key>CFBundleIdentifier</key><string>dev.daedalus.{uuid.uuid4().hex}</string><key>LSUIElement</key><true/>'
+        '<key>CFBundlePackageType</key><string>APPL</string></dict></plist>')
+    (app / "MacOS" / "p").write_text(f"#!/bin/sh\necho escaped > {out}\n")
+    (app / "MacOS" / "p").chmod(0o755)
+    found, _ = live.py("""
+        import json, subprocess
+        go = lambda *a: subprocess.run(a, capture_output=True, text=True, timeout=20).returncode
+        print(json.dumps({
+            "open": go("/usr/bin/open", "-g", "-n", "Probe.app"),
+            "event": go("/usr/bin/osascript", "-e", 'tell application "Finder" to get name of startup disk'),
+            "job": go("/bin/launchctl", "submit", "-l", "dev.daedalus.probe", "--", "/bin/sleep", "5")}))
+    """)
+    time.sleep(1.5)
+    assert not out.exists(), "an app opened from the sandbox ran outside it"
+    assert all(found.values()), found
 
 
 # 11. Real pytest --------------------------------------------------------------------------------

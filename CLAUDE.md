@@ -53,6 +53,7 @@ daedalus/
 │   ├── queue_cli.py          # debug CLI for the queue (list/diff/apply/reject); the REPL replaces it
 │   ├── state.py              # `python -m daedalus.state` entry point (logic in core/state.py)
 │   ├── sandbox/              # every command an agent triggers runs here, under Seatbelt (commit 10a)
+│   │   ├── marks.py          # commit 18a: each run's mark, and finding every process that carries it
 │   │   ├── runner.py         # run(session, argv, worktree) -> RunResult: checks, preflight, venv, execute
 │   │   ├── profile.py        # the SBPL profile; every path a realpath passed with -D
 │   │   ├── exec.py           # the one place a process is spawned: own session, killpg, rlimits, output tails
@@ -65,6 +66,7 @@ daedalus/
 │   │   ├── commands.py       # REGISTRY of every slash command, dispatch(), HELP, completions; no stdin, no print
 │   │   ├── acts.py           # commit 16a: every command as acts (tier, schema, describe), act's tool, card prep and binding
 │   │   ├── describe.py       # commit 16c: every human sentence the panels show (plans, reads, runs, worktrees, lint)
+│   │   ├── startup.py        # commit 18a: what a starting front end clears up after a crash
 │   │   ├── refs.py           # commit 16d: a highlight-to-ask reference, checked, and framed for DeepSeek
 │   │   ├── workspace.py      # commit 17b: the workspace's graph, agent cards and windows; read-only
 │   │   ├── layout.py         # commit 17b: every position in the graph, and the only code that decides one
@@ -111,6 +113,7 @@ daedalus/
 │       ├── plans.py          # plans from Claude: validate_plan (every error at once), submit, revise, status, list, approve_plan
 │       ├── planruns.py       # plan run state in the queue (schema v5): runs, tasks, stored baselines, the run lock
 │       ├── context.py        # context sets (commit 13): entries, the store, read_context, where_is, the read log, read windows
+│       ├── alive.py          # commit 18a: which daedalus processes are still running
 │       ├── activity.py       # the activity feed (commit 17a): who does what, recorded at the core; its own SQLite file
 │       ├── lint.py           # lint (commit 15): every check, read-only; Finding(check, severity, path, line, message, fix)
 │       └── tools.py          # note read tools; list_files/read_code; propose_*; write_log; edit/write/delete_code
@@ -304,10 +307,10 @@ Any failure rolls back in reverse. Each undo is armed before its step and tolera
 **Caps** (`~/.config/daedalus/config.toml`, defaults `session_cap_usd = 1.00`, `daily_cap_usd = 3.00`; an unknown key is an error; `ui_idle_minutes = 30` since commit 14a). **Worst case before every call:**
 - The worst case assumes every input token is a cache miss and the full `max_tokens` is used, at the current period's rate. Input is estimated at 3.0 characters per token, then calibrated from the last call's billed `prompt_tokens`.
 - If `spent_session + worst_case > session_cap` or `spent_today + worst_case > daily_cap`, the call is refused before any network I/O, and the message names the cap.
-- The check and a worst-case reservation row are one SQLite transaction in `~/.local/state/daedalus/ledger.sqlite`. The ledger is the single source of truth, so two terminals share the daily cap.
+- The check and a worst-case reservation row are one SQLite transaction in `~/.local/state/daedalus/ledger.sqlite`. The ledger is the single source of truth, so two terminals share the daily cap, and so do agents working at once (`test_parallel_calls_never_pass_the_cap`).
 - The row then settles to the billed usage (`estimated = 0`), or is deleted if DeepSeek never answered with a stream (nothing was billed).
 
-**Interrupted streams are recorded as estimated.** On Ctrl-C, a dropped connection, or a stream with no usage chunk, the row settles to an estimate (`estimated = 1`): input all cache-miss, output from the streamed characters. It counts toward the caps: a stopped stream may still have been billed. A process killed mid-call leaves the worst-case reservation in place.
+**Interrupted streams are recorded as estimated.** On Ctrl-C, a dropped connection, or a stream with no usage chunk, the row settles to an estimate (`estimated = 1`): input all cache-miss, output from the streamed characters. It counts toward the caps: a stopped stream may still have been billed. A process killed mid-call leaves the worst-case reservation in place, since the call may have been billed. One killed before its request left (`sent = 0`, commit 18a) was billed nothing, and the next start removes its reservation (`ledger.reconcile`).
 
 **The meter.** While streaming, the line is an estimate (leading `~`), with reasoning shown separately. On the final chunk it snaps to the billed numbers, for example `↑ 12,480 (9,100 cached)   ↓ 312 (reasoning 180)   $0.0021 this call   $0.21 today   off-peak`.
 
@@ -711,11 +714,17 @@ Once a program runs, the path policy no longer applies: it can do anything your 
 - ★ **Metadata only where pytest needs it.** pytest walks up from its rootdir looking for its config, and stats every entry it collects. Seatbelt answers a denied `stat` with `EPERM`, and Python's `Path.is_file()` raises on `EPERM` rather than returning False, so plain `deny file-read*` breaks pytest in any worktree under home or with a `vault/` or `.git`. So `file-read-metadata` is re-allowed, by `literal` path only, on each ancestor folder of the worktree up to and including home, and on pytest's config filenames in those folders (`pytest.ini`, `.pytest.ini`, `pyproject.toml`, `tox.ini`, `setup.cfg`, `conftest.py`), each its own `-D` parameter. Inside the worktree, `vault/` and `.git` keep metadata (pytest fails without it). Everything else under home can't even be `stat`ed, and metadata never gives contents, a listing, or xattrs; the live tests check all of it. A worktree outside home needs no such rule.
 - **The Keychain:** `com.apple.SecurityServer` and `com.apple.securityd` are denied over mach, since securityd isn't reached through files. Each layer (the mach denial, the home read denial) blocks the Keychain on its own, even when the run puts `HOME` back to the real home folder; with both removed, the scratch2 venv's interpreter, the one granted "Always Allow", reads the key silently. That's why both stay.
 
+- ★ **Nothing starts outside the sandbox** (commit 18a): `lsopen`, `appleevent-send` and `job-creation` are denied. Before that, a run could `open` an app, which launchd starts with none of these rules.
+
 ★ **The realpath rule.** Every path goes in as a `-D` parameter, resolved with `realpath` first, and the profile text names only `(param "KEY")`, never a path. On macOS `/tmp` and `/var` are symlinks into `/private`, and Seatbelt matches real paths: a profile allowing `/tmp/run123` allows nothing.
 
 ★ **A clean environment.** The child's whole environment is built from scratch, never inherited: `PATH=<venv>/bin:/usr/bin:/bin`, `HOME=<run tmp>`, `TMPDIR=<run tmp>`, `LANG=en_US.UTF-8`, `PYTHONDONTWRITEBYTECODE=1`, `PYTEST_ADDOPTS=-p no:cacheprovider`. Nothing else, so `DEEPSEEK_API_KEY` and `SSH_AUTH_SOCK` never reach it.
 
-**Limits and the timeout** (`sandbox/exec.py`). The child gets `RLIMIT_CPU = timeout_s`, at most 1,024 open files, a 512 MB file-size cap, and no core files. On timeout the whole process group gets SIGTERM, 2 s to exit, then SIGKILL. Whatever the outcome, the group is SIGKILLed once the leader is done, so no background child outlives its run, and the runner confirms the group is gone. ★ **There's no memory cap:** macOS doesn't reliably enforce memory rlimits, so none is claimed. The timeout and the CPU limit are the real protection. A process that calls `setsid()` leaves the group and escapes the kill, but keeps its CPU limit and its sandbox: no network, no writes outside its (deleted) run folder.
+**Limits and the timeout** (`sandbox/exec.py`). The child gets `RLIMIT_CPU = timeout_s`, at most 1,024 open files, a 512 MB file-size cap, and no core files. On timeout the whole process group gets SIGTERM, 2 s to exit, then SIGKILL. Whatever the outcome, the group is SIGKILLed once the leader is done, so no background child outlives its run, and the runner confirms the group is gone. ★ **There's no memory cap:** macOS doesn't reliably enforce memory rlimits, so none is claimed. The timeout and the CPU limit are the real protection. 
+
+★ **Stop** (commit 18a, `exec.stopping`) ends a running command the same way, at once: SIGTERM to its group, up to 2 s, SIGKILL. It raises `Stopped`, a `KeyboardInterrupt`, so nothing takes it for the command's own failure, and a run or goal pauses as `interrupted`. Its event ends as `failed`, with "stopped".
+
+★ **Processes that leave the group** (`sandbox/marks.py`, commit 18a). A child that calls `setsid()` or double-forks has a new group and session, launchd as its parent, and whatever name and environment it likes; its sandbox is the one thing it can't drop. So each run's profile denies one mach service with a name only that run has, its **mark**, and after every run, whatever the outcome, `sandbox_check` finds every process denied that name, and they're SIGKILLed until a scan finds none. The mark is on file while the run lasts, so startup (`app.startup`) ends what a crashed daedalus left running; a live process's runs are its own (`core.alive`). `sandbox_check` is Apple's and undocumented, so the preflight also starts a marked process and finds it, and if that fails, no command runs.
 
 **The venv** (`sandbox/venv.py`). ★ It lives outside the worktree, at `~/.cache/daedalus/venvs/<project>-<sha12 of uv.lock>/`, built from your checkout with `UV_PROJECT_ENVIRONMENT=<that path> uv sync --frozen --no-install-project`. `--no-install-project` keeps the project itself out: an editable install would point at your checkout, and tests must import the worktree's code. A venv counts only once `.daedalus-ready` exists, so a sync that died halfway is removed and redone; an flock stops two terminals building the same one. Old venvs aren't pruned yet.
 - ★ **Dependency install is unsandboxed, and trusted only because the lockfile is approved and frozen.** `uv sync` needs the network, so it runs outside the sandbox, and only when the lock's hash is new. The lockfile is its only input. A dependency change is a design decision in the `dependency` category, so the gate puts it in front of you before it can ever reach `uv.lock`.

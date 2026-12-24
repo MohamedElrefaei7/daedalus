@@ -486,6 +486,8 @@ def action(session: "Session | None", name: str, target_kind: str | None = None,
             outcome = span.outcome or "ok"
         except BaseException as e:
             outcome = span.outcome or outcome_of(e)
+            if isinstance(e, KeyboardInterrupt):
+                span.say("tool", "stopped")
             raise
         finally:
             try:

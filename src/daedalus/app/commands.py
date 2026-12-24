@@ -160,6 +160,8 @@ def dispatch(app: App, line: str, registry: dict[str, Command] | None = None) ->
             app.say(f"  conflict: {f}", "red")
     except ERRORS as e:
         app.say(f"error: {e}", "red")
+    except KeyboardInterrupt:  # Ctrl-C or Stop, while a command ran that nothing around it paused for
+        app.say("stopped.", "yellow")
     return None
 
 

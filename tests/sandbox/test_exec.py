@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import os
 import sys
+import threading
 import time
 import uuid
 from pathlib import Path
 
+import pytest
+
 from daedalus.sandbox import exec as sandbox_exec
-from daedalus.sandbox.exec import TAIL_BYTES, Limits, spawn
+from daedalus.sandbox.exec import TAIL_BYTES, Limits, Stopped, spawn, stopping
 
 ENV = {"PATH": "/usr/bin:/bin"}
 
@@ -81,3 +84,32 @@ def test_the_file_size_limit_stops_a_huge_write(tmp_path) -> None:
                  limits=Limits(cpu_s=10, fsize_bytes=1024))
     assert "first 1024" in done.stdout_tail and "EFBIG 27" in done.stdout_tail
     assert Path(target).stat().st_size == 1024
+
+
+def test_stop_ends_a_running_command_within_3_seconds(tmp_path) -> None:
+    """Break B2: Stop doesn't wait for the command. This one also ignores the polite signal, and has a child."""
+    script = ("import os, signal, subprocess, sys, time\nsignal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+              "c = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(8)'])\n"
+              "open('pids', 'w').write(f'{os.getpid()} {c.pid} ok'); time.sleep(8)\n")
+    stop, pids = threading.Event(), tmp_path / "pids"
+    pressed: list[float] = []
+
+    def press() -> None:
+        while not (pids.exists() and pids.read_text().endswith("ok")):
+            time.sleep(0.01)
+        pressed.append(time.monotonic())
+        stop.set()
+
+    threading.Thread(target=press, daemon=True).start()
+    ended = None
+    with stopping(stop):
+        try:
+            spawn([sys.executable, "-c", script], cwd=tmp_path, env=ENV, timeout_s=30, limits=None)
+        except Stopped:
+            ended = "stopped"
+        took = time.monotonic() - pressed[0]
+        assert took < 3, f"the command went on for {took:.1f} s after Stop"
+        assert ended == "stopped" and not [p for p in pids_from(pids.read_text()) if alive(p)]
+        with pytest.raises(Stopped):  # and nothing starts after it
+            spawn(["/usr/bin/touch", "started"], cwd=tmp_path, env=ENV, timeout_s=30, limits=None)
+    assert not (tmp_path / "started").exists()

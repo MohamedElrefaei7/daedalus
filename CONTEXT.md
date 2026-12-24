@@ -926,6 +926,16 @@ One arrow per open action, up to six, that make room for each other and never ov
 - **Breaks, each shown red and restored:** no overlap cut, a new arrow at full size, no nudging apart, arrows that stay small, an idle agent holding still, one spinning under reduced motion, and 17b's 5 ms read (whose assertion line hadn't been captured).
 - **Found on the way:** the search benchmark's module-wide fixture ran before the per-test state redirect, so its warm-up searches had been written into Mohamed's own activity feed (18 events for a project called `big`). No test process starts with the real state folder any more, and a test checks.
 
+### 2026-12-24 — Commit 18a: safety before several agents run
+
+Stop ends a running command at once, stray processes are found and killed, and the caps hold under parallel calls.
+
+- **What catches an escaped process on macOS:** the group, parent, session, environment and name can all be changed by the process. Its sandbox can't. Each run's profile now denies a service name only that run has, and `sandbox_check` asks the kernel which processes are denied it (about 40 ms for 840 processes). The call is Apple's and undocumented, so it's proven at every start before anything runs.
+- **A hole found on the way:** a sandboxed command could `open` an app, and launchd started it with no sandbox at all. Denied now, with Apple events and launchd jobs.
+- **The cap** was already checked and reserved in one transaction; it now has a test with 8 threads for each cap. New: a reservation whose request never left is given back at the next start (ledger schema v3).
+- **Also fixed:** Ctrl-C during the loop's own check left a goal's run "running" for good, so nothing could resume it. It pauses now. Stopping during the final suite left a plan's run the same way until the next start.
+- **Tests:** 1,505 by default, 62 JS, 18 live sandbox. **Breaks, all red and restored:** check and reserve in two transactions, Stop waiting for the command, killing only the group, a reservation kept for good, apps openable from the sandbox.
+
 ## Key decisions
 
 - ★ **The workspace draws and decides nothing** (commit 17b): positions come from one layout module, sentences from `describe.py`, and every act goes through the cards, prompts and commands that already existed. Only the orchestrator takes a message, checked on the server.

@@ -258,7 +258,8 @@ class PlanRunner:
                     planruns.set_run(run.id, "stopped", reason=run.stop_reason, text=run.stop_text, ended=True)
                     raise
                 except BaseException as e:
-                    msg = f"{type(e).__name__}: {e}" if str(e) else type(e).__name__
+                    msg = ("stopped" if isinstance(e, KeyboardInterrupt) else
+                           f"{type(e).__name__}: {e}" if str(e) else type(e).__name__)
                     planruns.set_task(run.id, t.task_id, status="stopped", stop_reason="interrupted", text=msg,
                                       ended_at=queue._now())
                     planruns.set_run(run.id, "stopped", reason="interrupted", text=f"{t.task_id}: {msg}", ended=True)
@@ -268,7 +269,12 @@ class PlanRunner:
                     self._say_stop(run, t.task_id, status, reason, text)
                     return planruns.get(run.id)
             # ★ A5: the plan is done only if the whole suite passes on its branch, after the last task.
-            failure = self.final_suite(run)
+            try:
+                failure = self.final_suite(run)
+            except BaseException:  # stopped (or killed) during the last check: /run again repeats only that
+                planruns.set_run(run.id, "stopped", reason="interrupted", ended=True,
+                                 text="stopped during the final check; every task is done")
+                raise
             if failure is not None:
                 text, output = failure
                 planruns.set_run(run.id, "failed", reason="final_suite", text=text, ended=True, final_output=output)

@@ -192,6 +192,7 @@ def _metered_call(
                                  today_before + float(c), period(when))
 
     try:
+        ledger.sending(row_id)
         stream = ds.open_stream(model=cfg.model, messages=messages, tools=tools, max_tokens=cfg.max_tokens,
                                 reasoning_effort=cfg.reasoning_effort)
     except BaseException:
@@ -205,8 +206,8 @@ def _metered_call(
         on_reading(estimate(acc.reply)[2])
 
     acc = Accumulator(delta)
-    on_reading(estimate(acc.reply)[2])
     try:
+        on_reading(estimate(acc.reply)[2])
         reply = ds.read_stream(stream, acc)
     except (StreamInterrupted, KeyboardInterrupt) as e:
         partial = e.partial if isinstance(e, StreamInterrupted) else acc.reply

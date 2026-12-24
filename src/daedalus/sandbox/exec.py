@@ -4,26 +4,71 @@ spawn() runs argv in exec form (no shell) in its own session, so a timeout
 can kill the whole process group: SIGTERM, up to 2 s for it to exit, then
 SIGKILL. Whatever the outcome, the group is SIGKILLed once the leader is done,
 so a background child can't outlive its run, and the group is confirmed gone.
+★ Stop (``stopping``) ends a run the same way, at once: SIGTERM, up to 2 s, SIGKILL, then ``Stopped``. A child that
+left the group is the runner's to find (``marks``).
 Output goes to unnamed temp files, of which the last 200 KB each is kept.
 """
 
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import os
 import resource
 import signal
 import subprocess
 import tempfile
+import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Mapping, Protocol, Sequence
+from typing import Iterator, Mapping, Protocol, Sequence
 
 from .errors import RunnerError
 
 TAIL_BYTES = 200 * 1024
 TERM_GRACE_S = 2.0
 GONE_WAIT_S = 3.0
+STOP_POLL_S = 0.05
+
+_stop: contextvars.ContextVar[threading.Event | None] = contextvars.ContextVar("daedalus_stop", default=None)
+
+
+class Stopped(KeyboardInterrupt):
+    """Mohamed pressed Stop while a command ran. Like Ctrl-C, so nothing takes it for the command's own failure."""
+
+    def __init__(self) -> None:
+        super().__init__("stopped")
+
+
+@contextlib.contextmanager
+def stopping(event: threading.Event) -> Iterator[None]:
+    """Commands started inside end as soon as ``event`` is set, and none starts after it."""
+    token = _stop.set(event)
+    try:
+        yield
+    finally:
+        _stop.reset(token)
+
+
+def check_stopped() -> None:
+    event = _stop.get()
+    if event is not None and event.is_set():
+        raise Stopped()
+
+
+def _wait(proc: subprocess.Popen, timeout_s: float | None) -> None:
+    """Until the leader exits. TimeoutExpired past the time limit, Stopped once Stop is pressed."""
+    deadline = None if timeout_s is None else time.monotonic() + timeout_s
+    while True:
+        left = None if deadline is None else deadline - time.monotonic()
+        if left is not None and left <= 0:
+            raise subprocess.TimeoutExpired(proc.args, timeout_s)
+        try:
+            proc.wait(timeout=STOP_POLL_S if left is None else min(STOP_POLL_S, left))
+            return
+        except subprocess.TimeoutExpired:
+            check_stopped()
 
 
 @dataclass(frozen=True)
@@ -93,6 +138,7 @@ def _wait_gone(proc: subprocess.Popen, pgid: int, seconds: float) -> bool:
 
 def spawn(argv: Sequence[str], *, cwd: Path, env: Mapping[str, str], timeout_s: float | None,
           limits: Limits | None) -> Completed:
+    check_stopped()
     with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
         start = time.monotonic()
         proc = subprocess.Popen(list(argv), cwd=cwd, env=dict(env), stdin=subprocess.DEVNULL, stdout=out, stderr=err,
@@ -101,12 +147,14 @@ def spawn(argv: Sequence[str], *, cwd: Path, env: Mapping[str, str], timeout_s: 
         pgid, timed_out = proc.pid, False
         try:
             try:
-                proc.wait(timeout=timeout_s)
-            except subprocess.TimeoutExpired:
-                timed_out = True
+                _wait(proc, timeout_s)
+            except (subprocess.TimeoutExpired, Stopped) as e:
+                timed_out = not isinstance(e, Stopped)
                 _signal_group(pgid, signal.SIGTERM)
                 if not _wait_gone(proc, pgid, TERM_GRACE_S):
                     _signal_group(pgid, signal.SIGKILL)
+                if not timed_out:
+                    raise
         finally:  # also on Ctrl-C: the child is in its own session, so it never saw the SIGINT
             _signal_group(pgid, signal.SIGKILL)
             gone = _wait_gone(proc, pgid, GONE_WAIT_S)

@@ -9,8 +9,11 @@ at the worst case, in the same transaction that checks the caps. Two
 terminals can't both pass the check on the same headroom. The row is then
 updated with the billed numbers (estimated = 0), with an estimate if the
 stream was interrupted (estimated = 1), or deleted if the request was never
-answered with a stream (nothing was billed). A process killed mid-call
-leaves the worst-case reservation in place, which errs toward overcounting.
+answered with a stream (nothing was billed).
+
+★ A reservation is marked ``sent`` just before its request leaves, and carries its process's id. If the process dies
+first, nothing was billed, and the next start removes the row (``reconcile``); if it dies after, the call may have been
+billed, so the worst case stays, which errs toward overcounting.
 """
 
 from __future__ import annotations
@@ -22,12 +25,13 @@ from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
 
-from daedalus.core import queue
+from daedalus.core import alive, queue
 from daedalus.core.queue import _ensure_wal
 
 from .pricing import Usage
 
-SCHEMA_VERSION = 2  # v2 (commit 10c): run_id, so a goal's calls can be summed against its budget
+# v2 (commit 10c): run_id, so a goal's calls can be summed against its budget. v3 (commit 18a): process and sent.
+SCHEMA_VERSION = 3
 
 _DDL = """
 CREATE TABLE IF NOT EXISTS calls (
@@ -42,7 +46,9 @@ CREATE TABLE IF NOT EXISTS calls (
     cost_usd          REAL    NOT NULL,
     estimated         INTEGER NOT NULL,   -- 1 until billed usage arrives
     session_id        TEXT    NOT NULL,
-    run_id            TEXT                -- the goal run this call belongs to, or NULL
+    run_id            TEXT,               -- the goal run this call belongs to, or NULL
+    process           TEXT,               -- the daedalus process that made the call (core.alive)
+    sent              INTEGER NOT NULL DEFAULT 1  -- 0 until the request is about to leave
 );
 CREATE INDEX IF NOT EXISTS calls_ts ON calls (ts_utc);
 CREATE INDEX IF NOT EXISTS calls_session ON calls (session_id);
@@ -51,6 +57,10 @@ CREATE INDEX IF NOT EXISTS calls_run ON calls (run_id);
 _V1_TO_V2 = """
 ALTER TABLE calls ADD COLUMN run_id TEXT;
 CREATE INDEX IF NOT EXISTS calls_run ON calls (run_id);
+"""
+_V2_TO_V3 = """
+ALTER TABLE calls ADD COLUMN process TEXT;
+ALTER TABLE calls ADD COLUMN sent INTEGER NOT NULL DEFAULT 1;
 """
 
 
@@ -100,8 +110,8 @@ def connect() -> sqlite3.Connection:
         con.execute("BEGIN IMMEDIATE")
         try:
             version = con.execute("PRAGMA user_version").fetchone()[0]  # re-read: another process may have won
-            steps = {0: _DDL, 1: _V1_TO_V2}.get(version, "") if version != SCHEMA_VERSION else ""
-            if version not in (0, 1, SCHEMA_VERSION):
+            steps = {0: _DDL, 1: _V1_TO_V2 + _V2_TO_V3, 2: _V2_TO_V3}.get(version, "")
+            if version not in (0, 1, 2, SCHEMA_VERSION):
                 raise RuntimeError(f"{p}: ledger schema version {version} is newer than this daedalus understands")
             for statement in steps.split(";"):  # not executescript(): it would commit the open transaction
                 if statement.strip():
@@ -183,7 +193,7 @@ def reserve(*, session_id: str, model: str, when: dt.datetime, peak: bool, input
     goal's budget (``run_cap``, summed over rows tagged ``run_id``). Raises
     CapExceeded (and writes nothing) if any would be crossed.
     """
-    worst = float(worst_case)
+    worst, me = float(worst_case), alive.me()
     with closing(connect()) as con:
         con.execute("BEGIN IMMEDIATE")
         try:
@@ -199,11 +209,32 @@ def reserve(*, session_id: str, model: str, when: dt.datetime, peak: bool, input
                     raise CapExceeded("goal", run_cap, in_run, worst)
             cur = con.execute(
                 "INSERT INTO calls (ts_utc, model, peak, prompt_cache_hit, prompt_cache_miss, completion, reasoning, "
-                "cost_usd, estimated, session_id, run_id) VALUES (?, ?, ?, 0, ?, ?, 0, ?, 1, ?, ?)",
-                (_iso(when), model, int(peak), input_tokens, max_tokens, worst, session_id, run_id),
+                "cost_usd, estimated, session_id, run_id, process, sent) VALUES (?, ?, ?, 0, ?, ?, 0, ?, 1, ?, ?, ?, 0)",
+                (_iso(when), model, int(peak), input_tokens, max_tokens, worst, session_id, run_id, me),
             )
             con.execute("COMMIT")
             return int(cur.lastrowid)
+        except BaseException:
+            con.execute("ROLLBACK")
+            raise
+
+
+def sending(row_id: int) -> None:
+    """The request is about to leave: from here on it may be billed, whatever happens to this process."""
+    with closing(connect()) as con:
+        con.execute("UPDATE calls SET sent = 1 WHERE id = ?", (row_id,))
+
+
+def reconcile() -> int:
+    """★ At startup: remove the reservations of dead processes whose requests never left. Returns how many."""
+    with closing(connect()) as con:
+        con.execute("BEGIN IMMEDIATE")
+        try:
+            found = [p for (p,) in con.execute("SELECT DISTINCT process FROM calls WHERE sent = 0")]
+            dead = [p for p in found if p is None or alive.is_dead(p)]
+            gone = sum(con.execute("DELETE FROM calls WHERE sent = 0 AND process IS ?", (p,)).rowcount for p in dead)
+            con.execute("COMMIT")
+            return gone
         except BaseException:
             con.execute("ROLLBACK")
             raise

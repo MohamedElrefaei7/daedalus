@@ -667,11 +667,7 @@ class Loop:
         except KeyboardInterrupt:
             self.ui.events.stopped("interrupted")
             self.proposals += agent.proposals
-            state["status"], state["pause"] = "paused", "interrupted"
-            save(state)
-            self.ui.say(f"Paused {state['run_id']} at iteration {n}; its edits stay uncommitted. {_resume(state)} "
-                        f"commits them as iter {nn:02d} (interrupted) and goes on.", "yellow")
-            return "paused"
+            return self._interrupted(state)
         except CapExceeded as e:
             capped, turn = e, None
         except (DeepSeekError, Interrupted) as e:
@@ -698,11 +694,14 @@ class Loop:
             a = turn.asked
             record["asked"] = a["id"]
             state["question"] = {"id": a["id"], "vault": a["vault"], "rel_path": a["rel_path"], "delivered": False}
-        elif turn is not None and turn.claimed:  # the goal already holds, says the agent: verified, not trusted
-            record["claim"] = turn.claimed["evidence"]
-            self._check(state, record, claim=True)
         else:
-            self._check(state, record)
+            claimed = turn is not None and turn.claimed  # the goal already holds, says the agent: verified, not trusted
+            if claimed:
+                record["claim"] = claimed["evidence"]
+            try:
+                self._check(state, record, claim=bool(claimed))
+            except KeyboardInterrupt:  # stopped while the loop's own check ran: no verdict, so no iteration yet
+                return self._interrupted(state)
         record["summary"] = record["summary"] or _one_line(", ".join(edits) or "no changes", 60)
         self._log(state, record, reply, capped)
         changes = worktree.uncommitted(s)
@@ -726,6 +725,14 @@ class Loop:
             self.ui.say(str(capped), "bold red")
             return self._finish_capped(state, capped)
         return "ok"
+
+    def _interrupted(self, state: dict) -> str:
+        n = state["next"]
+        state["status"], state["pause"] = "paused", "interrupted"
+        save(state)
+        self.ui.say(f"Paused {state['run_id']} at iteration {n}; its edits stay uncommitted. {_resume(state)} "
+                    f"commits them as iter {state['log_offset'] + n:02d} (interrupted) and goes on.", "yellow")
+        return "paused"
 
     def _check(self, state: dict, record: dict, claim: bool = False) -> None:
         s = self.run_session(state)
