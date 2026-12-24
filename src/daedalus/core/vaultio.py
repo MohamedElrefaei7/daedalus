@@ -10,6 +10,7 @@ import fcntl
 import os
 import secrets
 import subprocess
+import threading
 import time
 from contextlib import contextmanager
 from pathlib import Path
@@ -21,7 +22,9 @@ from .policy import PolicyError
 GIT_TIMEOUT_S = 120.0
 _DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 
-_held_here = 0  # how many write_lock() blocks this process is inside
+# How many write_lock() blocks this thread is inside. ★ Per thread (commit 18c): several agents work at once in one
+# process, and one agent holding the lock mustn't let another through.
+_held = threading.local()
 
 
 # The write lock -----------------------------------------------------------------------
@@ -34,19 +37,18 @@ def lock_path() -> Path:
 
 @contextmanager
 def write_lock(timeout: float = 60.0) -> Iterator[None]:
-    """Serialize every vault write across processes.
+    """Serialize every vault write across processes, and across this process's threads.
 
     An OS lock: fcntl.flock on a lock file. The kernel holds the lock, not the
     file, and releases it when the holder exits, even with os._exit or a crash.
     The file's existence means nothing. timeout=0 tries once.
     """
-    global _held_here
-    if _held_here > 0:  # this process already holds it: an approval that calls apply_changes inside its lock
-        _held_here += 1
+    if lock_held_here():  # this thread already holds it: an approval that calls apply_changes inside its lock
+        _held.depth += 1
         try:
             yield
         finally:
-            _held_here -= 1
+            _held.depth -= 1
         return
     path = lock_path()
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -61,18 +63,18 @@ def write_lock(timeout: float = 60.0) -> Iterator[None]:
                 if time.monotonic() >= deadline:
                     raise LockBusy(f"another daedalus write holds {path}") from None
                 time.sleep(0.01)
-        _held_here += 1
+        _held.depth = 1
         try:
             yield
         finally:
-            _held_here -= 1
+            _held.depth = 0
             fcntl.flock(fd, fcntl.LOCK_UN)
     finally:
         os.close(fd)
 
 
 def lock_held_here() -> bool:
-    return _held_here > 0
+    return getattr(_held, "depth", 0) > 0
 
 
 # File operations relative to a verified directory fd -----------------------------------

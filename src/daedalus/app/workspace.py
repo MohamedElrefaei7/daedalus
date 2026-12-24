@@ -8,8 +8,8 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from daedalus.core import activity, index, lint, planruns, queue, roles
-from daedalus.core.policy import secret_match
+from daedalus.core import activity, index, lint as linting, planruns, queue, roles
+from daedalus.core.policy import path_matches, secret_match
 from daedalus.core.registry import SHARED_NAME
 from daedalus.core.session import Session
 
@@ -61,20 +61,20 @@ def files(session: Session) -> set[str]:
 
 def _links(session: Session, known: set[str], folders: dict[str, list[str]]) -> list[list[str]]:
     """Wikilinks between notes and ``code:`` paths, each pair once; an end in a collapsed folder is the folder."""
-    ctx = lint.context(session.registry, [session.active])
+    ctx = linting.context(session.registry, [session.active])
 
     def end(node: str) -> str:
         folder = folder_of(node)
         return folder if len(folders[folder]) > COLLAPSE_AT else node
 
     pairs: set[tuple[str, str]] = set()
-    for doc, _target, _line, _key, res in lint._links(ctx):
+    for doc, _target, _line, _key, res in linting._links(ctx):
         a = f"{doc.vault}:{doc.rel}"
         for m in res.matches if len(res.matches) == 1 else ():
             b = f"{m.vault}:{m.rel_path}"
             if a in known and b in known:
                 pairs.add(tuple(sorted((end(a), end(b)))))  # type: ignore[arg-type]
-    for doc, _vault, _raw, parts in lint._code_links(ctx):
+    for doc, _vault, _raw, parts in linting._code_links(ctx):
         a, path = f"{doc.vault}:{doc.rel}", "/".join(parts)
         b = end(path) if path in known else f"{path}/" if f"{path}/" in folders else None
         if a in known and b is not None:
@@ -102,7 +102,10 @@ def graph(session: Session) -> dict[str, Any]:
 
 # The agents -----------------------------------------------------------------------------------------
 
-def _working_on(session: Session) -> tuple[planruns.PlanRun | None, dict[str, tuple[planruns.PlanTask, int | None]]]:
+Mine = tuple[planruns.PlanTask, "int | None", "tuple[str, ...]"]  # a task, its tries, its files
+
+
+def _working_on(session: Session) -> tuple[planruns.PlanRun | None, dict[str, Mine]]:
     """The latest plan run, and each agent's task in it: the one it's on, else the last one that stopped."""
     from daedalus.terminal import planrun
 
@@ -113,20 +116,34 @@ def _working_on(session: Session) -> tuple[planruns.PlanRun | None, dict[str, tu
         fields = {str(f.get("id")): f for f in planrun._task_fields(session, queue.get(run.plan_change_id))}
     except (queue.ProposalError, OSError, ValueError):
         return run, {}
-    out: dict[str, tuple[planruns.PlanTask, int | None]] = {}
+    out: dict[str, Mine] = {}
     for t in planruns.tasks(run.id):
         f = fields.get(t.task_id, {})
         if t.status == "running" or (t.status in ("stopped", "failed") and str(f.get("agent")) not in out):
-            out[str(f.get("agent"))] = (t, f.get("max_iterations"))
+            out[str(f.get("agent"))] = (t, f.get("max_iterations"), tuple(f.get("files") or ()))
     return run, out
 
 
-def _worker_state(run: planruns.PlanRun | None, mine: tuple[planruns.PlanTask, int | None] | None, waiting: bool,
+def lint_line(found: list[tuple[str, tuple[str, ...]]] | None, patterns: tuple[str, ...]) -> str:
+    """★ An agent's lint line covers its own files and nobody else's (commit 18c): findings in the notes whose
+    ``code:`` names one of ``patterns``, a folder counting for the files in it. ``found``: ``lint.about_code``."""
+    if found is None:
+        return "Lint: checking"
+
+    def mine(path: str) -> bool:
+        return path_matches(path, patterns) or path_matches(f"{path}/x", patterns) or any(
+            q.startswith(f"{path}/") for q in patterns)
+
+    own = [severity for severity, paths in found if any(mine(p) for p in paths)]
+    return describe.lint_state(own.count("error"), own.count("warning"))
+
+
+def _worker_state(run: planruns.PlanRun | None, mine: Mine | None, waiting: bool,
                   working: bool) -> tuple[str, str]:
     if waiting:
         return "Waiting for you", "warn"
     if run is not None and mine is not None:
-        t, of = mine
+        t, of, _files = mine
         if t.status == "running":
             return describe.try_count(t.task_id, min(t.iterations + 1, of or t.iterations + 1), of), "good"
         if not working:
@@ -148,10 +165,11 @@ def _claude_age(project: str) -> timedelta | None:
 
 
 def agents(session: Session, *, cards: int = 0, questions: tuple[str | None, ...] = (),
-           lint_text: str = "") -> dict[str, Any]:
+           lint: list[tuple[str, tuple[str, ...]]] | None = None) -> dict[str, Any]:
     """Who is here, and what each is doing. ★ The roles are read from their notes every time, so a new one appears
     without a restart, and one that's wrong says why. ``cards``: action cards nobody has answered. ``questions``: who
-    asked each open question (None: not an agent's). ★ An agent waiting for an answer isn't working."""
+    asked each open question (None: not an agent's). ``lint``: ``lint.about_code``'s findings, None until looked at.
+    ★ An agent waiting for an answer isn't working."""
     project = session.active
     spans = activity.open_spans(project)
     waiting = cards + len(questions)
@@ -178,8 +196,12 @@ def agents(session: Session, *, cards: int = 0, questions: tuple[str | None, ...
             state, tone = describe.PAUSED, "dim"
         else:
             state, tone = _worker_state(run, tasks.get(r.slug), asking, bool(acts))
-        out.append({"slug": r.slug, "name": r.name, "specialty": r.specialty, "working": bool(acts), "asking": asking,
-                    "doing": now, "state": state, "tone": tone, "lint": "" if r.slug == ORCHESTRATOR else lint_text,
+        on = tasks.get(r.slug)
+        files = on[2] if on is not None and on[0].status == "running" else r.owns
+        # ★ The orchestrator counts only while its chat is answering: a plan's own checks are recorded as its work too.
+        busy = any(e["plan_run"] is None for e in acts) if r.slug == ORCHESTRATOR else bool(acts)
+        out.append({"slug": r.slug, "name": r.name, "specialty": r.specialty, "working": busy, "asking": asking,
+                    "doing": now, "state": state, "tone": tone, "lint": "" if r.slug == ORCHESTRATOR else lint_line(lint, files),
                     "about": describe.about(r.slug, r.specialty), "at": at[r.slug]})
     count = describe.chipping(sum(a["working"] for a in out), len(out))
     if age is not None:

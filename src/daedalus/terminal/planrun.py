@@ -1,36 +1,29 @@
-"""/run <plan>: an approved plan's tasks become coding-loop goal runs, in order, on one branch.
+"""/run <plan>: an approved plan's tasks, several at once, each by its agent in its own copy of the plan's branch.
 
-★ One branch per plan. The first /run creates one worktree, agent/plan-<slug>-v<N>,
-from your checkout's HEAD; the tasks run in order on it, so t2 sees t1's work.
-Only you merge it (/wt merge), and dropping unmerged work still needs --force.
+★ One branch per plan, agent/plan-<slug>-v<N>, cut from your checkout's HEAD by the first /run. Each task gets its own
+worktree and branch, agent/plan-<slug>-v<N>--<task>, cut from the plan's branch when the task starts, and when it's done
+its work joins the plan's branch by itself (``join``): checked together with the others' first, one task at a time.
+Only you merge the plan's branch into main (/wt merge).
 
-★ Only an approved plan runs: goals.load accepts the provenance
-plan:<change_id>#<task id> only when the proposal row is applied and the note in
-plans/ is accepted.
+``schedule`` decides what runs when. ★ Only an approved plan runs: goals.load accepts the provenance
+plan:<change_id>#<task id> only when the proposal row is applied and the note in plans/ is accepted.
 
 Before each task (its start, not a resume):
-  0. The daily cap: if today's remaining room is less than the task's budget (its
-     worst case), stop with daily_cap. That isn't a failure.
-  1. Preflight: every protected path exists on the branch, and every test file
-     the red test names exists (or this task lists it in files: it writes it).
+  0. The daily cap: if today's remaining room is less than the task's budget (its worst case), stop with daily_cap.
+     That isn't a failure.
+  1. Preflight: every protected path exists, and every test file the red test names exists (or this task writes it).
   2. done_when passes rule 7, including the venv pin.
-  3. The red test runs (the files that exist), sandboxed; if it already passes,
-     stop with preflight: a task whose test is green before it starts has no
-     honest done-condition.
-  4. ★ The baseline is measured and STORED in plan_tasks before the first
-     iteration. A resume uses the stored one, never a re-measured one.
+  3. The red test runs, sandboxed; if it already passes, stop with preflight: a task whose test is green before it
+     starts has no honest done-condition.
+  4. ★ The baseline is measured and STORED in plan_tasks before the first iteration. A resume uses the stored one.
 
-Then the commit 10c coding loop runs the task: same honest-done rule, check-ins,
-and create-only logs. ★ The run stops at the first task that doesn't finish;
-later tasks stay pending. question, checkin, daily_cap, and interrupted are
-resumable (/run again); max_iterations, budget, honest_done_refused, and
-preflight are failures, and the way forward is Claude reading the run
-(read_runs) and revising the plan.
+Then the coding loop runs the task. ★ A task that doesn't finish stops only what waits for it. question, checkin,
+daily_cap and interrupted are resumable (/run again); the rest are failures, and when nothing can go on the run ends
+needs_revision: Claude reads it (read_runs) and revises the plan.
 """
 
 from __future__ import annotations
 
-import datetime as dt
 import json
 import os
 import posixpath
@@ -38,21 +31,25 @@ import re
 import secrets
 import shutil
 import subprocess
+import threading
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from daedalus.core import activity, goals, planruns, plans, queue, roles, worktree
+from daedalus.core import accept, activity, goals, planruns, plans, queue, roles, worktree
+from daedalus.core.errors import ProposalError
 from daedalus.core.goals import Goal, GoalError
 from daedalus.core.planruns import PlanRun, PlanTask, RunError
 from daedalus.core.policy import PolicyError, check_argv
 from daedalus.core.session import Session
 from daedalus.sandbox import venv as venvs
-from daedalus.sandbox.config import load_config
+from daedalus.sandbox.config import load_config, max_agents
 from daedalus.sandbox.errors import SandboxError
+from daedalus.sandbox.exec import stop_asked
 
 from . import ledger
 from . import loop as goal_loop
+from . import schedule
 
 MAX_READ_RUNS_CHARS = 12_000
 FINAL_SUITE = ("pytest", "-q")
@@ -87,22 +84,23 @@ def _git(wt: str | Path, *args: str) -> str:
                           timeout=60).stdout
 
 
-def _branch_head(session: Session, run: PlanRun) -> str | None:
-    """The plan branch's head: the branch itself, or (once it's been dropped) the last commit its tasks made."""
+def _merged_heads(session: Session, run: PlanRun) -> list[str]:
+    """What must be in main for the plan to count as merged: its branch's head, or, once the branch is dropped, the
+    last commit of every task that joined it. A task that never joined was never on the branch."""
     repo = session.active_repo
     found = subprocess.run(["git", "-C", str(repo), "rev-parse", "--verify", "-q", f"refs/heads/{run.branch}"],
                            capture_output=True, text=True).stdout.strip()
     if found:
-        return found
-    last = None
+        return [found]
+    heads = []
     for t in planruns.tasks(run.id):
-        if t.run_id:
+        if t.run_id and t.finished:
             try:
                 its = goal_loop.load_state(t.run_id)["iterations"]
             except GoalError:
                 continue
-            last = next((i["commit"] for i in reversed(its) if i.get("commit")), last)
-    return last
+            heads += [i["commit"] for i in reversed(its) if i.get("commit")][:1]
+    return heads
 
 
 def reconcile_merged(session: Session) -> list[tuple[PlanRun, str]]:
@@ -114,20 +112,35 @@ def reconcile_merged(session: Session) -> list[tuple[PlanRun, str]]:
     for run in planruns.runs(session.active):
         if run.closed or run.status == "running":
             continue
-        head = _branch_head(session, run)
-        tasks = planruns.tasks(run.id)
-        start = tasks[0].base if tasks else None
-        if not head or not start or head == start:
+        heads = _merged_heads(session, run)
+        # The first task to start began where the branch did; later ones began on top of others' joined work.
+        started = [t for t in planruns.tasks(run.id) if t.base]
+        start = min(started, key=lambda t: t.started_at or "").base if started else None
+        if not heads or not start or heads == [start]:
             continue  # nothing on the branch yet, so nothing was merged
-        if subprocess.run(["git", "-C", str(repo), "merge-base", "--is-ancestor", head, "HEAD"],
-                          capture_output=True).returncode != 0:
+        if not all(worktree.contains(repo, "HEAD", h) for h in heads):
             continue
-        merges = subprocess.run(["git", "-C", str(repo), "rev-list", "--ancestry-path", "--merges", "--reverse",
-                                 f"{head}..HEAD"], capture_output=True, text=True).stdout.split()
-        sha = merges[0] if merges else head
+        # The first commit along your checkout's own history that has all of it: the merge, not a task's join inside it.
+        mine = subprocess.run(["git", "-C", str(repo), "rev-list", "--first-parent", "--reverse", f"{start}..HEAD"],
+                              capture_output=True, text=True).stdout.split()
+        sha = next((c for c in mine if all(worktree.contains(repo, c, h) for h in heads)), heads[-1])
         planruns.close(run.id, sha)
         closed.append((planruns.get(run.id), sha))
     return closed
+
+
+def drop_copies(session: Session, run: PlanRun) -> list[str]:
+    """The task worktrees a closed plan still has: failed or unfinished work, kept until now (commit 18c)."""
+    dropped = []
+    for slug in worktree.records(run.project):
+        if slug.startswith(f"{run.wt_slug}--"):
+            worktree.drop(session.registry, run.project, slug, force=True)
+            dropped.append(slug)
+    return dropped
+
+
+def _said(e: BaseException) -> str:
+    return "stopped" if isinstance(e, KeyboardInterrupt) else f"{type(e).__name__}: {e}" if str(e) else type(e).__name__
 
 
 def merge_summary(run: PlanRun) -> list[str]:
@@ -238,17 +251,34 @@ def refusal(session: Session, plan_ref: str, *, resume: bool) -> str | None:
 
 
 class PlanRunner:
+    """One run of a plan (commit 18c): its tasks, several at once where the front end can show several
+    (``ui.parallel``), each in its own copy of the plan's branch, joining it when it's done."""
+
     def __init__(self, session: Session, ds, cfg, session_id: str, ui, meter=None, runner=None) -> None:
-        self.loop = goal_loop.Loop(session, ds, cfg, session_id, ui, meter=meter, runner=runner)
-        self.loop.after_check = self.counterfactual  # A4: checked whenever every other guard held
-        self.loop.after_iteration = self._record_progress  # ★ cumulative counts, stored after every iteration
-        self.loop.verify_satisfied = self.verify_satisfied  # Part C: report_already_satisfied's four checks
-        self.loop.check_red = self.check_red  # commit 18b: a task whose job is the failing test
         self.session, self.cfg, self.ui = session, cfg, ui
+        self.parallel = bool(getattr(ui, "parallel", False))
+        self._loop_args = (ds, cfg, session_id)
+        self._meter, self._runner = meter, runner
+        self.loops: list[goal_loop.Loop] = []
+        self.loop = self._new_loop(ui)  # for what belongs to no task: the checks' runner, the final suite
+        self._joining = threading.Lock()  # ★ one join at a time: checks included, so nothing moves under them
+        self._passing: dict[str, tuple[str, ...] | None] = {}  # what passes at a commit of the plan's branch
+        self.schedule: schedule.Schedule | None = None
+
+    def _new_loop(self, ui) -> goal_loop.Loop:
+        ds, cfg, session_id = self._loop_args
+        lo = goal_loop.Loop(self.session, ds, cfg, session_id, ui, meter=None if self.parallel else self._meter,
+                            runner=self._runner)
+        lo.after_check = self.counterfactual  # A4: checked whenever every other guard held
+        lo.after_iteration = self._record_progress  # ★ cumulative counts, stored after every iteration
+        lo.verify_satisfied = self.verify_satisfied  # Part C: report_already_satisfied's four checks
+        lo.check_red = self.check_red  # commit 18b: a task whose job is the failing test
+        self.loops.append(lo)
+        return lo
 
     @property
     def proposals(self) -> list[str]:
-        return self.loop.proposals
+        return [p for lo in self.loops for p in lo.proposals]
 
     # The run --------------------------------------------------------------------------
 
@@ -256,6 +286,7 @@ class PlanRunner:
         rec, slug, n, fields, run = launchable(self.session, plan_ref)
         fields = in_order(fields)
         tasks = [goals.load(self.session, f"plan:{rec.id}#{t.get('id')}") for t in fields]  # the launch rule
+        limit = max_agents(self.session.active_repo) if self.parallel else 1
         if run is None:
             made = worktree.create(self.session, f"plan-{slug}-v{n}")
             if made.warning:
@@ -268,27 +299,25 @@ class PlanRunner:
                         "bold")
         else:
             self.ui.say(f"Resuming plan run {run.id}: {slug} v{n} on {run.branch}.", "bold")
+        jobs = [schedule.Job(t.task_id, goal.agent, tuple(f.get("after") or ()),
+                             schedule.DONE if t.finished else schedule.FAILED if t.status == "failed" else
+                             schedule.PENDING, (goal, f, files_before(fields, f)))
+                for goal, t, f in zip(tasks, planruns.tasks(run.id), fields)]
         with planruns.claim(self.session.active, run.id):
+            worktree.sweep_temporary(self.session.active_repo, run.project,
+                                     (worktree.JOIN_PREFIX, COUNTERFACTUAL_PREFIX))
             goal_loop.progress(self.ui, "run", {"run_id": run.id, "plan": f"{slug}-v{n}", "branch": run.branch})
-            for goal, t, f in zip(tasks, planruns.tasks(run.id), fields):
-                if t.finished:
-                    continue  # done (or satisfied) tasks never run again
-                try:
-                    status, reason, text = self.run_task(run, goal, t, f, files_before(fields, f))
-                except RunError:  # refused before the task ran (e.g. its question is unanswered): as it was
-                    planruns.set_run(run.id, "stopped", reason=run.stop_reason, text=run.stop_text, ended=True)
-                    raise
-                except BaseException as e:
-                    msg = ("stopped" if isinstance(e, KeyboardInterrupt) else
-                           f"{type(e).__name__}: {e}" if str(e) else type(e).__name__)
-                    planruns.set_task(run.id, t.task_id, status="stopped", stop_reason="interrupted", text=msg,
-                                      ended_at=queue._now())
-                    planruns.set_run(run.id, "stopped", reason="interrupted", text=f"{t.task_id}: {msg}", ended=True)
-                    raise
-                if status not in queue.FINISHED_TASK:  # stop at the first unfinished task; later ones stay pending
-                    planruns.set_run(run.id, status, reason=reason, text=f"{t.task_id}: {text}", ended=True)
-                    self._say_stop(run, t.task_id, status, reason, text)
-                    return planruns.get(run.id)
+            self.schedule = schedule.Schedule(jobs, limit, lambda job: self._work(run, job), threads=self.parallel,
+                                              stop_asked=stop_asked, refusals=(RunError,))
+            before = {j.id: j.status for j in jobs}
+            try:
+                self.schedule.run()
+            except BaseException as e:  # Ctrl-C, or the process is going: what was running is resumable
+                planruns.set_run(run.id, "stopped", reason="interrupted", text=_said(e), ended=True)
+                raise
+            unfinished = [t for t in planruns.tasks(run.id) if not t.finished]
+            if unfinished:
+                return self._ended_unfinished(run, jobs, before)
             # ★ A5: the plan is done only if the whole suite passes on its branch, after the last task.
             try:
                 failure = self.final_suite(run)
@@ -308,6 +337,151 @@ class PlanRunner:
                     f"/wt diff {run.wt_slug}, then /wt merge {run.wt_slug}.", "bold green")
         return planruns.get(run.id)
 
+    def _ended_unfinished(self, run: PlanRun, jobs: list[schedule.Job], before: dict[str, str]) -> PlanRun:
+        """★ A failed task stopped only what waits for it. If anything can still go on (a question, a check-in, Stop),
+        the run is resumable; if nothing can, it needs a revised plan, and its text names what failed."""
+        tasks = planruns.tasks(run.id)
+        failed, stopped = [t for t in tasks if t.status == "failed"], [t for t in tasks if t.status == "stopped"]
+        never = {j.id for j in self.schedule.never()} if self.schedule else set()
+        left = [t for t in tasks if t.status == "pending" and t.task_id not in never]
+        told = [f"{t.task_id}: {t.text}" for t in failed + stopped if t.text]
+        refused = next((j.error for j in jobs if isinstance(j.error, RunError)), None)
+        ref = f"{run.slug}-v{run.version}"
+        if stopped or left:
+            reason = stopped[0].stop_reason if stopped else "interrupted"
+            planruns.set_run(run.id, "stopped", reason=reason, text="; ".join(told) or "stopped", ended=True)
+            if refused is not None and not any(j.error is None and j.status != before[j.id] for j in jobs):
+                raise refused  # nothing else could go on, so say why (an unanswered question)
+            if failed:
+                self.ui.say(f"{', '.join(t.task_id for t in failed)} failed; /run {ref} goes on with the rest.", "yellow")
+        else:
+            planruns.set_run(run.id, "failed", reason="needs_revision", text="; ".join(told), ended=True)
+            self.ui.say(f"Plan run {ref} needs a revised plan: {', '.join(t.task_id for t in failed)} failed"
+                        + (f", so {', '.join(sorted(never))} never started" if never else "")
+                        + ". Claude reads it with read_runs and revises the plan.", "bold red")
+        return planruns.get(run.id)
+
+    def _work(self, run: PlanRun, job: schedule.Job) -> str:
+        """One task, start to end, in its own thread when several run. Returns the job's state."""
+        goal, f, earlier = job.data
+        ui = self.ui.for_task(goal.agent, job.id, self.schedule.waiting, job) if self.parallel else self.ui
+        lo = self._new_loop(ui)
+        lo.join = lambda state: self.join(run, goal, state, lo)
+        while True:
+            t = planruns.task(run.id, job.id)
+            try:
+                status, reason, text = self.run_task(run, goal, t, f, earlier, lo)
+            except RunError:  # refused before the task ran (its question is unanswered): as it was
+                raise
+            except BaseException as e:
+                planruns.set_task(run.id, job.id, status="stopped", stop_reason="interrupted", text=_said(e),
+                                  ended_at=queue._now())
+                if not isinstance(e, Exception):
+                    self.schedule.stop()
+                    if self.parallel:
+                        return schedule.STOPPED
+                elif self.parallel:
+                    ui.say(f"{job.id} stopped: {_said(e)}", "bold red")
+                    return schedule.STOPPED
+                raise
+            if lo.stopped or stop_asked():
+                self.schedule.stop()
+            elif reason == "question" and self._answered(goal, t.task_id, run, ui):
+                continue
+            if status in queue.FINISHED_TASK:
+                self._drop_copy(run, job.id)
+                return schedule.DONE
+            self._say_stop(run, job.id, status, reason, text, ui)
+            return schedule.FAILED if status == "failed" else schedule.STOPPED
+
+    def _answered(self, goal: Goal, tid: str, run: PlanRun, ui) -> bool:
+        """★ An agent's question, asked while the others go on, in a front end that can show it. Mohamed's answer
+        becomes a decision exactly as /answer makes it, and the task goes on. No answer: it waits, resumable."""
+        if not hasattr(ui, "question"):
+            return False
+        qid = goal_loop.load_state(planruns.task(run.id, tid).run_id)["question"]["id"]
+        with activity.acting(goal.agent, self.session, plan_run=run.id, task=tid):
+            text = ui.question(accept.question(qid))
+        if not text:
+            return False
+        try:
+            made = accept.answer_question(self.session, qid, text)
+        except (ProposalError, PolicyError, ValueError) as e:
+            ui.say(f"That answer couldn't be recorded: {e}", "bold red")
+            return False
+        ui.say(f"Your answer is now {made.decision_ref}.", "dim")
+        return True
+
+    # Joining the plan's branch (commit 18c) ---------------------------------------------
+
+    def join(self, run: PlanRun, goal: Goal, state: dict, lo: goal_loop.Loop) -> goal_loop.NotJoined | None:
+        """★ A finished task's work joins the plan's branch by itself, one task at a time: merged into a temporary copy;
+        the task's own check runs there, and every test that passed on the branch must still pass; only then does the
+        branch move. If a check fails the branch stays, the others' work is merged into the agent's copy, and it
+        tries again. Never your checkout, never main."""
+        repo, branch = self.session.active_repo, state["branch"]
+        if branch == run.branch:
+            return None  # a run from before tasks had their own copies
+        with self._joining:
+            while True:
+                head, mine = worktree.head_of(repo, run.branch), worktree.head_of(repo, branch)
+                if worktree.contains(repo, head, mine):
+                    return None  # nothing new, or it joined just before a stop
+                try:
+                    with worktree.trial_merge(repo, run.project, head, mine, state["wt_slug"]) as trial:
+                        with activity.acting(roles.ORCHESTRATOR, self.session, plan_run=run.id, task=state["task_id"]):
+                            broken, now = self._check_joined(run, goal, state, trial, head)
+                        if broken is None:
+                            if not worktree.advance(run.worktree_path, head, trial.sha):
+                                continue  # someone committed to the plan's branch by hand: check again on top of it
+                            self._passing[trial.sha] = now
+                            lo.ui.say(f"  {state['task_id']} joined {run.branch} as {trial.sha[:7]}", "green")
+                            return None
+                    worktree.catch_up(state["wt_path"], state["wt_slug"], head)
+                except worktree.MergeConflict as e:
+                    return goal_loop.NotJoined(f"its changes to {', '.join(e.files) or 'the same lines'} conflict with "
+                                               "work that joined the plan's branch first", False)
+                # ★ From here the task's own changes are what differs from the branch it now contains.
+                state["base"] = head
+                return broken
+
+    def _check_joined(self, run: PlanRun, goal: Goal, state: dict, trial: worktree.Trial,
+                      head: str) -> tuple[goal_loop.NotJoined | None, tuple[str, ...] | None]:
+        """(why the joined work isn't right, or None; the tests that pass with it)."""
+        s = replace(self.session, worktree=trial.path)
+        if not trial.same_tree:  # else these are exactly the files its check just ran on
+            wants_red = goal.red and state["joining"] != "satisfied_at_base"
+            argv = ["pytest", "-q", *state["red"]["refs"]] if goal.red else list(state["argv"])
+            result = self.loop.runner(s, argv, trial.path)
+            kind = goals.classify_run(result.exit_code, result.stdout_tail, result.stderr_tail)
+            if (kind != "red") if wants_red else (result.exit_code != 0):
+                why = ("with the others' work, the new test doesn't fail any more" if wants_red else
+                       f"with the others' work, `{' '.join(argv)}` fails (exit {result.exit_code})")
+                return goal_loop.NotJoined(why, True, result.stdout_tail + result.stderr_tail), None
+        if "pytest" not in load_config(self.session.active_repo).allow:
+            return None, None  # a project with no tests to compare
+        if head not in self._passing:
+            self._passing[head] = self.loop.passing(replace(self.session, worktree=Path(run.worktree_path)),
+                                                    Path(run.worktree_path))
+        now = self.loop.passing(s, trial.path)
+        guard = goals.passing_guard(self._passing[head], now)
+        if guard.held:
+            return None, now
+        if self._passing[head] is None:
+            del self._passing[head]
+        return goal_loop.NotJoined(f"with the others' work, {guard.detail}".replace("at the start", "before it joined"),
+                                   True), None
+
+    def _drop_copy(self, run: PlanRun, tid: str) -> None:
+        """A joined task's worktree and branch: everything in them is on the plan's branch."""
+        slug = planruns.task_slug(run, tid)
+        rec = worktree.records(run.project).get(slug)
+        if rec is None:
+            return
+        repo = self.session.active_repo
+        if worktree.contains(repo, worktree.head_of(repo, run.branch), worktree.head_of(repo, rec.branch)):
+            worktree.drop(self.session.registry, run.project, slug, force=True)
+
     def final_suite(self, run: PlanRun) -> tuple[str, str] | None:
         """None if `pytest -q` passes on the plan branch; else (why, its output)."""
         wt = Path(run.worktree_path)
@@ -324,22 +498,22 @@ class PlanRunner:
         what = f" ({counts.failed} failed, {counts.errors} errors)" if counts else ""
         return f"the full suite failed on {run.branch} (exit {result.exit_code}{what})", output[-FINAL_OUTPUT_CHARS:]
 
-    def _say_stop(self, run: PlanRun, tid: str, status: str, reason: str, text: str) -> None:
-        ref = f"{run.slug}-v{run.version}"
+    def _say_stop(self, run: PlanRun, tid: str, status: str, reason: str, text: str, ui=None) -> None:
+        ref, ui = f"{run.slug}-v{run.version}", ui or self.ui
         if reason in queue.RESUMABLE:
             nxt = (f"answer it with /answer, then /run {ref}" if reason == "question" else f"/run {ref} resumes {tid}")
-            self.ui.say(f"Plan run stopped at {tid} ({reason}): {text}. {nxt}.", "yellow")
+            ui.say(f"Plan run stopped at {tid} ({reason}): {text}. {nxt}.", "yellow")
         else:
-            self.ui.say(f"Plan run failed at {tid} ({reason}): {text}. Not resumable: Claude reads it with read_runs "
+            ui.say(f"Plan run failed at {tid} ({reason}): {text}. Not resumable: Claude reads it with read_runs "
                         "and revises the plan.", "bold red")
 
     # One task -------------------------------------------------------------------------
 
-    def header(self, goal: Goal, t: PlanTask, run: PlanRun) -> None:
+    def header(self, goal: Goal, t: PlanTask, run: PlanRun, ui) -> None:
         """The same numbers the loop shows: iterations used of the task's total, and spend of its total budget."""
-        self.ui.say(f"{t.task_id} · {t.summary} · {t.iterations} of {goal.max_iterations} iterations used · "
+        ui.say(f"{t.task_id} · {t.summary} · {t.iterations} of {goal.max_iterations} iterations used · "
                     f"${t.cost_usd:.4f} of ${goal.budget_usd:.2f}", "bold cyan")
-        goal_loop.progress(self.ui, "task", {"run_id": run.id, "plan": f"{run.slug}-v{run.version}",
+        goal_loop.progress(ui, "task", {"run_id": run.id, "plan": f"{run.slug}-v{run.version}",
                                              "task": t.task_id, "summary": t.summary, "used": t.iterations,
                                              "max_iterations": goal.max_iterations, "cost": t.cost_usd,
                                              "budget": goal.budget_usd})
@@ -357,37 +531,43 @@ class PlanRunner:
                                               "cost_before": round(current.cost_usd, 6), "stop": None}]
         planruns.set_task(run.id, t.task_id, batches=batches)
 
-    def run_task(self, run: PlanRun, goal: Goal, t: PlanTask, f: dict,
-                 earlier: set[str] = frozenset()) -> tuple[str, str | None, str | None]:
+    def run_task(self, run: PlanRun, goal: Goal, t: PlanTask, f: dict, earlier: set[str],
+                 lo: goal_loop.Loop) -> tuple[str, str | None, str | None]:
         with activity.acting(goal.agent, self.session, plan_run=run.id, task=t.task_id):
             if t.run_id is None:
-                return self._start_task(run, goal, t, f, earlier)
-            return self._resume_task(run, goal, t)
+                return self._start_task(run, goal, t, f, earlier, lo)
+            return self._resume_task(run, goal, t, lo)
 
     def _stop(self, run: PlanRun, t: PlanTask, status: str, reason: str, text: str) -> tuple[str, str, str]:
         planruns.set_task(run.id, t.task_id, status=status, stop_reason=reason, text=text, ended_at=queue._now())
         return status, reason, text
 
-    def _start_task(self, run: PlanRun, goal: Goal, t: PlanTask, f: dict,
-                    earlier: set[str] = frozenset()) -> tuple[str, str | None, str | None]:
+    def _own_copy(self, run: PlanRun, tid: str) -> worktree.Record:
+        """★ A task's own worktree and branch, cut from the plan's branch as it is when the task starts: so with
+        everything it waits for. One left from a start that never got going holds nothing, and is replaced."""
+        slug = planruns.task_slug(run, tid)
+        if slug in worktree.records(run.project):
+            worktree.drop(self.session.registry, run.project, slug, force=True)
+        return worktree.create(self.session, slug, start=run.branch).record
+
+    def _start_task(self, run: PlanRun, goal: Goal, t: PlanTask, f: dict, earlier: set[str], lo: goal_loop.Loop) -> tuple[str, str | None, str | None]:
         now = ledger.utc_now()
         room = self.cfg.daily_cap_usd - ledger.spent(since_utc=ledger.start_of_day(now))
         if room < goal.budget_usd:
             return self._stop(run, t, "stopped", "daily_cap", STOP_TEXTS["daily_cap_before"].format(
                 room=max(room, 0), cap=self.cfg.daily_cap_usd, tid=t.task_id, budget=goal.budget_usd))
-        self.header(goal, t, run)
-        problem, red = self.preflight(run, goal, f, earlier)
+        self.header(goal, t, run, lo.ui)
+        rec = self._own_copy(run, t.task_id)
+        base = rec.base
+        problem, red = self.preflight(run, goal, f, earlier, Path(rec.path))
         if problem:
             return self._stop(run, t, "failed", "preflight", problem)
-        wt = Path(run.worktree_path)
-        base = _git(wt, "rev-parse", "HEAD").strip()
-        rec = worktree.Record(run.project, run.wt_slug, run.branch, run.worktree_path, base)
-        state = self.loop.new_state(goal, rec, base=base)
+        state = lo.new_state(goal, rec, base=base)
         state.update(plan_run=run.id, task_id=t.task_id, goal_text=goal.text,
                      goal_link=f"[[plans/{run.slug}-v{run.version}]] task {t.task_id}",
                      resume_hint=f"/run {run.slug}-v{run.version}", red=red, cumulative=True)
         try:
-            baseline, output = self.loop.measure_baseline(state, goal)
+            baseline, output = lo.measure_baseline(state, goal)
         except GoalError as e:
             return self._stop(run, t, "failed", "preflight", str(e))
         baseline["red_test"] = red["status"]  # A3's record, stored with the baseline
@@ -397,19 +577,23 @@ class PlanRunner:
                           started_at=queue._now())
         self._batch_started(run, t)
         stored = planruns.task(run.id, t.task_id).baseline
-        final = self.loop.begin(state, stored, output)
+        final = lo.begin(state, stored, output)
         return self._settle(run, t, final)
 
-    def _resume_task(self, run: PlanRun, goal: Goal, t: PlanTask) -> tuple[str, str | None, str | None]:
+    def _resume_task(self, run: PlanRun, goal: Goal, t: PlanTask, lo: goal_loop.Loop) -> tuple[str, str | None, str | None]:
         if t.status == "failed" or (t.status == "stopped" and not t.resumable):
             raise RunError(f"{t.task_id} stopped with {t.stop_reason}, which isn't resumable")
         state = goal_loop.load_state(t.run_id)
+        if state.get("done") or state.get("stop_reason") == "satisfied_at_base":
+            return self._settle(run, t, state)  # it finished; the process died before that was recorded here
+        if not Path(state["wt_path"]).is_dir():
+            raise RunError(f"{t.task_id}'s worktree {state['wt_slug']} is gone, so it can't go on; revise the plan")
         if state["status"] == "running":  # its process died mid-iteration: its edits wait, uncommitted
             state["status"], state["pause"] = "paused", "interrupted"
         state["baseline"] = t.baseline  # ★ the stored baseline, never a re-measured one
         # A held check-in is asked again before anything runs (commit 15 A), so it needs no iterations or budget
         # left; what runs after the answer is checked by the loop against the same totals.
-        held = self.loop.held_at_checkin(state)
+        held = state.get("joining") or lo.held_at_checkin(state)
         # ★ max_iterations and budget_usd are the task's totals over every batch, from the stored counts.
         if held is None and t.iterations >= goal.max_iterations:
             return self._stop(run, t, "failed", "max_iterations",
@@ -421,11 +605,11 @@ class PlanRunner:
         state["cumulative"] = True
         state["limit_iterations"], state["limit_budget"] = goal.max_iterations, goal.budget_usd
         goal_loop.save(state)
-        self.header(goal, t, run)
+        self.header(goal, t, run, lo.ui)
         self._batch_started(run, t)
         planruns.set_task(run.id, t.task_id, status="running", stop_reason=None, text=None, ended_at=None)
         try:
-            final = self.loop.continue_run(state)
+            final = lo.continue_run(state)
         except GoalError as e:  # e.g. the question is still unanswered: it stays stopped, as it was
             planruns.set_task(run.id, t.task_id, status=t.status, stop_reason=t.stop_reason, text=t.text,
                               ended_at=t.ended_at)
@@ -446,15 +630,13 @@ class PlanRunner:
 
     # Preflight ------------------------------------------------------------------------
 
-    def preflight(self, run: PlanRun, goal: Goal, f: dict,
-                  earlier: set[str] = frozenset()) -> tuple[str | None, dict[str, Any]]:
+    def preflight(self, run: PlanRun, goal: Goal, f: dict, earlier: set[str], wt: Path) -> tuple[str | None, dict[str, Any]]:
         """(None, the red-test record) if the task can start; else (why not, …): a preflight stop.
 
         ★ A3, red for the right reason. The red test's named tests that exist run sandboxed: exit 0 means it
         already passes (stop); 1 or 2 (failures, or a collection or import error) is genuinely red; 4 or 5 (no
         such file or test, nothing collected) is absent, which is allowed only if this task or an earlier one
         lists the file in files (recorded as created_by_task); anything else stops."""
-        wt = Path(run.worktree_path)
         refs = red_test_refs(list(f.get("red_test") or []))
         red: dict[str, Any] = {"status": None, "exit_code": None, "refs": [ref for _, ref in refs],
                                "files": sorted({file for file, _ in refs}
@@ -656,6 +838,8 @@ def outcome(state: dict) -> tuple[str, str | None, str | None]:
     """A finished (or paused) coding-loop run, as a plan task's (status, stop reason, text)."""
     if state["status"] == "paused":
         pause = state.get("pause")
+        if state.get("joining"):
+            return "stopped", "interrupted", "stopped while its finished work joined the plan's branch"
         if pause == "ask_user":
             q = state.get("question") or {}
             title = _question_title(q.get("id"))
@@ -677,6 +861,10 @@ def outcome(state: dict) -> tuple[str, str | None, str | None]:
         return "stopped", "daily_cap", STOP_TEXTS["daily_cap_during"]
     if reason == "the session cap":
         return "stopped", "interrupted", STOP_TEXTS["session_cap"]
+    if reason == "integration":
+        return "failed", "integration", last["join_failed"] if last else "its work conflicts with the plan's branch"
+    if last is not None and last.get("join_failed"):
+        return "failed", "max_iterations", f"out of tries: {last['join_failed']}"
     if last is not None and last.get("exit_code") == 0 and not last.get("done"):
         return "failed", "honest_done_refused", last.get("verdict", "the check passed, but a guard failed")
     if reason == "budget_usd":

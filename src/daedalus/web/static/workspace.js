@@ -5,7 +5,8 @@ import { CHANNEL } from "./token.js";
 import { V, createSession } from "./boot.js";
 import { buildCard, statusLabel } from "./cards.js";
 import { controls } from "./session.js";
-import { choiceButtons, titleWithBadge } from "./runs.js";
+import { titleWithBadge } from "./runs.js";
+import { createQuestions } from "./questions.js";
 import { initDrawer } from "./drawer.js";
 import { createFeed } from "./feed.js";
 import { createGraph, symbol } from "./graph.js";
@@ -30,7 +31,7 @@ let replaying = false; // between hello and the first status: the server repeats
 let project = null;
 let agents = [];
 let streaming = null; // the reply being written, until the transcript has it
-let question = null; // the open confirm: {id, box}
+const questions = createQuestions(document, (m) => send(m)); // what agents wait on, each by its id
 let adding = null; // the agent being added: {id, said}
 const cards = new Map(); // unanswered action cards, by id
 const can = () => controls({ role, ended, busy });
@@ -292,8 +293,8 @@ function setEnabled() {
       if (!c.actions) v.doIt.disabled = true;
     }
   }
-  if (question) for (const b of question.box.querySelectorAll("button, input")) b.disabled = !c.live;
-  $("waiting").hidden = log.agent() !== ORCHESTRATOR || (!cards.size && !question);
+  questions.setEnabled(c.live);
+  $("waiting").hidden = log.agent() !== ORCHESTRATOR || (!cards.size && !questions.count());
 }
 
 // What waits for Mohamed: action cards, the loop's check-ins, and any other question a command asks.
@@ -332,36 +333,12 @@ function onDrafts(m) {
 }
 
 function onConfirm(m) {
-  closeQuestion();
-  const box = el("div", "question");
-  box.append(el("div", "card-heading", m.heading), ...m.facts.map((f) => el("div", f.includes("\n") ? "fact mono" : "fact", f)));
-  const row = el("div", "choices");
-  const answer = (text) => send({ type: "confirm_response", id: m.id, answer: text });
-  if (m.choices.length) {
-    for (const c of choiceButtons(m.panel, m.choices)) { // ★ exactly the question's own choices
-      const b = el("button", "", c.label);
-      b.type = "button";
-      b.addEventListener("click", (e) => { if (e.isTrusted) answer(c.value); });
-      row.append(b);
-    }
-  } else {
-    const input = el("input");
-    input.type = "text";
-    const ok = el("button", "", "OK");
-    ok.type = "button";
-    ok.addEventListener("click", (e) => { if (e.isTrusted) answer(input.value); });
-    row.append(input, ok);
-  }
-  box.append(row);
-  question = { id: m.id, box };
-  $("waiting-list").prepend(box);
+  $("waiting-list").prepend(questions.add(m));
   setEnabled();
 }
 
 function closeQuestion(id = null) {
-  if (!question || (id !== null && question.id !== id)) return;
-  question.box.remove();
-  question = null;
+  questions.close(id);
   setEnabled();
 }
 
@@ -465,7 +442,7 @@ function attach(sock) {
 $("takeover").addEventListener("click", (e) => {
   if (!e.isTrusted) return; // ★ take_over only from a real click
   cards.clear();
-  question = null;
+  questions.close();
   $("waiting-list").replaceChildren();
   session.takeOver(e);
 });

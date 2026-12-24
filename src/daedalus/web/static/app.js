@@ -240,8 +240,8 @@ function setEnabled() {
 }
 
 function onConfirm(m) {
+  if (runs.onConfirm(m)) return; // a check-in, a question, a redirect's guidance, or a merge: a panel, not the modal
   openConfirm = m.id;
-  if (runs.onConfirm(m)) return; // a check-in, a redirect's guidance, or a merge: a panel, not the modal
   els.prompt.textContent = m.prompt;
   els.choices.replaceChildren();
   els.text.value = "";

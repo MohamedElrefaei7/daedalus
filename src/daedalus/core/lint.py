@@ -46,9 +46,10 @@ class Finding:
     severity: str
     message: str
     fix: str
+    code: str = ""  # the checkout path a ``code:`` finding is about (commit 18c: whose card it goes on)
 
     def as_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        return {k: v for k, v in asdict(self).items() if k != "code"}
 
 
 @dataclass
@@ -135,10 +136,10 @@ def check(check_id: str, severity: str) -> Callable[[Check], Check]:
 
 
 def _f(check_id: str, doc_or_vault: Doc | Vault | str, path: str, line: int | None, message: str, fix: str,
-       severity: str | None = None) -> Finding:
+       severity: str | None = None, code: str = "") -> Finding:
     vault = doc_or_vault if isinstance(doc_or_vault, str) else doc_or_vault.vault if isinstance(doc_or_vault, Doc) \
         else doc_or_vault.name
-    return Finding(vault, path, line, check_id, severity or CHECKS[check_id][0], message, fix)
+    return Finding(vault, path, line, check_id, severity or CHECKS[check_id][0], message, fix, code)
 
 
 # Reading -------------------------------------------------------------------------------------------------
@@ -195,6 +196,16 @@ def run(ctx: Context, only: set[str] | None = None) -> list[Finding]:
         if only is None or check_id in only:
             out.extend(fn(ctx))
     return sorted(out, key=lambda f: (SEVERITIES.index(f.severity), f.vault, f.path, f.line or 0, f.check))
+
+
+def about_code(registry: Registry, project: str) -> list[tuple[str, tuple[str, ...]]]:
+    """Each finding in ``project`` as (severity, the checkout paths it's about): the path a ``code:`` finding names,
+    or every path its note's ``code:`` lists. A finding in a note that describes no code is about none."""
+    ctx = context(registry, [project])
+    paths: dict[tuple[str, str], list[str]] = {}
+    for d, _v, _raw, parts in _code_links(ctx):
+        paths.setdefault((d.vault, d.rel), []).append("/".join(parts))
+    return [(f.severity, (f.code,) if f.code else tuple(paths.get((f.vault, f.path), ()))) for f in run(ctx)]
 
 
 def lint(registry: Registry, project: str | None, *, everything: bool = False) -> list[Finding]:
@@ -482,7 +493,8 @@ def code_forbidden(ctx: Context) -> Iterator[Finding]:
             why = f"matches the secrets deny list ('{hit[0]}', {hit[1]})"
         if why:
             yield _f("code-forbidden", d, d.rel, d.key_line("code"), f"code: {raw!r} {why}",
-                     "link the code by a path relative to the checkout, outside its vault/, .git and secrets")
+                     "link the code by a path relative to the checkout, outside its vault/, .git and secrets",
+                     code="/".join(parts))
 
 
 @check("code-dangling", "warning")
@@ -494,7 +506,7 @@ def code_dangling(ctx: Context) -> Iterator[Finding]:
         files = ctx.head_files.get(v.name, set())
         if path and path not in files and not any(f.startswith(path.rstrip("/") + "/") for f in files):
             yield _f("code-dangling", d, d.rel, d.key_line("code"), f"code: {raw!r} doesn't exist on main",
-                     "fix the path, or leave it if the code is still coming")
+                     "fix the path, or leave it if the code is still coming", code=path)
 
 
 # Sections ------------------------------------------------------------------------------------------------

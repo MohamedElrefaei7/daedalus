@@ -12,7 +12,7 @@ import secrets as _stdlib_secrets
 from pathlib import Path
 from typing import Any, Callable
 
-from daedalus.core import activity, planruns, plans, queue, roles, worktree
+from daedalus.core import accept, activity, planruns, plans, queue, roles, worktree
 from daedalus.core.apply import apply, diff, is_plan_proposal, reject
 from daedalus.core.policy import PolicyError
 from daedalus.core.session import Session
@@ -66,6 +66,7 @@ class App:
         self.coded: list[str] = []
         self.carried_proposals: list[str] = []
         self.runner = None  # the goal loop's check runner; None is the real sandbox (tests inject a fake)
+        self.plan_runner: planrun.PlanRunner | None = None  # the one running now
         self.live_run: str | None = None  # the plan run this front end is running now (commit 14c's live view)
         # Action cards settled since DeepSeek's last turn (commit 16a): what Mohamed's click did, or that he
         # cancelled, or that one expired or went stale. DeepSeek gets them at the top of its next message.
@@ -235,6 +236,12 @@ class App:
         for run, sha in closed:
             self.say(f"closed plan run {run.id} ({run.slug} v{run.version}): its branch {run.branch} "
                      f"was merged at {sha[:7]}", "dim")
+        try:
+            for run in planruns.runs(self.session.active):
+                if run.closed:
+                    planrun.drop_copies(self.session, run)
+        except Exception as e:  # noqa: BLE001 - they can still be dropped by hand
+            log.warning("a merged plan's task worktrees weren't removed: %s", e)
 
     def plans_waiting(self) -> None:
         """/end never approves plans: approving one makes its new decisions binding, so it's /approve's job."""
@@ -291,16 +298,26 @@ class App:
             raise ValueError("leave coder mode (/code off) before running a plan")
         runner = planrun.PlanRunner(self.session, self.ds, self.cfg, self.session_id, LoopView(self),
                                     meter=self.agent.meter, runner=self.runner)
+        self.plan_runner = runner
         try:
             done = runner.run(plan_ref)
         finally:
-            self.live_run = None
+            self.live_run = self.plan_runner = None
             self.carried_proposals += runner.proposals
         self.coded.append(f"Plan run {done.id} ({done.slug} v{done.version}, {done.branch}): {done.status}"
                           + (f" ({done.stop_reason})" if done.stop_reason else "") + ".")
 
+    def others_working(self) -> bool:
+        """Whether a plan's task is running now, beside any that waits for an answer (commit 18c)."""
+        runner = self.plan_runner
+        return runner is not None and runner.schedule is not None and runner.schedule.working()
+
     def merge_worktree(self, project: str, slug: str) -> None:
-        """/wt merge: an unfinished plan run merges only on an explicit y, after showing what isn't finished."""
+        """/wt merge: an unfinished plan run merges only on an explicit y, after showing what isn't finished. ★ A task's
+        own copy never merges here: its work reaches main only with its plan."""
+        if (own := planruns.for_task_worktree(project, slug)) is not None:
+            raise worktree.WorktreeError(f"{slug} is {own[1]}'s own copy; a finished task joins agent/{own[0].wt_slug} by "
+                                         f"itself, and /wt merge {own[0].wt_slug} merges the plan")
         run = planruns.for_worktree(project, slug)
         if run is not None and not run.closed and run.status != "done":
             summary = planrun.merge_summary(run)
@@ -318,6 +335,7 @@ class App:
         self.plain(f"merged agent/{slug} into {self.session.active_repo} as {sha[:7]} (--no-ff)")
         if run is not None:
             planruns.close(run.id, sha)
+            planrun.drop_copies(self.session, run)
             self.say(f"  plan run {run.id} is closed: /run {run.slug}-v{run.version} now refuses; "
                      "revise the plan for further work.", "dim")
         self.say(f"  /wt drop {slug} removes the worktree and its branch.", "dim")
@@ -339,6 +357,13 @@ class LoopView:
         self.app = app
         self.events = app.ui.stream()
 
+    @property
+    def parallel(self) -> bool:
+        return self.app.ui.parallel
+
+    def for_task(self, agent: str, task: str, waiting: Any, job: Any) -> "TaskView":
+        return TaskView(self.app, agent, task, lambda: waiting(job))
+
     def say(self, text: str, style: str | None = None) -> None:
         self.events.end()
         self.app.say(text, style or "")
@@ -353,12 +378,12 @@ class LoopView:
     def satisfied(self, info: goal_loop.Satisfied) -> tuple[str, str | None]:
         app = self.app
         self.events.end()
-        app.say(f"\n── check-in ── {info.task}'s new test already passes at {info.sha12}: the behaviour is there, or the "
+        self.say(f"\n── check-in ── {info.task}'s new test already passes at {info.sha12}: the behaviour is there, or the "
                 "test proves nothing." if info.red else
                 f"\n── check-in ── {info.task} says the goal already holds at {info.sha12}: {info.evidence} "
                 "The red test passes there.", "bold magenta")
-        app.say(info.diff_stat, "dim")
-        app.progress("satisfied", {"task": info.task, "sha12": info.sha12, "evidence": info.evidence,
+        self.say(info.diff_stat, "dim")
+        self.progress("satisfied", {"task": info.task, "sha12": info.sha12, "evidence": info.evidence,
                                    "iteration": info.iteration, "diff_stat": info.diff_stat, "red": info.red,
                                    "guards": [{"name": g["name"], "held": bool(g["held"]), "detail": g["detail"]}
                                               for g in info.guards]})
@@ -378,18 +403,18 @@ class LoopView:
         self.events.end()
         why = goal_loop.checkin_why(info)  # 12b's words; the browser's panel shows the same
         total = f"; ${info.total_spent:.4f} in total across {info.batches} batches" if info.batches > 1 else ""
-        app.say(f"\n── check-in ({why}) ── iteration {info.iteration} of {info.max_iterations} · spent "
+        self.say(f"\n── check-in ({why}) ── iteration {info.iteration} of {info.max_iterations} · spent "
                 f"${info.spent:.4f} of ${info.budget:.2f}{' this batch' if total else ''}{total}", "bold magenta")
-        app.say(f"last: {info.last_summary}")  # the agent's text: never rich markup (it ate [tool.ruff])
-        app.say(info.diff_stat, "dim")
+        self.say(f"last: {info.last_summary}")  # the agent's text: never rich markup (it ate [tool.ruff])
+        self.say(info.diff_stat, "dim")
         if info.config_diff:
-            app.say(info.config_diff.rstrip(), "yellow")
+            self.say(info.config_diff.rstrip(), "yellow")
         if info.lockfile_note:
-            app.say(info.lockfile_note, "yellow")
+            self.say(info.lockfile_note, "yellow")
         if info.tests_modified:
-            app.say(f"existing tests modified: {', '.join(info.tests_modified)}", "bold yellow")
-            app.say(info.tests_diff.rstrip(), "yellow")
-        app.progress("checkin", {
+            self.say(f"existing tests modified: {', '.join(info.tests_modified)}", "bold yellow")
+            self.say(info.tests_diff.rstrip(), "yellow")
+        self.progress("checkin", {
             "kind": "config" if info.config_changed else "scheduled", "why": why, "iteration": info.iteration,
             "max_iterations": info.max_iterations, "spent": info.spent, "budget": info.budget,
             "total_spent": info.total_spent, "batches": info.batches, "last_summary": info.last_summary,
@@ -411,6 +436,45 @@ class LoopView:
         while not text:
             text = self.app.ask_line("guidance for the next iteration: ", frontend.FREE_TEXT, "guidance").strip()
         return text
+
+
+class TaskView(LoopView):
+    """One task's loop among several (commit 18c): its lines say whose they are, its tokens stay out of the chat, and
+    while it waits for Mohamed the others go on."""
+
+    def __init__(self, app: App, agent: str, task: str, waiting: Any) -> None:
+        self.app, self.agent, self.task, self.waiting = app, agent, task, waiting
+        self.events = app.ui.stream(task)
+
+    def say(self, text: str, style: str | None = None) -> None:
+        super().say(f"{self.agent} · {self.task}: {text.strip()}", style)
+
+    def progress(self, kind: str, data: dict) -> None:
+        super().progress(kind, {**data, "task": self.task, "agent": self.agent})
+
+    def satisfied(self, info: goal_loop.Satisfied) -> tuple[str, str | None]:
+        with self.waiting():
+            return super().satisfied(info)
+
+    def checkin(self, info: goal_loop.CheckIn) -> tuple[str, str | None]:
+        with self.waiting():
+            return super().checkin(info)
+
+    def question(self, q: accept.Question) -> str | None:
+        """An agent's question, asked while the others go on. None: nobody answered, so it stays open."""
+        with self.waiting():
+            self.events.end()
+            self.progress("question", {"question": q.title, "options": list(q.options), "id": q.id})
+            own = "own"
+            try:
+                while True:
+                    n = self.app.ask_line(q.title, (*(str(i + 1) for i in range(len(q.options))), own), "question").strip()
+                    if n == own:
+                        n = self.app.ask_line("your answer: ", frontend.FREE_TEXT, "answer").strip()
+                    if n:
+                        return n
+            except (EOFError, KeyboardInterrupt):
+                return None
 
 
 __all__ = ["App", "LoopView", "COMMIT_SYSTEM", "Say", "Plain", "Markdown", "Table"]

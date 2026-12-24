@@ -72,7 +72,8 @@ from daedalus.terminal.ledger import CapExceeded
 from daedalus.terminal.meter import Interrupted
 from daedalus.terminal.config import Config, ConfigError, load_config
 from daedalus.terminal.deepseek import DeepSeek, Reply
-from daedalus.terminal.meter import Reading, bar, render, render_session, session_meter, session_snapshot
+from daedalus.terminal.meter import (Reading, bar, render, render_session, session_meter, session_snapshot,
+                                     several_meter)
 
 from . import cards
 from . import protocol as p
@@ -167,7 +168,7 @@ class WebEvents(Events):
         if len(raw) > RAW_MAX:
             raw = raw[:RAW_MAX] + f"\n[cut: {len(outcome.text):,} characters]"
         self.ui.send(p.ToolCall(label, ok, detail, out, html_render.clean(line["text"]), line["mark"],
-                                html_render.clean(raw_args), html_render.clean(raw)))
+                                html_render.clean(raw_args), html_render.clean(raw), getattr(self, "task", "")))
 
     def schema_errors(self, ref: str, errors: list[str]) -> None:
         self.ui.notice("\n".join([f"⚠ {ref} breaks the schema:", *(f"  - {e}" for e in errors)]), "warn")
@@ -182,6 +183,29 @@ class WebEvents(Events):
                  "  Tell DeepSeek your answer: an option's number, or your own words. It puts it on a card for "
                  "you to confirm."]
         self.ui.notice("\n".join(lines), "info")
+
+
+class TaskEvents(WebEvents):
+    """One agent's calls while others run beside it (commit 18c). Its tokens and replies stay out of the chat, where
+    two agents' words would mix; its window has them. The session meter counts every running call."""
+
+    def __init__(self, ui: "WebUI", task: str) -> None:
+        self.ui, self.task = ui, task
+
+    def call_start(self) -> None:
+        self.ui.live_reading(self.task, None)
+
+    def delta(self, kind: str, text: str) -> None:
+        self.ui.check_cancel()
+
+    def reading(self, reading: Reading) -> None:
+        self.ui.live_reading(self.task, reading if reading.estimated else None)
+
+    def call_done(self, reply: Reply, reading: Reading) -> None:
+        self.ui.live_reading(self.task, None)
+
+    def end(self) -> None:
+        self.ui.live_reading(self.task, None)
 
 
 class PickerEvents(WebEvents):
@@ -221,12 +245,19 @@ class WebUI:
         self.server = server
         self.cancelled = threading.Event()
         self._lock = threading.Lock()
-        self.pending: dict[str, Any] | None = None  # the open confirm: id, prompt, choices, event, answer
+        # ★ The open questions, by id (commit 18c): several agents may be asking at once, and an answer reaches only the
+        # one whose id it names. Each: its request, who asked, its event, its answer.
+        self.open: dict[str, dict[str, Any]] = {}
+        self.parallel = True  # a plan's tasks may run at once: the page shows each agent on its own
+        self._live: dict[str, Reading] = {}  # the calls running now, by task (TaskEvents)
+        self._settled = None  # the ledger's totals beside them
         self.capture: list[str] | None = None  # a panel action's output, for its panel rather than the chat
         self.capture_failed = False
         self.capture_text: list[str] = []  # the same output as plain text: an action card's result, for DeepSeek
         self.tee = False  # captured and still shown in the chat (a card that runs live: a plan run, /end)
-        self.progress: dict[str, dict] = {}  # the loop's last progress of each kind: a check-in's facts
+        # The loop's last progress of each kind: a check-in's facts. ★ By thread, so one agent's check-in never shows
+        # another's facts.
+        self.progress: dict[tuple[int, str], dict] = {}
         self.preset: tuple[str, str] | None = None  # (the exact prompt, the answer): the approval tick, once
 
     def start_capture(self, preset: tuple[str, str] | None = None, tee: bool = False) -> None:
@@ -257,8 +288,9 @@ class WebUI:
     # emit, confirm, stream
     def emit(self, event: frontend.Event) -> None:
         if isinstance(event, frontend.Progress):  # the live view's own event, never captured, never HTML
-            self.progress[event.kind] = html_render.clean_data(dict(event.data))
-            self.send(p.RunProgress(event.kind, self.progress[event.kind]))
+            data = html_render.clean_data(dict(event.data))
+            self.progress[(threading.get_ident(), event.kind)] = data
+            self.send(p.RunProgress(event.kind, data))
             return
         rendered = html_render.event(event)
         with self._lock:
@@ -282,43 +314,60 @@ class WebUI:
         done = threading.Event()
         agent = activity.who()  # whose question it is: the loop's, on the loop's own thread
         heading = describe.question(panel, prompt, self.server.agent_name(agent))
-        facts = describe.checkin_facts(panel, self.progress[panel]) if panel in self.progress else []
+        shown = self.progress.get((threading.get_ident(), panel))
+        facts = describe.checkin_facts(panel, shown) if shown is not None else []
+        request = p.ConfirmRequest(rid, prompt, list(choices), panel, facts, heading, activity.task())
+        asked = {"request": request, "agent": agent, "done": done, "answer": None}
         with self._lock:
             if self.server.closing:
                 raise EOFError("the server is stopping")
-            self.pending = {"id": rid, "prompt": prompt, "choices": list(choices), "done": done, "answer": None,
-                            "panel": panel, "facts": facts, "agent": agent, "heading": heading}
-        self.send(p.ConfirmRequest(rid, prompt, list(choices), panel, facts, heading))
+            self.open[rid] = asked
+        self.send(request)
         while not done.wait(0.1):
-            if self.server.closing:
+            if self.server.closing or self.cancelled.is_set():
                 break
         with self._lock:
-            answer = self.pending["answer"] if self.pending and self.pending["id"] == rid else None
-            self.pending = None
+            answer = asked["answer"]
+            del self.open[rid]
         self.send(p.ConfirmDone(rid))
         if answer is None:
             raise EOFError("no answer")  # every caller reads this as "no"
         return answer
 
-    def stream(self) -> Events:
-        return WebEvents(self)
+    def stream(self, task: str = "") -> Events:
+        return TaskEvents(self, task) if task else WebEvents(self)
+
+    def live_reading(self, task: str, reading: Reading | None) -> None:
+        """The session meter while agents' calls run at once: what's settled, plus each one's estimate."""
+        app = self.server.app
+        with self._lock:
+            had = self._live.pop(task, None)
+            if reading is not None:
+                self._live[task] = reading
+            elif had is None and self._settled is not None:
+                return
+            if reading is None or self._settled is None:  # a call began or ended: the ledger has moved
+                self._settled = ledger.settled(app.session_id)
+            m = several_meter(app.cfg, *self._settled, list(self._live.values()))
+        self.send_meter(m)
 
     # From the socket
     def answer(self, rid: str, text: str) -> bool:
         with self._lock:
-            if self.pending is None or self.pending["id"] != rid:
+            asked = self.open.get(rid)
+            if asked is None or asked["done"].is_set():
                 return False
-            self.pending["answer"] = text
-            self.pending["done"].set()
+            asked["answer"] = text
+            asked["done"].set()
             return True
 
     def decline(self) -> None:
         with self._lock:
-            if self.pending is not None:
-                self.pending["done"].set()
+            for asked in self.open.values():
+                asked["done"].set()
 
     def cancel(self) -> None:
-        """Stop the streaming reply (at its next chunk) and decline an open prompt."""
+        """Stop the streaming reply (at its next chunk) and decline every open prompt."""
         self.cancelled.set()
         self.decline()
 
@@ -327,20 +376,17 @@ class WebUI:
             raise frontend.Cancelled()
 
     def waiting(self) -> bool:
-        return self.pending is not None
+        """Everything still running waits for Mohamed: an agent that's asking, with no other at work beside it."""
+        return bool(self.open) and not self.server.app.others_working()
 
-    def pending_request(self) -> p.ConfirmRequest | None:
+    def open_requests(self) -> list[p.ConfirmRequest]:
         with self._lock:
-            if self.pending is None:
-                return None
-            return p.ConfirmRequest(self.pending["id"], self.pending["prompt"], list(self.pending["choices"]),
-                                    self.pending.get("panel", ""), list(self.pending.get("facts", [])),
-                                    self.pending["heading"])
+            return [asked["request"] for asked in self.open.values()]
 
     def asking(self) -> tuple[str | None, ...]:
         """Who asked each open question."""
         with self._lock:
-            return () if self.pending is None else (self.pending["agent"],)
+            return tuple(asked["agent"] for asked in self.open.values())
 
 
 # The server's state ----------------------------------------------------------------------------------
@@ -400,7 +446,7 @@ class Server:
         # Commit 17b: the workspace's cards, sent to every tab when they change, once a workspace page has opened
         self.workspace = False
         self.cards_sent: dict[WebSocket, dict] = {}
-        self.lint_text = "Lint: checking"
+        self.lint_found: list[tuple[str, tuple[str, ...]]] | None = None  # lint.about_code; None: not looked yet
         self.lint_project: str | None = None
         self.lint_due = False
         self.lint_at = 0.0
@@ -499,6 +545,7 @@ class Server:
                 return False
             self.busy = True
         self.ui.cancelled.clear()
+        self.ui._settled = None
         self.ui.send(p.Status(True))
         if start is not None:
             start()
@@ -740,10 +787,9 @@ class Server:
     # The workspace's cards (commit 17b)
     def agents_now(self) -> dict[str, Any]:
         cards_open = len(self.desk.open_cards()) + len(self.desk.waiting)
-        if self.lint_project != self.app.session.active:
-            self.lint_text = "Lint: checking"
+        found_here = self.lint_found if self.lint_project == self.app.session.active else None
         found = workspace.agents(self.app.session, cards=cards_open, questions=self.ui.asking(),
-                                 lint_text=self.lint_text)
+                                 lint=found_here)
         return p.Agents(found["project"], found["agents"], found["count"], found["waiting"], found["waiting_text"],
                         describe.BEHIND if activity.behind() is not None else "").to_json()
 
@@ -763,13 +809,11 @@ class Server:
                     await ws.send_json(msg)
 
     def lint_now(self) -> None:
-        """The cards' lint line: the project's own findings, looked at again after something was written."""
+        """The cards' lint line: each agent's own findings, looked at again after something was written."""
         project = self.app.session.active
         try:
             with activity.mohamed():  # the card asked, not an agent
-                found = lint.lint(self.app.session.registry, project)
-            self.lint_text = describe.lint_state(sum(f.severity == "error" for f in found),
-                                                 sum(f.severity == "warning" for f in found))
+                self.lint_found = lint.about_code(self.app.session.registry, project)
             self.lint_project = project
         except Exception:  # noqa: BLE001 - a vault being written under it: the next look has it
             log.exception("lint for the cards failed")
@@ -1040,8 +1084,7 @@ def create_app(server: Server) -> Any:
                         continue  # already shown: nothing waits behind it any more
                     await ws.send_json(old)
                 await ws.send_json(p.Status(server.busy).to_json())
-                req = server.ui.pending_request()
-                if req is not None:
+                for req in server.ui.open_requests():
                     await ws.send_json(req.to_json())
                 warn = playbook.warning(server.app.session.registry)
                 if warn is not None:  # ★ never cut silently: Mohamed sees it every time a tab takes the session

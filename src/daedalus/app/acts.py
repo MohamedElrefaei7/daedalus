@@ -413,7 +413,7 @@ def _d_run(a: dict[str, Any], app: "App") -> str:
     pv = _plan_view(rec)
     verb = "Resume the run of" if run is not None else "Run"
     return (f"{verb} plan {pv.slug} v{pv.version}: DeepSeek works its {len(fields)} task"
-            f"{'s' if len(fields) != 1 else ''} in order on agent/plan-{pv.slug}-v{pv.version}, spending real money.")
+            f"{'s' if len(fields) != 1 else ''}, several at once where they can be, on agent/plan-{pv.slug}-v{pv.version}, spending real money.")
 
 
 def _d_answer(a: dict[str, Any], app: "App") -> str:
@@ -753,7 +753,9 @@ class _Capture:
     def confirm(self, prompt: str, choices: tuple[str, ...] = (), panel: str = "") -> str:
         raise EOFError("a free act can't ask anything")
 
-    def stream(self):
+    parallel = False
+
+    def stream(self, task: str = ""):
         from daedalus.terminal.agent import Events
 
         return Events()

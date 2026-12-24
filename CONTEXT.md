@@ -947,8 +947,21 @@ An agent is a note in the vault's `agents/`, only Mohamed writes one, and a plan
 - **Tests:** 1,583 by default, 62 JS, 18 live sandbox.
 - **Breaks, all red and restored:** a proposal into `agents/` (proposed, applied), a file outside `owns`, two parallel tasks sharing a file (and the indirect case refused), a red task with nothing after it, `assert True` as done, a red task that changes `src/`, roles read once or listed in code, a body over the limit accepted.
 
+### 2026-12-24 — Commit 18c: several agents at once
+
+A plan's tasks run at the same time, each agent in its own copy of the plan's branch, and finished work joins it once the checks pass together.
+
+- **What's new:** `terminal/schedule.py` (what runs when), joins in `terminal/planrun.py` and `core/worktree.py`, `max_agents`, queue v12 (`integration`, `needs_revision`), several open questions each by its id, an agent's question answered in place, a card's lint for its own files only, and a meter that adds up running calls.
+- **Found on the way:** the vault write lock counted holders per process, so a second agent's thread would have walked straight through it. It's per thread now. A run merged by hand whose branch was then dropped recorded a task's join as the merge; it records the merge.
+- **Decided here, not in the prompt:** the terminal runs tasks one after another (one stream, one prompt). A failed join costs the finished try, not an extra one. A task waiting for Mohamed gives up its `max_agents` place and keeps its agent. A run with something resumable left is `stopped`, even if another task failed. Stop between two tries costs no try. Escape in `/classic` answers no to one question instead of stopping everyone. A project whose allow list has no pytest skips the comparison of passing tests.
+- **Looked at in headless Chrome** on throwaway clones, with a scripted DeepSeek and the real sandbox: two agents at once, two check-ins open together, both answered, three joins, the final suite; and the same in `/classic`.
+- **Tests:** 1,616 by default, 65 JS, 18 live sandbox. `tests/terminal/test_parallel.py` and `tests/web/test_several.py` are new; their checks really run the tests in each copy.
+- **Breaks, all red and restored:** a write in `owns` but not in the task's `files`; a task cut from main; the branch moved before the joined checks passed; one failure stopping an unrelated task; an answer reaching another agent's check-in; a finished task run again, and a baseline measured again; one of two simultaneous joins lost; a plan reaching main by itself; two agents' events mixed up; a card showing another agent's lint.
+- **Live check:** to do, with Mohamed.
+
 ## Key decisions
 
+- ★ **Agents' work meets on the plan's branch, checked together, one at a time; only Mohamed's click takes it to main** (commit 18c).
 - ★ **The workspace draws and decides nothing** (commit 17b): positions come from one layout module, sentences from `describe.py`, and every act goes through the cards, prompts and commands that already existed. Only the orchestrator takes a message, checked on the server.
 - ★ **The activity feed is recorded at the core, says who from context, and never stops an agent** (commit 17a). It holds no file contents and no absolute paths.
 - ★ **One command layer, two front ends** (commit 14a). Every slash command is registered once in `daedalus.app.commands` and reaches a screen only through `emit`, `confirm` and `stream`; the REPL and the browser dispatch through the same registry, and a parity test fails if either accepts a command the other doesn't.
@@ -1126,18 +1139,15 @@ An agent is a note in the vault's `agents/`, only Mohamed writes one, and a plan
 
 The overhaul (commit 17.0; direction in CLAUDE.md, "Where Daedalus is going"), in this order:
 
-1. **18c:** several agents at once, each in its own worktree.
-2. **19:** the orchestrator, messages between agents, free working notes, and the condensed list for Mohamed.
-3. **20:** the Plans page, with runs and merging inside it, and saved questions for Claude.
-4. **21:** lint fixed by the agents themselves; context chosen from the graph; the old page removed.
-5. **22:** a real project, start to finish.
-6. **Later:** a frontend agent, which needs JavaScript support in the sandbox and in the "done" checks. Also a better graph layout, and possibly agents that move.
+1. **19:** the orchestrator, messages between agents, free working notes, and the condensed list for Mohamed.
+2. **20:** the Plans page, with runs and merging inside it, and saved questions for Claude.
+3. **21:** lint fixed by the agents themselves; context chosen from the graph; the old page removed.
+4. **22:** a real project, start to finish.
+5. **Later:** a frontend agent, which needs JavaScript support in the sandbox and in the "done" checks. Also a better graph layout, and possibly agents that move.
 
 ### Carried over
 
 Lint fix proposals, with a source of their own (lint finds; today Mohamed fixes by hand in Obsidian).
-
-Stop during a sandboxed check should end the sandboxed process, not wait for the next model call.
 
 Use the active context set in DeepSeek chat (commit 13 left the DeepSeek prompt alone: a set block would move the cache boundary).
 

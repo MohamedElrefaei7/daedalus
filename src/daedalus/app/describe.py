@@ -284,7 +284,8 @@ def guard_checklist(guards: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
 STOP_PHRASES = {"checkin": "stopped at a check-in", "question": "waiting on a question",
                 "daily_cap": "stopped at the daily cap", "interrupted": "interrupted", "preflight": "stopped before it began",
                 "max_iterations": "out of iterations", "budget": "out of budget",
-                "honest_done_refused": "stopped: a guard failed", "final_suite": "stopped: the whole suite failed"}
+                "honest_done_refused": "stopped: a guard failed", "needs_revision": "stopped: needs a revised plan",
+                "integration": "stopped: its work conflicts with the plan's branch", "final_suite": "stopped: the whole suite failed"}
 
 
 def run_status_phrase(run: dict[str, Any]) -> str:
@@ -366,7 +367,8 @@ def worktree_line(w: dict[str, Any]) -> str:
     else:
         head = ", ".join(parts)
     if run:
-        head += f"; its run is {run_status_phrase(run)}"
+        head += (f"; {w['task']}'s own copy, which joins {run.get('plan')} when it's done" if w.get("task") else
+                 f"; its run is {run_status_phrase(run)}")
     return f"{name}: {head}"
 
 
@@ -694,6 +696,7 @@ def try_count(task: str, n: int, of: int | None) -> str:
 STOPPED_AT = {"question": "it has a question for you", "checkin": "stopped at a check-in",
               "daily_cap": "out of today's money", "interrupted": "interrupted", "max_iterations": "out of tries",
               "budget": "out of its budget", "honest_done_refused": "a check didn't hold",
+              "integration": "it conflicts with the others' work", "needs_revision": "its plan needs a revision",
               "preflight": "it couldn't start", "final_suite": "the full test suite fails"}
 
 
@@ -723,7 +726,11 @@ def question(panel: str, prompt: str, name: str = "The agent") -> str:
         return f"{name} has stopped to check in with you. How should it go on?"
     if panel == "satisfied":
         return f"{name} says there's nothing to change. Is that right?"
-    if panel == "guidance":
+    if panel == "question":
+        return f"{name} asks: {prompt}"
+    if panel in ("guidance", "answer"):
+        if panel == "answer":
+            return f"Your answer for {name}"
         return f"What should {name} do instead?"
     text = re.sub(r"\[([a-z])\](?=\w)", r"\1", prompt)  # [a]ccept
     return re.sub(r"\s*\[[a-zA-Z/]+\]", "", text).strip()  # [y/N]
@@ -740,6 +747,8 @@ def checkin_facts(panel: str, d: dict[str, Any]) -> list[str]:
         out.append(f"{d.get('task')}'s new test already passes: the behaviour is there, or the test proves nothing"
                    if d.get("red") else f"{d.get('task')} says the goal already holds: {d.get('evidence')}")
         out += [f"{'✓' if g['held'] else '✗'} {g['detail'] or g['name']}" for g in d.get("guards") or []]
+    elif panel == "question":
+        out += [f"{i}. {o}" for i, o in enumerate(d.get("options") or [], 1)]
     elif panel == "merge":
         out += [str(x).strip() for x in d.get("lines") or []]
     if d.get("tests_modified"):

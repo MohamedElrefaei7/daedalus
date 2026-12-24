@@ -199,7 +199,7 @@ def test_the_server_refuses_what_the_command_layer_would(proj, fake) -> None:
     make_plan(proj, task("t1", max_iterations=1))
     fake.responses += [*turn(done="tried")]
     failed = runner_for(proj, fake, UI(), Runner(RED, RED, RED)).run("mathx")
-    assert (failed.status, failed.stop_reason) == ("failed", "max_iterations")
+    assert (failed.status, failed.stop_reason) == ("failed", "needs_revision")
     second_plan(proj, "fresh")
     reg, calls = spy_registry()
     srv = server(proj, fake, Runner(), registry=reg)
@@ -249,7 +249,7 @@ def test_a_stopped_run_is_still_metered(proj, fake) -> None:
     with client(srv) as c, tab(c) as (ws, _):
         seen: list[dict] = []
         ws.send_json({"v": 1, "type": "action", "id": "r1", "name": "run", "args": {"plan": "mathx"}})
-        until(ws, lambda m: m["type"] == "token" and m["kind"] == "content", timeout=30, seen=seen)
+        until(ws, lambda m: m["type"] == "meter" and m["approx"] and m["output_tokens"] > 100, timeout=30, seen=seen)
         ws.send_json({"v": 1, "type": "cancel"})  # the live view's Stop
         until(ws, lambda m: m["type"] == "action_done", timeout=30, seen=seen)
         runs = c.get("/api/runs", headers=BEARER).json()
@@ -320,7 +320,7 @@ def test_merging_an_unfinished_run_asks_in_a_panel_with_its_tasks(proj, fake) ->
         asked = confirm_after(ws, seen)
         merge = [m["data"] for m in any_of(seen, "run_progress") if m["kind"] == "merge"][-1]
         assert (asked["panel"], asked["choices"]) == ("merge", ["y", "n"])
-        assert any("t1 · task t1 · stopped (checkin) · not finished" in line for line in merge["lines"])
+        assert any("t2 · task t2 · stopped (checkin) · not finished" in line for line in merge["lines"])
         ws.send_json({"v": 1, "type": "confirm_response", "id": asked["id"], "answer": "y"})
         done = until(ws, lambda m: m["type"] == "action_done" and m["id"] == "m1", timeout=30)
     after = head(proj.alpha_repo)
@@ -370,7 +370,7 @@ def test_the_repl_force_path_is_unchanged(proj, fake) -> None:
     run = _stopped_with_a_commit(proj, fake)
     repl, buf = repl_for(proj, fake)
     drive(repl, f"/wt drop {run.wt_slug}")
-    assert (f"error: {run.branch} has 1 commit(s) not merged into HEAD; /wt merge {run.wt_slug} first, or "
+    assert (f"error: {run.branch} has 2 commit(s) not merged into HEAD; /wt merge {run.wt_slug} first, or "
             f"/wt drop {run.wt_slug} --force to throw them away") in buf.getvalue()
     assert run.wt_slug in worktree.records("alpha")
     repl, buf = repl_for(proj, fake)

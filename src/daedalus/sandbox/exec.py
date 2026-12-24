@@ -41,6 +41,12 @@ class Stopped(KeyboardInterrupt):
         super().__init__("stopped")
 
 
+def stop_asked() -> bool:
+    """Whether Stop was pressed for the work this thread is doing."""
+    event = _stop.get()
+    return event is not None and event.is_set()
+
+
 @contextlib.contextmanager
 def stopping(event: threading.Event) -> Iterator[None]:
     """Commands started inside end as soon as ``event`` is set, and none starts after it."""

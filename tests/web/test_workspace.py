@@ -111,7 +111,7 @@ def test_two_thousand_files_are_one_shape_with_a_count(gworld) -> None:
 # The cards ------------------------------------------------------------------------------------------
 
 def test_who_is_here_and_what_each_is_doing(gworld) -> None:
-    idle = workspace.agents(gworld.session, lint_text="Lint: clean")
+    idle = workspace.agents(gworld.session, lint=[])
     assert [a["slug"] for a in idle["agents"]] == ["orchestrator", "backend", "tests"]
     assert idle["count"] == "0 of 3 agents chipping away"
     assert {a["doing"] for a in idle["agents"]} == {"Nothing to do right now"}
@@ -248,7 +248,7 @@ def test_the_try_count_comes_from_the_plan(proj) -> None:
 
 
 def test_the_cards_come_over_the_socket_with_lint_and_the_meter_in_pieces(gworld, fake) -> None:
-    write_note(gworld.alpha, "concepts/bad.md", "concept", "# Bad\n\n[[nowhere-at-all]]\n")
+    write_note(gworld.alpha, "concepts/bad.md", "concept", "# Bad\n\n[[nowhere-at-all]]\n", code=["src/a.py"])
     srv = make_server(gworld, fake)
     with client(srv) as c, tab(c) as (ws, hello):
         c.get("/api/graph", headers=BEARER)
@@ -376,7 +376,8 @@ def test_what_the_page_does_goes_through_the_command_layer(gworld, fake) -> None
         ws.send_json({"v": 1, "type": "command", "line": "/vault beta"})
         until(ws, lambda m: m["type"] == "hello" and m["project"] == "beta")
     assert calls == [("/wt", "new tidy"), ("/vault", "beta")]
-    sent = set(re.findall(r'send\(\{ type: "(\w+)"', (srv_mod.STATIC / "workspace.js").read_text()))
+    sent = set(re.findall(r'send\(\{ type: "(\w+)"', "".join(
+        (srv_mod.STATIC / name).read_text() for name in ("workspace.js", "questions.js"))))
     assert sent == {"command", "say", "cancel", "confirm_response", "show_drafts", "action"}, "a new way to act needs a test here"
 
 

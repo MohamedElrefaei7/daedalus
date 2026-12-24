@@ -7,11 +7,17 @@ export const LABELS = {
   checkin: { c: "Continue", r: "Redirect", s: "Stop" },
   satisfied: { a: "Accept as satisfied", r: "Redirect", s: "Stop" },
   merge: { y: "Merge anyway", n: "Don't merge" },
+  question: { own: "Answer in my own words" },
 };
 
 export function choiceButtons(panel, choices) {
   const names = LABELS[panel] || {};
   return (choices || []).map((c) => ({ value: c, label: names[c] || c }));
+}
+
+// The answer that means "no" to this question alone, or null (Escape then does nothing while other agents work).
+export function safeAnswer(choices) {
+  return ["s", "n"].find((v) => (choices || []).includes(v)) ?? null;
 }
 
 // The tab title while a check-in waits unseen: a ● prefix (no browser notifications).

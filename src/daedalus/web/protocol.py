@@ -107,6 +107,7 @@ class ToolCall(Message):
     mark: str = ""
     args: str = ""
     result: str = ""
+    task: str = ""  # commit 18c: the plan task whose agent called it, when several run at once
 
 
 @dataclass(frozen=True)
@@ -163,6 +164,7 @@ class ConfirmRequest(Message):
     panel: str = ""  # commit 14c: "checkin", "satisfied", "guidance" or "merge" shows it as a panel; "" the modal
     facts: list[str] = field(default_factory=list)  # commit 17b: what the answer rests on, for the workspace
     heading: str = ""  # commit 17b: the prompt in plain words
+    task: str = ""  # commit 18c: whose question it is, when several can be open at once
 
 
 @dataclass(frozen=True)

@@ -211,6 +211,18 @@ def for_worktree(project: str, wt_slug: str) -> PlanRun | None:
     return found[-1] if found else None
 
 
+def task_slug(run: PlanRun, task_id: str) -> str:
+    """The worktree of one task (commit 18c): its branch is agent/plan-<slug>-v<N>--<task>."""
+    return f"{run.wt_slug}--{task_id}"
+
+
+def for_task_worktree(project: str, wt_slug: str) -> tuple[PlanRun, str] | None:
+    """The plan run and task a task's own worktree belongs to, if it is one."""
+    parent, dashes, tid = wt_slug.rpartition("--")
+    run = for_worktree(project, parent) if dashes else None
+    return (run, tid) if run is not None and any(t.task_id == tid for t in tasks(run.id)) else None
+
+
 @contextmanager
 def claim(project: str, run_id: str) -> Iterator[None]:
     """Hold this run's liveness lock for the block, after checking (under the write lock) that no other plan run

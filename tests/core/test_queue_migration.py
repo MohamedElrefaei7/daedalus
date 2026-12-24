@@ -467,3 +467,51 @@ def test_a_failed_v11_migration_leaves_the_file_at_v10(v10, monkeypatch) -> None
         queue.connect()
     monkeypatch.setattr(queue.sqlite3, "connect", real_connect)
     assert dump(v10) == before and all_table_sql(v10) == ddl and _context_rows(v10) == ctx_before
+
+
+# v11 → v12 (commit 18c): two stop reasons. Rows only. ---------------------------------------------------------------
+
+@pytest.fixture
+def v11(state_root, monkeypatch):
+    monkeypatch.setattr(queue, "_reconciling", True)
+    build_queue(queue.queue_path(), 11, proposals=sample_proposals((*V3_STATUSES, "superseded")))
+    return queue.queue_path()
+
+
+def _picks(path):
+    con = sqlite3.connect(path)
+    try:
+        return [con.execute(f"SELECT * FROM {t}").fetchall() for t in ("context_reasons", "context_picks")]
+    finally:
+        con.close()
+
+
+def test_v11_to_v12_adds_two_stop_reasons_and_changes_no_table(v11) -> None:
+    before, plan_before, ctx_before, picks, ddl = dump(v11), _plan_rows(v11), _context_rows(v11), _picks(v11), \
+        all_table_sql(v11)
+    assert all(picks)
+    with queue.connect() as con:
+        assert con.execute("PRAGMA foreign_key_check").fetchall() == []
+        assert con.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+        assert con.execute("SELECT COUNT(*) FROM task_stop_reasons WHERE name = 'integration'").fetchone()[0] == 1
+        assert con.execute("SELECT COUNT(*) FROM run_stop_reasons WHERE name = 'needs_revision'").fetchone()[0] == 1
+    assert all_table_sql(v11) == ddl
+    assert (_plan_rows(v11), _context_rows(v11), _picks(v11)) == (plan_before, ctx_before, picks)
+    assert dump(v11) == {**before, "user_version": queue.SCHEMA_VERSION}
+
+
+def test_a_failed_v12_migration_leaves_the_file_at_v11(v11, monkeypatch) -> None:
+    before, ddl = dump(v11), all_table_sql(v11)
+    real_connect = sqlite3.connect
+
+    class _Fails(sqlite3.Connection):
+        def executemany(self, sql, *args):
+            if "run_stop_reasons" in sql:
+                raise sqlite3.OperationalError("injected: disk I/O error")
+            return super().executemany(sql, *args)
+
+    monkeypatch.setattr(queue.sqlite3, "connect", lambda *a, **k: real_connect(*a, factory=_Fails, **k))
+    with pytest.raises(sqlite3.OperationalError, match="injected"):
+        queue.connect()
+    monkeypatch.setattr(queue.sqlite3, "connect", real_connect)
+    assert dump(v11) == before and all_table_sql(v11) == ddl

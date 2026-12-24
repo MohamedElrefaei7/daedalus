@@ -9,7 +9,7 @@ Three methods, and nothing else reaches a screen or a keyboard:
   interprets the answer exactly as the REPL always has: ``"y"`` and nothing else is a yes, an empty answer takes the
   prompt's default, and anything unrecognised asks again. A front end with nobody to ask raises EOFError, which
   every caller treats as "no".
-* ``stream()`` returns the ``Events`` the agent and the coding loop report a model call to: the live tokens, the
+* ``stream(task)`` returns the ``Events`` the agent and the coding loop report a model call to: the live tokens, the
   meter readings, tool calls, and the settled reply.
 
 The REPL (``daedalus.terminal.repl.Repl``) and the browser (``daedalus.web.server``) are the two implementations.
@@ -91,7 +91,10 @@ class Frontend(Protocol):
 
     def confirm(self, prompt: str, choices: tuple[str, ...] = (), panel: str = "") -> str: ...
 
-    def stream(self) -> Events: ...
+    def stream(self, task: str = "") -> Events: ...
+
+    # Whether it can show several agents at once (commit 18c). One that can't runs a plan's tasks one after another.
+    parallel: bool
 
 
 # The standard prompts' choices, so both front ends offer the same answers.

@@ -291,7 +291,7 @@ def test_check_ins_are_never_deepseeks(proj, fake) -> None:  # noqa: F811
         for name, a in acts.ACTS.items():
             if a.tier == "free":
                 srv.app.agent.actor.run("act", json.dumps({"command": name, "args": _free_sample(name)}))
-        assert srv.ui.pending is not None and srv.ui.pending["answer"] is None, "the check-in still waits for Mohamed"
+        assert [a["answer"] for a in srv.ui.open.values()] == [None], "the check-in still waits for Mohamed"
     finally:
         srv.ui.decline()
         asker.join(5)
@@ -309,7 +309,7 @@ def until_pending(srv, timeout=5.0):
     import time
 
     end = time.monotonic() + timeout
-    while srv.ui.pending is None:
+    while not srv.ui.open:
         assert time.monotonic() < end, "the check-in never opened"
         time.sleep(0.01)
 
@@ -369,7 +369,7 @@ def test_a_run_card_shows_the_worst_case_cost(proj, fake) -> None:  # noqa: F811
     with client(srv) as c, tab(c) as (ws, _):
         (card,) = of(ask(fake, ws, "run it", act_call("run_plan", {"plan": "mathx"})), "card")
     s_left, d_left = acts.room(srv.app)
-    assert card["heading"].startswith("Run plan mathx v1: DeepSeek works its 2 tasks in order")
+    assert card["heading"].startswith("Run plan mathx v1: DeepSeek works its 2 tasks, several at once")
     assert card["facts"][0] == (f"Worst case: $0.65 (every unfinished task spends its whole budget). Room left: "
                                 f"${s_left:.2f} of the $1.00 session cap, ${d_left:.2f} of the $3.00 daily cap.")
     assert card["facts"][1:] == ["Task t1: task t1 — at most 2 iterations and $0.40; not started.",

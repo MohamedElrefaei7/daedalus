@@ -64,6 +64,10 @@ ALTER TABLE calls ADD COLUMN sent INTEGER NOT NULL DEFAULT 1;
 """
 
 
+# This process's calls still running, as (ledger file, row): their rows hold the worst case, not the cost.
+_in_flight: set[tuple[Path, int]] = set()
+
+
 class CapExceeded(Exception):
     def __init__(self, cap: str, limit: float, spent: float, worst_case: float) -> None:
         self.cap = cap  # "session", "daily", or "goal"
@@ -178,6 +182,22 @@ def totals(since_utc: dt.datetime | None = None, session_id: str | None = None,
     return Totals(*row[:5], float(row[5]), row[6])
 
 
+def settled(session_id: str) -> tuple[Totals, float]:
+    """(the session's totals, today's spend), for showing beside calls that are running: their reservations left out.
+    ★ Only for the meter. The caps count every row (``_spent``)."""
+    here = path()
+    running = sorted(i for p, i in _in_flight.copy() if p == here)  # a copy: other threads add and remove
+    skip = f" AND id NOT IN ({', '.join('?' * len(running))})" if running else ""
+    with closing(connect()) as con:
+        row = con.execute(
+            "SELECT COUNT(*), COALESCE(SUM(prompt_cache_hit),0), COALESCE(SUM(prompt_cache_miss),0), "
+            "COALESCE(SUM(completion),0), COALESCE(SUM(reasoning),0), COALESCE(SUM(cost_usd),0), "
+            f"COALESCE(SUM(estimated),0) FROM calls WHERE session_id = ?{skip}", (session_id, *running)).fetchone()
+        today = con.execute(f"SELECT COALESCE(SUM(cost_usd),0) FROM calls WHERE ts_utc >= ?{skip}",
+                            (_iso(start_of_day(utc_now())), *running)).fetchone()[0]
+    return Totals(*row[:5], float(row[5]), row[6]), float(today)
+
+
 def _over(spent_usd: float, worst: float, cap: float) -> bool:
     # cost_usd is REAL, so sums pick up float noise (15 x 0.20 = 3.0000000000000004).
     # Compare at nanodollar resolution, far below any price DeepSeek charges.
@@ -212,6 +232,7 @@ def reserve(*, session_id: str, model: str, when: dt.datetime, peak: bool, input
                 "cost_usd, estimated, session_id, run_id, process, sent) VALUES (?, ?, ?, 0, ?, ?, 0, ?, 1, ?, ?, ?, 0)",
                 (_iso(when), model, int(peak), input_tokens, max_tokens, worst, session_id, run_id, me),
             )
+            _in_flight.add((path(), int(cur.lastrowid)))
             con.execute("COMMIT")
             return int(cur.lastrowid)
         except BaseException:
@@ -249,12 +270,14 @@ def settle(row_id: int, usage: Usage, cost_usd: Decimal, estimated: bool) -> Non
             (usage.prompt_cache_hit, usage.prompt_cache_miss, usage.completion, usage.reasoning,
              float(cost_usd), int(estimated), row_id),
         )
+    _in_flight.discard((path(), row_id))
 
 
 def cancel(row_id: int) -> None:
     """Drop a reservation for a request that was never answered with a stream, so never billed."""
     with closing(connect()) as con:
         con.execute("DELETE FROM calls WHERE id = ?", (row_id,))
+    _in_flight.discard((path(), row_id))
 
 
 def row(row_id: int) -> dict | None:

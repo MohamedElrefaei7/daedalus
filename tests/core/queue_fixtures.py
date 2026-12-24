@@ -290,12 +290,49 @@ SAMPLE_CONTEXT_ROWS_V10 = (
     "'2026-11-28T00:00:04+00:00', 1, 'Refused by rule 8')",
 )
 
+# v11 (commit 16b), frozen: v10 plus the picker's tables.
+V11_TABLES = (
+    *V10_TABLES,
+    "CREATE TABLE context_pick_statuses (name TEXT PRIMARY KEY) WITHOUT ROWID",
+    "INSERT INTO context_pick_statuses VALUES ('proposed'), ('over_cap'), ('applied'), ('undone')",
+    """CREATE TABLE context_reasons (
+        project    TEXT NOT NULL,
+        kind       TEXT NOT NULL REFERENCES context_kinds (name),
+        path       TEXT NOT NULL,
+        reason     TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (project, kind, path)
+    )""",
+    """CREATE TABLE context_picks (
+        id         TEXT PRIMARY KEY,
+        project    TEXT NOT NULL,
+        request    TEXT NOT NULL,     -- what Mohamed asked
+        reply      TEXT NOT NULL,     -- what DeepSeek said
+        changes    TEXT NOT NULL,     -- JSON: [{"op": "add" | "remove", "kind", "path", "reason"}], checked
+        status     TEXT NOT NULL REFERENCES context_pick_statuses (name),
+        chars_before INTEGER NOT NULL,
+        chars_after  INTEGER NOT NULL,
+        before     TEXT,              -- JSON, once applied: the set it replaced (entries, name, reasons), for Undo
+        after      TEXT,              -- JSON, once applied: the set it made, so Undo refuses if it changed since
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    )""",
+    "CREATE INDEX context_picks_by_project ON context_picks (project, created_at)",
+)
+SAMPLE_PICK_ROWS_V11 = (
+    "INSERT INTO context_reasons VALUES ('alpha', 'code', 'src/a.py', 'the CLI', '2026-12-01T00:00:00+00:00')",
+    "INSERT INTO context_picks VALUES ('p000000000001', 'alpha', 'the CLI', 'Added it.', '[]', 'applied', 0, 12, "
+    "'{}', '{}', '2026-12-01T00:00:00+00:00', '2026-12-01T00:00:00+00:00')",
+)
+
 DDL = {3: (V3_PROPOSALS, *CHANGESETS, INDEX), 4: (V4_PROPOSALS, *CHANGESETS, INDEX),
        5: (V4_PROPOSALS, *CHANGESETS, INDEX, *V5_PLAN_RUNS), 6: (V4_PROPOSALS, *CHANGESETS, INDEX, *V6_PLAN_RUNS),
-       7: (V4_PROPOSALS, *CHANGESETS, INDEX, *V7_PLAN_RUNS), 8: V8_TABLES, 9: V9_TABLES, 10: V10_TABLES}
+       7: (V4_PROPOSALS, *CHANGESETS, INDEX, *V7_PLAN_RUNS), 8: V8_TABLES, 9: V9_TABLES, 10: V10_TABLES,
+       11: V11_TABLES}
 SAMPLE_ROWS = {5: SAMPLE_PLAN_ROWS, 6: SAMPLE_PLAN_ROWS_V6, 7: SAMPLE_PLAN_ROWS_V7, 8: SAMPLE_PLAN_ROWS_V7,
                9: (*SAMPLE_PLAN_ROWS_V7, *SAMPLE_CONTEXT_ROWS_V9),
-               10: (*SAMPLE_PLAN_ROWS_V7, *SAMPLE_CONTEXT_ROWS_V10)}
+               10: (*SAMPLE_PLAN_ROWS_V7, *SAMPLE_CONTEXT_ROWS_V10),
+               11: (*SAMPLE_PLAN_ROWS_V7, *SAMPLE_CONTEXT_ROWS_V10, *SAMPLE_PICK_ROWS_V11)}
 
 COLUMNS = ("id", "vault", "rel_path", "kind", "content", "base_sha256", "base_content", "source", "summary",
            "created_at", "updated_at", "status", "status_reason", "commit_sha", "target_path", "repo_path",

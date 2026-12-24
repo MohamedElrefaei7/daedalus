@@ -51,6 +51,7 @@ from daedalus.sandbox import runner as sandbox_runner
 from daedalus.sandbox import venv as venvs
 from daedalus.sandbox.config import load_config
 from daedalus.sandbox.errors import SandboxError
+from daedalus.sandbox.exec import stop_asked
 from daedalus.core.policy import PolicyError
 
 from daedalus.app import describe
@@ -128,6 +129,15 @@ class Satisfied:
     diff_stat: str
     guards: tuple = ()  # the claim's verification, each {name, held, detail}
     red: bool = False  # a red task's own test already passes: it may be redirected, since it may just prove nothing
+
+
+@dataclass(frozen=True)
+class NotJoined:
+    """Why a finished task's work didn't join the plan's branch (commit 18c)."""
+
+    why: str
+    retry: bool  # the agent tries again, on top of the others' work; else the task stops, since a merge conflicts
+    output: str = ""  # of the check that failed
 
 
 def spend(state: dict) -> tuple[float, float, int]:
@@ -360,6 +370,9 @@ class Loop:
         self.verify_satisfied: Callable[[dict], list[goals.Guard]] | None = None
         # A red task's whole check (commit 18b): (its guards, whether the red test passed, the run's result). /run sets it.
         self.check_red: Callable[[dict], tuple[list[goals.Guard], bool, Any]] | None = None
+        # A finished plan task joins the plan's branch (commit 18c): None once it has, or why not. /run sets it.
+        self.join: Callable[[dict], NotJoined | None] | None = None
+        self.stopped = False  # Mohamed stopped it (Ctrl-C or Stop), so nothing else of its run starts either
 
     # Start ------------------------------------------------------------------------------
 
@@ -520,12 +533,50 @@ class Loop:
             return "satisfied"
         return None
 
+    def settle(self, state: dict, last: dict, reason: str) -> dict | None:
+        """★ Finished (``reason`` is done or satisfied_at_base): the work joins the plan's branch first, if there is
+        one (commit 18c). Returns the final state; None if it can't join and the agent tries again: that finished
+        try is the one it costs. ``joining`` is saved first, so a stop in the middle joins on resume, with no new
+        try."""
+        if self.join is None:
+            return self.finish(state, reason)
+        state["joining"] = reason
+        save(state)
+        self.ui.say(f"  joining {state['branch']} to the plan's branch …", "dim")
+        try:
+            problem = self.join(state)
+        except KeyboardInterrupt:
+            self.stopped = True
+            state["status"], state["pause"] = "paused", "interrupted"
+            save(state)
+            self.ui.say(f"Paused {state['run_id']} while its work joined the plan's branch; {_resume(state)} joins "
+                        "it.", "yellow")
+            return state
+        state["joining"] = None
+        if problem is None:
+            state["joined"] = True
+            return self.finish(state, reason)
+        last.update(done=False, satisfied=False, join_failed=problem.why, verdict=problem.why)
+        if not problem.retry:
+            return self.finish(state, "integration")
+        state["join_failed"] = problem.why
+        state["last_output"] = problem.output[-MESSAGE_TAIL_CHARS:]
+        save(state)
+        self.ui.say(f"  not joined: {problem.why}", "yellow")
+        return self.finish(state, "max_iterations") if len(state["iterations"]) >= state["limit_iterations"] else None
+
     @_as_agent
     def continue_run(self, state: dict, guidance: str | None = None) -> dict:
         """Resume a paused or stopped run from its saved state (its baseline is the one in ``state``)."""
         last = state["iterations"][-1] if state["iterations"] else None
         held = self.held_at_checkin(state, guidance)
         was = state["status"]
+        if state.get("joining") and last is not None:  # ★ stopped while joining: only that is left, no model call
+            state["status"], state["pause"] = "running", None
+            self.ui.say(f"Resuming {state['run_id']}: iteration {last['n']} is done; its work still has to join.", "bold")
+            settled = self.settle(state, last, state["joining"])
+            if settled is not None:
+                return settled
         if held is not None:
             # ★ The same check-in, asked again: the same decision as right after the iteration (decide), no model
             # call. Continue on a done iteration finishes it; Stop holds it again; a decline pauses it again.
@@ -593,6 +644,12 @@ class Loop:
         while True:
             if len(state["iterations"]) >= state["limit_iterations"]:
                 return self.finish(state, "max_iterations")
+            if stop_asked():  # Stop came between two iterations: nothing new starts, and it costs no try
+                self.stopped = True
+                state["status"], state["pause"] = "paused", "stopped"
+                save(state)
+                self.ui.say(f"Paused {state['run_id']} before iteration {state['next']}. {_resume(state)} goes on.", "yellow")
+                return state
             outcome = self.iterate(state)
             if outcome in ("paused", "finished"):
                 return state
@@ -629,7 +686,7 @@ class Loop:
                 self.ui.say(f"Iteration {last['n']}'s claim that the goal already holds verified again.", "bold")
             choice = self.satisfied_checkin(state, last)
             if choice == "accept":
-                return self.finish(state, "satisfied_at_base")
+                return self.settle(state, last, "satisfied_at_base")
             if choice == "paused":
                 return state
             if choice != "redirect":
@@ -637,7 +694,7 @@ class Loop:
             last["satisfied"], redirected = False, True  # answered: write a test that proves something
             save(state)
         if last["done"] and not redirected:
-            return self.finish(state, "done")
+            return self.settle(state, last, "done")
         if resumed:
             return None  # answered; the resume's own bookkeeping (a new batch, the limits) decides what runs next
         if len(state["iterations"]) >= state["limit_iterations"]:
@@ -684,6 +741,10 @@ class Loop:
             answer = path.read_text("utf-8") if path.is_file() else "(the question was rejected, not answered)"
             parts.append(_section(f"Mohamed's answer to your question {q['id']}", answer))
             q["delivered"] = True
+        if state.get("join_failed"):
+            parts.append(_section("Your last try passed on its own, but not together with the others' work", (
+                f"{state['join_failed']}. The other agents' finished work is now merged into your worktree: make the "
+                "check pass there, changing only your own files.")))
         if state.get("redirect"):
             parts.append(_section("Mohamed's redirect", state["redirect"]))
         return "\n\n".join(parts)
@@ -717,6 +778,7 @@ class Loop:
                       and state.get("goal") != "red")
         text = self.message(state, n)
         state["redirect"] = None
+        join_failed, state["join_failed"] = state.get("join_failed"), None
         save(state)
         capped: CapExceeded | None = None
         try:
@@ -729,6 +791,7 @@ class Loop:
             capped, turn = e, None
         except (DeepSeekError, Interrupted) as e:
             self.proposals += agent.proposals
+            self.stopped = self.stopped or isinstance(getattr(e, "cause", None), KeyboardInterrupt)
             state["status"], state["pause"] = "paused", "interrupted"
             save(state)
             self.ui.say(f"Paused {state['run_id']}: {e}. {_resume(state)} retries iteration {n}.", "yellow")
@@ -745,7 +808,7 @@ class Loop:
             "n": n, "nn": nn, "plan": _reply_field(reply, "PLAN"), "summary": _reply_field(reply, "DONE"),
             "next": _reply_field(reply, "NEXT"), "edits": edits, "config": config, "commit": None,
             "exit_code": None, "counts": None, "guards": [], "done": False, "asked": None,
-            "rounds_stopped": bool(turn and turn.stopped),
+            "rounds_stopped": bool(turn and turn.stopped), "after_join_failed": join_failed,
         }
         if turn is not None and turn.asked:
             a = turn.asked
@@ -785,6 +848,7 @@ class Loop:
 
     def _interrupted(self, state: dict) -> str:
         n = state["next"]
+        self.stopped = True
         state["status"], state["pause"] = "paused", "interrupted"
         save(state)
         self.ui.say(f"Paused {state['run_id']} at iteration {n}; its edits stay uncommitted. {_resume(state)} "
@@ -869,6 +933,9 @@ class Loop:
         lines += [f"- {e}" for e in r["edits"]] or ["(none)"]
         if r["config"]:
             lines += ["", f"Config files changed (check-in shown): {', '.join(r['config'])}"]
+        if r.get("after_join_failed"):
+            lines += ["", "## Why the try before this one wasn't done", "",
+                      f"It passed, but its work couldn't join the plan's branch: {r['after_join_failed']}"]
         if r["asked"]:
             lines += ["", "## Check", "", f"Not run: the agent asked {r['asked']} and the run paused for the answer."]
         else:
@@ -935,7 +1002,8 @@ class Loop:
                        not last["config"])
         try:
             choice, text = self.ui.checkin(info)
-        except (EOFError, KeyboardInterrupt):
+        except (EOFError, KeyboardInterrupt) as e:
+            self.stopped = self.stopped or isinstance(e, KeyboardInterrupt)
             state["status"], state["pause"] = "paused", "checkin"
             save(state)
             self.ui.say(f"Paused {state['run_id']} at a check-in, still open; {_resume(state)} asks it again.",
@@ -957,7 +1025,8 @@ class Loop:
                 state["redirect"] = text
                 save(state)
             return choice
-        except (EOFError, KeyboardInterrupt):
+        except (EOFError, KeyboardInterrupt) as e:
+            self.stopped = self.stopped or isinstance(e, KeyboardInterrupt)
             state["status"], state["pause"] = "paused", "checkin"
             save(state)
             self.ui.say(f"Paused {state['run_id']} at a check-in, still open; {_resume(state)} asks it again.",

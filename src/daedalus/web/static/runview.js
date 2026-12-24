@@ -2,7 +2,7 @@
 // panels, and worktree diff, merge and drop. ★ Every action is a slash command the server runs through the
 // registry; ★ everything from a run (output, tool arguments, diffs) is inserted as text (textContent), never HTML.
 // The only HTML inserted is an action's server-rendered output.
-import { choiceButtons, dropEnabled, guardRows, runOffers } from "./runs.js";
+import { choiceButtons, dropEnabled, guardRows, runOffers, safeAnswer } from "./runs.js";
 import { card, checklist, section, sentences, viewSource } from "./fold.js";
 
 const $ = (id) => document.getElementById(id);
@@ -31,9 +31,10 @@ export function initRuns({ api, sendAction, canAct, answer, decline, stop, onChe
     live: $("live"), runs: $("runs-list"), wtList: $("wt-list"), wtDiff: $("wt-diff"), wtResult: $("wt-result"),
     wtPanel: $("wt-panel"),
   };
-  let live = null; // {head, meter, iterations, current, panel}
-  let pending = { checkin: null, satisfied: null, merge: null }; // the progress data a panel shows
-  let openPanel = null; // {id, node}
+  let live = null; // {head, meter, iterations, tasks: task -> {line, current}}
+  // ★ Several agents may run and ask at once (commit 18c), so everything is kept by task or by the question's id.
+  const pending = new Map(); // `${kind}/${task}` -> the progress data its panel shows
+  const openPanels = new Map(); // confirm id -> its box
   const dropTyped = new Map();
 
   // The live view --------------------------------------------------------------------------------------
@@ -42,22 +43,33 @@ export function initRuns({ api, sendAction, canAct, answer, decline, stop, onChe
     els.live.replaceChildren();
     const head = el("div", "live-head");
     const title = el("div", "live-title", `${data.plan} · ${data.branch}`);
-    const task = el("div", "live-task mono", "");
+    const tasks = el("div", "live-task mono");
     const meter = el("div", "live-meter mono usage", "");
     const stopBtn = button("Stop", "danger small", () => stop());
     stopBtn.title = "end the run as interrupted, after metering what streamed (like Ctrl-C); Resume picks it up";
-    head.append(title, task, meter, stopBtn);
+    head.append(title, tasks, meter, stopBtn);
     const iterations = el("div", "iterations");
     els.live.append(head, iterations);
-    live = { runId: data.run_id, head, task, meter, stopBtn, iterations, current: null };
+    live = { runId: data.run_id, head, tasksEl: tasks, meter, stopBtn, iterations, tasks: new Map() };
+  }
+
+  function taskView(task) {
+    const key = task || "";
+    if (!live.tasks.has(key)) {
+      const line = el("div");
+      live.tasksEl.appendChild(line);
+      live.tasks.set(key, { line, current: null });
+    }
+    return live.tasks.get(key);
   }
 
   function iterationBlock(data) {
     if (!live) startLive({ plan: data.task, branch: "", run_id: data.run_id });
-    if (live.current) live.current.box.open = false;
+    const t = taskView(data.task);
+    if (t.current) t.current.box.open = false;
     const box = el("details", "iteration");
     box.open = true;
-    const summary = el("summary", "mono", `iteration ${data.n} of ${data.of} · ${money(data.spent)} of $${Number(data.budget).toFixed(2)}`);
+    const summary = el("summary", "mono", `${data.agent ? `${data.agent} · ${data.task} · ` : ""}iteration ${data.n} of ${data.of} · ${money(data.spent)} of $${Number(data.budget).toFixed(2)}`);
     const tools = el("details", "tools");
     const toolsSummary = el("summary", "muted", "tool calls (0)");
     const toolList = el("div", "tool-list mono");
@@ -66,12 +78,12 @@ export function initRuns({ api, sendAction, canAct, answer, decline, stop, onChe
     const result = el("div", "iteration-result");
     box.append(summary, tools, outputs, result);
     live.iterations.appendChild(box);
-    live.current = { box, summary, toolsSummary, toolList, outputs, result, count: 0 };
+    t.current = { box, summary, toolsSummary, toolList, outputs, result, count: 0 };
   }
 
   function onTool(m) {
-    if (!live || !live.current) return false;
-    const c = live.current;
+    const c = live && (live.tasks.get(m.task) ?? (m.task ? null : [...live.tasks.values()].at(-1)))?.current; // a goal has no task
+    if (!c) return false;
     c.count += 1;
     c.toolsSummary.textContent = `tool calls (${c.count})`;
     const line = el("div", `tool ${m.ok ? "ok" : "refused"}`, m.label + (m.detail ? (m.ok ? "  · " : "  ✗ ") + m.detail : ""));
@@ -86,8 +98,8 @@ export function initRuns({ api, sendAction, canAct, answer, decline, stop, onChe
   }
 
   function iterationDone(d) {
-    if (!live || !live.current) iterationBlock({ n: d.n, of: "?", spent: 0, budget: 0, run_id: d.run_id });
-    const c = live.current;
+    if (!live || !taskView(d.task).current) iterationBlock({ ...d, of: "?", spent: 0, budget: 0 });
+    const c = taskView(d.task).current;
     c.summary.textContent += ` · ${d.done ? "done" : "not done"}`;
     c.result.replaceChildren();
     c.result.appendChild(el("div", "it-summary", d.summary));
@@ -118,11 +130,11 @@ export function initRuns({ api, sendAction, canAct, answer, decline, stop, onChe
     if (m.kind === "run") startLive(d);
     else if (m.kind === "task") {
       if (!live) startLive({ plan: d.plan, branch: "", run_id: d.run_id });
-      live.task.textContent = `${d.task} · ${d.summary} · ${d.used} of ${d.max_iterations} iterations used · ` +
+      taskView(d.task).line.textContent = `${d.agent ? `${d.agent} · ` : ""}${d.task} · ${d.summary} · ${d.used} of ${d.max_iterations} iterations used · ` +
         `${money(d.cost)} of $${Number(d.budget).toFixed(2)}`;
     } else if (m.kind === "iteration_start") iterationBlock(d);
     else if (m.kind === "iteration") iterationDone(d);
-    else if (m.kind === "checkin" || m.kind === "satisfied" || m.kind === "merge") pending[m.kind] = d;
+    else if (m.kind === "checkin" || m.kind === "satisfied" || m.kind === "merge") pending.set(`${m.kind}/${d.task || ""}`, d);
   }
 
   // Check-ins as panels ---------------------------------------------------------------------------------
@@ -138,8 +150,9 @@ export function initRuns({ api, sendAction, canAct, answer, decline, stop, onChe
 
   function panelBody(panel, m) {
     const body = el("div", "panel-body");
-    if (panel === "checkin" && pending.checkin) {
-      const d = pending.checkin;
+    const d = pending.get(`${panel}/${m.task}`);
+    if (m.task) body.appendChild(el("div", "panel-why", m.heading));
+    if (panel === "checkin" && d) {
       body.appendChild(el("div", "panel-why", `check-in (${d.why}) · iteration ${d.iteration} of ${d.max_iterations} · ` +
         `${money(d.spent)} of $${Number(d.budget).toFixed(2)}`));
       body.appendChild(el("div", "", `last: ${d.last_summary}`));
@@ -154,22 +167,23 @@ export function initRuns({ api, sendAction, canAct, answer, decline, stop, onChe
         body.appendChild(el("div", "warn", `existing tests modified: ${d.tests_modified.join(", ")}`));
         body.appendChild(diffPre(d.tests_diff));
       }
-    } else if (panel === "satisfied" && pending.satisfied) {
-      const d = pending.satisfied;
+    } else if (panel === "satisfied" && d) {
       body.appendChild(el("div", "panel-why", `${d.task} says the goal already holds at ${d.sha12}`));
       body.appendChild(el("div", "", `evidence: ${d.evidence}`));
       const list = el("ul", "mono");
       for (const g of d.guards) list.appendChild(el("li", g.held ? "ok" : "warn", `${g.held ? "✓" : "✗"} ${g.name}: ${g.detail}`));
       body.appendChild(list);
-    } else if (panel === "merge" && pending.merge) {
-      for (const line of pending.merge.lines) body.appendChild(el("div", "mono", line));
+    } else if (panel === "question") {
+      for (const f of m.facts) body.appendChild(el("div", "", f));
+    } else if (panel === "merge" && d) {
+      for (const line of d.lines) body.appendChild(el("div", "mono", line));
     }
     body.appendChild(el("div", "prompt mono muted", m.prompt));
     return body;
   }
 
   function showPanel(m) {
-    closePanel();
+    closePanel(m.id);
     const host = m.panel === "merge" ? els.wtPanel : (live ? live.head.parentElement : els.live);
     if (m.panel !== "merge") els.live.hidden = false;
     const box = el("div", `confirm-panel panel-${m.panel}`);
@@ -179,7 +193,7 @@ export function initRuns({ api, sendAction, canAct, answer, decline, stop, onChe
     if (m.choices.length === 0) { // free text (a redirect's guidance)
       const input = el("input", "panel-text");
       input.type = "text";
-      input.placeholder = "guidance for the next iteration";
+      input.placeholder = m.panel === "answer" ? "your answer" : "guidance for the next iteration";
       const send = button("Send", "", () => { if (input.value.trim()) answer(m.id, input.value.trim()); });
       input.addEventListener("keydown", (e) => { if (e.key === "Enter") send.click(); });
       row.append(input, send);
@@ -187,18 +201,25 @@ export function initRuns({ api, sendAction, canAct, answer, decline, stop, onChe
       for (const b of choiceButtons(m.panel, m.choices)) row.appendChild(button(b.label, b.value === "s" || b.value === "n" ? "danger" : "", () => answer(m.id, b.value)));
     }
     box.appendChild(row);
-    box.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.preventDefault(); decline(); } });
+    box.addEventListener("keydown", (e) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      const safe = safeAnswer(m.choices); // ★ no to this question; the other agents go on
+      if (safe !== null) answer(m.id, safe);
+      else if (!m.task) decline();
+    });
     host.appendChild(box);
     box.focus();
-    openPanel = { id: m.id, node: box };
-    if (m.panel === "checkin" || m.panel === "satisfied") onCheckinShown();
+    openPanels.set(m.id, box);
+    if (["checkin", "satisfied", "question"].includes(m.panel)) onCheckinShown();
     return true;
   }
 
-  function closePanel(id = null) {
-    if (openPanel && (id === null || openPanel.id === id)) {
-      openPanel.node.remove();
-      openPanel = null;
+  function closePanel(id = null) { // null: every one
+    for (const [key, node] of [...openPanels]) {
+      if (id !== null && key !== id) continue;
+      node.remove();
+      openPanels.delete(key);
     }
   }
 
@@ -268,7 +289,7 @@ export function initRuns({ api, sendAction, canAct, answer, decline, stop, onChe
             const row = el("div", "panel-buttons");
             row.appendChild(button("Diff", "quiet", () => showDiff(w.slug)));
             const merge = button("Merge", "", () => sendAction("wt_merge", { slug: w.slug }));
-            merge.disabled = !canAct() || !w.ahead;
+            merge.disabled = !canAct() || !w.ahead || !!w.task; // a task joins its plan by itself
             row.appendChild(merge);
             if (w.needs_force) {
               const input = el("input", "panel-text mono");
@@ -320,7 +341,7 @@ export function initRuns({ api, sendAction, canAct, answer, decline, stop, onChe
     onProgress,
     onTool,
     onUsage(m) { if (live) live.meter.textContent = m.line; },
-    onConfirm(m) { return ["checkin", "satisfied", "guidance", "merge"].includes(m.panel) ? showPanel(m) : false; },
+    onConfirm(m) { return ["checkin", "satisfied", "guidance", "merge", "question", "answer"].includes(m.panel) ? showPanel(m) : false; },
     onConfirmDone(id) { closePanel(id); },
     onBusy(busy) {
       if (!busy && live) {

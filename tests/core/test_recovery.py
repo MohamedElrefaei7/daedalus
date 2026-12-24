@@ -156,3 +156,27 @@ def test_lock_excludes_while_held(state_root) -> None:
         holder.join(timeout=30)
     with write_lock(timeout=1):
         pass
+
+
+def test_the_write_lock_holds_between_threads_of_one_process() -> None:
+    """Commit 18c: agents work in threads of one process. The lock is re-entrant in a thread, never across two."""
+    import threading
+
+    from daedalus.core.vaultio import write_lock
+
+    got: list[str] = []
+
+    def other():
+        try:
+            with write_lock(timeout=0.2):
+                got.append("walked through")
+        except Exception as e:  # noqa: BLE001
+            got.append(type(e).__name__)
+
+    with write_lock(), write_lock():
+        t = threading.Thread(target=other)
+        t.start()
+        t.join(5)
+    assert got and got != ["walked through"]
+    with write_lock(timeout=0.2):
+        pass

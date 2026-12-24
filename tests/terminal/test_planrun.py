@@ -112,11 +112,13 @@ def test_tasks_run_in_order_on_one_branch_and_t2_sees_t1s_work(proj, fake) -> No
     assert run.status == "done" and run.branch == "agent/plan-mathx-v1"
     assert statuses(run.id) == [("t1", "done", None), ("t2", "done", None)]
     t1, t2 = planruns.tasks(run.id)
-    commits = git(proj.alpha_repo, "log", "--format=%H %s", f"{t1.base}..{run.branch}").splitlines()[::-1]
-    assert [c.split(" ", 1)[1] for c in commits] == ["iter 01: t1 done", "iter 01: t2 done"]
-    assert t2.base == commits[0].split()[0], "t2 started from t1's last commit"
+    commits = git(proj.alpha_repo, "log", "--first-parent", "--format=%H %s", f"{t1.base}..{run.branch}").splitlines()[::-1]
+    assert [c.split(" ", 1)[1] for c in commits] == \
+        ["join: agent/plan-mathx-v1--t1", "join: agent/plan-mathx-v1--t2"]
+    assert t2.base == commits[0].split()[0], "t2 started from the plan's branch, with t1's work on it"
+    assert set(worktree.records("alpha")) == {run.wt_slug}, "a joined task's copy is gone"
     t2_tools = [m["content"] for m in fake.bodies()[3]["messages"] if m["role"] == "tool"]
-    assert any("X = 1" in c for c in t2_tools), "t2 read t1's file on the shared branch"
+    assert any("X = 1" in c for c in t2_tools), "t2 read t1's file"
     assert sorted(p.name for p in (proj.alpha / "logs").glob("plan-mathx-v1-*")) == \
         ["plan-mathx-v1-t1-01.md", "plan-mathx-v1-t2-01.md"]
     assert "t1 · task t1 · 0 of 2 iterations used · $0.0000 of $0.50" in ui.said
@@ -141,7 +143,8 @@ def test_stops_at_the_first_unfinished_task(proj, fake) -> None:
     runner = Runner(RED, RED, RED, RED, RED, pytest_out(passed=3), pytest_out(passed=3))
     run = runner_for(proj, fake, UI(), runner).run("mathx")
     assert statuses(run.id) == [("t1", "failed", "max_iterations"), ("t2", "pending", None)]
-    assert (planruns.get(run.id).status, planruns.get(run.id).stop_reason) == ("failed", "max_iterations")
+    assert (planruns.get(run.id).status, planruns.get(run.id).stop_reason) == ("failed", "needs_revision")
+    assert planruns.get(run.id).stop_text.startswith("t1: ")
     assert planruns.task(run.id, "t2").run_id is None and len(runner.results) == 3
     with pytest.raises(RunError, match="isn't resumable.*revise the plan"):
         runner_for(proj, fake, UI(), Runner()).run("mathx")
@@ -314,7 +317,7 @@ def test_read_runs_reports_every_task(proj, fake) -> None:
     run = runner_for(proj, fake, UI(), runner).run("mathx")
     out = planrun.read_runs(plain(proj))
     assert (out["plan"], out["branch"], out["status"], out["stop_reason"]) == \
-        ("mathx-v1", "agent/plan-mathx-v1", "failed", "max_iterations")
+        ("mathx-v1", "agent/plan-mathx-v1", "failed", "needs_revision")
     assert out["head"] == git(proj.alpha_repo, "rev-parse", run.branch).strip()
     assert "tests/test_x.py" in out["diffstat_against_main"]
     t1, t2 = out["tasks"]

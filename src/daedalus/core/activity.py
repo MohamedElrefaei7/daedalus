@@ -197,6 +197,11 @@ def who() -> str | None:
     return _who.get().agent
 
 
+def task() -> str:
+    """The plan task the agent acting here is on, or ""."""
+    return _who.get().task or ""
+
+
 def mohamed():
     """Mohamed's own work: not recorded. Inside an agent's turn it changes nothing (an agent's ``act`` runs his
     commands, and stays the agent's)."""

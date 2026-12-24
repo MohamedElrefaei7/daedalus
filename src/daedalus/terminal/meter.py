@@ -90,6 +90,16 @@ def session_meter(cfg: Config, base: "ledger.Totals", today_before: float, live:
                         cfg.daily_cap_usd, live.period)
 
 
+def several_meter(cfg: Config, base: "ledger.Totals", today: float, live: list[Reading]) -> SessionMeter:
+    """The same meter while several agents' calls stream at once (commit 18c): ``base`` and ``today`` are what's
+    settled (``ledger.settled``), and each running call adds its estimate."""
+    if not live:
+        return session_meter(cfg, base, today, None)
+    usd = sum(r.call_usd for r in live)
+    return session_meter(cfg, base, today, Reading(True, 0, None, sum(r.output_tokens for r in live), 0, usd,
+                                                   today + usd, live[-1].period))
+
+
 def session_snapshot(cfg: Config, session_id: str, when: dt.datetime | None = None) -> SessionMeter:
     """The meter with nothing streaming: the session's and the day's totals, straight from the ledger."""
     now = when or ledger.utc_now()
@@ -228,4 +238,4 @@ def _metered_call(
 
 
 __all__ = ["Interrupted", "Meter", "Reading", "DeepSeekError", "SessionMeter", "metered_call", "render",
-           "render_session", "session_meter", "session_snapshot"]
+           "render_session", "session_meter", "several_meter", "session_snapshot"]

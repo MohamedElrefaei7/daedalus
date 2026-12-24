@@ -26,7 +26,7 @@ from test_coder import runs  # noqa: E402, F401  (a fixture)
 from test_context_repl import claude_read  # noqa: E402
 from test_context_repl import make_repl as context_repl  # noqa: E402
 from test_context_repl import setup as context_setup  # noqa: E402
-from test_loop import Runner, proj, pytest_out, turn  # noqa: E402, F401  (proj is a fixture)
+from test_loop import ASK, Runner, plain, proj, pytest_out, turn  # noqa: E402, F401  (proj is a fixture)
 from test_planrun import RED, make_plan, red_task, task  # noqa: E402
 from test_plans import BODY, good, plan_world  # noqa: E402
 from test_run_integrity import CONFTEST, PASSES, _stopped_with_a_commit, claim, claim_turn, repl_for  # noqa: E402
@@ -185,6 +185,31 @@ def decline_guidance(request):
     _run_to_checkin(request, "guidance for the next iteration", "r")
 
 
+def _agents_question(request, *lines: str):
+    """Commit 18c: an agent's question, asked while the others go on (a front end that shows several)."""
+    from contextlib import nullcontext
+
+    from daedalus.app.state import TaskView
+    from daedalus.core import accept
+
+    w, fake = request.getfixturevalue("proj"), request.getfixturevalue("fake")
+    p = accept.ask_user(plain(w), "deepseek", **ASK)
+    repl, _ = repl_for(w, fake)
+    before = w.snapshot()
+    script = repl.read_line = Decline("your answer" if lines else p.question, *lines)
+    assert TaskView(repl, "backend", "t1", nullcontext).question(accept.question(p.proposal.id)) is None
+    assert script.declined
+    assert queue.get(p.proposal.id).status == "pending" and w.snapshot() == before
+
+
+def decline_question(request):
+    _agents_question(request)
+
+
+def decline_own_answer(request):
+    _agents_question(request, "own")
+
+
 def decline_adopt(request):
     w, fake = request.getfixturevalue("gworld"), request.getfixturevalue("fake")
     context_setup(w)
@@ -232,6 +257,10 @@ TABLE: dict[str, tuple[str, object]] = {
                                         decline_checkin),
     "app/state.py:LoopView.guidance#1": ("a redirect's guidance → stop (held at the check-in), no guidance stored",
                                         decline_guidance),
+    "app/state.py:TaskView.question#1": ("an agent's question → still open, its task waits, resumable",
+                                         decline_question),
+    "app/state.py:TaskView.question#2": ("the answer in his own words → the question is still open",
+                                         decline_own_answer),
     "app/commands.py:context_adopt#1": ("/context adopt → no, for this path and every remaining one",
                                         decline_adopt),
     "app/commands.py:approve_plan#1": ("approve a plan / accept its new decisions → no: nothing written",

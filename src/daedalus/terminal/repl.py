@@ -191,7 +191,9 @@ class Repl(App):
     def confirm(self, prompt: str, choices: tuple[str, ...] = (), panel: str = "") -> str:
         return self.read_line(prompt)
 
-    def stream(self) -> Events:
+    parallel = False  # one stream and one prompt: a plan's tasks run one after another here
+
+    def stream(self, task: str = "") -> Events:
         return self.view
 
     # The loop -------------------------------------------------------------------------

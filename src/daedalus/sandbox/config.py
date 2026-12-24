@@ -89,12 +89,42 @@ def load_context_config(repo: str | os.PathLike[str]) -> ContextConfig:
     return parse_context(data, path)
 
 
-def parse(data: dict, where: object = FILENAME) -> ProjectConfig:
-    extra = sorted(set(data) - {"sandbox", "context"})
+MAX_AGENTS = 3  # how many tasks of a plan run at once, unless daedalus.toml says
+MOST_AGENTS = 8
+
+
+def parse_agents(data: dict, where: object = FILENAME) -> int:
+    """[agents] max_agents (commit 18c)."""
+    table = data.get("agents", {})
+    if not isinstance(table, dict):
+        raise SandboxConfigError(f"{where}: [agents] must be a table")
+    extra = sorted(set(table) - {"max_agents"})
     if extra:
-        raise SandboxConfigError(f"{where}: unknown table or key {', '.join(extra)}; only [sandbox] and [context] "
-                                 "are allowed")
+        raise SandboxConfigError(f"{where}: unknown key {', '.join(extra)} in [agents] (the key is max_agents)")
+    n = table.get("max_agents", MAX_AGENTS)
+    if isinstance(n, bool) or not isinstance(n, int) or not 1 <= n <= MOST_AGENTS:
+        raise SandboxConfigError(f"{where}: agents.max_agents must be a whole number from 1 to {MOST_AGENTS}")
+    return n
+
+
+def max_agents(repo: str | os.PathLike[str]) -> int:
+    """How many tasks of a plan may run at once, from your checkout's daedalus.toml."""
+    try:
+        with open(Path(repo) / FILENAME, "rb") as f:
+            return parse_agents(tomllib.load(f), Path(repo) / FILENAME)
+    except FileNotFoundError:
+        return MAX_AGENTS
+    except tomllib.TOMLDecodeError as e:
+        raise SandboxConfigError(f"{Path(repo) / FILENAME}: not valid TOML: {e}") from None
+
+
+def parse(data: dict, where: object = FILENAME) -> ProjectConfig:
+    extra = sorted(set(data) - {"sandbox", "context", "agents"})
+    if extra:
+        raise SandboxConfigError(f"{where}: unknown table or key {', '.join(extra)}; only [sandbox], [context] "
+                                 "and [agents] are allowed")
     parse_context(data, where)
+    parse_agents(data, where)
     sb = data.get("sandbox")
     if not isinstance(sb, dict):
         raise SandboxConfigError(f"{where}: needs a [sandbox] table")

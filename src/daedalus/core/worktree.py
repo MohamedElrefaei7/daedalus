@@ -26,6 +26,7 @@ import fcntl
 import json
 import os
 import secrets
+import shutil
 import subprocess
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
@@ -161,8 +162,9 @@ def check_slug(slug: str) -> str:
     return slug
 
 
-def create(session: Session, slug: str) -> Created:
-    """A new worktree of the active project on agent/<slug>, starting from your checkout's HEAD."""
+def create(session: Session, slug: str, start: str = "HEAD") -> Created:
+    """A new worktree of the active project on agent/<slug>, starting from your checkout's HEAD, or, for a plan's
+    task (commit 18c), from the plan's branch."""
     check_slug(slug)
     project, repo = session.active, session.active_repo
     branch = BRANCH_PREFIX + slug
@@ -171,19 +173,20 @@ def create(session: Session, slug: str) -> Created:
             raise WorktreeError(f"{project} already has a worktree {slug!r} ({records(project)[slug].path})")
         if _branch_exists(repo, branch):
             raise WorktreeError(f"branch {branch} already exists in {repo}; pick another slug")
-        head = _git(repo, "rev-parse", "--verify", "-q", "HEAD", check=False).stdout.strip()
+        head = _git(repo, "rev-parse", "--verify", "-q", f"{start}^{{commit}}", check=False).stdout.strip()
         if not head:
-            raise WorktreeError(f"{repo} has no commits yet, so there's nothing to start a worktree from")
+            raise WorktreeError(f"{repo} has no commits yet, so there's nothing to start a worktree from"
+                                if start == "HEAD" else f"there's no {start} in {repo} to start from")
         root = Path(os.path.realpath(WORKTREE_ROOT)) / project
         path = root / f"{slug}-{secrets.token_hex(3)}"
         if os.path.lexists(path):
             raise WorktreeError(f"{path} already exists")
         warning = None
-        if _dirty(repo):
+        if start == "HEAD" and _dirty(repo):
             warning = (f"{repo} has uncommitted changes. The worktree starts from HEAD ({head[:7]}) and won't see "
                        "them.")
         root.mkdir(parents=True, exist_ok=True)
-        _git(repo, "worktree", "add", "-q", "-b", branch, str(path), "HEAD")
+        _git(repo, "worktree", "add", "-q", "-b", branch, str(path), head)
         rec = Record(project, slug, branch, str(path), head)
         try:
             with _records() as data:
@@ -280,6 +283,87 @@ def commit(session: Session, message: str) -> str:
         raise WorktreeError(f"nothing to commit in {rec.branch}")
     _git(wt, "commit", "-q", "-m", message, "-m", f"{TRAILER}: {rec.slug}")
     return _out(wt, "rev-parse", "HEAD").strip()
+
+
+# A plan's tasks join its branch (commit 18c) ----------------------------------------------------
+# ★ Nothing here ever touches your checkout or main: only merge(), below, does, and only you call it.
+
+JOIN_PREFIX = "join-"
+
+
+@dataclass(frozen=True)
+class Trial:
+    path: Path
+    sha: str
+    same_tree: bool  # the merged files are exactly the task's own: nothing else joined since it started
+
+
+def head_of(repo: Path, branch: str) -> str:
+    return _out(repo, "rev-parse", "--verify", f"refs/heads/{branch}").strip()
+
+
+def contains(repo: Path, branch_head: str, sha: str) -> bool:
+    return _git(repo, "merge-base", "--is-ancestor", sha, branch_head, check=False).returncode == 0
+
+
+@contextmanager
+def trial_merge(repo: Path, project: str, head: str, task: str, slug: str) -> Iterator[Trial]:
+    """``task`` merged onto ``head`` in a temporary copy, gone afterwards. No branch moves. A conflict raises
+    MergeConflict."""
+    root = Path(os.path.realpath(WORKTREE_ROOT)) / project
+    root.mkdir(parents=True, exist_ok=True)
+    tmp = root / f"{JOIN_PREFIX}{secrets.token_hex(4)}"
+    try:
+        with write_lock():
+            _git(repo, "worktree", "add", "-q", "--detach", str(tmp), head)
+            proc = _git(tmp, "merge", "--no-ff", "--no-edit", "-m", f"join: {BRANCH_PREFIX}{slug}", "-m",
+                        f"{TRAILER}: {slug}", task, check=False)
+        if proc.returncode != 0:
+            files = [p for p in _out(tmp, "diff", "--name-only", "--diff-filter=U").splitlines() if p]
+            if files:
+                raise MergeConflict(slug, files)
+            raise WorktreeError(f"merging {BRANCH_PREFIX}{slug} failed: {proc.stderr.strip() or proc.stdout.strip()}")
+        sha = _out(tmp, "rev-parse", "HEAD").strip()
+        tree = lambda c: _out(repo, "rev-parse", f"{c}^{{tree}}").strip()  # noqa: E731
+        yield Trial(tmp, sha, tree(sha) == tree(task))
+    finally:
+        _remove_temporary(repo, tmp)
+
+
+def _remove_temporary(repo: Path, tmp: Path) -> None:
+    with write_lock():
+        _git(repo, "worktree", "remove", "--force", str(tmp), check=False)
+        shutil.rmtree(tmp, ignore_errors=True)
+        _git(repo, "worktree", "prune", check=False)
+
+
+def sweep_temporary(repo: Path, project: str, prefixes: tuple[str, ...]) -> None:
+    """Remove temporary copies a killed run left. Only while holding the project's run (one at a time)."""
+    root = Path(os.path.realpath(WORKTREE_ROOT)) / project
+    for path in sorted(root.iterdir()) if root.is_dir() else ():
+        if path.name.startswith(prefixes) and path.is_dir():
+            _remove_temporary(repo, path)
+
+
+def advance(plan_wt: Path | str, before: str, sha: str) -> bool:
+    """Move the branch checked out in ``plan_wt`` from ``before`` to ``sha``, its files with it. False, and nothing
+    moves, if it isn't at ``before`` any more."""
+    with write_lock():
+        if _out(plan_wt, "rev-parse", "HEAD").strip() != before:
+            return False
+        _git(plan_wt, "merge", "-q", "--ff-only", sha)
+        return True
+
+
+def catch_up(task_wt: Path | str, slug: str, head: str) -> None:
+    """Merge the plan branch's ``head`` into a task's branch, so its agent works on what the others did."""
+    with write_lock():
+        proc = _git(task_wt, "merge", "--no-edit", "-m", f"catch up: {BRANCH_PREFIX}{slug} with its plan", head,
+                    check=False)
+        if proc.returncode != 0:
+            files = [p for p in _out(task_wt, "diff", "--name-only", "--diff-filter=U").splitlines() if p]
+            _git(task_wt, "merge", "--abort", check=False)
+            raise MergeConflict(slug, files)
 
 
 # merge, drop --------------------------------------------------------------------------------

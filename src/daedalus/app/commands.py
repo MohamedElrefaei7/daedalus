@@ -78,7 +78,7 @@ HELP = """\
 /plans                 Claude's plans: pending (with their versions), approved, and rejected
 /diff <id>             what a proposal would change (a plan: its decisions first, then its tasks)
 /approve <id>          apply a proposal and commit it (a plan: shows its decisions and asks first)
-/run <plan>            run an approved plan's tasks in order on agent/plan-<slug>-v<N>; again to resume a stop
+/run <plan>            run an approved plan's tasks on agent/plan-<slug>-v<N>; again to resume a stop
 /runs [plan]           how a plan run went: each task's status, iterations, cost, checks, and stop
 /reject <id> <reason>  reject a proposal
 /lint [project] [--all]  lint the vaults and their code: links (read-only; fixes are yours, in Obsidian)

@@ -122,9 +122,12 @@ def test_a_crash_refunds_nothing(proj, fake) -> None:
 # Part B: merging a plan branch ------------------------------------------------------------------
 
 def _stopped_with_a_commit(proj, fake):
-    make_plan(proj, task("t1", max_iterations=2))
-    fake.responses += [*turn(CONFTEST, ("write_code", {"rel_path": "src/x.py", "content": "X = 1\n"}))]
-    return runner_for(proj, fake, UI(("stop", None)), Runner(RED, RED, RED)).run("mathx")
+    """t1 is done, so its work is on the plan's branch; t2 is held at a check-in, its work in its own copy."""
+    make_plan(proj, task("t1"), task("t2", max_iterations=2, files=["tests/test_y2.py", "tests/conftest.py"],
+                                     red_test=["tests/test_y2.py"]))
+    fake.responses += [*turn(("write_code", {"rel_path": "src/x.py", "content": "X = 1\n"})), *turn(CONFTEST)]
+    return runner_for(proj, fake, UI(("stop", None)), Runner(RED, RED, pytest_out(passed=2), pytest_out(passed=2),
+                                                             RED)).run("mathx")
 
 
 def test_merging_an_unfinished_plan_run_asks_first(proj, fake) -> None:
@@ -135,7 +138,7 @@ def test_merging_an_unfinished_plan_run_asks_first(proj, fake) -> None:
     # The answers are "anything but y", and harmless commands if no question is asked.
     drive(repl, f"/wt merge {run.wt_slug}", "/plans", f"/wt merge {run.wt_slug}", "/pending")
     out = buf.getvalue()
-    assert "plan mathx v1 · run" in out and "t1 · task t1 · stopped (checkin) · not finished" in out
+    assert "plan mathx v1 · run" in out and "t2 · task t2 · stopped (checkin) · not finished" in out
     assert "final gate (the full suite on the branch): hasn't run" in out
     assert out.count("not merged; agent/plan-mathx-v1 and the run are as they were.") == 2
     assert head(proj.alpha_repo) == before and not planruns.get(run.id).closed
@@ -171,7 +174,7 @@ def test_a_merged_plan_branch_closes_its_run(proj, fake) -> None:
         runner_for(proj, fake, UI(), Runner()).run("mathx")
     assert planrun.read_runs(plain(proj))["merged_sha"] == merge
     repl.command("/plans")
-    assert f"run stopped (checkin) · t1 stopped · closed: merged at {merge[:7]}" in buf.getvalue()
+    assert f"run stopped (checkin) · t1 done, t2 stopped · closed: merged at {merge[:7]}" in buf.getvalue()
 
 
 def test_a_dropped_plan_branch_is_still_found_merged(proj, fake) -> None:
@@ -221,8 +224,8 @@ def test_a_verified_claim_is_accepted_and_the_run_goes_on(proj, fake) -> None:
     assert run.status == "done", "satisfied counts as finished for the final gate"
     t1 = planruns.task(run.id, "t1")
     assert t1.satisfied_sha == t1.base and t1.text.startswith(f"the goal already held at {t1.base[:12]}")
-    assert "tests/test_new.py" in git(proj.alpha_repo, "show", "--name-only", "--format=", run.branch + "~1"), \
-        "t1's test files are committed on the branch, then t2's work"
+    assert "tests/test_new.py" in git(proj.alpha_repo, "show", "--name-only", "--format=", run.branch + "^^2"), \
+        "t1's test files joined the branch, then t2's work"
     out = planrun.read_runs(plain(proj))
     assert out["tasks"][0]["satisfied_at_base"]["sha"] == t1.base
 

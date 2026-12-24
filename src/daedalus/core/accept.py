@@ -243,6 +243,21 @@ def _fill_answer_section(body: str, text: str) -> str:
     return body[: m.end()] + f"\n{text}\n" + ("\n" + rest if rest else "")
 
 
+@dataclass(frozen=True)
+class Question:
+    """An open question, for a front end that asks it (commit 18c)."""
+
+    id: str
+    title: str
+    category: str
+    options: list[str]
+
+
+def question(question_id: str) -> Question:
+    fm, title, category = _question_parts(queue.get(question_id).content)
+    return Question(question_id, title, category, [str(o) for o in fm.get("options") or []])
+
+
 def answer_question(session: Session, question_id: str, answer: str) -> Answered:
     """/answer: approve the question if pending, then one commit: the accepted decision and the answered question."""
     rec = queue.get(question_id)  # UnknownProposal for an unknown id: nothing written

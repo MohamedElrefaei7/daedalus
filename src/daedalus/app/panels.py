@@ -576,9 +576,11 @@ def worktrees_view(session: Session) -> dict[str, Any]:
             except Exception:  # noqa: BLE001 - a branch git can't count: shown as unknown
                 behind = None
             merged = w.ahead == 0
-        run = planruns.for_worktree(session.active, w.slug) if w.slug else None
+        run, own = planruns.for_worktree(session.active, w.slug) if w.slug else None, None
+        if run is None and w.slug and (found := planruns.for_task_worktree(session.active, w.slug)) is not None:
+            run, own = found  # commit 18c: a task's own copy, which joins its plan by itself and never merges here
         rows.append({"slug": w.slug, "branch": w.branch, "path": w.path, "ahead": w.ahead, "behind": behind,
-                     "merged": merged, "dirty": w.dirty, "state": w.state,
+                     "merged": merged, "dirty": w.dirty, "state": w.state, "task": own,
                      "needs_force": bool((w.ahead or 0) > 0 or w.dirty),
                      "run": None if run is None else {"id": run.id, "plan": f"{run.slug}-v{run.version}",
                                                       "status": run.status, "stop_reason": run.stop_reason,
