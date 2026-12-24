@@ -14,7 +14,7 @@ Daedalus is being overhauled. Today it feels like a chat wrapper around one agen
 - **The orchestrator can't message Claude.** Questions for Claude are saved, and Claude picks them up through `daedalus-mcp` when Mohamed next talks to it.
 - **Projects are general.** Nothing may assume a particular kind of project.
 
-★ **This is direction, not current behaviour.** In particular, agents writing working notes without a click is where Daedalus is going, not what it does: the path policy (the eight rules below) and the action cards stay exactly as they are until the commit that changes them, and that commit changes this file. The order is in `CONTEXT.md`'s Up Next (19 to 22).
+Commit 19 built the orchestrator, the messages, the one list and the free working notes (see "The orchestrator" and "Working notes without a click"). ★ **The rest is direction, not current behaviour:** the path policy and the action cards change only in the commit that changes them, and that commit changes this file. The order is in `CONTEXT.md`'s Up Next (20 to 22).
 
 ## ★ Naming contract
 
@@ -48,7 +48,7 @@ daedalus/
 │   ├── mcp_server.py         # daedalus-mcp: the stdio MCP server for the Claude desktop app
 │   ├── activity_cli.py       # `daedalus activity [project] [--follow]` (commit 17a): the feed as sentences; read-only
 │   ├── lint_cli.py           # `daedalus lint [project] [--all] [--json]` (commit 15): read-only; exit 1 on errors
-│   ├── toolset.py            # the agent tools: daedalus-mcp (sixteen), the terminal agent (twelve; plus act and the orchestrator's six in the browser; sixteen for an agent with a worktree)
+│   ├── toolset.py            # the agent tools: daedalus-mcp (eighteen), the terminal agent (twelve; plus act and the orchestrator's ten in the browser; eighteen for an agent with a worktree)
 │   ├── secrets.py            # API keys in the macOS Keychain (`python -m daedalus.secrets set|status`)
 │   ├── queue_cli.py          # debug CLI for the queue (list/diff/apply/reject); the REPL replaces it
 │   ├── state.py              # `python -m daedalus.state` entry point (logic in core/state.py)
@@ -68,7 +68,7 @@ daedalus/
 │   │   ├── describe.py       # commit 16c: every human sentence the panels show (plans, reads, runs, worktrees, lint)
 │   │   ├── startup.py        # commit 18a: what a starting front end clears up after a crash
 │   │   ├── refs.py           # commit 16d: a highlight-to-ask reference, checked, and framed for DeepSeek
-│   │   ├── orchestrator.py   # commit 19b: when the orchestrator runs, its six tools, and the basis an answer needs
+│   │   ├── orchestrator.py   # commit 19b: when the orchestrator runs, its ten tools, and the basis an answer needs
 │   │   ├── waiting.py        # commit 19b: the list that waits for Mohamed and "Answered without you", from the records; read-only
 │   │   ├── workspace.py      # commit 17b: the workspace's graph, agent cards and windows; read-only
 │   │   ├── layout.py         # commit 17b: every position in the graph, and the only code that decides one
@@ -114,6 +114,7 @@ daedalus/
 │       ├── accept.py         # ask_user's question, /answer (an agent's question too), /promote
 │       ├── messages.py       # commit 19a: what agents ask and tell each other, one row each, in the queue
 │       ├── items.py          # commit 19b: what waits for Mohamed: one row each, no facts stored
+│       ├── freenotes.py      # commit 19c: the working notes agents write without a click, their mark, and Undo
 │       ├── ingest.py         # /add: local documents into sources/ as markdown (MarkItDown)
 │       ├── worktree.py       # agent worktrees: create, list, diff, commit, merge (yours), drop
 │       ├── goals.py          # goal notes and plan tasks: the launch rule, done_when under rule 7, pytest counts, honest-done guards
@@ -151,13 +152,13 @@ Every read and write goes through `daedalus.core.policy.authorize(path, op, sess
 
 **Deny by default.** Every op has an explicit list of allowed areas and folders, and anything not listed is refused. Never write "allow unless it's X".
 
-`Op`: `READ`, `PROPOSE`, `CREATE_LOG`, `WRITE_PLAN`, `USER_ACTION`, `WRITE_CODE`, `CREATE_ROLE`.
+`Op`: `READ`, `PROPOSE`, `CREATE_LOG`, `WRITE_PLAN`, `USER_ACTION`, `WRITE_CODE`, `CREATE_ROLE`, `WRITE_NOTE`, `UNDO_NOTE`.
 
 1. **Location.** Inside a registered vault, the active repo, or the worktree. The repo is read-only; its only write is `WRITE_CODE` in the worktree.
 2. **Shared vault.** `READ`; `PROPOSE` into `inbox/`; `USER_ACTION` into `practices/` and `lessons/`.
 3. **Pulled vaults.** `READ` only.
 4. **Off limits for every op.** Any `.obsidian` or `.git` component (case-folded), and anything in `<worktree>/vault/`.
-5. **Active vault writes.** `PROPOSE`: `inbox/`, `questions/`, `CONTEXT.md`, and (commit 16f) **edits to existing notes** in `decisions/`, `concepts/`, `components/`, within the edit scope below. `CREATE_LOG`: new files in `logs/`. `WRITE_PLAN`: `plans/`. `USER_ACTION`: `goals/`, `sources/`, `decisions/`, `components/`, `experiments/`, `concepts/`, `questions/` (since commit 8, so `/answer` can mark a question answered), `CONTEXT.md`. Never `AGENTS.md`, `templates/` or (commit 18b) `agents/`: ★ roles are Mohamed's, because an agent that could change its own `owns` could write anywhere. `CREATE_ROLE`, his "Add an agent", makes a new note in `agents/` and changes none. No proposal creates a note in `decisions/`, `concepts/` or `components/` (`policy.PROPOSE_EDIT_ONLY`: the target must exist), and none goes to `plans/` (approved plans are immutable), `logs/` (create-only), `experiments/`, `goals/`, `sources/` or a root file other than `CONTEXT.md`.
+5. **Active vault writes.** `PROPOSE`: `inbox/`, `questions/`, `CONTEXT.md`, and (commit 16f) **edits to existing notes** in `decisions/`, `concepts/`, `components/`, within the edit scope below. `CREATE_LOG`: new files in `logs/`. `WRITE_PLAN`: `plans/`. `USER_ACTION`: `goals/`, `sources/`, `decisions/`, `components/`, `experiments/`, `concepts/`, `questions/` (since commit 8, so `/answer` can mark a question answered), `CONTEXT.md`. Never `AGENTS.md`, `templates/` or (commit 18b) `agents/`: ★ roles are Mohamed's, because an agent that could change its own `owns` could write anywhere. `CREATE_ROLE`, his "Add an agent", makes a new note in `agents/` and changes none. ★ `WRITE_NOTE` (commit 19c), an agent's own write with no click: `concepts/`, `components/`, and new files in `logs/`, within the edit scope; never for Claude. `UNDO_NOTE`, Mohamed taking one back: the same three. No proposal creates a note in `decisions/`, `concepts/` or `components/` (`policy.PROPOSE_EDIT_ONLY`: the target must exist), and none goes to `plans/` (approved plans are immutable), `logs/` (create-only), `experiments/`, `goals/`, `sources/` or a root file other than `CONTEXT.md`.
 
    ★ **The edit scope** (`core.scope`, commit 16f). The rule used to be inbox-only because nothing stood between a proposal and the vault but the queue. Now every proposal is a card only Mohamed's click completes, so an agent may propose edits to accepted notes. **Precedent stays locked**: what a decision decided changes only through a new decision that supersedes it, through the gate.
 
@@ -212,7 +213,7 @@ Every invariant gets a test that fails when the invariant is broken.
 
 ## Writes: proposals, the queue, apply
 
-Agents never write a vault directly. `propose_note`, `propose_edit`, and `propose_lesson` validate the draft against `SCHEMA` and write only to the queue. **The link rule.** A typed draft must link at least one other note. A typed draft is one for a typed folder, or one that declares a type elsewhere, such as an `inbox/` draft. Any of `related`, `shared_refs`, `project_refs`, or a body link counts, dangling links included (the note may not be written yet). A link to `AGENTS.md` or `CONTEXT.md` is refused, whether it resolves to one or just names one. A link that matches more than one note in its scope is refused too, and the error names the matches and their path-qualified forms (`[[decisions/x]]`). **Source is provenance.** A create's frontmatter `source` must equal the proposal's source. An edit may change it only when the proposal's source is `human`, so an agent may edit a human's draft but can't re-attribute it. ★ **So is `created`** (commit 16f). A model's new note (the `propose_note` and `propose_lesson` tools, for DeepSeek and Claude alike) gets the server's `created`, today's date, set in its frontmatter (`tools.stamp_created`); a `created` the model supplied is refused, so a draft can't be backdated. No agent edit changes `created`, in any folder (`notes.source_errors`). Notes the server writes itself (a question from `ask_user`, a plan's decisions) already set their own. The queue is SQLite at `~/.local/state/daedalus/queue.sqlite`, outside every vault, in WAL mode with short transactions. Content is capped at 256 KB.
+Agents write a vault only through the queue: a proposal waits for Mohamed, and a working note (commit 19c, below) goes through the same steps at once. `propose_note`, `propose_edit`, and `propose_lesson` validate the draft against `SCHEMA` and write only to the queue. **The link rule.** A typed draft must link at least one other note. A typed draft is one for a typed folder, or one that declares a type elsewhere, such as an `inbox/` draft. Any of `related`, `shared_refs`, `project_refs`, or a body link counts, dangling links included (the note may not be written yet). A link to `AGENTS.md` or `CONTEXT.md` is refused, whether it resolves to one or just names one. A link that matches more than one note in its scope is refused too, and the error names the matches and their path-qualified forms (`[[decisions/x]]`). **Source is provenance.** A create's frontmatter `source` must equal the proposal's source. An edit may change it only when the proposal's source is `human`, so an agent may edit a human's draft but can't re-attribute it. ★ **So is `created`** (commit 16f). A model's new note (the `propose_note` and `propose_lesson` tools, for DeepSeek and Claude alike) gets the server's `created`, today's date, set in its frontmatter (`tools.stamp_created`); a `created` the model supplied is refused, so a draft can't be backdated. No agent edit changes `created`, in any folder (`notes.source_errors`). Notes the server writes itself (a question from `ask_user`, a plan's decisions) already set their own. The queue is SQLite at `~/.local/state/daedalus/queue.sqlite`, outside every vault, in WAL mode with short transactions. Content is capped at 256 KB.
 
 **A write that isn't committed shouldn't exist.** `daedalus.core.apply.apply(session, change_id)`, in order:
 
@@ -237,7 +238,7 @@ A refused write leaves every vault's digest, every repo's HEAD, and the queue un
 
 The MCP server for the Claude desktop app, in `src/daedalus/mcp_server.py` (FastMCP, pinned in `pyproject.toml`), run over stdio as `daedalus-mcp`. It's a thin layer over `daedalus.core`: every tool goes through the same session, path policy, and queue. The tool bodies and descriptions live in `daedalus.toolset`, shared with the terminal agent.
 
-**The exact tool set.** `get_scope`, `list_notes`, `read_note`, `search`, `backlinks`, `list_files`, `read_code`, `propose_note`, `find_precedent`, the two context tools `read_context` and `where_is` (commit 13), plus the five plan tools `submit_plan`, `revise_plan`, `plan_status`, `list_plans`, `read_runs` (sixteen, `toolset.MCP_NAMES`). Nothing else: never `apply`, `reject`, `propose_edit`, `ask_user`, `write_log`, or anything that applies or rejects. `tests/mcp/test_server.py::test_exact_tool_set` fails if a tool is added or removed.
+**The exact tool set.** `get_scope`, `list_notes`, `read_note`, `search`, `backlinks`, `list_files`, `read_code`, `propose_note`, `find_precedent`, the two context tools `read_context` and `where_is` (commit 13), plus the five plan tools `submit_plan`, `revise_plan`, `plan_status`, `list_plans`, `read_runs`, and the two for saved questions, `open_questions` and `suggest_answer` (commit 19c) (eighteen, `toolset.MCP_NAMES`). Nothing else: never `apply`, `reject`, `propose_edit`, `ask_user`, `write_log`, or anything that applies or rejects. `tests/mcp/test_server.py::test_exact_tool_set` fails if a tool is added or removed.
 
 - **The server sets `source="claude"`.** `propose_note`, `submit_plan`, and `revise_plan` have no `source` parameter, and their input schemas refuse extra arguments. With the source rule, a draft saying `source: human` is refused, so Claude can't present its work as the human's.
 - **Never write to stdout.** Over stdio, stdout carries only JSON-RPC; one stray `print()` corrupts the stream. Logging goes to stderr and to `~/.local/state/daedalus/mcp.log`; the FastMCP banner is off. `test_stdout_is_only_json_rpc` runs the real script and parses every stdout line.
@@ -266,7 +267,7 @@ The desktop app's entry, merged into `~/Library/Application Support/Claude/claud
 - `/open <note>`, `/here`, `/add <file>` (also `/upload <file>`, commit 14a);
 - `/answer <question-id> <option-number | "free text">`, `/promote <inbox-note> [folder]`;
 - `/wt new <slug>`, `/wt list`, `/wt diff <slug>`, `/wt merge <slug>`, `/wt drop <slug> [--force]`, `/code <slug> [agent]`, `/code off`;
-- `/agent new <name>` (commit 18b); `/correct <id> <answer>` (commit 19b);
+- `/agent new <name>` (commit 18b); `/correct <id> <answer>` (commit 19b); `/claude <item>`, `/undo <id>` (commit 19c);
 - `/goal <note> [agent]`, `/goal resume [guidance]`, `/goal list`, `/review lessons`;
 - `/context`, `/context add <entry>… [--with-code]`, `/context rm <entry>…`, `/context clear`, `/context save <name>`, `/context use <name>`, `/context list`, `/context log`, `/context adopt` (commit 13; below);
 - `/cost`, `/pending`, `/plans`, `/diff <id>`, `/approve <id>`, `/reject <id> <reason>`, `/run <plan>`, `/runs [plan]`, `/lint [project] [--all]`, `/help`, `/quit`.
@@ -297,7 +298,7 @@ Any failure rolls back in reverse. Each undo is armed before its step and tolera
 
 **The API key lives in the macOS Keychain,** through `keyring`: service `daedalus`, account `deepseek`, never in a file. `python -m daedalus.secrets set deepseek` stores it (via `getpass`), and `status` says whether one is present without printing it. `DEEPSEEK_API_KEY` overrides the Keychain, for tests and CI. With no key, `daedalus` exits saying how to set one, before any client exists.
 
-**Agent tools.** Exactly `get_scope`, `list_notes`, `read_note`, `search`, `backlinks`, `list_files`, `read_code`, `propose_note`, `find_precedent`, plus `propose_edit` and `propose_lesson` for `/end`, and `ask_user`: twelve. daedalus-mcp shares the first nine and adds the two context tools and the five plan tools; the agent never has those, since plans and context sets are Claude's. Coder mode has its own sixteen (below). The policy limits `propose_edit` to `CONTEXT.md`, `inbox/`, `questions/`, and existing notes in `decisions/`, `concepts/` and `components/` within the edit scope (rule 5), and `propose_lesson` to the shared `inbox/`. The schemas refuse extra arguments, and none has `source`: the agent code calls `propose_note` with `source="deepseek"`. Tool results are capped at 60,000 characters, with a truncation note. There are at most 12 tool rounds per user turn. Refusals go back to the model as the tool result, naming the rule. Schema errors that `read_note` reports are also shown in the terminal.
+**Agent tools.** Exactly `get_scope`, `list_notes`, `read_note`, `search`, `backlinks`, `list_files`, `read_code`, `propose_note`, `find_precedent`, plus `propose_edit` and `propose_lesson` for `/end`, and `ask_user`: twelve. daedalus-mcp shares the first nine and adds the two context tools, the five plan tools and the two for saved questions; the agent never has those, since plans and context sets are Claude's. Coder mode has its own eighteen (below). The policy limits `propose_edit` to `CONTEXT.md`, `inbox/`, `questions/`, and existing notes in `decisions/`, `concepts/` and `components/` within the edit scope (rule 5), and `propose_lesson` to the shared `inbox/`. The schemas refuse extra arguments, and none has `source`: the agent code calls `propose_note` with `source="deepseek"`. Tool results are capped at 60,000 characters, with a truncation note. There are at most 12 tool rounds per user turn. Refusals go back to the model as the tool result, naming the rule. Schema errors that `read_note` reports are also shown in the terminal.
 
 **Pricing** (`terminal/pricing.py`, one table with `checked: 2026-11-25`). USD per 1M tokens, off-peak; peak is double.
 
@@ -774,7 +775,7 @@ An optional `[context]` table (commit 13) takes `context_soft_cap` (default 60,0
 - Each authorizes `Op.WRITE_CODE` (rules 1, 4, 6; an absolute path is left to the policy, so one into your checkout is rule 6 by name), writes atomically through an `O_NOFOLLOW` directory fd, and re-checks the realpath afterwards, restoring the file if it moved, as apply does. Binary (a NUL byte) and non-UTF-8 content is refused, and an edit keeps the file's mode. Every edit lands in the conversation's in-memory `EditLog`, for 10c's summaries.
 - **`run(argv)`** is 10a's sandboxed runner in the session's worktree. It returns the exit code, duration, timed-out flag, and the last 20,000 characters of stdout and 8,000 of stderr. `repl.log` gets metadata only: the program, the argument count, exit, duration, and output sizes; never the arguments' text or the output.
 
-**The coder profile.** Exactly `get_scope`, `list_notes`, `read_note`, `search`, `backlinks`, `list_files`, `read_code`, `propose_note`, `edit_code`, `write_code`, `delete_code`, `run`, `find_precedent`, `ask`, `tell`, `report_already_satisfied`: sixteen, with its own preamble (block 1 of the system prompt) and its own wording for `read_code` and `list_files`. The chat profile's twelve and daedalus-mcp's sixteen each have an exact-set test.
+**The coder profile.** Exactly `get_scope`, `list_notes`, `read_note`, `search`, `backlinks`, `list_files`, `read_code`, `propose_note`, `edit_code`, `write_code`, `delete_code`, `run`, `find_precedent`, `ask`, `tell`, `write_note`, `edit_note`, `report_already_satisfied`: eighteen, with its own preamble (block 1 of the system prompt) and its own wording for `read_code` and `list_files`. The chat profile's twelve and daedalus-mcp's eighteen each have an exact-set test.
 
 **Coder mode in the REPL.**
 - `/code <slug> [agent]` (`backend` if you don't say) sets `Session.worktree`, `writes` and `can_run` from the role, switches to the coder profile, starts a fresh conversation, and shows `[coding <project> · agent/<slug>] › ` as the prompt. Each `run` prints its exit code, its time, and the last 12 lines of its output.
@@ -906,8 +907,8 @@ An agent at work has two tools for the others (`core.messages`, `terminal.asking
 `app/orchestrator.py`. The orchestrator answers agents from what's already accepted, and puts everything else to Mohamed. Scheduling stays in code; ★ it **doesn't decide design**.
 
 - **It wakes for events, and never polls:** an agent's question, a task done, failed or at a check-in, a plan started, resumed or ended. Events that are waiting together share one turn. ★ **One turn at a time, and Mohamed's message goes before any event turn that hasn't started** (`Lane`).
-- ★ **An event turn never gets the chat.** It's told the plan, its tasks as they stand, its decisions, what happened, and what already waits for him. Its prompt (the `event` profile) is a preamble, `PLAYBOOK.md`, and the "How this agent works" of its role note, with no `CONTEXT.md`. A line about each event turn goes with Mohamed's next message, so it knows what it did.
-- **Its tools**, in the chat and in an event turn: the read tools, `find_precedent`, `act` (16a, unchanged; an event turn can't run the free acts that move his session), and `answer(question, text, basis)`, `escalate(questions, summary, options, item)`, `save_for_claude(question, why)`, `tell(role, text)`, `brief(text)`, `read_messages()`. None changes a task, its limits or its checks, or answers a check-in (`test_nothing_it_calls_changes_a_task_or_answers_a_checkin` calls every one).
+- ★ **An event turn never gets the chat.** It's told the plan, its tasks as they stand, its decisions, what happened, and what already waits for him (an item with no summary comes with its facts). Its prompt (the `event` profile) is a preamble, `PLAYBOOK.md`, and the "How this agent works" of its role note, with no `CONTEXT.md`. A line about each event turn goes with Mohamed's next message, so it knows what it did.
+- **Its tools**, in the chat and in an event turn: the read tools, `find_precedent`, `act` (16a, unchanged; an event turn can't run the free acts that move his session), and `answer(question, text, basis)`, `escalate(questions, summary, options, item)`, `save_for_claude(question, why)`, `tell(role, text)`, `brief(text)`, `read_messages()`, `summarize(item, summary)`, `order(items)`, `write_note` and `edit_note` (commit 19c). None changes a task, its limits or its checks, or answers a check-in (`test_nothing_it_calls_changes_a_task_or_answers_a_checkin` calls every one).
 - ★ **No answer without a basis** (`check_basis`): `plan:<task or heading>`, an accepted decision or practice (`gate.check_basis`), or, for a fact, `file:<path>`. Without one the answer is refused and it's told to escalate.
 - ★ **A question reaches Mohamed whatever happens to it.** An event turn has 60 seconds and the asker waits at most 90. After an error, a stall, silence, or a spent budget, `items.hand_over` makes the question his, in one transaction and with no model.
 - **Budget:** `[agents] orchestrator_budget` in `daedalus.toml`, default $0.25 per plan run, inside the session and daily caps (its calls carry the run id `orchestrator-<plan run>`). Once it's spent, event turns stop, its card says so, and Mohamed can still talk to it.
@@ -917,6 +918,30 @@ An agent at work has two tools for the others (`core.messages`, `terminal.asking
 **"Answered without you"** lists every answer given without him, by the orchestrator or another agent, with its basis. **Correct this** (`/correct <id> <text>`, his alone: it has no act) makes his correction an accepted decision and tells the agent.
 
 While a plan runs, Mohamed can talk to the orchestrator, answer and correct (`status.talk`); the project can't change until it stops. The terminal has no event turns: there, and in `/code`, a question for the orchestrator goes straight to him.
+
+**One list** (commit 19c). Everything that waits for him is an item, of four kinds, each made by the server when its record appears (`waiting.sync` follows the records):
+
+| Kind | Its facts | His buttons |
+|---|---|---|
+| decision | who asked, each exact question, what's held up | the options, his own answer, Ask Claude |
+| shared practice | the run and log it comes from, the whole text to be saved | Keep it (`/promote <proposal>`: applies and accepts it), Don't keep it |
+| merge | tasks done, the final suite's own numbers, files changed, notes written, answers given without him | Merge (`/wt merge`) |
+| check-in | as the check-in's panel | exactly its choices, answered by its id |
+
+- ★ **An item is there at once, with its facts.** The orchestrator's summary (at most 400 characters) comes later or not at all; after 60 seconds the item says "No summary".
+- ★ **The orchestrator can word an item (`summarize`), group questions (`escalate`) and order the list (`order`).** It can't remove an item, answer one, or hide a question that's in one.
+- ★ **A merge item is there only when its plan's run is `done`** and not merged. Lessons are practice items, at most 3 per plan run. A check-in's item lives as long as its prompt.
+
+**Questions for Claude** (commit 19c). **Ask Claude** on a decision (`/claude`, his alone), or the orchestrator's `save_for_claude`, saves it. Claude reads them with `open_questions` and answers with `suggest_answer`; `read_context` and `plan_status` say how many wait. ★ **It's a suggestion**: the item shows it as "Claude suggests", nothing is written and no agent goes on until Mohamed accepts it or writes his own.
+
+## Working notes without a click (commit 19c)
+
+`core/freenotes.py`. The agents, the orchestrator included, write `concepts/`, `components/` and new `logs/` themselves, with `write_note` (a new note, always a draft) and `edit_note` (one exact replacement). ★ **Only the click is gone.** Each write is a queue row applied at once by the same `apply`: `Op.WRITE_NOTE`, the edit scope, the draft and link checks, the stale check, one path-limited commit `agent(<role>): …` with the trailer. A refused one is `failed`, tells the agent why, and never waits for Mohamed.
+- At most 6 writes per task and 8,000 characters per note.
+- ★ **A note with changes that aren't committed is never written over**: Mohamed is editing it.
+- ★ **Never precedent, and marked wherever a model reads it**: "Written by an agent (role), not checked by Mohamed", for as long as the note is exactly what the agent left (`freenotes.mark`).
+- **Undo** (`/undo <id>`, his alone, in the agent's window) puts back what was there before that one write, in one commit of that path. If the note has changed since, nothing is written and he gets the diff.
+- ★ **Claude has none of this**: it proposes, as before.
 
 ## Approving a plan
 

@@ -62,7 +62,7 @@ from daedalus import secrets
 from daedalus.app import acts, commands, describe, frontend, panels, picker, refs, startup, waiting, workspace
 from daedalus.app.orchestrator import Orchestrator
 from daedalus.app.state import App
-from daedalus.core import activity, context, lint, playbook, queue, roles, worktree
+from daedalus.core import activity, context, items, lint, playbook, queue, roles, worktree
 from daedalus.core.ingest import MAX_INPUT_BYTES
 from daedalus.core.registry import SHARED_NAME, RegistryError, load_registry
 from daedalus.core.state import StateError, load_session, set_active
@@ -357,19 +357,27 @@ class WebUI:
         heading = describe.question(panel, prompt, self.server.agent_name(agent))
         shown = self.progress.get((threading.get_ident(), panel))
         facts = describe.checkin_facts(panel, shown) if shown is not None else []
-        request = p.ConfirmRequest(rid, prompt, list(choices), panel, facts, heading, activity.task())
+        # ★ An agent's check-in is in his list with everything else that waits (commit 19c), at once and with its facts.
+        item = items.add(self.server.app.session.active, items.CHECKIN, rid, self.server.app.live_run, activity.task()).id \
+            if panel in ("checkin", "satisfied") and activity.task() else ""
+        request = p.ConfirmRequest(rid, prompt, list(choices), panel, facts, heading, activity.task(), item)
         asked = {"request": request, "agent": agent, "done": done, "answer": None}
         with self._lock:
             if self.server.closing:
                 raise EOFError("the server is stopping")
             self.open[rid] = asked
         self.send(request)
+        if item:
+            self.server.wake_feed()
+            self.server.orchestrator.wake(describe.event_checkin(heading, activity.task()), self.server.app.live_run)
         while not done.wait(0.1):
             if self.server.closing or self.cancelled.is_set():
                 break
         with self._lock:
             answer = asked["answer"]
             del self.open[rid]
+        if item:
+            items.settle(item, "gone" if answer is None else "done")
         self.send(p.ConfirmDone(rid))
         if answer is None:
             raise EOFError("no answer")  # every caller reads this as "no"
@@ -424,6 +432,10 @@ class WebUI:
         with self._lock:
             return [asked["request"] for asked in self.open.values()]
 
+    def listed(self) -> dict[str, p.ConfirmRequest]:
+        """The open questions that are in his list, by id."""
+        return {r.id: r for r in self.open_requests() if r.item}
+
     def asking(self) -> tuple[str | None, ...]:
         """Who asked each open question."""
         with self._lock:
@@ -457,6 +469,7 @@ class Server:
             playbook.seed(self.app.session.registry)
         except Exception as e:  # noqa: BLE001 - the prompt says there's no playbook; the chat still works
             log.warning("couldn't seed %s: %s", playbook.NAME, e)
+        items.drop_checkins()  # nobody is asking them any more; a resume asks again
         self.orchestrator = self.app.orchestrator = Orchestrator(self.app, self.ui.stopping)  # commit 19b
         self.app.running_changed = self.post_status
         self.chatting = False  # a chat turn beside a running plan
@@ -883,8 +896,9 @@ class Server:
     def agents_now(self) -> dict[str, Any]:
         cards_open = len(self.desk.open_cards()) + len(self.desk.waiting)
         found_here = self.lint_found if self.lint_project == self.app.session.active else None
-        shown = html_render.clean_data(waiting.everything(self.app.session))
-        found = workspace.agents(self.app.session, cards=cards_open, questions=self.ui.asking(), items=len(shown["items"]),
+        shown = html_render.clean_data(waiting.everything(self.app.session, self.ui.listed()))
+        found = workspace.agents(self.app.session, cards=cards_open, questions=self.ui.asking(),
+                                 items=len(shown["items"]) - sum(i["kind"] == items.CHECKIN for i in shown["items"]),
                                  lint=found_here, spent=self.orchestrator.out_of_budget())
         return p.Agents(found["project"], found["agents"], found["count"], found["waiting"], found["waiting_text"],
                         describe.BEHIND if activity.behind() is not None else "", shown["items"], shown["without_you"],
@@ -1331,8 +1345,9 @@ class ActionRefused(ValueError):
 _ID = re.compile(r"^[0-9a-z]{4,40}$")
 _SET = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 ACTIONS = ("context_add", "context_rm", "context_use", "context_save", "context_clear", "context_pick",
-           "context_undo", "approve", "reject", "run", "resume", "wt_merge", "wt_drop", "agent_new", "answer", "correct")
-BESIDE = ("answer", "correct")  # these run while a plan does: an agent may be waiting for one
+           "context_undo", "approve", "reject", "run", "resume", "wt_merge", "wt_drop", "agent_new", "answer", "correct",
+           "ask_claude", "undo", "promote")
+BESIDE = ("answer", "correct", "ask_claude", "undo", "promote", "reject")  # these run while a plan does: an agent may be waiting for one
 BESIDE_CARDS = ("answer_question",)
 LIVE_ACTIONS = ("run", "resume")  # their output goes to the chat and the live view, as a typed /run's does
 _REF = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,90}$")
@@ -1443,6 +1458,11 @@ def action_line(server: Server, name: str, args: dict) -> tuple[str, tuple[str, 
                 or any(ord(c) < 32 for c in called):
             raise ActionRefused("name: what the agent is called, at most 40 characters")
         return f"/agent new {called}", None
+    if name in ("ask_claude", "undo", "promote"):  # commit 19c: on an item, or on a note an agent wrote
+        _keys(args, {"id"})
+        if not isinstance(args["id"], str) or not _ID.match(args["id"]):
+            raise ActionRefused("id: what it's about")
+        return f"/{'claude' if name == 'ask_claude' else name} {args['id']}", None
     if name in ("answer", "correct"):  # commit 19b: an item in his list, or an answer given without him
         _keys(args, {"id", "text"})
         text = " ".join(str(args["text"]).split())

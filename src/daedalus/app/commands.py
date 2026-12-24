@@ -21,7 +21,7 @@ from typing import Any, Callable
 
 import yaml
 
-from daedalus.core import accept, activity, context, items, messages, notes, plans, queue, roles, worktree
+from daedalus.core import accept, activity, context, freenotes, items, messages, notes, plans, queue, roles, worktree
 from daedalus.core.apply import apply, diff, is_plan_proposal, pending, reject
 from daedalus.core.goals import GoalError
 from daedalus.core.ingest import ingest
@@ -50,6 +50,8 @@ HELP = """\
 /upload <file>         the same as /add (in the browser, drag files onto the chat)
 /answer <id> <n|text>  answer a design question: its option number, or your own answer in quotes
 /correct <id> <text>   correct an answer given without you: it becomes a decision, and the agent is told
+/claude <id>           save an agent's question for Claude, who can suggest an answer
+/undo <id>             take back one note an agent wrote
 /promote <note> [dir]  accept an inbox draft into the folder its type maps to (e.g. components/)
 /wt new <slug>         a git worktree for the agent, on branch agent/<slug>, from your checkout's HEAD
 /wt list               worktrees: branch, commits ahead, uncommitted changes
@@ -341,12 +343,45 @@ def correct(app: App, a: Args) -> None:
     app.plain(f"accepted {made.decision_ref} (source: human) in commit {made.commit_sha[:7]}; the agent that asked is told")
 
 
+@command("/claude")
+def ask_claude(app: App, a: Args) -> None:
+    """★ Mohamed's (commit 19c). Claude's answer comes back as a suggestion on the same item."""
+    item = a.rest.strip()
+    if not item or " " in item:
+        raise ValueError("usage: /claude <question-id>")
+    if messages.exists(item):
+        item = messages.get(item).item or item
+    if items.get(item).project != app.session.active:
+        raise ValueError(f"{item} isn't a question in {app.session.active}")
+    items.ask_claude(item)
+    app.plain("Saved for Claude. Ask it which questions are waiting, and its suggestion comes back here.")
+
+
+@command("/undo")
+def undo(app: App, a: Args) -> None:
+    """★ Mohamed's (commit 19c): take back one note an agent wrote."""
+    if not a.rest.strip():
+        raise ValueError("usage: /undo <id>")
+    try:
+        w, sha = freenotes.undo(app.session, a.rest.strip())
+    except freenotes.NoteChanged as e:
+        app.plain(e.diff)
+        raise
+    app.plain(f"undid {w.role}'s write to {w.rel_path} in commit {sha[:7]}")
+
+
 @command("/promote")
 def promote(app: App, a: Args) -> None:
     words = a.words
     if not 1 <= len(words) <= 2:
-        raise ValueError("usage: /promote <inbox-note> [folder]")
-    done = accept.promote(app.session, words[0], words[1] if len(words) == 2 else None)
+        raise ValueError("usage: /promote <inbox-note, or a proposal waiting to be one> [folder]")
+    ref = words[0]
+    if p := queue.find(ref):  # a proposed lesson (commit 19c): both steps, one click
+        if p.status == "pending":
+            p = apply(app.session, p.id)
+            app.plain(f"applied {p.id}: {p.vault}:{p.rel_path} in commit {p.commit_sha[:7]}")
+        ref = f"{p.vault}:{p.rel_path}"
+    done = accept.promote(app.session, ref, words[1] if len(words) == 2 else None)
     app.plain(f"promoted {done.source_ref} → {done.target_ref} (status: accepted, source kept) "
               f"in commit {done.commit_sha[:7]}")
 

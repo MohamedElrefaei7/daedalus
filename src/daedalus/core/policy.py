@@ -47,6 +47,8 @@ class Op(Enum):
     WRITE_PLAN = "write_plan"
     USER_ACTION = "user_action"
     WRITE_CODE = "write_code"
+    WRITE_NOTE = "write_note"  # an agent writes a working note without a click (commit 19c)
+    UNDO_NOTE = "undo_note"  # Mohamed takes one back
     CREATE_ROLE = "create_role"  # Mohamed adds an agent (commit 18b); no agent and no proposal has it
 
 
@@ -79,6 +81,9 @@ ACTIVE_VAULT_ALLOW: Mapping[Op, tuple[str, ...]] = {
     Op.USER_ACTION: (
         "goals/", "sources/", "decisions/", "components/", "experiments/", "concepts/", "questions/", "CONTEXT.md",
     ),
+    # ★ Commit 19c: the only places an agent writes with no click. Never what Mohamed decides or accepts.
+    Op.WRITE_NOTE: ("concepts/", "components/", "logs/"),
+    Op.UNDO_NOTE: ("concepts/", "components/", "logs/"),
     Op.CREATE_ROLE: ("agents/",),
 }
 SHARED_ALLOW: Mapping[Op, tuple[str, ...]] = {
@@ -153,6 +158,8 @@ def authorize(path: str | os.PathLike[str], op: Op, session: Session) -> Authori
         may = ", ".join(session.writes) or "none"
         raise PolicyError(6, real, f"{rel} isn't yours to change here; the files you may change: {may}")
 
+    if op is Op.WRITE_NOTE and session.deny_secrets:  # ★ Claude proposes; it never writes
+        raise PolicyError(5, real, "Claude writes no notes: draft it with propose_note, and Mohamed approves it")
     if op is Op.READ and session.deny_secrets:
         hit = secret_match(rel) or secret_match(os.path.basename(raw))  # a symlink named .env counts too
         if hit is not None:
@@ -225,7 +232,7 @@ def _check_area(area: Area, op: Op, rel: str, raw: str, real: str) -> None:
             raise PolicyError(5, real, "roles are Mohamed's: he writes the notes in agents/ himself, in Obsidian"
                               if rel.casefold().startswith("agents/") else "AGENTS.md and templates/ are human-only")
         _allow(5, op, rel, real, ACTIVE_VAULT_ALLOW, "the active vault")
-        if op is Op.CREATE_LOG and (os.path.lexists(raw) or os.path.lexists(real)):
+        if (op is Op.CREATE_LOG or op is Op.WRITE_NOTE and rel.startswith("logs/")) and (os.path.lexists(raw) or os.path.lexists(real)):
             raise PolicyError(5, real, "logs are create-only, and this log already exists")
         if op is Op.CREATE_ROLE and (os.path.lexists(raw) or os.path.lexists(real)):
             raise PolicyError(5, real, "this agent already has a note; change it in Obsidian")

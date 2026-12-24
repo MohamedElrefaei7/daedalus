@@ -48,6 +48,7 @@ from typing import Any, Callable, Protocol
 from daedalus.core import activity, goals, items, messages, queue, roles, tools, worktree
 from daedalus.core.goals import Baseline, Counts, Goal, GoalError
 from daedalus.core.session import Session
+from daedalus.core.vaultio import write_lock
 from daedalus.sandbox import runner as sandbox_runner
 from daedalus.sandbox import venv as venvs
 from daedalus.sandbox.config import load_config
@@ -1170,6 +1171,13 @@ class Loop:
         if not fixed:
             self.ui.say("No lessons: nothing failed and was then fixed in this run.", "dim")
             return []
+        plan_run = state.get("plan_run")
+
+        def room() -> int:  # at most 3 for a whole plan, however many of its tasks learned something
+            return MAX_LESSONS - (len(items.of_plan(plan_run, items.PRACTICE)) if plan_run else 0)
+
+        if room() <= 0:
+            return []
         logs = "\n\n".join(self._read_log(state, i["nn"]) for i in state["iterations"])
         agent = Agent(self.session, self.ds, self.cfg, self.session_id, meter=self.meter, run_id=state["run_id"],
                       run_cap=state["limit_budget"])
@@ -1182,7 +1190,12 @@ class Loop:
         for lesson in parse_lessons(raw)[:MAX_LESSONS]:
             try:
                 content, rel = lesson_note(lesson, state)
-                p = tools.propose_lesson(self.session, rel, content, SOURCE, f"lesson: {_one_line(lesson['title'], 150)}")
+                with write_lock():  # two tasks may end at the same moment
+                    if room() <= 0:
+                        break
+                    p = tools.propose_lesson(self.session, rel, content, SOURCE,
+                                             f"lesson: {_one_line(lesson['title'], 150)}")
+                    items.add(state["project"], items.PRACTICE, p.id, plan_run, state.get("task_id"))
             except (ValueError, KeyError, TypeError, queue.ProposalError, tools.PolicyError) as e:
                 self.ui.say(f"  a lesson wasn't proposed: {e}", "yellow")
                 continue

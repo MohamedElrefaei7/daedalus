@@ -7,7 +7,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "core"))  # test_plans' fixtures live with the core tests
 
-from mcp_helpers import CONTEXT_TOOLS, PLAN_TOOLS, TOOLS, run  # noqa: E402
+from mcp_helpers import CONTEXT_TOOLS, PLAN_TOOLS, QUESTION_TOOLS, TOOLS, run  # noqa: E402
 from mcp_helpers import run as run_  # noqa: E402
 from test_plans import BODY, good, plan_world  # noqa: E402
 
@@ -16,18 +16,18 @@ from daedalus.core import activity, queue  # noqa: E402
 from daedalus.core.apply import reject  # noqa: E402
 
 
-def test_exactly_sixteen_tools_and_none_takes_source(mcp) -> None:
-    """14 through commit 12c, + read_context and where_is (commit 13) = 16."""
+def test_exactly_eighteen_tools_and_none_takes_source(mcp) -> None:
+    """14 through commit 12c, + read_context and where_is (commit 13) = 16, + the two for saved questions (commit 19c)."""
     async def go():
         async with mcp:
             return await mcp.client.list_tools()
 
     tools = run(go())
-    assert {t.name for t in tools} == TOOLS and len(TOOLS) == 16
+    assert {t.name for t in tools} == TOOLS and len(TOOLS) == 18
     assert tuple(t.name for t in tools) == toolset.MCP_NAMES
     for t in tools:
         assert "source" not in t.input_schema.get("properties", {}), t.name
-        if t.name in PLAN_TOOLS | CONTEXT_TOOLS:
+        if t.name in PLAN_TOOLS | CONTEXT_TOOLS | QUESTION_TOOLS:
             assert t.input_schema.get("additionalProperties") is False, t.name
 
 

@@ -27,9 +27,10 @@ from typing import TYPE_CHECKING, Any, Callable, Iterator
 
 from daedalus import toolset
 from daedalus.core import activity, gate, items, messages, planruns, plans, tools
+from daedalus.core import items as store
 from daedalus.core.messages import ORCHESTRATOR, Message, MessageError
 from daedalus.sandbox.config import orchestrator_budget
-from daedalus.terminal.agent import Agent, Events, ToolOutcome, cap_result
+from daedalus.terminal.agent import PARAMETERS, SOURCE, Agent, Events, ToolOutcome, cap_result
 from daedalus.terminal.ledger import CapExceeded
 from daedalus.terminal.meter import Interrupted
 
@@ -43,6 +44,7 @@ log = logging.getLogger("daedalus.orchestrator")
 TURN_S = 60.0  # an event turn past this is cut
 WAIT_S = 90.0  # how long an agent waits for the orchestrator before its question goes to Mohamed
 PLAN_CHARS = 8_000
+FACT_CHARS = 1_500  # of each fact in his list, when it is asked to sum an item up
 DECISION_CHARS = 1_500
 _STR = {"type": "string"}
 
@@ -78,6 +80,13 @@ SPECS = [
           f"done, what's next. At most {items.MAX_BRIEF:,} characters.", ("text",), text=_STR),
     _spec("read_messages", "Reads what the agents asked and told each other in the current plan, what's still open, and what "
           "waits for Mohamed.", ()),
+    _spec("summarize", "Writes your summary of one thing that waits for Mohamed: what it is, what depends on it, what you'd "
+          f"look at first. At most {items.MAX_SUMMARY} characters. The facts from the records stay beside it.",
+          ("item", "summary"), item={**_STR, "description": "the item's id"}, summary=_STR),
+    _spec("order", "Puts the named items first in Mohamed's list, in that order. The others stay, after them.", ("items",),
+          items={"type": "array", "items": _STR}),
+    *({"type": "function", "function": {"name": n, "description": toolset.description(n, SOURCE, "ui"),
+                                        "parameters": PARAMETERS[n]}} for n in ("write_note", "edit_note")),
 ]
 NAMES = tuple(s["function"]["name"] for s in SPECS)
 
@@ -323,7 +332,7 @@ class Orchestrator:
                               run_id=f"orchestrator-{run_id}" if run_id else None,
                               run_cap=orchestrator_budget(session.active_repo) if run_id else None)
                 view = _Timed(app.ui.stream("orchestrator"), self.stopped, time.monotonic() + TURN_S)
-                agent.turn(event_message(session, run_id, batch), view)
+                agent.turn(event_message(session, run_id, batch, self._prompts()), view)
         except _Spent:
             why = describe.ORCHESTRATOR_SPENT
         except CapExceeded as e:
@@ -345,6 +354,10 @@ class Orchestrator:
             if why:
                 self._pass_on(e, why)
         self.app.event_notes.append(describe.event_record([e.text for e in batch], self.did, why))
+
+    def _prompts(self) -> dict[str, Any]:
+        """The check-ins open now, which are in his list too."""
+        return self.app.ui.listed() if hasattr(self.app.ui, "listed") else {}
 
     def session(self, run_id: str | None) -> Any:
         """What an event turn reads: the plan's branch, if there is one. It writes nothing."""
@@ -369,8 +382,8 @@ class Orchestrator:
             return ToolOutcome(name, args, False, f"{name}: missing or unknown argument(s) {', '.join(wrong)}. Allowed: "
                                                   f"{', '.join(spec['properties'])}.")
         try:
-            if name == "tell":  # recorded where the message is stored
-                result = self._tell(**args)
+            if name in ("tell", "write_note", "edit_note"):  # recorded where it's stored
+                result = getattr(self, f"_{name}")(**args)
             else:
                 to = {"answer": args.get("question"), "escalate": messages.MOHAMED, "save_for_claude": "claude"}.get(name)
                 if name == "answer":
@@ -427,10 +440,35 @@ class Orchestrator:
     def _tell(self, role: str, text: str) -> dict[str, Any]:
         run = self._run()
         live = run if run is not None and run.status == "running" else None
-        place = messages.Place(self.app.session.active, ORCHESTRATOR, "", 0, live.id if live else None)
-        m = messages.tell(self.app.session, place, role, text)
+        m = messages.tell(self.app.session, self._place(live), role, text)
         self.did.append(f"told {m.asked} something")
         return {"id": m.id, "to": m.asked, "message": f"{m.asked} reads it at its next turn."}
+
+    def _place(self, live: planruns.PlanRun | None) -> messages.Place:
+        return messages.Place(self.app.session.active, ORCHESTRATOR,
+                              f"orchestrator-{live.id}" if live else self.app.session_id, 0, live.id if live else None)
+
+    def _keep(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
+        run = self._run()
+        out = getattr(toolset, name)(self.app.session, self._place(run if run and run.status == "running" else None), **args)
+        self.did.append(f"wrote {out['note']}")
+        return out
+
+    def _write_note(self, **args: Any) -> dict[str, Any]:
+        return self._keep("write_note", args)
+
+    def _edit_note(self, **args: Any) -> dict[str, Any]:
+        return self._keep("edit_note", args)
+
+    def _summarize(self, item: str, summary: str) -> dict[str, Any]:
+        i = items.summarize(self.app.session.active, item, summary)
+        self.did.append(f"summed up an item ({i.kind})")
+        return {"item": i.id, "message": "Mohamed sees it beside the facts."}
+
+    def _order(self, items: list[str]) -> dict[str, Any]:  # noqa: A002 - the tool's own word for them
+        now = store.order(self.app.session.active, items)
+        self.did.append("put Mohamed's list in order")
+        return {"items": [i.id for i in now]}
 
     def _brief(self, text: str) -> dict[str, Any]:
         run = self._run()
@@ -444,7 +482,7 @@ class Orchestrator:
         project, run = self.app.session.active, self._run()
         rows = messages.of_plan(project, run.id if run else None)
         return {"plan": f"{run.slug}-v{run.version}" if run else None, "messages": [message_view(m) for m in rows],
-                "waiting_for_mohamed": waiting_view(project), "note": messages.UNTRUSTED}
+                "waiting_for_mohamed": waiting_view(self.app.session, self._prompts()), "note": messages.UNTRUSTED}
 
 
 class _Spent(Exception):
@@ -458,13 +496,21 @@ def message_view(m: Message) -> dict[str, Any]:
     return {k: v for k, v in out.items() if v not in (None, [], "")}
 
 
-def waiting_view(project: str) -> list[dict[str, Any]]:
-    return [{"item": i.id, "kind": i.kind, "summary": i.summary,
-             "questions": [{"id": m.id, "from": m.asker, "text": m.text} for m in messages.in_item(i.id)]}
-            for i in items.waiting(project)]
+def waiting_view(session: Any, prompts: dict[str, Any]) -> list[dict[str, Any]]:
+    """His list, as it's told: an item it hasn't summed up comes with its facts, the same ones he sees."""
+    from . import waiting
+
+    out = []
+    for i in waiting.listed(session, prompts):
+        said = {"item": i["id"], "kind": i["kind"], "summary": i["summary"] or None,
+                "questions": [{"id": m.id, "from": m.asker, "text": m.text} for m in messages.in_item(i["id"])]}
+        if not i["summary"]:
+            said["facts"] = [tools_cut(f, FACT_CHARS) for f in i["facts"]]
+        out.append(said)
+    return out
 
 
-def event_message(session: Any, run_id: str | None, batch: list[Event]) -> str:
+def event_message(session: Any, run_id: str | None, batch: list[Event], prompts: dict[str, Any] | None = None) -> str:
     """★ All an event turn knows: the plan, its tasks as they stand, what happened, and the plan's decisions."""
     parts = ["Something happened that you should know about. Do what's needed with your tools, then say in one sentence what "
              "you did. If nothing is needed, say so."]
@@ -489,8 +535,8 @@ def event_message(session: Any, run_id: str | None, batch: list[Event]) -> str:
             parts.append("## Its decisions\n\n" + "\n".join(told))
         if said := items.brief(run_id):
             parts.append(f"## Your summary so far\n\n{said}")
-    if waits := waiting_view(session.active):
-        parts.append("## What already waits for Mohamed\n\n" + json.dumps(waits, ensure_ascii=False, indent=1))
+    if waits := waiting_view(session, prompts or {}):
+        parts.append("## What waits for Mohamed (sum up an item that has no summary)\n\n" + json.dumps(waits, ensure_ascii=False, indent=1))
     asked = [messages.get(e.question) for e in batch if e.question]
     parts.append("## What happened\n\n" + "\n".join(f"- {e.text}" for e in batch))
     if asked:

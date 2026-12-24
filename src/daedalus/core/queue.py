@@ -33,7 +33,7 @@ from contextlib import closing
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Iterable
+from typing import Any, Callable, Iterable
 
 from . import vaultio
 from .errors import (  # re-exported: callers import these from daedalus.core.queue
@@ -275,6 +275,17 @@ _MESSAGE_TABLES = (
         updated_at   TEXT NOT NULL
     )""",
     "CREATE INDEX items_by_project ON items (project, status)",
+    """CREATE TABLE note_writes (        -- a working note an agent wrote without a click (core.freenotes)
+        change_id    TEXT PRIMARY KEY REFERENCES proposals (id),
+        project      TEXT NOT NULL,
+        role         TEXT NOT NULL,
+        run_id       TEXT NOT NULL,     -- what its limit is counted over: a task's run
+        plan_run     TEXT,
+        task         TEXT,
+        after_sha256 TEXT NOT NULL,
+        undone_at    TEXT
+    )""",
+    "CREATE INDEX note_writes_by_run ON note_writes (run_id)",
     "CREATE TABLE briefs (plan_run TEXT PRIMARY KEY, text TEXT NOT NULL, updated_at TEXT NOT NULL)",
     """CREATE TABLE messages (
         id          TEXT PRIMARY KEY,
@@ -539,9 +550,11 @@ def _row(row: tuple) -> Proposal:
 def insert(
     *, vault: str, rel_path: str, kind: str, content: str, source: str, summary: str,
     base_sha256: str | None = None, base_content: str | None = None, supersede: str | None = None,
+    on_insert: Callable[[sqlite3.Connection, str], Any] | None = None,
 ) -> Proposal:
     """Insert a pending proposal. With ``supersede``, that proposal is marked superseded in the same
-    transaction if it's still pending (a plan revision); any other status is left as it is."""
+    transaction if it's still pending (a plan revision); any other status is left as it is. ``on_insert(con, id)`` adds
+    what belongs to it, in that transaction too."""
     if kind not in KINDS:
         raise ValueError(f"kind must be one of {KINDS}")
     size = len(content.encode("utf-8"))
@@ -561,6 +574,8 @@ def insert(
                 if supersede is not None:
                     con.execute("UPDATE proposals SET status = 'superseded', status_reason = ?, updated_at = ? "
                                 "WHERE id = ? AND status = 'pending'", (f"superseded by {pid}", now, supersede))
+                if on_insert is not None:
+                    on_insert(con, pid)
                 con.execute("COMMIT")
             except sqlite3.IntegrityError:
                 con.execute("ROLLBACK")
@@ -570,6 +585,13 @@ def insert(
                 raise
             return get(pid, con)
     raise ProposalError("could not allocate a unique proposal id")
+
+
+def find(change_id: str) -> Proposal | None:
+    try:
+        return get(change_id)
+    except UnknownProposal:
+        return None
 
 
 def get(change_id: str, con: sqlite3.Connection | None = None) -> Proposal:
@@ -657,6 +679,7 @@ def reconcile() -> list[str]:
     _reconciling = True
     try:
         settled = []
+        _drop_unwritten()
         for rec in select(status="applying"):
             try:
                 _reconcile_one(rec)
@@ -673,6 +696,13 @@ def reconcile() -> list[str]:
     finally:
         _reconciling = False
         lock.__exit__(None, None, None)
+
+
+def _drop_unwritten() -> None:
+    """★ An agent's own write that died before it began (commit 19c) never becomes a proposal waiting for Mohamed."""
+    with closing(connect()) as con:
+        con.execute("UPDATE proposals SET status = 'failed', status_reason = ?, updated_at = ? WHERE status = 'pending' "
+                    "AND id IN (SELECT change_id FROM note_writes)", (INTERRUPTED, _now()))
 
 
 def _reconcile_one(rec: Proposal) -> None:

@@ -981,8 +981,18 @@ A plan's tasks run at the same time, each agent in its own copy of the plan's br
 - **Decisions the prompt didn't specify:** a basis is written `plan:<task or heading>`, `file:<path>` or a wikilink. Answers between agents are listed under "Answered without you" too. An event turn has 60 seconds, and an agent waits for it at most 90. Events waiting together share a turn. An event turn can't switch project, open a note or change Claude's set. Mohamed can talk, answer and correct while a plan runs, but the project can't change. In the terminal and in `/code`, questions for the orchestrator go straight to him. A `read_messages` tool, so it can see what agents said.
 - **Breaks, all red and restored:** an answer with no basis, a proposed decision, or a missing note; an answer not listed; a tool that answers a check-in, and one that resets a task's tries; an event turn before his message; two event turns at once; a question lost to an error, a timeout, and an empty budget; a correction not told, and not a decision; the chat sent on an event turn.
 
+### 2026-12-24 — Commit 19c: notes without a click, and one list
+
+- Agents write `concepts/`, `components/` and new `logs/` themselves (`write_note`, `edit_note`), through the same apply as an approved proposal, each with Undo in the agent's window. Path policy rule 5 has two new ops, `WRITE_NOTE` and `UNDO_NOTE`.
+- One list for everything that waits for Mohamed: decisions, lessons to keep, merges and check-ins, each with the server's facts beside the orchestrator's summary.
+- Questions can be saved for Claude (`open_questions`, `suggest_answer` in daedalus-mcp); its answer is a suggestion Mohamed accepts or not.
+- **Found and fixed while testing:** `edit_note` read the note before it took the write lock, so another write landing in between would have been lost.
+- **Decisions the prompt didn't specify:** a working note is always a draft, whatever status the agent gives it. An edit is one exact replacement. The "not checked by Mohamed" mark lasts until the note differs from what the agent wrote. The orchestrator's six writes are counted per plan run, or per session in the chat. A finished plan from before this commit that still isn't merged gets its merge item too. A check-in is an item only while its prompt is open. "Keep it" on a lesson applies and promotes it in one click (two commits). The final suite's counts are now stored for the merge item.
+- **Breaks, all red and restored:** a free write into `decisions/`, `plans/`, `agents/`, a root file and the shared vault; one without the link check, and without the stale check; one over a note Mohamed was editing; a concept taken as precedent; Undo over a later change, and touching another note; an item waiting for its summary; an item dropped, and a grouped question hidden; a summary in place of the facts; an answer reaching one agent of two; a suggestion freeing the agent, and settling the decision; a merge item for a plan that isn't done; Claude writing a note.
+
 ## Key decisions
 
+- ★ **Agents write working notes without a click; what decides, accepts or merges stays Mohamed's** (commit 19c). A free write takes every step an approved one does, is marked unchecked, and can be undone.
 - ★ **The orchestrator answers only from what's accepted, and a question reaches Mohamed whatever happens to it** (commit 19b).
 - ★ **Agents' work meets on the plan's branch, checked together, one at a time; only Mohamed's click takes it to main** (commit 18c).
 - ★ **The workspace draws and decides nothing** (commit 17b): positions come from one layout module, sentences from `describe.py`, and every act goes through the cards, prompts and commands that already existed. Only the orchestrator takes a message, checked on the server.
@@ -1162,11 +1172,10 @@ A plan's tasks run at the same time, each agent in its own copy of the plan's br
 
 The overhaul (commit 17.0; direction in CLAUDE.md, "Where Daedalus is going"), in this order:
 
-1. **19:** the orchestrator, messages between agents, free working notes, and the condensed list for Mohamed.
-2. **20:** the Plans page, with runs and merging inside it, and saved questions for Claude.
-3. **21:** lint fixed by the agents themselves; context chosen from the graph; the old page removed.
-4. **22:** a real project, start to finish.
-5. **Later:** a frontend agent, which needs JavaScript support in the sandbox and in the "done" checks. Also a better graph layout, and possibly agents that move.
+1. **20:** the Plans page, with runs and merging inside it.
+2. **21:** lint fixed by the agents themselves; context chosen from the graph; the old page removed.
+3. **22:** a real project, start to finish.
+4. **Later:** a frontend agent, which needs JavaScript support in the sandbox and in the "done" checks. Also a better graph layout, and possibly agents that move.
 
 ### Carried over
 

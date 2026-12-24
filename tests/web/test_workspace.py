@@ -169,7 +169,7 @@ def test_add_an_agent_makes_its_note_and_opens_it(gworld, fake) -> None:
 def test_deepseek_cant_add_an_agent() -> None:
     from daedalus.app import acts
 
-    assert acts.MOHAMEDS == ("/agent", "/correct")
+    assert acts.MOHAMEDS == ("/agent", "/correct", "/claude", "/undo")
     assert not [a.name for a in acts.ACTS.values() if "/agent" in a.commands or a.name.startswith("agent")]
 
 

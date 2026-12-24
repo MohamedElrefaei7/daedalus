@@ -14,7 +14,7 @@ import logging
 import re
 from typing import Any
 
-from daedalus.core import accept, activity, context, gate, messages, plans, policy, queue, tools
+from daedalus.core import accept, activity, context, freenotes, gate, items, messages, planruns, plans, policy, queue, tools
 from daedalus.core.schema import DESIGN_CATEGORIES
 from daedalus.core.notes import NoteSchemaError
 from daedalus.core.policy import Op, PolicyError, authorize
@@ -38,21 +38,23 @@ CONTEXT_TOOLS = ("read_context", "where_is")
 # outside the active set, and logs every read (in the set or not).
 REASON_TOOLS = ("read_note", "read_code")
 # daedalus-mcp's exact tool set (Claude), in order: sixteen.
-MCP_NAMES = NAMES + CONTEXT_TOOLS + PLAN_TOOLS
+QUESTION_TOOLS = ("open_questions", "suggest_answer")  # what agents asked that was saved for Claude (commit 19c)
+MCP_NAMES = NAMES + CONTEXT_TOOLS + PLAN_TOOLS + QUESTION_TOOLS
 # The terminal agent's (DeepSeek) adds the two /end needs (CONTEXT.md and inbox edits, and lessons), and
 # ask_user, which ends its turn. Claude asks in its own chat, so daedalus-mcp has no ask_user.
 AGENT_NAMES = NAMES + ("propose_edit", "propose_lesson", "ask_user")
 # An agent that works in code (a plan's task, a goal, /code <slug>): the eight read and propose tools, the code tools,
 # find_precedent, and what it can say to the others (commit 19a). ★ No ask_user: only the orchestrator talks to Mohamed.
 # Claude never writes code, so daedalus-mcp has none of these.
-CODER_NAMES = NAMES[:8] + ("edit_code", "write_code", "delete_code", "run", "find_precedent", "ask", "tell",
+CODER_NAMES = NAMES[:8] + ("edit_code", "write_code", "delete_code", "run", "find_precedent", "ask", "tell", "write_note", "edit_note",
                            "report_already_satisfied")
 # ★ An answering call (commit 19a): it reads and it replies. It can't ask, so no circle of agents can wait on each other,
 # and it can't write, run or act, so a question can't make an agent do anything.
 READ_NAMES = NAMES[:7] + ("find_precedent",)
 ANSWER_NAMES = READ_NAMES + ("reply",)
 # The orchestrator's own (commit 19b), in the browser's chat and in its event turns; app.orchestrator runs them.
-ORCHESTRATOR_NAMES = ("answer", "escalate", "save_for_claude", "tell", "brief", "read_messages")
+ORCHESTRATOR_NAMES = ("answer", "escalate", "save_for_claude", "tell", "brief", "read_messages", "summarize", "order",
+                      "write_note", "edit_note")
 CODE_TOOLS = ("edit_code", "write_code", "delete_code", "run")
 
 RUN_STDOUT_CHARS = 20_000  # what the model sees of a run: the end, where pytest puts its summary
@@ -144,7 +146,9 @@ def read_note(s: Session, ref: str, reason: str | None = None,
             raise
 
     match, (note, errors) = tools.open_note(s, ref, strict=False, before=boundary if reader is not None else None)
+    marked = freenotes.mark(match.vault, match.rel_path, note.path.read_bytes())
     out = {
+        **({"unchecked": marked} if marked else {}),  # ★ an agent's own note says so, first
         "vault": match.vault,
         "rel_path": match.rel_path,
         "frontmatter": json_safe(note.frontmatter),
@@ -159,7 +163,15 @@ def read_note(s: Session, ref: str, reason: str | None = None,
 
 def search(s: Session, query: str, limit: int = 20) -> dict[str, Any]:
     hits = tools.search(s, query, max(1, min(limit, MAX_SEARCH)))
-    return {"hits": [h._asdict() for h in hits]}
+    return {"hits": [{**_marked(s, h.vault, h.rel_path), **h._asdict()} for h in hits]}
+
+
+def _marked(s: Session, vault: str, rel_path: str) -> dict[str, str]:
+    try:
+        said = freenotes.mark(vault, rel_path, (s.vault_root(vault) / rel_path).read_bytes())
+    except OSError:
+        said = None
+    return {"unchecked": said} if said else {}
 
 
 def backlinks(s: Session, ref: str) -> dict[str, Any]:
@@ -296,6 +308,21 @@ def tell(s: Session, place: messages.Place | None, to: str, text: str) -> dict[s
     return {"id": m.id, "to": m.asked, "message": f"{m.asked} reads it at its next turn. Go on."}
 
 
+# Working notes with no click (commit 19c).
+
+def write_note(s: Session, place: messages.Place | None, rel_path: str, content: str, summary: str) -> dict[str, Any]:
+    return _written(freenotes.write_note(s, _place(place), rel_path, content, summary))
+
+
+def edit_note(s: Session, place: messages.Place | None, rel_path: str, old: str, new: str, summary: str) -> dict[str, Any]:
+    return _written(freenotes.edit_note(s, _place(place), rel_path, old, new, summary))
+
+
+def _written(w: freenotes.Written) -> dict[str, Any]:
+    return {"note": f"{w.project}:{w.rel_path}", "message": "Written and committed. Mohamed sees it in your window, and can "
+                                                            "undo it."}
+
+
 DONT_KNOW = re.compile(r"^\W*(i|we) (do not|don'?t|don’t) know\b", re.I)
 
 
@@ -360,6 +387,27 @@ def read_runs(s: Session, plan_ref: str | None = None) -> dict[str, Any]:
     from daedalus.terminal import planrun  # the loop's run state; imported late (the loop imports this module)
 
     return planrun.read_runs(s, plan_ref or None)
+
+
+@activity.recorded("open_questions")
+def open_questions(s: Session) -> dict[str, Any]:
+    """★ What's saved for Claude, in the agents' own words, from the records."""
+    out = []
+    for i in items.for_claude(s.active):
+        run = planruns.get(i.plan_run) if i.plan_run else None
+        task = planruns.task(run.id, i.task) if run is not None and i.task else None
+        out.append({"id": i.id, "saved_because": i.claude_why, "plan": f"{run.slug}-v{run.version}" if run else None,
+                    "task": f"{task.task_id}: {task.summary}" if task else None,
+                    "questions": [{"from": m.asker, "task": m.task, "text": m.text, "about": list(m.about)}
+                                  for m in messages.in_item(i.id)],
+                    "your_suggestion": i.suggestion})
+    return {"project": s.active, "questions": out, "note": messages.UNTRUSTED}
+
+
+@activity.recorded("suggest_answer", lambda s, id, text: ("agent", "mohamed"))
+def suggest_answer(s: Session, id: str, text: str) -> dict[str, Any]:
+    i = items.suggest(s.active, id, text)
+    return {"id": i.id, "message": "Mohamed sees it on the question as your suggestion. He decides; nothing is settled yet."}
 
 
 MAX_EVIDENCE = 2000
@@ -528,6 +576,19 @@ DESCRIPTIONS = {
         "Your answer to the question, at most " f"{messages.MAX_ANSWER:,}" " characters. If you don't know, set known to "
         "false and say in a sentence what's missing: the orchestrator gets the question then. It ends your turn."
     ),
+    "write_note": (
+        "Writes a new working note at once, with no approval: in concepts/ (what something is), components/ (what a part of "
+        "the code does; list its files under code:) or logs/ (a record, never changed later). content is the whole note: "
+        "frontmatter as in the vault's template (leave out created; status is always draft; source: {source}), an H1, and "
+        "at least one link, all of which must resolve. "
+        f"At most {freenotes.MAX_CHARS:,} characters, and {freenotes.MAX_WRITES} note writes per task. Write what the next agent would need "
+        "and can't see in the code. Never a decision, a plan or a role: those are Mohamed's, and are refused."
+    ),
+    "edit_note": (
+        "Changes a working note in concepts/ or components/ at once, with no approval: replaces old, which must occur exactly "
+        "once, with new. The body and the link fields may change, never another frontmatter key. Refused while Mohamed has "
+        "uncommitted changes in the note. It counts toward the same limit as write_note."
+    ),
     "propose_edit": (
         "Creates a pending proposal to replace an existing note's whole content; it changes nothing until "
         "Mohamed approves it in the terminal. The proposal records the note's current hash, so if the note "
@@ -626,6 +687,15 @@ DESCRIPTIONS = {
         "paths changed), the last iteration's summary and its log note, and any question or check-in. plan_ref is "
         "optional (the slug, a proposal id, or <slug>-v<N>); without it, the project's most recent plan run. At "
         "most 12,000 characters: the oldest iteration summaries are trimmed first, and the result says so."
+    ),
+    "open_questions": (
+        "Read-only. The questions agents asked while building a plan that were saved for you, and still wait for Mohamed: "
+        "each with its plan, its task, the agents' own words, why it was saved, and your suggestion if you gave one."
+    ),
+    "suggest_answer": (
+        "Suggests an answer to one of open_questions' questions, by its id, at most 1,000 characters. It's only a suggestion: "
+        "Mohamed sees it on the question as yours, and accepts it or writes his own. The agents wait until he does. "
+        "Suggesting again replaces your last one."
     ),
     "list_plans": (
         "Read-only. The active project's plans: pending ones (id, slug, version, task count, each decision marked "

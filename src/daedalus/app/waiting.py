@@ -8,10 +8,13 @@ field beside them, labelled as its words, and nothing it writes reaches the fact
 from __future__ import annotations
 
 import re
+import subprocess
+from functools import lru_cache
+from pathlib import Path
 from datetime import datetime, timezone
 from typing import Any
 
-from daedalus.core import items, messages, planruns, roles
+from daedalus.core import freenotes, items, messages, notes, planruns, queue, roles
 from daedalus.core.items import Item
 from daedalus.core.messages import Message
 from daedalus.core.session import Session
@@ -44,7 +47,7 @@ def held_up(session: Session, asked: list[Message]) -> list[str]:
             more = [t.id for t in tasks if t.id not in out and any(a in out for a in t.after)]
             out |= dict.fromkeys(more)
             grew = bool(more)
-    return list(out)
+    return sorted(out, key=lambda t: (len(t), t))
 
 
 def _decision(session: Session, i: Item, names: dict[str, str]) -> dict[str, Any]:
@@ -55,27 +58,96 @@ def _decision(session: Session, i: Item, names: dict[str, str]) -> dict[str, Any
     if held := held_up(session, asked):
         facts.append(describe.held_up(held))
     who = list(dict.fromkeys(names.get(m.asker, m.asker) for m in asked))
+    # ★ What Claude says is its suggestion, labelled so. Only Mohamed's click makes it the answer.
+    buttons = [_button("Use Claude's answer", "answer", id=i.id, text=i.suggestion)] if i.suggestion else \
+        [] if i.claude_why else [_button("Ask Claude", "ask_claude", id=i.id)]
     return {"heading": describe.decision_heading(who), "facts": facts, "options": list(i.options), "field": True,
-            "buttons": []}
+            "buttons": buttons, "claude": i.suggestion or "",
+            "claude_note": describe.CLAUDE_ASKED if i.claude_why and not i.suggestion else ""}
 
 
-VIEWS = {items.DECISION: _decision}
+def _button(label: str, name: str, **args: Any) -> dict[str, Any]:
+    return {"label": label, "name": name, "args": args}
 
 
-def view(session: Session, i: Item, names: dict[str, str]) -> dict[str, Any]:
+def _practice(session: Session, i: Item, names: dict[str, str]) -> dict[str, Any]:
+    p = queue.get(i.ref)
+    raw, body = notes.split_frontmatter(p.content)
+    fm = notes.load_frontmatter(raw or "")[0]
+    run = planruns.get(i.plan_run) if i.plan_run else None
+    where = f"the plan {run.slug}-v{run.version}, {i.task}" if run is not None else "a goal"
+    return {"heading": describe.PRACTICE_HEADING, "options": [], "field": False,
+            "facts": describe.practice_facts(where, next(iter(fm.get("project_refs") or []), None),
+                                             list(fm.get("applies_to") or []), body),
+            "buttons": [_button("Keep it", "promote", id=p.id),
+                        _button("Don't keep it", "reject", plan=p.id, reason="Mohamed didn't want to keep it")]}
+
+
+@lru_cache(maxsize=64)
+def _stat(repo: Path, branch: str, _updated: str) -> str:
+    done = subprocess.run(["git", "-C", str(repo), "diff", "--stat", f"HEAD...{branch}"], capture_output=True, text=True)
+    return done.stdout.rstrip() if done.returncode == 0 else f"can't be read: {done.stderr.strip()[:200]}"
+
+
+def _merge(session: Session, i: Item, names: dict[str, str]) -> dict[str, Any]:
+    run = planruns.get(i.ref)
+    written = [w.rel_path for w in freenotes.in_plan(run.id) if not w.undone_at]
+    answered = sum(m.plan_run == run.id for m in messages.without_mohamed(session.active))
+    return {"heading": describe.MERGE_HEADING.format(plan=f"{run.slug}-v{run.version}"), "options": [], "field": False,
+            "facts": describe.merge_facts(planruns.tasks(run.id), run.stop_text,
+                                          _stat(session.active_repo, run.branch, run.updated_at),
+                                          list(dict.fromkeys(written)), answered),
+            "buttons": [_button("Merge", "wt_merge", slug=run.wt_slug)]}
+
+
+VIEWS = {items.DECISION: _decision, items.PRACTICE: _practice, items.MERGE: _merge}
+
+
+def _checkin(i: Item, prompts: dict[str, Any]) -> dict[str, Any]:
+    """The loop's own question, exactly as it was asked: its facts, and its choices, answered by its id."""
+    q = prompts[i.ref]
+    return {"heading": q.heading, "facts": list(q.facts), "options": [], "field": False, "buttons": [],
+            "confirm": {"id": q.id, "panel": q.panel, "choices": list(q.choices)}}
+
+
+def sync(session: Session) -> None:
+    """★ The list follows the records, whatever any model did: a finished plan that isn't merged has its item, and an
+    item whose record is settled goes."""
+    runs = {r.id: r for r in planruns.runs(session.active)}
+    for r in runs.values():
+        if mergeable(r):
+            items.add(session.active, items.MERGE, r.id, r.id)
+    for i in items.waiting(session.active):
+        if i.kind == items.MERGE and not ((r := runs.get(i.ref)) and mergeable(r)):
+            items.settle(i.id, "done" if r is not None and r.closed else "gone")
+        elif i.kind == items.PRACTICE:
+            p = queue.get(i.ref)
+            if p.status != "pending" and not (p.status == "applied" and (session.registry.shared / p.rel_path).exists()):
+                items.settle(i.id)
+
+
+def mergeable(run: planruns.PlanRun) -> bool:
+    """★ Done, and never before."""
+    return run.status == "done" and not run.closed and Path(run.worktree_path).is_dir()
+
+
+def view(session: Session, i: Item, names: dict[str, str], prompts: dict[str, Any]) -> dict[str, Any]:
     late = _age(i.created_at) > SUMMARY_S
     return {"id": i.id, "kind": i.kind, "label": describe.KIND_LABELS[i.kind], "summary": i.summary or "",
             "summary_note": "" if i.summary else describe.SUMMARY_NONE if late else describe.SUMMARY_WRITING,
-            **VIEWS[i.kind](session, i, names)}
+            **(_checkin(i, prompts) if i.kind == items.CHECKIN else VIEWS[i.kind](session, i, names))}
 
 
 def _names(session: Session) -> dict[str, str]:
     return {r.slug: r.name for r in roles.load(session)}
 
 
-def listed(session: Session) -> list[dict[str, Any]]:
-    names = _names(session)
-    return [view(session, i, names) for i in items.waiting(session.active)]
+def listed(session: Session, prompts: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    """``prompts``: the check-ins open in this process, by id."""
+    sync(session)
+    names, prompts = _names(session), prompts or {}
+    return [view(session, i, names, prompts) for i in items.waiting(session.active)
+            if i.kind != items.CHECKIN or i.ref in prompts]
 
 
 def _basis_ref(session: Session, basis: str, kind: str | None) -> str | None:
@@ -101,5 +173,5 @@ def brief(session: Session) -> str:
     return items.brief(run.id) if run is not None else ""
 
 
-def everything(session: Session) -> dict[str, Any]:
-    return {"items": listed(session), "without_you": without_you(session), "brief": brief(session)}
+def everything(session: Session, prompts: dict[str, Any] | None = None) -> dict[str, Any]:
+    return {"items": listed(session, prompts), "without_you": without_you(session), "brief": brief(session)}

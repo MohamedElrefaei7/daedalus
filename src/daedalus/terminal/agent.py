@@ -104,6 +104,17 @@ PARAMETERS: dict[str, dict[str, Any]] = {
         "answer": {**_STR, "description": "the answer, or what's missing"},
         "known": {"type": "boolean", "description": "false if you don't know"},
     }, "required": ["answer", "known"]},
+    "write_note": {"type": "object", "properties": {
+        "rel_path": {**_STR, "description": "the new note, e.g. 'components/parser.md'"},
+        "content": {**_STR, "description": "the whole note, frontmatter included"},
+        "summary": {**_STR, "description": "one line, at most 200 characters"},
+    }, "required": ["rel_path", "content", "summary"]},
+    "edit_note": {"type": "object", "properties": {
+        "rel_path": {**_STR, "description": "the note to change"},
+        "old": {**_STR, "description": "text that occurs exactly once in the note"},
+        "new": {**_STR, "description": "what it becomes"},
+        "summary": {**_STR, "description": "one line, at most 200 characters"},
+    }, "required": ["rel_path", "old", "new", "summary"]},
     "propose_edit": {"type": "object", "properties": {
         "rel_path": {**_STR, "description": "the note to replace, e.g. 'CONTEXT.md', 'inbox/idea.md' or "
                                             "'decisions/storage-engine.md'"},
@@ -197,7 +208,7 @@ def call_tool(session: Session, name: str, args: dict[str, Any],
     client = "browser" if profile in ("ui", "event") else "terminal"
     if name == "report_already_satisfied":
         return toolset.report_already_satisfied(session, args["evidence"], allowed=claims)
-    if name in ("ask", "tell"):
+    if name in ("ask", "tell", "write_note", "edit_note"):
         return getattr(toolset, name)(session, place, **args)
     if name == "reply":
         return toolset.reply(session, args["answer"], args["known"], to=place.asker if place else "")
@@ -277,7 +288,7 @@ def tool_label(name: str, args: dict[str, Any]) -> str:
     """The one-line form shown in the terminal: → read_note shared:practices/red-test-first.md"""
     main = {"read_note": "ref", "backlinks": "ref", "search": "query", "list_files": "subdir",
             "read_code": "rel_path", "list_notes": "folder", "edit_code": "rel_path", "write_code": "rel_path",
-            "delete_code": "rel_path", "ask": "to", "tell": "to"}.get(name)
+            "delete_code": "rel_path", "ask": "to", "tell": "to", "write_note": "rel_path", "edit_note": "rel_path"}.get(name)
     if name == "run":
         argv = args.get("argv") or []
         return f"→ run {' '.join(str(a) for a in argv)}".rstrip()

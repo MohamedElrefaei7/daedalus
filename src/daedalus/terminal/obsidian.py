@@ -31,7 +31,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
-from daedalus.core import tools
+from daedalus.core import freenotes, tools
 from daedalus.core.notes import Note
 from daedalus.core.policy import Op, PolicyError, authorize
 from daedalus.core.registry import SHARED_NAME, Registry
@@ -307,6 +307,8 @@ def attachment(here: Here) -> str:
     longest = max((len(run) for run in _backtick_runs(text)), default=0)
     fence = "`" * max(3, longest + 1)  # longer than any fence inside the note
     body = text if text.endswith("\n") else text + "\n"
+    said = freenotes.mark(here.vault, here.rel_path, here.text)  # the whole note, before any cut
+    body = f"[{said}]\n{body}" if said else body
     return f"{here.ref} (the note open in Obsidian, attached with /here):\n{fence}markdown\n{body}{fence}{note}"
 
 

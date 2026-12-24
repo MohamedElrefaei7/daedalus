@@ -4,7 +4,7 @@ Every agent reads this file first, before any other note in the vault.
 
 ## 1. Purpose
 
-This vault is the project's knowledge graph. Agents read it before acting. Agents propose changes and never apply them: the table below says where each writer may write, and everything else waits for the human.
+This vault is the project's knowledge graph. Agents read it before acting. The agents keep working notes in it themselves: what a part of the code does, what a term means, what they tried. Everything that decides something waits for the human. The table below says where each writer may write.
 
 ## 2. Folders and who writes them
 
@@ -15,10 +15,11 @@ This vault is the project's knowledge graph. Agents read it before acting. Agent
 | `agents/` | One note per agent: what it owns and how it works | Human only |
 | `goals/` | One note per goal with a done-condition and caps | Human, or a run of an approved plan |
 | `sources/` | Uploaded documents as markdown | Uploads only, added by the human |
-| `logs/` | One summary per agent iteration | Agents, create-only |
+| `logs/` | One summary per agent iteration, and what an agent tried | Agents, create-only |
 | `inbox/` | Drafts awaiting review | Agents and Claude |
 | `questions/` | Design questions waiting on the human | Agents |
-| `decisions/`, `components/`, `concepts/` | Accepted notes | Human, by promoting from `inbox/`. Agents may propose edits to existing ones: body and links only, never a decision's title or `## Decision` section |
+| `components/`, `concepts/` | Working notes: what a part of the code does, what a term means | Agents, at once: new notes, and the body and links of existing ones. The human can undo each write. Claude proposes |
+| `decisions/` | What the human decided | Human. Agents may propose edits to existing ones: body and links only, never the title or the `## Decision` section |
 | `experiments/` | Accepted notes | Human, by promoting from `inbox/` |
 | `plans/` | Plans from Claude, every version kept | Claude via daedalus-mcp; human approves |
 | `templates/` | One template per note type | Human only |
@@ -59,6 +60,8 @@ A design choice in one of these categories needs precedent before an agent acts 
 Precedent is an accepted note in this project's `decisions/`, or an accepted practice in the shared vault's `practices/`, and nothing else. A draft or proposed note doesn't count, nor does a note in any other folder, nor another project's decisions: to make one apply everywhere, promote it to a shared practice. Cite precedent by linking it: a decision in `related`, a practice in `shared_refs`.
 
 Look for precedent with `find_precedent`. With none, don't decide it. An agent working on a task asks the orchestrator with `ask`; the orchestrator asks the human. Stop until the answer comes. The human's answer becomes an accepted decision, which is precedent from then on.
+
+A note in `components/` or `concepts/` is never precedent. One an agent wrote is marked "not checked by Mohamed" wherever an agent reads it, until he changes it.
 
 ## 5. Linking
 

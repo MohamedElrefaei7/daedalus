@@ -235,6 +235,11 @@ def is_tracked(repo: Path, rel: str) -> bool:
         return False
 
 
+def has_changes(repo: Path, rel: str) -> bool:
+    """Whether what's on disk or staged at ``rel`` isn't what HEAD has, a file git doesn't know included."""
+    return bool(git(repo, "status", "--porcelain", "--untracked-files=all", "--ignored", "--", rel).strip())
+
+
 def in_head(repo: Path, rel: str) -> bool:
     if head_or_none(repo) is None:
         return False

@@ -11,7 +11,7 @@ import { createAnswered, createItems } from "./items.js";
 import { initDrawer } from "./drawer.js";
 import { createFeed } from "./feed.js";
 import { createGraph, symbol } from "./graph.js";
-import { createLog } from "./windows.js";
+import { atBottom, createLog } from "./windows.js";
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => {
@@ -37,7 +37,8 @@ const questions = createQuestions(document, (m) => send(m)); // what agents wait
 let adding = null; // the agent being added: {id, said}
 const cards = new Map(); // unanswered action cards, by id
 const act = (name, args) => { if (can().live) send({ type: "action", id: `w${Date.now()}`, name, args }); };
-const items = createItems(document, $("items"), act); // the list that waits for him
+const items = createItems(document, $("items"), act,
+  (id, answer) => { if (can().live) send({ type: "confirm_response", id, answer }); }); // the list that waits for him
 const answered = createAnswered(document, $("answered-list"), { act, openNote: (ref) => openNote(ref) });
 const can = () => controls({ role, ended, busy, talk });
 
@@ -235,11 +236,13 @@ function showAgents(m) {
     c.state.className = a.tone;
   }
   $("waiting-title").textContent = m.waiting_text;
+  const end = atBottom($("log")); // the list above it changes its height, so it would stop following
   items.update(m.items);
   answered.update(m.without_you);
   $("answered-title").textContent = `Answered without you (${m.without_you.length})`;
   $("brief").textContent = m.brief;
   showExtras();
+  if (end) $("log").scrollTop = $("log").scrollHeight;
   document.title = titleWithBadge(`daedalus · ${project}`, document.hidden && m.waiting > 0);
   graph.setAgents(agents);
 }
@@ -249,6 +252,8 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden && pr
 const win = $("window");
 const log = createLog({
   doc: document, log: $("log"),
+  onUndo: (id) => { if (can().live) send({ type: "action", id: `undo-${id}`, name: "undo", args: { id } }); },
+  onNote: (ref) => openNote(ref),
   fetchEntries: (agent, at) => api(`/api/transcript?agent=${encodeURIComponent(agent)}&event=${at.event}&row=${at.row}`),
 });
 
@@ -352,6 +357,7 @@ function onDrafts(m) {
 }
 
 function onConfirm(m) {
+  if (m.item) return; // it's in the list
   $("waiting-list").prepend(questions.add(m));
   setEnabled();
 }
@@ -430,7 +436,10 @@ const handlers = {
   },
   action_done: (m) => {
     if (adding && adding.id === m.id) adding.said.textContent = textOf(m.html);
-    else if (!m.ok) aside(textOf(m.html));
+    else if (m.id.startsWith("undo-")) {
+      log.append(el("div", "aside", textOf(m.html))); // in the window it was pressed in, with the diff if it couldn't
+      log.refresh();
+    } else if (!m.ok) aside(textOf(m.html));
     adding = null;
   },
   notice: (m) => {

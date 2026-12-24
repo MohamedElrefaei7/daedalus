@@ -12,7 +12,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
-from daedalus.core import activity, messages, planruns, roles, tools
+from daedalus.core import activity, freenotes, messages, planruns, roles, tools
 from daedalus.core.goals import GoalError
 from daedalus.core.messages import Message
 from daedalus.core.session import Session
@@ -89,7 +89,9 @@ def named(session: Session, about: tuple[str, ...]) -> str:
         try:
             if messages.is_note(ref):
                 _, (note, _errors) = tools.open_note(session, ref, strict=False)
-                text = note.body
+                vault, _, rel = ref.partition(":")
+                said = freenotes.mark(vault, rel, note.path.read_bytes())
+                text = (f"[{said}]\n" if said else "") + note.body
             else:
                 text = tools.read_code(session, ref).text
         except (tools.PolicyError, tools.RefError, tools.ReadError) as e:

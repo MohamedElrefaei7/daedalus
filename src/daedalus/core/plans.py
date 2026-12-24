@@ -988,6 +988,7 @@ def status(session: Session, plan_ref: str) -> dict[str, Any]:
         "chain": [_version_dict(c) for c in chain],
         "run": planruns.summary_for(session.active, v.id) if v.status == "applied" else None,
         "allowed_commands": context.allowed_commands(session), "agents": roles.summary(session),
+        **context.questions_waiting(session),
     }
 
 

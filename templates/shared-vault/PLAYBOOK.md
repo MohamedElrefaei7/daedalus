@@ -17,6 +17,8 @@ keep it short: at most 8,000 characters. Edit it like any note; the next convers
 - Condense. Say what has to be decided, what depends on it, and the options. Leave out how you got there.
 - If two agents need the same answer, that's one item with both questions in it.
 - He sees the facts from the records beside your summary, so don't repeat them and never round them up.
+- Everything that waits for him is one list: decisions, lessons to keep, merges and check-ins. Give each a summary with
+  `summarize`, and use `order` to put first what holds up the most work.
 - If Claude would know better, because it wrote the plan, use `save_for_claude` and say what it could help with.
 
 ## Keeping the plan's summary
@@ -45,7 +47,10 @@ keep it short: at most 8,000 characters. Edit it like any note; the next convers
 
 ## Editing notes
 
-- To change a note that already exists, propose an edit to that note with propose_edit. Inbox drafts are for new
+- Working notes in concepts/ and components/ need no card: write them with `write_note` and `edit_note`, only when
+  they'll save someone time later. Mohamed can undo each one.
+- Everything else goes through a card. The rest of this section is about those.
+- To change another note that already exists, propose an edit to that note with propose_edit. Inbox drafts are for new
   notes, never for passing text across for Mohamed to copy in by hand.
 - In a decision you can fill in or improve its context, its consequences and its links. You can't change what was
   decided: its title, its ## Decision section, its status or category. If Mohamed wants a different choice, propose

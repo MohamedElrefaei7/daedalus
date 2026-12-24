@@ -26,7 +26,7 @@ from test_plans import BODY, good, plan_world  # noqa: E402
 
 from daedalus import activity_cli, toolset  # noqa: E402
 from daedalus.app import picker  # noqa: E402
-from daedalus.core import activity, messages, planruns  # noqa: E402
+from daedalus.core import activity, items, messages, planruns  # noqa: E402
 from daedalus.mcp_server import build_server  # noqa: E402
 from daedalus.terminal.agent import PROFILES, Agent  # noqa: E402
 from daedalus.terminal.config import Config  # noqa: E402
@@ -61,6 +61,8 @@ CLAUDE = {
     "plan_status": ({"plan_ref": "ready"}, ("read", "plan", "ready")),
     "list_plans": ({}, ("read", "folder", "alpha:plans/")),
     "read_runs": ({}, ("read", "folder", "alpha:plans/")),
+    "open_questions": ({}, ("read", None, None)),
+    "suggest_answer": ({"id": "nope", "text": "SQLite"}, ("ask", "agent", "mohamed")),
 }
 CHAT = {
     **SHARED,
@@ -69,7 +71,17 @@ CHAT = {
     "propose_lesson": ({"rel_path": "x.md", "content": IDEA, "summary": "x"}, ("write", "note", "shared:inbox/x.md")),
     "ask_user": (QUESTION, ("ask", "agent", "mohamed")),
 }
+CONCEPT = ("---\ntype: concept\nstatus: draft\nrelated: [\"[[storage-engine]]\"]\nshared_refs: []\nproject_refs: []\n"
+           "source: deepseek\n---\n# Rows\n\nOne row per reading.\n")
+NOTES = {
+    "write_note": ({"rel_path": "concepts/rows.md", "content": CONCEPT, "summary": "what a row is"},
+                   ("write", "note", "alpha:concepts/rows.md")),
+    "edit_note": ({"rel_path": "components/usgs-fetcher.md", "old": "# USGS fetcher", "new": "# USGS fetcher\n\nReads the feed.",
+                   "summary": "x"},
+                  ("write", "note", "alpha:components/usgs-fetcher.md")),
+}
 CODER = {
+    **NOTES,
     **{k: v for k, v in SHARED.items()},
     "edit_code": ({"rel_path": "src/mathx.py", "old": "a + b", "new": "b + a"}, ("write", "file", "src/mathx.py")),
     "write_code": ({"rel_path": "src/new.py", "content": "X = 1\n"}, ("write", "file", "src/new.py")),
@@ -80,8 +92,12 @@ CODER = {
     "report_already_satisfied": ({"evidence": "it passes"}, ("state", None, None)),
 }
 ASKED = "00000000000000000000aq"  # the question the orchestrator's tools are about
+ITEM = "00000000000000000000it"
 UI_TOOLS = {
-    **CHAT, "act": ({"command": "lint", "args": {}}, ("state", "command", "lint")),
+    **CHAT, **NOTES,
+    "summarize": ({"item": ITEM, "summary": "Which database?"}, ("state", None, None)),
+    "order": ({"items": [ITEM]}, ("state", None, None)),
+    "act": ({"command": "lint", "args": {}}, ("state", "command", "lint")),
     "answer": ({"question": ASKED, "text": "SQLite", "basis": "[[storage-engine]]"}, ("answer", "agent", "backend")),
     "escalate": ({"questions": [ASKED], "summary": "Which?"}, ("ask", "agent", "mohamed")),
     "save_for_claude": ({"question": ASKED, "why": "it planned this"}, ("ask", "agent", "claude")),
@@ -199,7 +215,7 @@ def test_every_browser_tool_is_recorded(pw, fake, tool) -> None:
             if tool == "brief":
                 planruns.create(plan_change_id="p", project="alpha", slug="s", version=1, branch="b", worktree_path="/w",
                                 wt_slug="w", task_rows=[])
-        args = json.loads(json.dumps(args).replace(ASKED, m.id))
+        args = json.loads(json.dumps(args).replace(ASKED, m.id).replace(ITEM, items.add("alpha", items.MERGE, "p").id))
     fake.responses += [reply_chunks(tool_calls=[{"name": tool, "args": args}]), reply_chunks("done")]
     alone(srv.app.ask, "go")
     check(tool, "orchestrator", want)

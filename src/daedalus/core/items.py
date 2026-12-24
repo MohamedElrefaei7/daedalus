@@ -168,6 +168,77 @@ def save_for_claude(item: str, why: str) -> Item:
     return get(item)
 
 
+def ask_claude(item: str) -> Item:
+    """Mohamed's own Ask Claude."""
+    return save_for_claude(item, "Mohamed would like your suggestion.")
+
+
+def for_claude(project: str) -> list[Item]:
+    """What's saved for Claude and still waits for Mohamed."""
+    return [i for i in waiting(project) if i.kind == DECISION and i.claude_why]
+
+
+def unanswered_by_claude(project: str) -> int:
+    return sum(i.suggestion is None for i in for_claude(project))
+
+
+def suggest(project: str, item: str, text: str) -> Item:
+    """★ Claude's answer is only a suggestion on the item: it settles nothing, writes no decision, and frees no agent."""
+    text = messages._text(text, "the suggestion")
+    if item not in {i.id for i in for_claude(project)}:
+        raise MessageError(f"no question {item!r} is waiting for you in {project}; open_questions lists them")
+    now = activity.now()
+    with closing(queue.connect()) as con:
+        con.execute("UPDATE items SET suggestion = ?, suggested_at = ?, updated_at = ? WHERE id = ?", (text, now, now, item))
+    return get(item)
+
+
+# The other three kinds: each stands for one record, its ``ref`` -------------------------------------------------
+
+def add(project: str, kind: str, ref: str, plan_run: str | None = None, task: str | None = None) -> Item:
+    """★ One item per record, ever: adding it again gives the one there is, settled or not."""
+    def go(con: Any) -> str:
+        had = _rows("project = ? AND kind = ? AND ref = ?", (project, kind, ref), con)
+        return had[0].id if had else _add(con, project, kind, plan_run, task, ref)
+    return get(_transaction(go))
+
+
+def of_plan(plan_run: str, kind: str) -> list[Item]:
+    return _rows("plan_run = ? AND kind = ?", (plan_run, kind))
+
+
+def drop_checkins() -> None:
+    """A check-in that was open when its process ended: the task is stopped there, and asks again when it resumes."""
+    with closing(queue.connect()) as con:
+        con.execute("UPDATE items SET status = 'gone', updated_at = ? WHERE kind = 'checkin' AND status = 'open'",
+                    (activity.now(),))
+
+
+# Its words and its place: all the orchestrator can change ---------------------------------------------------------
+
+def summarize(project: str, item: str, summary: str) -> Item:
+    text = messages._text(summary, "the summary", MAX_SUMMARY)
+    if get(item).project != project or not get(item).open:
+        raise MessageError(f"{item} isn't waiting for Mohamed")
+    with closing(queue.connect()) as con:
+        con.execute("UPDATE items SET summary = ?, updated_at = ? WHERE id = ?", (text, activity.now(), item))
+    return get(item)
+
+
+def order(project: str, first: list[str]) -> list[Item]:
+    """The named items first, in that order; ★ every other one stays, after them."""
+    now = [i.id for i in waiting(project)]
+    if not isinstance(first, list) or not first or set(map(str, first)) - set(now):
+        raise MessageError(f"items lists what's waiting, by id: {', '.join(now) or 'nothing is'}")
+    first = list(dict.fromkeys(first))
+
+    def go(con: Any) -> None:
+        for n, i in enumerate([*first, *(i for i in now if i not in first)]):
+            con.execute("UPDATE items SET position = ? WHERE id = ?", (n, i))
+    _transaction(go)
+    return waiting(project)
+
+
 # The orchestrator's current summary of a plan ------------------------------------------------------------------
 
 def set_brief(plan_run: str, text: str) -> None:

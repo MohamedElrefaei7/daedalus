@@ -103,7 +103,7 @@ dialog[open] { display: flex; flex-direction: column; }
 .head b { font: 15px Michroma, sans-serif; }
 .head span { display: block; font-size: 14px; }
 #window-close { min-width: 44px; min-height: 44px; text-align: center; font-size: 20px; border-radius: 8px; }
-#log { flex: 1; overflow: auto; padding: 16px; font: 14px/1.55 ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+#log { flex: 1 0 120px; min-height: 0; overflow: auto; padding: 16px; font: 14px/1.55 ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
 #log > div { margin-bottom: 12px; }
 #log div { overflow-wrap: anywhere; white-space: pre-wrap; }
 .did::before { content: "● "; color: var(--c); }
@@ -118,7 +118,7 @@ dialog[open] { display: flex; flex-direction: column; }
 .empty { color: var(--dim); }
 .empty:not(:only-child) { display: none; }
 
-#waiting { flex: none; max-height: 70%; overflow: auto; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+#waiting { flex: 0 1 auto; min-height: 0; overflow: auto; padding: 12px 16px; border-bottom: 1px solid var(--line); }
 #waiting h3 { margin: 0 0 6px; font-size: 15px; }
 .card, .question, .item, .answered { padding: 10px 0; border-top: 1px solid var(--line); }
 .card-heading { font-weight: 600; }
@@ -126,20 +126,21 @@ dialog[open] { display: flex; flex-direction: column; }
 .card-facts { margin: 4px 0 8px; padding-inline-start: 20px; }
 .card-facts li, .fact { white-space: pre-wrap; overflow-wrap: anywhere; }
 .fact { max-height: 150px; overflow: auto; }
+.item .fact { max-height: none; } /* the list scrolls, once */
 .card-control { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
 .card-buttons, .card-reject, .choices { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .card button, .question button, .item button, .answered button { border: 1px solid var(--dim); border-radius: 8px; padding: 6px 14px; min-height: 38px; }
 .card .card-do, .question button:first-child, .item form button, .answered form button { background: var(--ink); color: var(--bg); }
 .item-kind, .item-part { font-size: 13px; color: var(--dim); }
-.item-says, .item-facts { margin-top: 8px; }
+.item-says, .item-facts, .item-claude:not(:empty) { margin-top: 8px; }
 .item input, .answered input { flex: 1 1 220px; min-width: 0; }
 .answered .linkish { display: block; border: 0; padding: 4px 0; text-align: start; text-decoration: underline; color: var(--dim); }
 #brief { flex: none; max-height: 20%; overflow: auto; margin: 0; padding: 12px 16px; white-space: pre-wrap; border-bottom: 1px solid var(--line); }
-#answered { flex: none; max-height: 40%; overflow: auto; padding: 8px 16px; border-bottom: 1px solid var(--line); }
+#answered { flex: 0 1 auto; min-height: 40px; max-height: 40%; overflow: auto; padding: 8px 16px; border-bottom: 1px solid var(--line); }
 #answered summary { cursor: pointer; }
 .card-says { margin-top: 6px; font-size: 14px; color: var(--dim); }
 input[type="text"], textarea { flex: 1; font: 16px ui-monospace, Menlo, Consolas, monospace; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); resize: none; }
-#composer { display: flex; gap: 8px; padding: 12px; border-top: 1px solid var(--line); }
+#composer { flex: none; display: flex; gap: 8px; padding: 12px; border-top: 1px solid var(--line); }
 
 #drawer { position: fixed; inset: 0 0 0 auto; z-index: 10; width: min(560px, 100vw); display: flex; flex-direction: column; background: var(--bg); border-inline-start: 1px solid var(--line); box-shadow: 0 0 30px var(--shadow); }
 #drawer header { display: flex; align-items: center; gap: 8px; padding: 8px 12px; background: var(--panel); border-bottom: 1px solid var(--line); }

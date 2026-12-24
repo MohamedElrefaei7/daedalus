@@ -529,6 +529,8 @@ def _done_line(name: str, args: dict[str, Any], result: dict[str, Any] | None) -
         "delete_code": lambda: f"Deleted {_name(args.get('rel_path'))}",
         "report_already_satisfied": lambda: "Said the task is already done",
         "ask": lambda: f"Asked {args.get('to')}: {_quoted(args.get('question'), 100)}",
+        "write_note": lambda: f"Wrote {_name(args.get('rel_path'))}",
+        "edit_note": lambda: f"Edited {_name(args.get('rel_path'))}",
         "tell": lambda: f"Told {args.get('to') or args.get('role')}: {_quoted(args.get('text'), 100)}",
         "answer": lambda: f"Answered a question, from {args.get('basis')}",
         "escalate": lambda: f"Put {plural(len(args.get('questions') or []), 'question')} to you: "
@@ -536,6 +538,8 @@ def _done_line(name: str, args: dict[str, Any], result: dict[str, Any] | None) -
         "save_for_claude": lambda: f"Saved a question for Claude: {_quoted(args.get('why'), 100)}",
         "read_messages": lambda: "Read what the agents said to each other",
         "brief": lambda: "Updated its summary of the plan",
+        "summarize": lambda: "Summed up something that waits for Mohamed",
+        "order": lambda: "Put Mohamed's list in order",
         "reply": lambda: "Answered" if r.get("known", True) else "Said it doesn't know",
     }
     return (simple[name]() if name in simple else f"Ran {name.replace('_', ' ')}"), MARK_RAN
@@ -613,6 +617,8 @@ DOING = {
     "submit_plan": lambda t, d: f"Submitting the {t} plan",
     "revise_plan": lambda t, d: f"Revising the {t} plan",
     "write_log": lambda t, d: f"Writing {note_name(t)}",
+    "write_note": lambda t, d: f"Writing {note_name(t)}",
+    "edit_note": lambda t, d: f"Editing {note_name(t)}",
     "edit_code": lambda t, d: f"Editing {t}",
     "write_code": lambda t, d: f"Writing {t}",
     "delete_code": lambda t, d: f"Deleting {t}",
@@ -625,6 +631,10 @@ DOING = {
     "save_for_claude": lambda t, d: "Saving a question for Claude",
     "read_messages": lambda t, d: "Reading what the agents said to each other",
     "brief": lambda t, d: "Updating its summary of the plan",
+    "summarize": lambda t, d: "Summing up something that waits for Mohamed",
+    "order": lambda t, d: "Putting Mohamed's list in order",
+    "open_questions": lambda t, d: "Reading the questions saved for it",
+    "suggest_answer": lambda t, d: "Suggesting an answer to Mohamed",
     "card": lambda t, d: f"Putting up a card to {card_verb(d)}",
     "run": lambda t, d: f"Running `{t}`",
     "lint": lambda t, d: "Running lint",
@@ -738,6 +748,45 @@ def decision_heading(who: list[str]) -> str:
     return f"{' and '.join(who)} {'need' if len(who) > 1 else 'needs'} a decision from you"
 
 
+CLAUDE_ASKED = "Saved for Claude. Ask it which questions are waiting."
+MERGE_HEADING = "The plan {plan} is done. Merge it?"
+SUITE_PASSED = "Tests: the full suite passed when the plan finished"
+PRACTICE_HEADING = "A lesson from this work. Keep it for every project?"
+
+
+def merge_facts(tasks: list[Any], suite: str | None, stat: str, notes: list[str], answered: int) -> list[str]:
+    """What a finished plan really holds, from the records alone."""
+    done = sum(t.finished for t in tasks)
+    out = [f"{done} of {plural(len(tasks), 'task')} done"]
+    for t in tasks:
+        what = f"{t.task_id}: {t.summary}. "
+        out.append(what + ("It was already true, so nothing was built for it" if t.status == "satisfied_at_base" else
+                           f"Done in {plural(t.iterations, 'try', 'tries')}" if t.finished else f"Not finished ({t.status})"))
+    out.append(f"Tests: {suite}" if suite else SUITE_PASSED)
+    out.append(f"Files changed:\n{stat}" if "\n" in stat else f"Files changed: {stat or 'none'}")
+    out.append(f"Notes agents wrote: {', '.join(notes) if notes else 'none'}")
+    out.append(f"Answered without you: {answered or 'nothing'}")
+    return out
+
+
+def practice_facts(where: str, log: str | None, tags: list[str], text: str) -> list[str]:
+    out = [f"From {where}" + (f", {log.strip('[]')}" if log else "")]
+    if tags:
+        out.append(f"For: {', '.join(tags)}")
+    return [*out, f"What would be saved:\n{text.strip()}"]
+
+
+def written(w: Any) -> str:
+    return f"{'Wrote' if w.kind == 'create' else 'Edited'} {note_name(w.rel_path)}: {w.summary}"
+
+
+def note_entry(w: Any) -> dict[str, Any]:
+    """A note an agent wrote, in its window, with Undo."""
+    return {"span": f"note-{w.change_id}", "id": 0, "at": w.at, "kind": "write", "label": written(w), "open": False,
+            "outcome": "", "undo": None if w.undone_at else w.change_id, "ref": None if w.undone_at and w.kind == "create" else f"{w.project}:{w.rel_path}",
+            "lines": [{"cls": "result", "text": "You undid this" if w.undone_at else "Not checked by you"}]}
+
+
 def held_up(tasks: list[str]) -> str:
     return f"Held up until you answer: {', '.join(tasks)}"
 
@@ -761,6 +810,10 @@ def event_task(task: str, agent: str, status: str, reason: str | None, text: str
 
 
 PLAN_STARTED, PLAN_RESUMED = "The plan started", "The plan went on from where it stopped"
+
+
+def event_checkin(heading: str, task: str) -> str:
+    return f"{task} is at a check-in, which only Mohamed answers: {heading}"
 
 
 def event_plan(status: str, reason: str | None, text: str | None) -> str:

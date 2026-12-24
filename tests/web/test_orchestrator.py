@@ -23,6 +23,8 @@ from daedalus.core import items, messages, planruns, queue, roles
 from daedalus.terminal import agent as agent_mod
 from daedalus.terminal import ledger
 
+CONCEPT = ("---\ntype: concept\nstatus: draft\nrelated: [\"[[spec]]\"]\nshared_refs: []\nproject_refs: []\n"
+           "source: deepseek\n---\n# Rows\n\nOne row per reading.\n")
 EMPTY = "What happens when the list is empty?"
 
 
@@ -116,7 +118,7 @@ def test_every_answer_given_without_him_is_listed(two) -> None:  # noqa: F811
     (row,) = listed
     assert row["answer"] == "Orchestrator: SQLite" and row["ref"] == "alpha:decisions/storage-engine.md"
     assert row["label"] == "From a decision" and "SQLite" in fake.said_to("t1")
-    assert planruns.latest("alpha").status == "done" and not items.waiting("alpha")
+    assert planruns.latest("alpha").status == "done" and [i.kind for i in items.waiting("alpha")] == ["merge"]
 
 
 # What it can't do ----------------------------------------------------------------------------------------------
@@ -168,6 +170,13 @@ def test_nothing_it_calls_changes_a_task_or_answers_a_checkin(two, monkeypatch) 
         before = state()
         for name, args in _everything_it_can_call(srv, run):
             q = open_question(two, f"Which one, {name}?", plan_run=run.id).id  # a real one for each, about this plan
+            if name in ("summarize", "order"):
+                i = items.hand_over(messages.get(q)).item
+                args |= {"item": i} if name == "summarize" else {"items": [i]}
+            if name == "write_note":
+                args |= {"rel_path": "concepts/t1.md", "content": CONCEPT}
+            if name == "edit_note":
+                args |= {"rel_path": "concepts/t1.md", "old": "One row per reading.", "new": "t1 is done."}
             args = {k: {"question": q, "questions": [q]}.get(k, v) for k, v in args.items()}
             if name in srv.app.actor.names():
                 out = tool(srv, name, **args)
@@ -399,7 +408,7 @@ def test_two_agents_questions_become_one_item_and_both_hear_his_answer(two) -> N
         if not ids or set(ids) <= set(seen):
             return None
         seen.update(dict.fromkeys(ids))
-        listed = [i["item"] for i in orchestrator.waiting_view("alpha")]
+        listed = [i["item"] for i in orchestrator.waiting_view(plain(two), {})]
         return say(("escalate", {"questions": ids, "summary": "What an empty list does. Both tasks wait.", "options": ["Exit 1"],
                                  **({"item": listed[0]} if listed else {})}))
 

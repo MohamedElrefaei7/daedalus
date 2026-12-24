@@ -8,7 +8,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from daedalus.core import activity, index, lint as linting, messages, planruns, queue, roles
+from daedalus.core import activity, freenotes, index, lint as linting, messages, planruns, queue, roles
 from daedalus.core.policy import path_matches, secret_match
 from daedalus.core.registry import SHARED_NAME
 from daedalus.core.session import Session
@@ -232,7 +232,11 @@ def transcript(session: Session, agent: str, event: int = 0, row: int = 0) -> di
     # A message is stored once and shown in both its windows, so the calls that sent it show nothing of their own.
     ours = [t for t in got["actions"] if not (t[0]["kind"] in ("ask", "answer") and t[0]["target_kind"] == "agent"
                                               and t[0]["target"] != MOHAMED and (t[1] or {}).get("outcome") in (None, "ok"))]
+    wrote = freenotes.by_agent(session.active, agent)  # so is a note it wrote, which has its own entry, with Undo
+    refs = {f"{w.project}:{w.rel_path}" for w in wrote}
+    ours = [t for t in ours if not (t[0]["kind"] == "write" and t[0]["target"] in refs and (t[1] or {}).get("outcome") == "ok")]
     return {"project": session.active, "agent": agent, "event": got["event"], "row": got["row"],
             "earlier": describe.earlier(got["earlier"]),
             "entries": [describe.transcript_entry(*t) for t in ours],
-            "messages": [describe.message_entry(m, agent, names) for m in messages.of_agent(session.active, agent)]}
+            "messages": [describe.message_entry(m, agent, names) for m in messages.of_agent(session.active, agent)]
+            + [describe.note_entry(w) for w in wrote]}

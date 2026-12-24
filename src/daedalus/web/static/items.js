@@ -1,6 +1,8 @@
 // What waits for Mohamed, and what was answered without him (commit 19b), in the orchestrator's window. ★ An item shows
 // the orchestrator's summary and the server's facts side by side, each labelled, and the facts are always whole. The server
 // sends every word and every button; it's all text here. A box is changed in place, so what he's typing stays.
+import { choiceButtons } from "./runs.js";
+
 function el(doc, tag, cls, text) {
   const e = doc.createElement(tag);
   if (cls) e.className = cls;
@@ -25,7 +27,8 @@ function form(doc, { label, hint, submit }) {
   return { row, controls: [input, ok] };
 }
 
-export function createItems(doc, box, act) { // act(name, args): a command of Mohamed's, through the server
+// act(name, args): a command of Mohamed's, through the server. confirm(id, answer): his answer to a check-in, by its id.
+export function createItems(doc, box, act, confirm = () => {}) {
   const open = new Map(); // id -> {node, parts, controls, shown}
   let enabled = false;
 
@@ -35,31 +38,37 @@ export function createItems(doc, box, act) { // act(name, args): a command of Mo
     const heading = el(doc, "div", "card-heading");
     const says = el(doc, "div", "item-says");
     const facts = el(doc, "div", "item-facts");
+    const claude = el(doc, "div", "item-claude");
     const choices = el(doc, "div", "choices");
-    node.append(kind, heading, says, facts, choices);
+    node.append(kind, heading, says, facts, claude, choices);
     const own = item.field ? form(doc, { label: "Answer", hint: "Your own answer", submit: (text) => act("answer", { id: item.id, text }) }) : null;
     if (own) node.append(own.row);
-    return { node, parts: { heading, says, facts, choices }, fixed: own ? own.controls : [], controls: [], shown: "" };
+    return { node, parts: { heading, says, facts, claude, choices }, fixed: own ? own.controls : [], controls: [], shown: "" };
   }
 
   function fill(v, item) {
     const text = JSON.stringify(item);
     if (text === v.shown) return;
     v.shown = text;
-    const { heading, says, facts, choices } = v.parts;
+    const { heading, says, facts, claude, choices } = v.parts;
     heading.textContent = item.heading;
     says.replaceChildren(el(doc, "div", "item-part", "The orchestrator's summary"),
       el(doc, "div", item.summary ? "said" : "dim", item.summary || item.summary_note));
     facts.replaceChildren(el(doc, "div", "item-part", "From the records"),
       ...item.facts.map((f) => el(doc, "div", f.includes("\n") ? "fact mono" : "fact", f)));
-    const button = (label, name, args) => {
+    claude.replaceChildren(...(item.claude ? [el(doc, "div", "item-part", "Claude suggests"), el(doc, "div", "said", item.claude)] : []),
+      ...(item.claude_note ? [el(doc, "div", "dim", item.claude_note)] : []));
+    const pressed = (label, go) => {
       const b = el(doc, "button", "", label);
       b.type = "button";
-      b.addEventListener("click", (e) => { if (e.isTrusted) act(name, args); }); // ★ only a real click
+      b.addEventListener("click", (e) => { if (e.isTrusted) go(); }); // ★ only a real click
       return b;
     };
+    const button = (label, name, args) => pressed(label, () => act(name, args));
     const made = [...item.options.map((o) => button(o, "answer", { id: item.id, text: o })),
-      ...item.buttons.map((b) => button(b.label, b.name, b.args))];
+      ...item.buttons.map((b) => button(b.label, b.name, b.args)),
+      ...(item.confirm ? choiceButtons(item.confirm.panel, item.confirm.choices) : []) // ★ exactly the check-in's choices
+        .map((c) => pressed(c.label, () => confirm(item.confirm.id, c.value)))];
     choices.replaceChildren(...made);
     v.controls = [...made, ...v.fixed];
     for (const c of v.controls) c.disabled = !enabled;

@@ -32,12 +32,12 @@ import secrets
 import shutil
 import subprocess
 import threading
-from dataclasses import replace
+from dataclasses import asdict, replace
 from pathlib import Path
 from typing import Any
 
 from daedalus.app import describe
-from daedalus.core import activity, goals, messages, planruns, plans, queue, roles, worktree
+from daedalus.core import activity, goals, items, messages, planruns, plans, queue, roles, worktree
 from daedalus.core.goals import Goal, GoalError
 from daedalus.core.planruns import PlanRun, PlanTask, RunError
 from daedalus.core.policy import PolicyError, check_argv
@@ -286,6 +286,8 @@ class PlanRunner:
 
     def run(self, plan_ref: str) -> PlanRun:
         done = self._run(plan_ref)
+        if done.status == "done":
+            items.add(done.project, items.MERGE, done.id, done.id)
         self._wake(done, describe.event_plan(done.status, done.stop_reason, done.stop_text))
         return done
 
@@ -347,7 +349,7 @@ class PlanRunner:
                             "read_runs and revises the plan.", "bold red")
                 self.ui.say(_tail(output, 30), "red")
                 return planruns.get(run.id)
-            planruns.set_run(run.id, "done", ended=True)
+            planruns.set_run(run.id, "done", ended=True, text=self.suite_said)
         self.ui.say(f"Plan {slug} v{n}: every task is done and the full suite passes on {run.branch}. Review it with "
                     f"/wt diff {run.wt_slug}, then /wt merge {run.wt_slug}.", "bold green")
         return planruns.get(run.id)
@@ -482,6 +484,8 @@ class PlanRunner:
         if worktree.contains(repo, worktree.head_of(repo, run.branch), worktree.head_of(repo, rec.branch)):
             worktree.drop(self.session.registry, run.project, slug, force=True)
 
+    suite_said: str | None = None  # the full suite's own numbers, for the merge item
+
     def final_suite(self, run: PlanRun) -> tuple[str, str] | None:
         """None if `pytest -q` passes on the plan branch; else (why, its output)."""
         wt = Path(run.worktree_path)
@@ -492,9 +496,11 @@ class PlanRunner:
         except (PolicyError, SandboxError) as e:
             return f"the full suite couldn't run on {run.branch}: {e}", ""
         output = result.stdout_tail + (("\n" + result.stderr_tail) if result.stderr_tail.strip() else "")
-        if result.exit_code == 0:
-            return None
         counts = goals.parse_pytest(result.stdout_tail)
+        if result.exit_code == 0:
+            said = ", ".join(f"{n} {k}" for k, n in asdict(counts).items() if n) if counts else ""
+            self.suite_said = f"the full suite passed ({said})" if said else None
+            return None
         what = f" ({counts.failed} failed, {counts.errors} errors)" if counts else ""
         return f"the full suite failed on {run.branch} (exit {result.exit_code}{what})", output[-FINAL_OUTPUT_CHARS:]
 

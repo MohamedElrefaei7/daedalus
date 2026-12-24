@@ -170,6 +170,7 @@ class ConfirmRequest(Message):
     facts: list[str] = field(default_factory=list)  # commit 17b: what the answer rests on, for the workspace
     heading: str = ""  # commit 17b: the prompt in plain words
     task: str = ""  # commit 18c: whose question it is, when several can be open at once
+    item: str = ""  # commit 19c: its item in his list, which the workspace shows instead
 
 
 @dataclass(frozen=True)

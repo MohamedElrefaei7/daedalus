@@ -3,6 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { createAnswered, createItems } from "../../../src/daedalus/web/static/items.js";
+import { entryNode } from "../../../src/daedalus/web/static/windows.js";
 import { controls } from "../../../src/daedalus/web/static/session.js";
 
 function fakeDoc() {
@@ -79,4 +80,33 @@ test("answered without you: the basis opens, a correction is sent, and he can ta
   assert.deepEqual([opened, sent], [["alpha:x.md"], [["correct", { id: "q", text: "src/b.py" }]]]);
   assert.deepEqual([controls({ role: "live", ended: false, busy: true, talk: true }).send, controls({ role: "live", ended: false, busy: true }).send], [true, false]);
   assert.ok(!controls({ role: "live", ended: false, busy: true, talk: true }).actions);
+});
+
+test("Claude's suggestion is labelled as its own, and a check-in gets exactly its choices, by its id", () => {
+  const sent = [], answers = [], doc = fakeDoc(), box = doc.createElement("div");
+  const items = createItems(doc, box, (name, args) => sent.push([name, args]), (id, answer) => answers.push([id, answer]));
+  items.setEnabled(true);
+  items.update([
+    item("a", { claude: "<b>Exit 1</b>", buttons: [{ label: "Use Claude's answer", name: "answer", args: { id: "a", text: "Exit 1" } }] }),
+    item("c", { field: false, options: [], confirm: { id: "p7", panel: "checkin", choices: ["c", "r", "s"] } })]);
+  const [a, c] = box.children;
+  assert.match(a.textContent, /Claude suggests\|<b>Exit 1<\/b>/);
+  assert.match(a.textContent, /From the records\|Backend/, "beside the facts, not in them");
+  button(a, "Use Claude's answer").listeners.click({ isTrusted: true });
+  button(c, "Stop").listeners.click({ isTrusted: false });
+  button(c, "Redirect").listeners.click({ isTrusted: true });
+  assert.deepEqual([sent, answers], [[["answer", { id: "a", text: "Exit 1" }]], [["p7", "r"]]]);
+  assert.equal(find(c, (e) => e.tag === "form"), undefined, "no field: a check-in has only its choices");
+});
+
+test("a note an agent wrote has Undo in its window, on a real click only", () => {
+  const undone = [], opened = [], doc = fakeDoc();
+  const e = { span: "note-n1", id: 0, at: "2026-12-24T10:00:00.000Z", kind: "write", label: "Wrote rows", open: false, outcome: "",
+    undo: "n1", ref: "alpha:concepts/rows.md", lines: [{ cls: "result", text: "Not checked by you" }] };
+  const node = entryNode(doc, e, { onUndo: (id) => undone.push(id), onNote: (r) => opened.push(r) });
+  button(node, "Undo").listeners.click({ isTrusted: false });
+  button(node, "Undo").listeners.click({ isTrusted: true });
+  button(node, "Open").listeners.click({ isTrusted: true });
+  assert.deepEqual([undone, opened], [["n1"], ["alpha:concepts/rows.md"]]);
+  assert.equal(button(entryNode(doc, { ...e, undo: null }, { onUndo() {} }), "Undo"), undefined);
 });

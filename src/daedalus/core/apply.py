@@ -42,7 +42,7 @@ from .queue import Proposal
 from .registry import SHARED_NAME, Registry
 from .session import Area, Session
 from .vaultio import (  # module-level names, so tests can patch them here
-    atomic_write_at, check_still_authorized, commit_path, commit_paths, exists_at, head_or_none, is_tracked,
+    atomic_write_at, check_still_authorized, commit_path, commit_paths, exists_at, has_changes, head_or_none, is_tracked,
     open_dir_nofollow, read_at, restore_at, unstage, write_lock,
 )
 
@@ -82,7 +82,9 @@ def is_plan_proposal(p: Proposal) -> bool:
 
 
 def commit_message(p: Proposal) -> list[str]:
-    return [f"agent({p.source}): {p.summary}", f"Daedalus-Change: {p.id}"]
+    from . import freenotes  # it imports this module
+
+    return [f"agent({freenotes.writer(p.id) or p.source}): {p.summary}", f"Daedalus-Change: {p.id}"]
 
 
 # Public API -----------------------------------------------------------------------------
@@ -101,7 +103,12 @@ def apply(session: Session, change_id: str) -> Proposal:
                                    "decisions in one commit. Nothing was written.")
 
         # 2. Re-authorize against the session passed in now, and re-check the note's code: paths.
-        auth = authorize(vault_root(session.registry, rec.vault) / rec.rel_path, Op.PROPOSE, session)
+        # A working note an agent writes itself (commit 19c) takes these same steps, under its own, narrower op.
+        from . import freenotes
+
+        free = freenotes.writer(rec.id) is not None
+        auth = authorize(vault_root(session.registry, rec.vault) / rec.rel_path, Op.WRITE_NOTE if free else Op.PROPOSE,
+                         session)
         from .tools import code_link_problems  # tools imports this module
 
         code_errors, _ = code_link_problems(session, rec.vault, rec.content)
@@ -134,6 +141,10 @@ def apply(session: Session, change_id: str) -> Proposal:
                 reason = "the target was created after this create was proposed"
                 queue.transition(rec.id, "pending", "stale", reason=reason)
                 raise StaleProposal(f"proposal {rec.id}: {reason}")
+            # ★ Mohamed's own changes are never written over: with no click, nobody would have seen it happen.
+            if free and previous is not None and has_changes(repo, rel_to_repo):
+                raise ProposalError(f"{rec.vault}:{rec.rel_path} has changes that aren't committed: Mohamed is editing "
+                                    "it. Nothing was written. Leave it, or write a new note that links to it.")
             # ★ The edit scope again, at apply (commit 16f): what's on disk is what the edit would change.
             if auth.area is Area.ACTIVE_VAULT and previous is not None:
                 why = scope.refusal(auth.rel, previous[0].decode("utf-8", errors="replace"), rec.content)

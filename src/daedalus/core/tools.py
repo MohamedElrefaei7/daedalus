@@ -392,15 +392,15 @@ def _draft_target(session: Session, vault: str, rel_path: str, *args, **kwargs) 
 
 
 def _propose(session: Session, vault: str, rel_path: str, content: str, source: str, summary: str,
-             kind: str, server_created: bool = False) -> Proposal:
+             kind: str, server_created: bool = False, op: Op = Op.PROPOSE, on_insert=None) -> Proposal:
     _check_source(source)
     summary = _check_summary(summary)
     _check_size(content)
     if not rel_path or os.path.isabs(rel_path) or not rel_path.casefold().endswith(".md"):
         raise ProposalError(f"rel_path {rel_path!r} must be a relative path to a .md note")
 
-    auth = authorize(vault_root(session.registry, vault) / rel_path, Op.PROPOSE, session)
-    if auth.vault is None:  # PROPOSE is only ever allowed inside a vault
+    auth = authorize(vault_root(session.registry, vault) / rel_path, op, session)
+    if auth.vault is None:  # it's only ever allowed inside a vault
         raise PolicyError(1, auth.path, "proposals go into a vault")
     repo_for(session.registry, auth.vault)  # there must be a repo to commit into
     if not auth.path.parent.is_dir():
@@ -409,8 +409,7 @@ def _propose(session: Session, vault: str, rel_path: str, content: str, source: 
     base_sha256 = base_content = None
     exists = os.path.lexists(auth.path)
     if kind == "create" and exists:
-        raise ProposalError(f"{auth.vault}:{auth.rel} already exists, and propose_note only creates new notes; "
-                            "pick another path")
+        raise ProposalError(f"{auth.vault}:{auth.rel} already exists, and this only makes new notes; pick another path")
     if kind == "edit":
         if not exists or not auth.path.is_file():
             raise ProposalError(f"{auth.vault}:{auth.rel} doesn't exist; that's a create, so use propose_note")
@@ -440,6 +439,7 @@ def _propose(session: Session, vault: str, rel_path: str, content: str, source: 
     return queue.insert(
         vault=auth.vault, rel_path=auth.rel, kind=kind, content=content, source=source, summary=summary,
         base_sha256=base_sha256, base_content=base_content,
+        on_insert=None if on_insert is None else lambda con, pid: on_insert(con, pid, content),
     )
 
 

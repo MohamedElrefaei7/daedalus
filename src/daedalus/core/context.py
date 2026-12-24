@@ -782,6 +782,13 @@ def _header(kind: str, path: str, chars: int) -> str:
     return f"===== {kind} {path} ({chars:,} chars) ====="
 
 
+def _unchecked(item: Item) -> str | None:
+    from . import freenotes
+
+    vault, _, rel = item.path.partition(":")
+    return freenotes.mark(vault, rel, item.text) if item.kind == "note" else None
+
+
 def read_context(session: Session, reader: Reader) -> dict[str, Any]:
     with activity.action(session, "read_context", "folder", f"{session.active}:", through=True):
         return _read_context(session, reader)
@@ -812,7 +819,8 @@ def _read_context(session: Session, reader: Reader) -> dict[str, Any]:
             _handed_over(claude, it)
             unavailable.append({"kind": it.kind, "path": it.path, "why": it.problem})
             continue
-        piece = _header(it.kind, it.path, len(it.text)) + "\n" + it.text
+        said = _unchecked(it)  # ★ an agent's own note says so (commit 19c)
+        piece = _header(it.kind, it.path, len(it.text)) + "\n" + (f"[{said}]\n" if said else "") + it.text
         if used + len(piece) > HARD_CAP:
             omitted.append({"kind": it.kind, "path": it.path, "chars": len(it.text)})
             left_out.add(it.entry)
@@ -905,8 +913,16 @@ def manifest(session: Session, entries: Iterable[Entry]) -> dict[str, Any]:
             if item not in code:
                 code.append(item)
     return {"links": links, "code_links": code, "context_files": _context_files(claude),
-            "allowed_commands": allowed_commands(session), "agents": roles.summary(session),
+            "allowed_commands": allowed_commands(session), "agents": roles.summary(session), **questions_waiting(session),
             "note": "Hints only, not contents. Reading any of these is a read outside the set: give a reason."}
+
+
+def questions_waiting(session: Session) -> dict[str, Any]:
+    """What Mohamed or the orchestrator saved for Claude (commit 19c), if anything."""
+    from . import items
+
+    n = items.unanswered_by_claude(session.active)
+    return {"questions_waiting": f"{n} saved for you: read open_questions, and suggest_answer to each"} if n else {}
 
 
 def allowed_commands(session: Session) -> dict[str, Any]:

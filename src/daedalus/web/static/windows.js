@@ -2,7 +2,7 @@
 // a run, so every string is set with textContent and never parsed as HTML.
 const KINDS = { write: "write", ask: "ask", answer: "ask" };
 
-export function entryNode(doc, e) {
+export function entryNode(doc, e, { onUndo, onNote } = {}) {
   const el = (tag, cls, text) => {
     const n = doc.createElement(tag);
     n.className = cls;
@@ -12,13 +12,21 @@ export function entryNode(doc, e) {
   const box = el("div", `entry act-${KINDS[e.kind] || (e.kind === "say" ? "say" : "read")}${e.open ? " open" : ""}${e.outcome && e.outcome !== "ok" ? " bad" : ""}`);
   if (e.label) box.append(el("div", "did", e.label));
   for (const l of e.lines) box.append(el("div", `ln ${l.cls}`, l.text));
+  const button = (label, go) => {
+    const b = el("button", "btn", label);
+    b.type = "button";
+    b.addEventListener("click", (ev) => { if (ev.isTrusted) go(); });
+    return b;
+  };
+  if (e.ref && onNote) box.append(button("Open", () => onNote(e.ref))); // a note an agent wrote
+  if (e.undo && onUndo) box.append(button("Undo", () => onUndo(e.undo)));
   return box;
 }
 
 // Scroll only when already at the bottom: Mohamed reading back is never moved.
 export const atBottom = (log) => log.scrollHeight - log.scrollTop - log.clientHeight < 60;
 
-export function createLog({ doc, log, fetchEntries }) {
+export function createLog({ doc, log, fetchEntries, onUndo, onNote }) {
   let agent = null;
   let shown = new Map(); // span -> its element
   const times = new WeakMap(); // an entry's element -> when it began
@@ -33,7 +41,7 @@ export function createLog({ doc, log, fetchEntries }) {
   }
 
   function place(e, before) {
-    const node = entryNode(doc, e);
+    const node = entryNode(doc, e, { onUndo, onNote });
     times.set(node, Date.parse(e.at));
     if (shown.has(e.span)) shown.get(e.span).replaceWith(node);
     else log.insertBefore(node, before);

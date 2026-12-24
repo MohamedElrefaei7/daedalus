@@ -225,6 +225,16 @@ def build_server(registry_path: str | os.PathLike[str] | None = None,
     def read_runs(plan_ref: str | None = None) -> dict[str, Any]:
         return toolset.read_runs(session(), plan_ref)
 
+    @mcp.tool(name="open_questions", description=describe("open_questions"))
+    @_tool_errors("open_questions", session)
+    def open_questions() -> dict[str, Any]:
+        return toolset.open_questions(session())
+
+    @mcp.tool(name="suggest_answer", description=describe("suggest_answer"))
+    @_tool_errors("suggest_answer", session)
+    def suggest_answer(id: str, text: str) -> dict[str, Any]:  # noqa: A002 - the question's id, as open_questions calls it
+        return toolset.suggest_answer(session(), id, text)
+
     return mcp
 
 
