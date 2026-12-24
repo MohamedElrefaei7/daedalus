@@ -7,8 +7,8 @@ in a client's text must be one of that client's tools. Slash commands are
 Mohamed's: in Claude's text one may appear only in a sentence that names him
 ("Mohamed approves it in the terminal (/plans, …)").
 
-`run` is also an English word, so it counts as the tool only as `run` in
-backticks or as run( … ).
+`run`, `ask` and a few others are also English words, so each counts as the tool only in
+backticks or as `run( … )`.
 """
 
 from __future__ import annotations
@@ -30,7 +30,7 @@ from daedalus.terminal.repl import COMMANDS  # noqa: E402
 
 AGENT_ONLY = set().union(*agent.PROFILES.values())  # chat, coder, and the browser's ui (act)
 ALL_TOOLS = set(toolset.MCP_NAMES) | AGENT_ONLY
-WORDY = {"run"}  # tool names that are also words
+WORDY = {"run", "ask", "tell", "reply", "answer", "escalate", "brief"}  # tool names that are also words
 
 
 def named_tools(text: str) -> set[str]:
@@ -167,8 +167,12 @@ def test_a_slash_command_not_addressed_to_mohamed_is_caught() -> None:
 
 def deepseek_texts(profile: str) -> list[str]:
     texts = [prompts.PREAMBLES[profile]]
-    if profile != "picker":  # the picker has no find_precedent and no ask_user, so it never gets these
+    if profile in ("chat", "ui"):  # only these talk to Mohamed (commit 19a)
         texts += [toolset.NO_PRECEDENT["agent"], agent.NOT_RUN]
+    if profile == "coder":
+        texts += [toolset.NO_PRECEDENT["worker"], agent.NOT_RUN_ASK]
+    if profile == "answer":
+        texts += [toolset.NO_PRECEDENT["answer"], agent.NOT_RUN_REPLY]
     specs = list(agent.TOOLSETS[profile])
     if profile == "ui":  # commit 16a: act, its description generated from the acts, and the playbook's template
         from daedalus.app import acts
@@ -196,7 +200,7 @@ def test_each_deepseek_profile_hears_only_about_its_own_tools() -> None:
     from daedalus.app import picker
 
     own = {**{p: set(agent.PROFILES[p]) for p in agent.PROFILES}, "picker": set(picker.SPECS)}
-    for profile in ("chat", "coder", "ui", "picker"):
+    for profile in ("chat", "coder", "answer", "ui", "picker"):
         texts = deepseek_texts(profile)
         assert len(texts) > 7
         problems = leaks(f"deepseek-{profile}", texts, own[profile])

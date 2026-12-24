@@ -966,6 +966,14 @@ A plan's tasks run at the same time, each agent in its own copy of the plan's br
   - **Not merged:** the run has no `merged_sha`, and `agent/plan-power-and-mod-v1` isn't in main.
   - **Also seen:** backend tried `ruff check` twice and was refused each time (rule 7): scratch2's `daedalus.toml` allows ruff, but its venv doesn't have it.
 
+### 2026-12-24 — Commit 19a: messages between agents
+
+- An agent at work has `ask` and `tell` instead of `ask_user`. A question to another agent is answered by a short read-only call in that agent's name; one nobody can answer goes to the orchestrator, which until 19b means straight to Mohamed.
+- Queue schema v13 (`messages`). It's one version for the whole of commit 19.
+- **Found and fixed:** the meter could briefly count another agent's reserved worst case as spent (a race from 18c in `ledger.settled`).
+- **Decisions the prompt didn't specify:** the asker's conversation is kept while it waits, so the answer costs one more call and not a new try. `about` takes at most 10 files or notes, a question or a tell 1,000 characters, an answer 2,000. Mohamed's answer to an agent's question is a decision with no category, because the agent doesn't name one. In `/code`, a question for the orchestrator is shown in the terminal and answered with `/answer`.
+- **Breaks, all red and restored:** an answering call that can ask; one that can write or run; a message raising what an agent may write; a question resetting the asked agent's try; an answer reaching the wrong asker; a fourth question; an answer not charged to the asker; a question lost, and asked twice, after a crash; a worker with `ask_user`.
+
 ## Key decisions
 
 - ★ **Agents' work meets on the plan's branch, checked together, one at a time; only Mohamed's click takes it to main** (commit 18c).

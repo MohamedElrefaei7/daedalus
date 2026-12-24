@@ -104,21 +104,18 @@ export function initRuns({ api, sendAction, canAct, answer, decline, stop, onChe
     c.result.replaceChildren();
     c.result.appendChild(el("div", "it-summary", d.summary));
     if (d.verdict) c.result.appendChild(el("div", d.done ? "it-verdict ok" : "it-verdict warn", d.verdict));
-    if (d.asked) c.result.appendChild(el("div", "it-verdict warn", `asked ${d.asked}: the run waits for /answer`));
     if (d.output) {
       const out = el("details", "check-output");
       out.append(el("summary", "muted", `check output (${d.guards_table.done_when})`), el("pre", "run-output mono", d.output));
       c.result.appendChild(out);
     }
-    if (!d.asked) {
-      const table = el("table", "guards mono");
-      for (const [label, value, held] of guardRows(d.guards_table, d.guards)) {
-        const tr = el("tr", held === true ? "held" : held === false ? "failed" : "");
-        tr.append(el("th", "", label), el("td", "", held === true ? "✓" : held === false ? "✗" : ""), el("td", "", value));
-        table.appendChild(tr);
-      }
-      c.result.appendChild(table);
+    const table = el("table", "guards mono");
+    for (const [label, value, held] of guardRows(d.guards_table, d.guards)) {
+      const tr = el("tr", held === true ? "held" : held === false ? "failed" : "");
+      tr.append(el("th", "", label), el("td", "", held === true ? "✓" : held === false ? "✗" : ""), el("td", "", value));
+      table.appendChild(tr);
     }
+    c.result.appendChild(table);
     const log = el("a", "wikilink", `log: ${d.log}`); // opens in the drawer
     log.href = "#";
     log.dataset.link = d.log;
@@ -193,7 +190,7 @@ export function initRuns({ api, sendAction, canAct, answer, decline, stop, onChe
     if (m.choices.length === 0) { // free text (a redirect's guidance)
       const input = el("input", "panel-text");
       input.type = "text";
-      input.placeholder = m.panel === "answer" ? "your answer" : "guidance for the next iteration";
+      input.placeholder = m.panel === "question" ? "your answer" : "guidance for the next iteration";
       const send = button("Send", "", () => { if (input.value.trim()) answer(m.id, input.value.trim()); });
       input.addEventListener("keydown", (e) => { if (e.key === "Enter") send.click(); });
       row.append(input, send);
@@ -341,7 +338,7 @@ export function initRuns({ api, sendAction, canAct, answer, decline, stop, onChe
     onProgress,
     onTool,
     onUsage(m) { if (live) live.meter.textContent = m.line; },
-    onConfirm(m) { return ["checkin", "satisfied", "guidance", "merge", "question", "answer"].includes(m.panel) ? showPanel(m) : false; },
+    onConfirm(m) { return ["checkin", "satisfied", "guidance", "merge", "question"].includes(m.panel) ? showPanel(m) : false; },
     onConfirmDone(id) { closePanel(id); },
     onBusy(busy) {
       if (!busy && live) {

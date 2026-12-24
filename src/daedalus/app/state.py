@@ -12,13 +12,13 @@ import secrets as _stdlib_secrets
 from pathlib import Path
 from typing import Any, Callable
 
-from daedalus.core import accept, activity, planruns, plans, queue, roles, worktree
+from daedalus.core import activity, messages, planruns, plans, queue, roles, worktree
 from daedalus.core.apply import apply, diff, is_plan_proposal, reject
 from daedalus.core.policy import PolicyError
 from daedalus.core.session import Session
 from daedalus.core.state import set_active
 from daedalus.terminal import loop as goal_loop
-from daedalus.terminal import obsidian, planrun, prompts
+from daedalus.terminal import asking, obsidian, planrun, prompts
 from daedalus.terminal.agent import Agent
 from daedalus.terminal.config import Config
 from daedalus.terminal.deepseek import DeepSeek, DeepSeekError
@@ -129,8 +129,12 @@ class App:
                     + "\n".join(f"- {r}" for r in results) + f"\n\n{text}")
         view = self.ui.stream()
         try:
+            if self.agent.place is not None:  # coder mode: the agent may ask the others (commit 19a)
+                text = self._next_try(text)
             with activity.saying(said):
-                self.agent.turn(text, view)
+                turn = self.agent.turn(text, view)
+            while turn.question is not None and (got := self._agents_answer(turn.question["id"])) is not None:
+                turn = self.agent.turn(goal_loop.answer_text(got), view)
             if sent is not None and self.attached is sent:
                 self.attached = None  # delivered; a failed turn keeps it for the retry
             del self.card_results[:len(results)]  # delivered, the same way
@@ -148,6 +152,25 @@ class App:
             self.say("stopped.", "yellow")
         finally:
             view.end()
+
+    def _next_try(self, text: str) -> str:
+        """In coder mode each of Mohamed's messages starts a try: its own questions, and the last one's late answer."""
+        place = self.agent.place = dataclasses.replace(self.agent.place, attempt=self.agent.place.attempt + 1)
+        late = [m for m in messages.asked_in_try(place.run_id, place.attempt - 1) if m.answered_by == messages.MOHAMED]
+        return "\n\n".join([*map(goal_loop.answer_text, late), text])
+
+    def _agents_answer(self, mid: str) -> messages.Message | None:
+        """An answer from the agent a question was sent to. None: it's Mohamed's, and he's here to answer it."""
+        m = messages.get(mid)
+        if m.asked != messages.ORCHESTRATOR:
+            with activity.acting(m.asker, self.session), activity.action(self.session, "waiting", "agent", m.asked):
+                m = asking.answer(self.session, m, ds=self.ds, cfg=self.cfg, session_id=self.session_id, run_cap=None)
+        if m.answer is None:
+            messages.to_mohamed(m)
+            self.say(f"? {m.asker} asks: {m.text}\n  /answer {m.id} <your answer> makes it a decision; it hears it with "
+                     "your next message.", "magenta")
+            return None
+        return m
 
     # Switching projects and coder mode ---------------------------------------------------------
 
@@ -345,7 +368,9 @@ class App:
         self.session = dataclasses.replace(self.session, worktree=Path(rec.path), writes=role.owns,
                                            can_run=role.can_run)
         self.agent = Agent(self.session, self.ds, self.cfg, self.session_id, meter=self.agent.meter, profile="coder",
-                           role=role)
+                           role=role, place=messages.Place(self.session.active, role.slug,
+                                                           f"code-{rec.slug}-{self.session_id}", 0,
+                                                           origin=f"[[agents/{role.slug}]]"))
         self.attached = None
         self.coding = rec
 
@@ -460,19 +485,15 @@ class TaskView(LoopView):
         with self.waiting():
             return super().checkin(info)
 
-    def question(self, q: accept.Question) -> str | None:
+    def question(self, m: messages.Message) -> str | None:
         """An agent's question, asked while the others go on. None: nobody answered, so it stays open."""
         with self.waiting():
             self.events.end()
-            self.progress("question", {"question": q.title, "options": list(q.options), "id": q.id})
-            own = "own"
+            self.progress("question", {"question": m.text, "about": list(m.about), "why": m.passed_why, "id": m.id})
             try:
                 while True:
-                    n = self.app.ask_line(q.title, (*(str(i + 1) for i in range(len(q.options))), own), "question").strip()
-                    if n == own:
-                        n = self.app.ask_line("your answer: ", frontend.FREE_TEXT, "answer").strip()
-                    if n:
-                        return n
+                    if text := self.app.ask_line(m.text, frontend.FREE_TEXT, "question").strip():
+                        return text
             except (EOFError, KeyboardInterrupt):
                 return None
 

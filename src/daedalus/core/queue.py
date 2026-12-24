@@ -43,7 +43,7 @@ from .errors import (  # re-exported: callers import these from daedalus.core.qu
 
 STATE_ROOT = Path("~/.local/state/daedalus").expanduser()
 MAX_CONTENT_BYTES = 256 * 1024
-SCHEMA_VERSION = 12
+SCHEMA_VERSION = 13
 
 KINDS = ("create", "edit")
 STATUSES = ("pending", "applying", "applied", "rejected", "stale", "failed", "superseded")
@@ -66,6 +66,9 @@ CONTEXT_WINDOW_OPENERS = ("server_start", "read_context")
 # v11 (commit 16b): the Context tab's picker. A pick is DeepSeek's proposed change to the set; it applies at once,
 # or waits for Apply anyway when it would pass the soft cap, and Undo restores the set from before it exactly.
 PICK_STATUSES = ("proposed", "over_cap", "applied", "undone")
+# v13 (commit 19): what agents say to each other (core.messages).
+MESSAGE_KINDS = ("ask", "tell")
+MESSAGE_STATUSES = ("open", "passed", "waiting", "answered", "closed", "sent")
 
 
 def reference_values() -> dict[str, tuple[str, ...]]:
@@ -83,6 +86,8 @@ def reference_values() -> dict[str, tuple[str, ...]]:
         "context_read_tools": CONTEXT_READ_TOOLS,
         "context_window_openers": CONTEXT_WINDOW_OPENERS,
         "context_pick_statuses": PICK_STATUSES,
+        "message_kinds": MESSAGE_KINDS,
+        "message_statuses": MESSAGE_STATUSES,
     }
 
 
@@ -243,6 +248,35 @@ _PICK_TABLES = (
         updated_at TEXT NOT NULL
     )""",
     "CREATE INDEX context_picks_by_project ON context_picks (project, created_at)",
+)
+# v13 (commit 19): messages between agents.
+_MESSAGE_TABLES = (
+    """CREATE TABLE messages (
+        id          TEXT PRIMARY KEY,
+        project     TEXT NOT NULL,
+        plan_run    TEXT,
+        run_id      TEXT NOT NULL,     -- the asker's coding-loop run: its budget pays for the answer
+        task        TEXT,
+        attempt     INTEGER NOT NULL,  -- the asker's try
+        origin      TEXT NOT NULL,     -- a wikilink to the plan or goal it came from
+        kind        TEXT NOT NULL REFERENCES message_kinds (name),
+        asker       TEXT NOT NULL,
+        asked       TEXT NOT NULL,
+        text        TEXT NOT NULL,
+        about       TEXT NOT NULL,     -- JSON: the files and notes it names
+        status      TEXT NOT NULL REFERENCES message_statuses (name),
+        passed_why  TEXT,              -- why the one it was sent to didn't answer it
+        answer      TEXT,
+        answered_by TEXT,
+        basis       TEXT,              -- what the answer rests on
+        cost_usd    REAL NOT NULL,     -- the answering calls
+        seen        INTEGER NOT NULL CHECK (seen IN (0, 1)),
+        created_at  TEXT NOT NULL,
+        updated_at  TEXT NOT NULL,
+        CHECK ((status = 'answered') = (answer IS NOT NULL))
+    )""",
+    "CREATE INDEX messages_by_project ON messages (project, id)",
+    "CREATE INDEX messages_by_run ON messages (run_id, attempt)",
 )
 _INDEXES = ("CREATE INDEX IF NOT EXISTS proposals_by_status ON proposals (status, vault, id)",
             "CREATE INDEX IF NOT EXISTS plan_runs_by_plan ON plan_runs (project, plan_change_id)")
@@ -416,6 +450,9 @@ def _ensure_schema(con: sqlite3.Connection) -> None:
                 con.execute(ddl)
         if version < 11:  # tables added, nothing rebuilt
             for ddl in _PICK_TABLES:
+                con.execute(ddl)
+        if version < 13:  # tables added, nothing rebuilt
+            for ddl in _MESSAGE_TABLES:
                 con.execute(ddl)
         for ddl in _INDEXES:
             con.execute(ddl)

@@ -185,29 +185,21 @@ def decline_guidance(request):
     _run_to_checkin(request, "guidance for the next iteration", "r")
 
 
-def _agents_question(request, *lines: str):
-    """Commit 18c: an agent's question, asked while the others go on (a front end that shows several)."""
+def decline_question(request):
+    """An agent's question, asked while the others go on (a front end that shows several)."""
     from contextlib import nullcontext
 
     from daedalus.app.state import TaskView
-    from daedalus.core import accept
+    from daedalus.core import messages
 
     w, fake = request.getfixturevalue("proj"), request.getfixturevalue("fake")
-    p = accept.ask_user(plain(w), "deepseek", **ASK)
+    m = messages.to_mohamed(messages.ask(plain(w), messages.Place("alpha", "backend", "r1", 1), **ASK))
     repl, _ = repl_for(w, fake)
     before = w.snapshot()
-    script = repl.read_line = Decline("your answer" if lines else p.question, *lines)
-    assert TaskView(repl, "backend", "t1", nullcontext).question(accept.question(p.proposal.id)) is None
+    script = repl.read_line = Decline(m.text)
+    assert TaskView(repl, "backend", "t1", nullcontext).question(m) is None
     assert script.declined
-    assert queue.get(p.proposal.id).status == "pending" and w.snapshot() == before
-
-
-def decline_question(request):
-    _agents_question(request)
-
-
-def decline_own_answer(request):
-    _agents_question(request, "own")
+    assert messages.get(m.id).status == "waiting" and w.snapshot() == before
 
 
 def decline_adopt(request):
@@ -259,8 +251,6 @@ TABLE: dict[str, tuple[str, object]] = {
                                         decline_guidance),
     "app/state.py:TaskView.question#1": ("an agent's question → still open, its task waits, resumable",
                                          decline_question),
-    "app/state.py:TaskView.question#2": ("the answer in his own words → the question is still open",
-                                         decline_own_answer),
     "app/commands.py:context_adopt#1": ("/context adopt → no, for this path and every remaining one",
                                         decline_adopt),
     "app/commands.py:approve_plan#1": ("approve a plan / accept its new decisions → no: nothing written",

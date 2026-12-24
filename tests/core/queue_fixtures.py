@@ -325,14 +325,19 @@ SAMPLE_PICK_ROWS_V11 = (
     "'{}', '{}', '2026-12-01T00:00:00+00:00', '2026-12-01T00:00:00+00:00')",
 )
 
+# v12 (commit 18c), frozen: v11 with two more stop reasons.
+V12_TABLES = (*V11_TABLES, "INSERT INTO task_stop_reasons VALUES ('integration')",
+              "INSERT INTO run_stop_reasons VALUES ('needs_revision')")
+
 DDL = {3: (V3_PROPOSALS, *CHANGESETS, INDEX), 4: (V4_PROPOSALS, *CHANGESETS, INDEX),
        5: (V4_PROPOSALS, *CHANGESETS, INDEX, *V5_PLAN_RUNS), 6: (V4_PROPOSALS, *CHANGESETS, INDEX, *V6_PLAN_RUNS),
        7: (V4_PROPOSALS, *CHANGESETS, INDEX, *V7_PLAN_RUNS), 8: V8_TABLES, 9: V9_TABLES, 10: V10_TABLES,
-       11: V11_TABLES}
+       11: V11_TABLES, 12: V12_TABLES}
 SAMPLE_ROWS = {5: SAMPLE_PLAN_ROWS, 6: SAMPLE_PLAN_ROWS_V6, 7: SAMPLE_PLAN_ROWS_V7, 8: SAMPLE_PLAN_ROWS_V7,
                9: (*SAMPLE_PLAN_ROWS_V7, *SAMPLE_CONTEXT_ROWS_V9),
                10: (*SAMPLE_PLAN_ROWS_V7, *SAMPLE_CONTEXT_ROWS_V10),
                11: (*SAMPLE_PLAN_ROWS_V7, *SAMPLE_CONTEXT_ROWS_V10, *SAMPLE_PICK_ROWS_V11)}
+SAMPLE_ROWS[12] = SAMPLE_ROWS[11]
 
 COLUMNS = ("id", "vault", "rel_path", "kind", "content", "base_sha256", "base_content", "source", "summary",
            "created_at", "updated_at", "status", "status_reason", "commit_sha", "target_path", "repo_path",

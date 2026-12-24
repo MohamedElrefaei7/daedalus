@@ -21,6 +21,7 @@ export const atBottom = (log) => log.scrollHeight - log.scrollTop - log.clientHe
 export function createLog({ doc, log, fetchEntries }) {
   let agent = null;
   let shown = new Map(); // span -> its element
+  const times = new WeakMap(); // an entry's element -> when it began
   let cursor = { event: 0, row: 0 };
   let running = null;
   let again = false;
@@ -29,6 +30,14 @@ export function createLog({ doc, log, fetchEntries }) {
     const end = atBottom(log);
     change();
     if (end) log.scrollTop = log.scrollHeight;
+  }
+
+  function place(e, before) {
+    const node = entryNode(doc, e);
+    times.set(node, Date.parse(e.at));
+    if (shown.has(e.span)) shown.get(e.span).replaceWith(node);
+    else log.insertBefore(node, before);
+    shown.set(e.span, node);
   }
 
   async function load() {
@@ -43,11 +52,10 @@ export function createLog({ doc, log, fetchEntries }) {
         note.textContent = got.earlier;
         log.append(note);
       }
-      for (const e of got.entries) {
-        const node = entryNode(doc, e);
-        if (shown.has(e.span)) shown.get(e.span).replaceWith(node);
-        else log.append(node);
-        shown.set(e.span, node);
+      for (const e of got.entries) place(e, null);
+      for (const m of got.messages || []) { // one message is one entry, however often it comes; it's where it was sent
+        const at = Date.parse(m.at);
+        place(m, [...log.children].find((n) => times.get(n) > at) || null);
       }
     });
   }

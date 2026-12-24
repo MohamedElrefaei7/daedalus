@@ -7,6 +7,8 @@ import { atBottom, createLog, entryNode } from "../../../src/daedalus/web/static
 function fakeDoc() {
   const make = (tag) => ({
     tag, className: "", children: [], _text: "",
+    insertBefore(kid, before) { kid.parent = this; const i = before ? this.children.indexOf(before) : this.children.length;
+      this.children.splice(i, 0, kid); },
     append(...kids) { for (const k of kids) { k.parent = this; this.children.push(k); } },
     replaceWith(other) { const p = this.parent; p.children[p.children.indexOf(this)] = other; other.parent = p; },
     get textContent() { return this._text + this.children.map((c) => c.textContent).join("|"); },
@@ -47,6 +49,18 @@ test("an action's entry is updated in place, and only what's new is asked for", 
   await l.refresh();
   assert.deepEqual(box.children.map((c) => c.className), Array(3).fill("entry act-write"));
   assert.deepEqual(asked, [{ agent: "coder", event: 0, row: 0 }, { agent: "coder", event: 4, row: 2 }]);
+});
+
+test("a message sits where it was sent, once, and its answer fills it in", async () => {
+  const at = (n) => `2026-12-01T00:00:0${n}Z`;
+  const msg = (more) => entry("msg-1", { at: at(2), kind: "ask", label: "you asked Tests", ...more });
+  const { l, box } = log([
+    { event: 1, row: 1, entries: [entry("a", { at: at(1) }), entry("b", { at: at(3) })], messages: [msg({ open: true })] },
+    { event: 2, row: 1, entries: [entry("c", { at: at(4) })], messages: [msg({})] },
+  ]);
+  await l.open("backend");
+  await l.refresh();
+  assert.deepEqual(box.children.map((c) => c.className), ["entry act-write", "entry act-ask", "entry act-write", "entry act-write"]);
 });
 
 test("the window scrolls itself only when it's already at the bottom", async () => {

@@ -58,7 +58,7 @@ A design choice in one of these categories needs precedent before an agent acts 
 
 Precedent is an accepted note in this project's `decisions/`, or an accepted practice in the shared vault's `practices/`, and nothing else. A draft or proposed note doesn't count, nor does a note in any other folder, nor another project's decisions: to make one apply everywhere, promote it to a shared practice. Cite precedent by linking it: a decision in `related`, a practice in `shared_refs`.
 
-Look for precedent with `find_precedent`. With none, ask with `ask_user`, which proposes a note in `questions/`, and stop until the human answers. The answer becomes an accepted decision, which is precedent from then on.
+Look for precedent with `find_precedent`. With none, don't decide it. An agent working on a task asks the orchestrator with `ask`; the orchestrator asks the human. Stop until the answer comes. The human's answer becomes an accepted decision, which is precedent from then on.
 
 ## 5. Linking
 

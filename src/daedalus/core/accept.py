@@ -28,7 +28,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import activity, gate, notes, queue, tools
+from . import activity, gate, messages, notes, queue, tools
 from .apply import Change, apply, apply_changes, repo_for, vault_root
 from .errors import DraftInvalid, ProposalError
 from .policy import Op, authorize
@@ -36,6 +36,7 @@ from .queue import Proposal
 from .registry import SHARED_NAME
 from .schema import DESIGN_CATEGORIES, PROJECT_TYPED_FOLDERS, SHARED_TYPED_FOLDERS
 from .session import Session
+from .vaultio import write_lock
 
 MAX_QUESTION = 300
 MAX_SLUG = 60
@@ -214,7 +215,7 @@ def parse_answer(answer: str, options: list[str]) -> tuple[str, list[str]]:
         text = text[1:-1].strip()
     if not text:
         raise AnswerError("give an option number or the answer as text")
-    if text.isdigit():
+    if text.isdigit() and options:
         n = int(text)
         if not 1 <= n <= len(options):
             raise AnswerError(f"option {n} doesn't exist; pick 1–{len(options)} or write the answer out")
@@ -241,21 +242,6 @@ def _fill_answer_section(body: str, text: str) -> str:
     end = m.end() + nxt.start() if nxt else len(body)
     rest = body[end:]
     return body[: m.end()] + f"\n{text}\n" + ("\n" + rest if rest else "")
-
-
-@dataclass(frozen=True)
-class Question:
-    """An open question, for a front end that asks it (commit 18c)."""
-
-    id: str
-    title: str
-    category: str
-    options: list[str]
-
-
-def question(question_id: str) -> Question:
-    fm, title, category = _question_parts(queue.get(question_id).content)
-    return Question(question_id, title, category, [str(o) for o in fm.get("options") or []])
 
 
 def answer_question(session: Session, question_id: str, answer: str) -> Answered:
@@ -311,6 +297,42 @@ def answer_question(session: Session, question_id: str, answer: str) -> Answered
     sha = apply_changes(repo, [Change(dpath, decision, None), Change(qpath, updated, _sha(current))],
                         summary=f"answer: {title}"[:200])
     return Answered(f"{rec.vault}:{rec.rel_path}", f"{rec.vault}:{decision_rel}", chosen, sha, approved)
+
+
+# An agent's question (commit 19a) ------------------------------------------------------------
+
+@dataclass(frozen=True)
+class Decided:
+    decision_ref: str
+    chosen: str
+    commit_sha: str
+
+
+def _one_line(text: str, limit: int) -> str:
+    text = " ".join(text.split())
+    return text if len(text) <= limit else text[:limit - 1].rsplit(" ", 1)[0] + "…"
+
+
+def answer_message(session: Session, message_id: str, answer: str) -> Decided:
+    """★ Mohamed's answer to an agent's question becomes an accepted decision, in one commit, and then goes to the agent
+    that asked. Until the decision is written the question stays open."""
+    chosen, _ = parse_answer(answer, [])
+    with write_lock():
+        m = messages.get(message_id)
+        if m.project != session.active or m.status != messages.WAITING:
+            raise AnswerError(f"question {message_id} isn't waiting for an answer in {session.active} (it's {m.status})")
+        origin = m.origin or f"[[agents/{m.asker}]]"
+        folder = authorize(session.active_vault / "decisions" / "x.md", Op.USER_ACTION, session).path.parent
+        rel = f"decisions/{_free_name(folder, slugify(m.text))}"
+        target = authorize(session.active_vault / rel, Op.USER_ACTION, session)
+        text = decision_note(_one_line(m.text, 90), origin, m.text, "", chosen, [])
+        errors = notes.draft_errors(text, target)
+        if errors:
+            raise DraftInvalid(f"{session.active}:{rel}", errors)
+        sha = apply_changes(repo_for(session.registry, session.active), [Change(target.path, text, None)],
+                            summary=f"answer: {_one_line(m.text, 150)}")
+        messages.reply(session, m, chosen, messages.MOHAMED, basis=f"[[{rel[:-3]}]]")
+    return Decided(f"{session.active}:{rel}", chosen, sha)
 
 
 # /promote -----------------------------------------------------------------------------------

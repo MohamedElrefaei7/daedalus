@@ -26,7 +26,7 @@ from test_plans import BODY, good, plan_world  # noqa: E402
 
 from daedalus import activity_cli, toolset  # noqa: E402
 from daedalus.app import picker  # noqa: E402
-from daedalus.core import activity  # noqa: E402
+from daedalus.core import activity, messages  # noqa: E402
 from daedalus.mcp_server import build_server  # noqa: E402
 from daedalus.terminal.agent import PROFILES, Agent  # noqa: E402
 from daedalus.terminal.config import Config  # noqa: E402
@@ -75,7 +75,8 @@ CODER = {
     "write_code": ({"rel_path": "src/new.py", "content": "X = 1\n"}, ("write", "file", "src/new.py")),
     "delete_code": ({"rel_path": "src/mathx.py"}, ("write", "file", "src/mathx.py")),
     "run": ({"argv": ["pytest", "-q"]}, ("run", "command", "pytest -q")),
-    "ask_user": CHAT["ask_user"],
+    "ask": ({"to": "tests", "question": "What is it called?"}, ("ask", "agent", "tests")),
+    "tell": ({"to": "tests", "text": "It's add()."}, ("ask", "agent", "tests")),
     "report_already_satisfied": ({"evidence": "it passes"}, ("state", None, None)),
 }
 UI_TOOLS = {**CHAT, "act": ({"command": "lint", "args": {}}, ("state", "command", "lint"))}
@@ -162,7 +163,8 @@ def test_every_deepseek_tool_is_recorded(pw, fake, profile, tool) -> None:
     args, want = (CHAT if profile == "chat" else CODER)[tool]
     s = pw.session if profile == "chat" else replace(pw.session, worktree=pw.worktree)
     fake.responses += [reply_chunks(tool_calls=[{"name": tool, "args": args}]), reply_chunks("done")]
-    ag = Agent(s, fake.client(), Config(), "s", profile=profile, claims=True)
+    ag = Agent(s, fake.client(), Config(), "s", profile=profile, claims=True,
+               place=messages.Place("alpha", "backend", "r1", 1) if profile == "coder" else None)
     alone(ag.turn, "go")
     e = check(tool, {"chat": "orchestrator", "coder": "backend"}[profile], want)
     assert [r for r, _ in said(e["span"])] == ["tool"]

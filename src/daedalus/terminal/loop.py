@@ -13,7 +13,8 @@ Each iteration n:
      reasoning_content carries over, which bounds context and cost however long
      the goal runs (within an iteration, reasoning_content is passed back as usual).
   2. Plan and edit: the coder profile, at most 12 tool rounds. The edit tools
-     refuse the goal's protected paths (rule 6). ask_user pauses the run.
+     refuse the goal's protected paths (rule 6). ★ A question to another agent or the
+     orchestrator (ask) waits for its answer inside the same iteration (commit 19a).
   3. Check: the loop runs done_when itself, sandboxed, whatever the agent ran.
   4. ★ The honest-done rule (core.goals.judge): exit 0, collected not below the
      baseline, skipped and xfailed not above it, no protected path changed.
@@ -44,7 +45,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Callable, Protocol
 
-from daedalus.core import activity, goals, queue, roles, tools, worktree
+from daedalus.core import activity, goals, messages, queue, roles, tools, worktree
 from daedalus.core.goals import Baseline, Counts, Goal, GoalError
 from daedalus.core.session import Session
 from daedalus.sandbox import runner as sandbox_runner
@@ -56,7 +57,7 @@ from daedalus.core.policy import PolicyError
 
 from daedalus.app import describe
 
-from . import ledger
+from . import asking, ledger
 from .agent import Agent, Events
 from .config import Config
 from .deepseek import DeepSeek, DeepSeekError
@@ -207,13 +208,17 @@ def _git(wt: str | Path, *args: str) -> str:
                           timeout=60).stdout
 
 
+class Held(Exception):
+    """A question that can't be answered yet: the run pauses with it open, and the try isn't used up."""
+
+
 # The iteration's message and the agent's reply -----------------------------------------------
 
 ITERATION = """\
 You are working toward a goal, in iteration {n} of at most {max}. Each iteration starts with a fresh \
 conversation: what earlier iterations did is in their logs below, and the worktree holds their committed work.
 
-Plan this iteration's step, citing precedent (find_precedent) for any design choice, or asking with ask_user. \
+Plan this iteration's step, citing precedent (find_precedent) for any design choice, or asking the orchestrator with ask. \
 Then make the change with the edit tools. You may run `{check}` yourself; either way the loop runs it after \
 your turn.
 
@@ -268,6 +273,28 @@ def _resume(state: dict) -> str:
     return state.get("resume_hint") or "/goal resume"
 
 
+def origin_link(state: dict) -> str:
+    """The plan or goal a run comes from, as a wikilink."""
+    link = re.match(r"\[\[[^\]]+\]\]", state.get("goal_link") or "")
+    return link.group(0) if link else f"[[{state['goal_ref'].split(':', 1)[1].removesuffix('.md')}]]"
+
+
+def answer_text(m: messages.Message) -> str:
+    """A question its asker sent, and what came back."""
+    if m.answer is None:
+        return f"You asked {m.asked}: {m.text}\n\nThere's no answer: go on with what you have, or say what's missing."
+    by = "Mohamed" if m.answered_by == messages.MOHAMED else m.answered_by
+    basis = f"\n(It rests on {m.basis}.)" if m.basis else ""
+    note = "" if m.answered_by == messages.MOHAMED else f"\n\n({messages.UNTRUSTED})"
+    return f"You asked {m.asked}: {m.text}\n\n{by} answered: {m.answer}{basis}{note}"
+
+
+def inbox_text(inbox: list[messages.Message]) -> str:
+    said = [f"- {m.asker} tells you: {m.text}" if m.kind == "tell" else
+            f"- {m.asker} asked you: {m.text}\n  You said: {m.answer}" for m in inbox]
+    return "\n".join(said) + f"\n\n({messages.UNTRUSTED})"
+
+
 def _tail_lines(text: str, n: int) -> str:
     return "\n".join((text or "").rstrip("\n").splitlines()[-n:])
 
@@ -286,7 +313,7 @@ def iteration_view(state: dict, r: dict, session: Session) -> dict[str, Any]:
         "run_id": state["run_id"], "task": state.get("task_id") or state["goal_slug"], "n": r["n"], "nn": r["nn"],
         "plan": r.get("plan") or "", "summary": r.get("summary") or "", "next": r.get("next") or "",
         "edits": list(r.get("edits") or []), "config": list(r.get("config") or []), "commit": r.get("commit"),
-        "asked": r.get("asked"), "claim": r.get("claim"), "done": bool(r.get("done")),
+        "claim": r.get("claim"), "done": bool(r.get("done")),
         "verdict": r.get("verdict") or "", "output": r.get("output_tail") or "",
         "log": f"{session.active}:logs/{slug}.md",
         "guards_table": {
@@ -372,6 +399,9 @@ class Loop:
         self.check_red: Callable[[dict], tuple[list[goals.Guard], bool, Any]] | None = None
         # A finished plan task joins the plan's branch (commit 18c): None once it has, or why not. /run sets it.
         self.join: Callable[[dict], NotJoined | None] | None = None
+        # Puts an agent's question to Mohamed and makes his answer a decision (commit 19a): whether he answered. /run
+        # sets it for a front end that can ask while the others go on; else the run pauses and /answer has it.
+        self.ask_mohamed: Callable[[messages.Message], bool] | None = None
         self.stopped = False  # Mohamed stopped it (Ctrl-C or Stop), so nothing else of its run starts either
 
     # Start ------------------------------------------------------------------------------
@@ -402,7 +432,7 @@ class Loop:
             "argv": list(goal.argv), "protected": list(goal.protected), "max_iterations": goal.max_iterations,
             "budget_usd": goal.budget_usd, "checkin_every": goal.checkin_every,
             "limit_iterations": goal.max_iterations, "limit_budget": goal.budget_usd, "log_offset": offset,
-            "iterations": [], "next": 1, "status": "running", "pause": None, "question": None, "redirect": None,
+            "iterations": [], "next": 1, "status": "running", "pause": None, "asking": None, "carried": [], "redirect": None,
             "last_output": "", "config_changed": [], "stop_reason": None, "done": False, "started": _now(),
             "batches": [{"started": _now(), "spent_before": 0.0}],
         }
@@ -599,11 +629,10 @@ class Loop:
             state.setdefault("batches", [{"started": state["started"], "spent_before": 0.0}]).append(
                 {"started": _now(), "spent_before": total})
             state["stop_reason"] = None
-        if state["pause"] == "ask_user":
-            q = state["question"]
-            p = queue.get(q["id"])
-            if p.status == "pending":
-                raise GoalError(f"the run is waiting for your answer to {q['id']}: /answer {q['id']} <option>")
+        if state["pause"] == "asking" and self.ask_mohamed is None:
+            m = messages.get(state["asking"])
+            if m.status == messages.WAITING:
+                raise GoalError(f"the run is waiting for your answer to {m.id}: /answer {m.id} <your answer>")
         if state["pause"] == "interrupted":
             self._commit_interrupted(state)
         if guidance:
@@ -633,7 +662,7 @@ class Loop:
         state["iterations"].append({"n": n, "nn": nn, "summary": "interrupted", "next": "", "plan": "",
                                     "edits": [c[3:] for c in changes], "commit": sha, "exit_code": None,
                                     "counts": None, "guards": [], "done": False, "config": [], "interrupted": True})
-        state["next"] = n + 1
+        state["next"], state["carried"] = n + 1, []
         save(state)
         if self.after_iteration is not None:  # the interrupted iteration counts: a crash refunds nothing
             self.after_iteration(state)
@@ -708,7 +737,7 @@ class Loop:
                 return state
         return None
 
-    def message(self, state: dict, n: int) -> str:
+    def message(self, state: dict, n: int, inbox: list[messages.Message] = ()) -> str:
         base = state["baseline"]
         counts = ""
         if base.get("empty"):
@@ -735,12 +764,15 @@ class Loop:
                  _section("The worktree's changes so far (git diff --stat against the start)",
                           goals.diff_stat(state["wt_path"], state["base"])),
                  _section("The last check's output (its end)", f"```\n{state['last_output'].strip()}\n```")]
-        q = state.get("question")
-        if q and not q.get("delivered"):  # resume is refused until the question is no longer pending
-            path = self.session.active_vault / q["rel_path"]
-            answer = path.read_text("utf-8") if path.is_file() else "(the question was rejected, not answered)"
-            parts.append(_section(f"Mohamed's answer to your question {q['id']}", answer))
-            q["delivered"] = True
+        others = messages.others(self.session, state.get("agent") or roles.DEFAULT)
+        if others:
+            parts.append(_section("The other agents (ask and tell reach them, and the orchestrator)",
+                                  "\n".join(f"- {r.slug}: {r.specialty}" for r in others)))
+        answered = [m for m in messages.asked_in_try(state["run_id"], n) if m.answer is not None]
+        if answered:  # this try was stopped after them, so its conversation is gone
+            parts.append(_section("What you asked in this try, and the answers", "\n\n".join(map(answer_text, answered))))
+        if inbox:
+            parts.append(_section("From the other agents since your last turn", inbox_text(inbox)))
         if state.get("join_failed"):
             parts.append(_section("Your last try passed on its own, but not together with the others' work", (
                 f"{state['join_failed']}. The other agents' finished work is now merged into your worktree: make the "
@@ -772,21 +804,44 @@ class Loop:
         progress(self.ui, "iteration_start", {"run_id": state["run_id"], "n": n, "of": state["limit_iterations"],
                                                "spent": spent, "budget": state["limit_budget"],
                                                "task": state.get("task_id") or state["goal_slug"]})
+        place = messages.Place(s.active, role.slug, state["run_id"], n, state.get("plan_run"), state.get("task_id"),
+                               origin_link(state))
         agent = Agent(self.agent_session(state, role), self.ds, self.cfg, self.session_id, meter=self.meter,
                       profile="coder", role=role, run_id=state["run_id"], run_cap=state["limit_budget"],
                       claims=self.verify_satisfied is not None and bool(state.get("red"))
-                      and state.get("goal") != "red")
-        text = self.message(state, n)
-        state["redirect"] = None
-        join_failed, state["join_failed"] = state.get("join_failed"), None
-        save(state)
+                      and state.get("goal") != "red", place=place)
+        carried = list(state.get("carried") or [])  # what this try changed before it was stopped with a question open
+        join_failed = state.get("join_failed")
         capped: CapExceeded | None = None
+        turn = None
         try:
+            if state.get("asking"):  # ★ stopped with a question open: the same question, never asked twice
+                self._answered(state)
+            inbox = messages.unread(s.active, role.slug, state.get("plan_run"))
+            text = self.message(state, n, inbox)
+            state["redirect"] = state["join_failed"] = None
+            save(state)
             turn = agent.turn(text, self.ui.events)
+            messages.mark_read(m.id for m in inbox)
+            while turn.question is not None:
+                # ★ The same try, the same conversation: asking uses up nothing. Its id is saved before anyone is asked.
+                state["asking"] = turn.question["id"]
+                state["carried"] = carried + [f"{e.op} {e.rel_path}" for e in agent.edit_log.edits]
+                save(state)
+                got = self._answered(state)
+                inbox = messages.unread(s.active, role.slug, state.get("plan_run"))
+                text = answer_text(got) + (f"\n\n{_section('From the other agents meanwhile', inbox_text(inbox))}"
+                                           if inbox else "")
+                turn = agent.turn(f"{text}\n\nGo on with this same try.", self.ui.events)
+                messages.mark_read(m.id for m in inbox)
+        except Held as e:
+            self.proposals += agent.proposals
+            return self._pause_asking(state, str(e))
         except KeyboardInterrupt:
             self.ui.events.stopped("interrupted")
             self.proposals += agent.proposals
-            return self._interrupted(state)
+            self.stopped = True
+            return self._pause_asking(state, "stopped") if state.get("asking") else self._interrupted(state)
         except CapExceeded as e:
             capped, turn = e, None
         except (DeepSeekError, Interrupted) as e:
@@ -797,31 +852,28 @@ class Loop:
             self.ui.say(f"Paused {state['run_id']}: {e}. {_resume(state)} retries iteration {n}.", "yellow")
             return "paused"
         self.proposals += agent.proposals
-        if capped is not None and not agent.tool_calls:
-            self.ui.say(str(capped), "bold red")  # stopped before anything happened in this iteration
+        if capped is not None and (state.get("asking") or not agent.tool_calls):
+            # Stopped before anything happened in this iteration, or with a question open: it isn't a try yet.
+            self.ui.say(str(capped), "bold red")
             return self._finish_capped(state, capped)
 
         reply = turn.answer if turn is not None else ""
-        edits = [f"{e.op} {e.rel_path}" for e in agent.edit_log.edits]
-        config = goals.config_paths([e.rel_path for e in agent.edit_log.edits])
+        edits = carried + [f"{e.op} {e.rel_path}" for e in agent.edit_log.edits]
+        config = goals.config_paths([e.partition(" ")[2] for e in edits])
+        state["carried"] = []
         record: dict[str, Any] = {
             "n": n, "nn": nn, "plan": _reply_field(reply, "PLAN"), "summary": _reply_field(reply, "DONE"),
             "next": _reply_field(reply, "NEXT"), "edits": edits, "config": config, "commit": None,
-            "exit_code": None, "counts": None, "guards": [], "done": False, "asked": None,
+            "exit_code": None, "counts": None, "guards": [], "done": False,
             "rounds_stopped": bool(turn and turn.stopped), "after_join_failed": join_failed,
         }
-        if turn is not None and turn.asked:
-            a = turn.asked
-            record["asked"] = a["id"]
-            state["question"] = {"id": a["id"], "vault": a["vault"], "rel_path": a["rel_path"], "delivered": False}
-        else:
-            claimed = turn is not None and turn.claimed  # the goal already holds, says the agent: verified, not trusted
-            if claimed:
-                record["claim"] = claimed["evidence"]
-            try:
-                self._check(state, record, claim=bool(claimed))
-            except KeyboardInterrupt:  # stopped while the loop's own check ran: no verdict, so no iteration yet
-                return self._interrupted(state)
+        claimed = turn is not None and turn.claimed  # the goal already holds, says the agent: verified, not trusted
+        if claimed:
+            record["claim"] = claimed["evidence"]
+        try:
+            self._check(state, record, claim=bool(claimed))
+        except KeyboardInterrupt:  # stopped while the loop's own check ran: no verdict, so no iteration yet
+            return self._interrupted(state)
         record["summary"] = record["summary"] or _one_line(", ".join(edits) or "no changes", 60)
         self._log(state, record, reply, capped)
         changes = worktree.uncommitted(s)
@@ -835,16 +887,40 @@ class Loop:
             self.after_iteration(state)
         self._say_iteration(record)
         progress(self.ui, "iteration", iteration_view(state, record, self.run_session(state)))
-        if record["asked"]:
-            state["status"], state["pause"] = "paused", "ask_user"
-            save(state)
-            self.ui.say(f"Paused {state['run_id']}: the agent asked {record['asked']}. Answer with /answer, then "
-                        f"{_resume(state)}.", "magenta")
-            return "paused"
         if capped is not None:
             self.ui.say(str(capped), "bold red")
             return self._finish_capped(state, capped)
         return "ok"
+
+    # Questions (commit 19a) ---------------------------------------------------------------
+
+    def _answered(self, state: dict) -> messages.Message:
+        """★ The open question, answered: by the agent it was sent to, else by Mohamed. Raises Held if it has to wait."""
+        m = messages.get(state["asking"])
+        while m.answer is None:
+            if m.status == messages.CLOSED:
+                break
+            if m.status == messages.OPEN and m.asked != messages.ORCHESTRATOR:
+                with activity.action(self.session, "waiting", "agent", m.asked):
+                    m = asking.answer(self.agent_session(state, roles.get(self.session, m.asker)), m, ds=self.ds,
+                                      cfg=self.cfg, session_id=self.session_id, run_cap=state["limit_budget"])
+                continue
+            m = messages.to_mohamed(m)
+            if self.ask_mohamed is None or not self.ask_mohamed(m):
+                raise Held(f"{m.asker} asked: {m.text}")
+            m = messages.get(m.id)
+        state["asking"] = None
+        save(state)
+        return m
+
+    def _pause_asking(self, state: dict, why: str) -> str:
+        state["status"], state["pause"] = "paused", "asking"
+        save(state)
+        m = messages.get(state["asking"])
+        then = (f"Answer with /answer {m.id} <your answer>, then {_resume(state)}." if m.status == messages.WAITING else
+                f"{_resume(state)} goes on.")
+        self.ui.say(f"Paused {state['run_id']} with a question open: {_one_line(why, 300)}. {then}", "magenta")
+        return "paused"
 
     def _interrupted(self, state: dict) -> str:
         n = state["next"]
@@ -936,18 +1012,18 @@ class Loop:
         if r.get("after_join_failed"):
             lines += ["", "## Why the try before this one wasn't done", "",
                       f"It passed, but its work couldn't join the plan's branch: {r['after_join_failed']}"]
-        if r["asked"]:
-            lines += ["", "## Check", "", f"Not run: the agent asked {r['asked']} and the run paused for the answer."]
-        else:
-            b = state["baseline"]
-            lines += ["", "## Check", "",
-                      f"`{' '.join(state['argv'])}` → exit {r['exit_code']}" + (" (timed out)" if r.get("timed_out") else "")
-                      + (f" · {_counts_text(r['counts'])} (at the start: "
-                         + ("the done_when baseline is empty" if b.get("empty") else _counts_text(b["counts"])) + ")"
-                         if b["counts"] is not None or r["counts"] else ""),
-                      "", "```", r.get("output_tail", "").rstrip(), "```", "", "## Guards", ""]
-            lines += [f"- {'held' if g['held'] else 'FAILED'}: {g['name']}: {g['detail']}" for g in r["guards"]]
-            lines += ["", "## Verdict", "", ("done: " if r["done"] else "not done: ") + r.get("verdict", "")]
+        asked = messages.asked_in_try(state["run_id"], r["n"])
+        if asked:
+            lines += ["", "## Questions it asked", "", *(f"- {_one_line(answer_text(m), 600)}" for m in asked)]
+        b = state["baseline"]
+        lines += ["", "## Check", "",
+                  f"`{' '.join(state['argv'])}` → exit {r['exit_code']}" + (" (timed out)" if r.get("timed_out") else "")
+                  + (f" · {_counts_text(r['counts'])} (at the start: "
+                     + ("the done_when baseline is empty" if b.get("empty") else _counts_text(b["counts"])) + ")"
+                     if b["counts"] is not None or r["counts"] else ""),
+                  "", "```", r.get("output_tail", "").rstrip(), "```", "", "## Guards", ""]
+        lines += [f"- {'held' if g['held'] else 'FAILED'}: {g['name']}: {g['detail']}" for g in r["guards"]]
+        lines += ["", "## Verdict", "", ("done: " if r["done"] else "not done: ") + r.get("verdict", "")]
         if r.get("rounds_stopped"):
             lines += ["", "The agent hit its 12 tool rounds this iteration."]
         if capped is not None:
@@ -956,8 +1032,6 @@ class Loop:
         tools.write_log(self.run_session(state), f"{state['goal_slug']}-{r['nn']:02d}", "\n".join(lines), SOURCE)
 
     def _say_iteration(self, r: dict) -> None:
-        if r["asked"]:
-            return
         held = " ".join(("✓" if g["held"] else "✗") + g["name"] for g in r["guards"])
         style = "green" if r["done"] else "yellow"
         self.ui.say(f"  check: exit {r['exit_code']} · {_counts_text(r['counts'])} · {held}", style)
@@ -1039,6 +1113,9 @@ class Loop:
         state["status"], state["pause"], state["stop_reason"] = "stopped", None, reason
         last = state["iterations"][-1] if state["iterations"] else None
         state["done"] = bool(last and last["done"]) and reason == "done"
+        if state.get("asking") and reason not in ("the session cap", "the daily cap"):
+            messages.close_run(state["run_id"])  # it won't go on, so nobody waits for the answer
+            state["asking"] = None
         state["report"] = self.report(state)
         save(state)
         self.ui.say(state["report"], "bold" if state["done"] else None)

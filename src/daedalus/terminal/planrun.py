@@ -36,7 +36,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from daedalus.core import accept, activity, goals, planruns, plans, queue, roles, worktree
+from daedalus.core import accept, activity, goals, messages, planruns, plans, queue, roles, worktree
 from daedalus.core.errors import ProposalError
 from daedalus.core.goals import Goal, GoalError
 from daedalus.core.planruns import PlanRun, PlanTask, RunError
@@ -367,45 +367,40 @@ class PlanRunner:
         ui = self.ui.for_task(goal.agent, job.id, self.schedule.waiting, job) if self.parallel else self.ui
         lo = self._new_loop(ui)
         lo.join = lambda state: self.join(run, goal, state, lo)
-        while True:
-            t = planruns.task(run.id, job.id)
-            try:
-                status, reason, text = self.run_task(run, goal, t, f, earlier, lo)
-            except RunError:  # refused before the task ran (its question is unanswered): as it was
-                raise
-            except BaseException as e:
-                planruns.set_task(run.id, job.id, status="stopped", stop_reason="interrupted", text=_said(e),
-                                  ended_at=queue._now())
-                if not isinstance(e, Exception):
-                    self.schedule.stop()
-                    if self.parallel:
-                        return schedule.STOPPED
-                elif self.parallel:
-                    ui.say(f"{job.id} stopped: {_said(e)}", "bold red")
-                    return schedule.STOPPED
-                raise
-            if lo.stopped or stop_asked():
+        if hasattr(ui, "question"):
+            lo.ask_mohamed = lambda m: self._ask_mohamed(m, ui)
+        t = planruns.task(run.id, job.id)
+        try:
+            status, reason, text = self.run_task(run, goal, t, f, earlier, lo)
+        except RunError:  # refused before the task ran (its question is unanswered): as it was
+            raise
+        except BaseException as e:
+            planruns.set_task(run.id, job.id, status="stopped", stop_reason="interrupted", text=_said(e),
+                              ended_at=queue._now())
+            if not isinstance(e, Exception):
                 self.schedule.stop()
-            elif reason == "question" and self._answered(goal, t.task_id, run, ui):
-                continue
-            if status in queue.FINISHED_TASK:
-                self._drop_copy(run, job.id)
-                return schedule.DONE
-            self._say_stop(run, job.id, status, reason, text, ui)
-            return schedule.FAILED if status == "failed" else schedule.STOPPED
+                if self.parallel:
+                    return schedule.STOPPED
+            elif self.parallel:
+                ui.say(f"{job.id} stopped: {_said(e)}", "bold red")
+                return schedule.STOPPED
+            raise
+        if lo.stopped or stop_asked():
+            self.schedule.stop()
+        if status in queue.FINISHED_TASK:
+            self._drop_copy(run, job.id)
+            return schedule.DONE
+        self._say_stop(run, job.id, status, reason, text, ui)
+        return schedule.FAILED if status == "failed" else schedule.STOPPED
 
-    def _answered(self, goal: Goal, tid: str, run: PlanRun, ui) -> bool:
-        """★ An agent's question, asked while the others go on, in a front end that can show it. Mohamed's answer
-        becomes a decision exactly as /answer makes it, and the task goes on. No answer: it waits, resumable."""
-        if not hasattr(ui, "question"):
-            return False
-        qid = goal_loop.load_state(planruns.task(run.id, tid).run_id)["question"]["id"]
-        with activity.acting(goal.agent, self.session, plan_run=run.id, task=tid):
-            text = ui.question(accept.question(qid))
+    def _ask_mohamed(self, m: messages.Message, ui) -> bool:
+        """★ An agent's question, put to Mohamed while the others go on. His answer becomes a decision; with none, the
+        task waits, resumable."""
+        text = ui.question(m)
         if not text:
             return False
         try:
-            made = accept.answer_question(self.session, qid, text)
+            made = accept.answer_message(self.session, m.id, text)
         except (ProposalError, PolicyError, ValueError) as e:
             ui.say(f"That answer couldn't be recorded: {e}", "bold red")
             return False
@@ -588,6 +583,8 @@ class PlanRunner:
             return self._settle(run, t, state)  # it finished; the process died before that was recorded here
         if not Path(state["wt_path"]).is_dir():
             raise RunError(f"{t.task_id}'s worktree {state['wt_slug']} is gone, so it can't go on; revise the plan")
+        if state["status"] == "running" and state.get("asking"):  # its process died with a question open
+            state["status"], state["pause"] = "paused", "asking"
         if state["status"] == "running":  # its process died mid-iteration: its edits wait, uncommitted
             state["status"], state["pause"] = "paused", "interrupted"
         state["baseline"] = t.baseline  # ★ the stored baseline, never a re-measured one
@@ -840,10 +837,11 @@ def outcome(state: dict) -> tuple[str, str | None, str | None]:
         pause = state.get("pause")
         if state.get("joining"):
             return "stopped", "interrupted", "stopped while its finished work joined the plan's branch"
-        if pause == "ask_user":
-            q = state.get("question") or {}
-            title = _question_title(q.get("id"))
-            return "stopped", "question", f"asked {q.get('id')}: {title}"
+        if pause == "asking":
+            m = messages.get(state["asking"])
+            if m.status == messages.WAITING:
+                return "stopped", "question", f"asked {m.id}: {' '.join(m.text.split())}"
+            return "stopped", "interrupted", f"stopped with a question to {m.asked} open, in iteration {state['next']}"
         if pause == "checkin":
             return "stopped", "checkin", "paused at " + _checkin_text(state)
         return "stopped", "interrupted", f"interrupted in iteration {state['next']}"
@@ -880,17 +878,6 @@ def _checkin_text(state: dict) -> str:
     done = "; that iteration was otherwise done" if last.get("done") else ""
     return (f"the check-in after iteration {len(state['iterations'])} ({why}{done}): "
             f"{last.get('summary', '')}").rstrip(": ")
-
-
-def _question_title(change_id: str | None) -> str:
-    if not change_id:
-        return ""
-    try:
-        text = queue.get(change_id).content
-    except queue.UnknownProposal:
-        return ""
-    m = re.search(r"^# (.+)$", text, re.M)
-    return m.group(1).strip() if m else ""
 
 
 # Reading a run: read_runs and /runs ------------------------------------------------------
@@ -963,7 +950,7 @@ def task_summary(session: Session, t: PlanTask, limits: dict[str, Any] | None = 
     out["guards"] = [] if last is None else [{"name": g["name"], "held": bool(g["held"]), "detail": g["detail"]}
                                              for g in last["guards"]]
     out["iteration_summaries"] = [{"n": i["n"], "summary": i.get("summary", ""),
-                                   "verdict": i.get("verdict") or ("asked " + i["asked"] if i.get("asked") else None)}
+                                   "verdict": i.get("verdict")}
                                   for i in state["iterations"]]
     return out
 

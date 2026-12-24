@@ -67,7 +67,7 @@ ACTIONS: dict[str, str] = {
     "propose_note": "write", "propose_edit": "write", "submit_plan": "write", "revise_plan": "write",
     "write_log": "write", "edit_code": "write", "write_code": "write", "delete_code": "write",
     "propose_context": "write",
-    "ask_user": "ask", "card": "ask",
+    "ask_user": "ask", "card": "ask", "ask": "ask", "tell": "ask", "waiting": "ask", "reply": "answer",
     "run": "run", "lint": "lint", "say": "say",
     "get_scope": "state", "act": "state", "report_already_satisfied": "state", "failed_call": "state",
 }
@@ -212,6 +212,11 @@ def mohamed():
 def quiet():
     """The server's own bookkeeping during an agent's turn (making its cards): part of no action, so not recorded."""
     return _set(_inside, True)
+
+
+def aside():
+    """Work of its own inside another agent's action (the answer to a question, while its asker waits): recorded."""
+    return _set(_inside, False)
 
 
 def saying(text: str):

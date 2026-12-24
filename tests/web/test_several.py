@@ -91,14 +91,14 @@ def test_a_tab_that_takes_over_gets_every_open_question(two) -> None:  # noqa: F
 
 def test_an_agents_question_is_answered_in_place_while_the_other_goes_on(two) -> None:  # noqa: F811
     plan(two, t1={"max_iterations": 3})
-    ask = [reply_chunks(tool_calls=[{"name": "ask_user", "args": ASK, "id": "q1"}])]
+    ask = [reply_chunks(tool_calls=[{"name": "ask", "args": ASK, "id": "q1"}])]
     srv, fake = several(two, {"t1": [*ask, *turn(*writes(a="A = 0"))], "t2": turn(*writes(b="B = 0"))})
     with client(srv) as c, tab(c) as (ws, _):
         run_it(ws)
         q = asked(ws, 1)["t1"]
-        assert (q["panel"], q["choices"]) == ("question", ["1", "2", "own"])
-        assert q["facts"] == ["1. SQLite", "2. Postgres"] and ASK["question"] in q["heading"]
-        ws.send_json({"v": 1, "type": "confirm_response", "id": q["id"], "answer": "1"})
+        assert (q["panel"], q["choices"]) == ("question", [])
+        assert q["facts"] == [] and ASK["question"] in q["heading"]
+        ws.send_json({"v": 1, "type": "confirm_response", "id": q["id"], "answer": "SQLite"})
         finish(ws)
     run = planruns.latest("alpha")
     assert run.status == "done", (statuses(run.id), run.stop_text)

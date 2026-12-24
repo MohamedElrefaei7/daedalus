@@ -8,7 +8,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from daedalus.core import activity, index, lint as linting, planruns, queue, roles
+from daedalus.core import activity, index, lint as linting, messages, planruns, queue, roles
 from daedalus.core.policy import path_matches, secret_match
 from daedalus.core.registry import SHARED_NAME
 from daedalus.core.session import Session
@@ -17,7 +17,7 @@ from . import describe, layout, panels
 
 COLLAPSE_AT = 400  # a folder with more files is one shape with a count
 CLAUDE_MINUTES = 10  # Claude is here while its last read is this recent
-ORCHESTRATOR = roles.ORCHESTRATOR
+ORCHESTRATOR, MOHAMED = messages.ORCHESTRATOR, messages.MOHAMED
 
 
 # The graph ------------------------------------------------------------------------------------------
@@ -138,10 +138,10 @@ def lint_line(found: list[tuple[str, tuple[str, ...]]] | None, patterns: tuple[s
     return describe.lint_state(own.count("error"), own.count("warning"))
 
 
-def _worker_state(run: planruns.PlanRun | None, mine: Mine | None, waiting: bool,
+def _worker_state(run: planruns.PlanRun | None, mine: Mine | None, waiting: str | None,
                   working: bool) -> tuple[str, str]:
     if waiting:
-        return "Waiting for you", "warn"
+        return describe.waiting_for(waiting), "warn"
     if run is not None and mine is not None:
         t, of, _files = mine
         if t.status == "running":
@@ -177,6 +177,7 @@ def agents(session: Session, *, cards: int = 0, questions: tuple[str | None, ...
     team_now = roles.load(session)
     at = layout.team([r.slug for r in team_now] + (["claude"] if age is not None else []))
     run, tasks = _working_on(session)
+    names = {r.slug: r.name for r in team_now if r.slug != ORCHESTRATOR}
 
     def doing(slug: str) -> list[dict[str, Any]]:
         mine = [e for e in spans if e["agent"] == slug]
@@ -186,6 +187,9 @@ def agents(session: Session, *, cards: int = 0, questions: tuple[str | None, ...
     for r in team_now:
         acts = doing(r.slug)
         asking = r.slug in questions
+        # ★ Whose answer it's waiting for (commit 19a): while its question is open it isn't chipping away.
+        held = MOHAMED if asking else next((names.get(e["target"], e["target"]) for e in spans if e["agent"] == r.slug
+                                            and e["kind"] == "ask" and e["target_kind"] == "agent"), None)
         now = acts[-1]["label"] if acts else describe.NOTHING
         if r.problems:
             state, tone, now = describe.NEEDS_FIXING, "warn", describe.one_line("; ".join(r.problems), 300)
@@ -195,11 +199,11 @@ def agents(session: Session, *, cards: int = 0, questions: tuple[str | None, ...
         elif r.paused and not acts:
             state, tone = describe.PAUSED, "dim"
         else:
-            state, tone = _worker_state(run, tasks.get(r.slug), asking, bool(acts))
+            state, tone = _worker_state(run, tasks.get(r.slug), held, bool(acts))
         on = tasks.get(r.slug)
         files = on[2] if on is not None and on[0].status == "running" else r.owns
         # ★ The orchestrator counts only while its chat is answering: a plan's own checks are recorded as its work too.
-        busy = any(e["plan_run"] is None for e in acts) if r.slug == ORCHESTRATOR else bool(acts)
+        busy = any(e["plan_run"] is None for e in acts) if r.slug == ORCHESTRATOR else bool(acts) and not held
         out.append({"slug": r.slug, "name": r.name, "specialty": r.specialty, "working": busy, "asking": asking,
                     "doing": now, "state": state, "tone": tone, "lint": "" if r.slug == ORCHESTRATOR else lint_line(lint, files),
                     "about": describe.about(r.slug, r.specialty), "at": at[r.slug]})
@@ -221,6 +225,11 @@ def transcript(session: Session, agent: str, event: int = 0, row: int = 0) -> di
     """An agent's actions in their real order, whole: the latest ones, or those with anything new since a cursor.
     ★ From the feed's file, not from what the graph had time to show."""
     got = activity.transcript(session.active, agent, event, row)
+    names = {r.slug: r.name for r in roles.load(session)}
+    # A message is stored once and shown in both its windows, so the calls that sent it show nothing of their own.
+    ours = [t for t in got["actions"] if not (t[0]["kind"] in ("ask", "answer") and t[0]["target_kind"] == "agent"
+                                              and t[0]["target"] != MOHAMED and (t[1] or {}).get("outcome") in (None, "ok"))]
     return {"project": session.active, "agent": agent, "event": got["event"], "row": got["row"],
             "earlier": describe.earlier(got["earlier"]),
-            "entries": [describe.transcript_entry(*t) for t in got["actions"]]}
+            "entries": [describe.transcript_entry(*t) for t in ours],
+            "messages": [describe.message_entry(m, agent, names) for m in messages.of_agent(session.active, agent)]}

@@ -2,12 +2,11 @@
 
 * Two profiles. "chat": exactly the twelve tools in daedalus.toolset.AGENT_NAMES
   (daedalus-mcp's nine plus propose_edit and propose_lesson, which /end needs,
-  and ask_user). "coder" (/code <slug>): exactly the fourteen in CODER_NAMES,
-  the eight read and propose tools plus edit_code, write_code, delete_code,
-  run, find_precedent, and ask_user, working in the session's worktree. None
-  takes a source: proposals are made with source="deepseek" here, never by
-  the model.
-* A successful ask_user ENDS THE TURN: no further model call is made, and
+  and ask_user). "coder": exactly CODER_NAMES, for an agent that works in a
+  worktree. "answer": exactly ANSWER_NAMES, for a question another agent
+  asked (commit 19a): it reads and replies. None takes a source: proposals
+  are made with source="deepseek" here, never by the model.
+* A successful ask_user, ask, or reply ENDS THE TURN: no further model call is made, and
   any later tool calls in the same reply get a "not run" result.
 * Each tool result is capped at 60,000 characters, with a note when cut.
 * At most 12 tool rounds per user turn; then the turn stops and says so.
@@ -28,7 +27,7 @@ from typing import Any, Callable, Protocol
 from daedalus import toolset
 from daedalus.app import describe
 from daedalus.app.describe import failure_line
-from daedalus.core import activity, roles, tools
+from daedalus.core import activity, messages, roles, tools
 from daedalus.core.schema import DESIGN_CATEGORIES
 from daedalus.core.session import Session
 
@@ -91,6 +90,20 @@ PARAMETERS: dict[str, dict[str, Any]] = {
         "context_refs": {"type": "array", "items": _STR, "minItems": 1,
                          "description": "wikilinks to notes giving context, e.g. ['[[usgs-fetcher]]']"},
     }, "required": ["question", "category", "options", "context_refs"]},
+    "ask": {"type": "object", "properties": {
+        "to": {**_STR, "description": "an agent's name, or 'orchestrator'"},
+        "question": {**_STR, "description": f"one question, at most {messages.MAX_TEXT:,} characters"},
+        "about": {"type": "array", "items": _STR, "maxItems": messages.MAX_ABOUT,
+                  "description": "files (worktree-relative) or notes it's about; [] if none"},
+    }, "required": ["to", "question"]},
+    "tell": {"type": "object", "properties": {
+        "to": {**_STR, "description": "an agent's name, or 'orchestrator'"},
+        "text": {**_STR, "description": f"at most {messages.MAX_TEXT:,} characters"},
+    }, "required": ["to", "text"]},
+    "reply": {"type": "object", "properties": {
+        "answer": {**_STR, "description": "the answer, or what's missing"},
+        "known": {"type": "boolean", "description": "false if you don't know"},
+    }, "required": ["answer", "known"]},
     "propose_edit": {"type": "object", "properties": {
         "rel_path": {**_STR, "description": "the note to replace, e.g. 'CONTEXT.md', 'inbox/idea.md' or "
                                             "'decisions/storage-engine.md'"},
@@ -129,7 +142,7 @@ for _schema in PARAMETERS.values():
 # The browser chat (commit 16a): the chat tools plus act, which the front end's actor runs (``Actor``): free acts
 # at once, card acts as an action card that ends the turn. The REPL keeps the chat profile and its slash commands.
 # The Context tab's picker (commit 16b): no toolset tools at all; every tool it has is its actor's (app.picker).
-PROFILES: dict[str, tuple[str, ...]] = {"chat": toolset.AGENT_NAMES, "coder": toolset.CODER_NAMES,
+PROFILES: dict[str, tuple[str, ...]] = {"chat": toolset.AGENT_NAMES, "coder": toolset.CODER_NAMES, "answer": toolset.ANSWER_NAMES,
                                         "ui": toolset.AGENT_NAMES + ("act",), "picker": ()}
 ACTOR_TOOLS = ("act",)  # their spec and their running come from the actor, never from toolset
 ACTOR_PROFILES = ("ui", "picker")  # the profiles that run tools through a front end's actor, and only they
@@ -148,12 +161,15 @@ def tools_for(profile: str) -> list[dict[str, Any]]:
 TOOLSETS: dict[str, list[dict[str, Any]]] = {profile: tools_for(profile) for profile in PROFILES}
 TOOLS = TOOLSETS["chat"]
 # Who a profile's conversation is in the activity feed (commit 17a), unless a loop around it already said.
-FEED_NAMES = {"chat": "orchestrator", "ui": "orchestrator", "coder": roles.DEFAULT, "picker": "picker"}
+FEED_NAMES = {"chat": "orchestrator", "ui": "orchestrator", "coder": roles.DEFAULT, "answer": roles.DEFAULT,
+              "picker": "picker"}
 PROPOSING = ("propose_note", "propose_edit", "propose_lesson", "ask_user")
 DRAFTING = ("propose_note", "propose_edit", "propose_lesson")  # commit 16e: in the browser, each gets its card
-ENDS_TURN = ("ask_user", "report_already_satisfied")
+ENDS_TURN = ("ask_user", "report_already_satisfied", "ask", "reply")
 NOT_RUN = "Not run: ask_user ended this turn. Wait for Mohamed's answer."
 NOT_RUN_CLAIM = "Not run: report_already_satisfied ended this turn. The loop verifies the claim now."
+NOT_RUN_ASK = "Not run: ask ended this turn. Go on when the answer comes."
+NOT_RUN_REPLY = "Not run: reply ended this turn."
 NOT_RUN_CARD = "Not run: an action card ended this turn (one card per turn). Wait for Mohamed's click."
 NOT_RUN_PICK = "Not run: propose_context ended this turn."
 AWAITING = "awaiting_mohamed"
@@ -173,12 +189,19 @@ class Actor(Protocol):
 
 
 def call_tool(session: Session, name: str, args: dict[str, Any],
-              edit_log: tools.EditLog | None = None, claims: bool = False, profile: str = "chat") -> dict[str, Any]:
+              edit_log: tools.EditLog | None = None, claims: bool = False, profile: str = "chat",
+              place: messages.Place | None = None) -> dict[str, Any]:
     """Run one tool. source is fixed here; the model can't pass it (the schemas refuse extras). The browser's
     profile (``ui``) gets the browser's wording for where Mohamed approves (``toolset.QUEUED``)."""
     client = "browser" if profile == "ui" else "terminal"
     if name == "report_already_satisfied":
         return toolset.report_already_satisfied(session, args["evidence"], allowed=claims)
+    if name in ("ask", "tell"):
+        return getattr(toolset, name)(session, place, **args)
+    if name == "reply":
+        return toolset.reply(session, args["answer"], args["known"], to=place.asker if place else "")
+    if name == "find_precedent":
+        return toolset.find_precedent(session, **args, asker={"coder": "worker", "answer": "answer"}.get(profile, "agent"))
     if name in ("edit_code", "write_code", "delete_code"):
         return getattr(toolset, name)(session, **args, edit_log=edit_log)
     if name in ("propose_note", "propose_edit"):
@@ -214,7 +237,8 @@ class ToolOutcome:
 
 
 def run_tool(session: Session, name: str, raw_args: str, profile: str = "chat",
-             edit_log: tools.EditLog | None = None, claims: bool = False) -> ToolOutcome:
+             edit_log: tools.EditLog | None = None, claims: bool = False,
+             place: messages.Place | None = None) -> ToolOutcome:
     """Execute one model tool call; every failure becomes a tool result, never an exception."""
     names = PROFILES[profile]
     if name not in names:
@@ -237,7 +261,7 @@ def run_tool(session: Session, name: str, raw_args: str, profile: str = "chat",
             parts.append(f"missing {', '.join(missing)}")
         return ToolOutcome(name, args, False, f"{name}: {'; '.join(parts)}. Allowed: {', '.join(sorted(allowed))}.")
     try:
-        result = call_tool(session, name, args, edit_log, claims, profile)
+        result = call_tool(session, name, args, edit_log, claims, profile, place)
     except Exception as e:
         text = toolset.error_text(e)
         if text is None:
@@ -252,7 +276,7 @@ def tool_label(name: str, args: dict[str, Any]) -> str:
     """The one-line form shown in the terminal: → read_note shared:practices/red-test-first.md"""
     main = {"read_note": "ref", "backlinks": "ref", "search": "query", "list_files": "subdir",
             "read_code": "rel_path", "list_notes": "folder", "edit_code": "rel_path", "write_code": "rel_path",
-            "delete_code": "rel_path"}.get(name)
+            "delete_code": "rel_path", "ask": "to", "tell": "to"}.get(name)
     if name == "run":
         argv = args.get("argv") or []
         return f"→ run {' '.join(str(a) for a in argv)}".rstrip()
@@ -288,6 +312,8 @@ class TurnResult:
     stopped: bool  # hit MAX_TOOL_ROUNDS
     asked: dict[str, Any] | None = None  # ask_user's result, when it ended the turn
     claimed: dict[str, Any] | None = None  # report_already_satisfied's result, when it ended the turn
+    question: dict[str, Any] | None = None  # ask's result: the turn waits for its answer (commit 19a)
+    reply: dict[str, Any] | None = None  # reply's result, when an answering call ended its turn
     card: dict[str, Any] | None = None  # act's result, when a card ended the turn
 
 
@@ -297,7 +323,7 @@ class Agent:
     def __init__(self, session: Session, ds: DeepSeek, cfg: Config, session_id: str,
                  meter: Meter | None = None, profile: str = "chat", run_id: str | None = None,
                  run_cap: float | None = None, claims: bool = False, actor: Actor | None = None,
-                 role: roles.Role | None = None) -> None:
+                 role: roles.Role | None = None, place: messages.Place | None = None) -> None:
         if profile not in PROFILES:
             raise ValueError(f"unknown agent profile {profile!r}")
         if (profile in ACTOR_PROFILES) != (actor is not None):
@@ -314,6 +340,7 @@ class Agent:
         self.claims = claims  # report_already_satisfied works only in a plan task's run
         self.actor = actor
         self.tools = TOOLSETS[profile] + (actor.specs() if actor is not None else [])
+        self.place = place  # whose try this is, for ask and tell; for reply, whose question it is
         self.role = role  # which agent this is, when it works in code (commit 18b): its note goes into the prompt
         self.feed_name = role.slug if role is not None else FEED_NAMES[profile]
         self.system = system_prompt(session, profile, role)
@@ -370,12 +397,14 @@ class Agent:
                 asked: dict[str, Any] | None = None
                 claimed: dict[str, Any] | None = None
                 carded: dict[str, Any] | None = None
+                said: dict[str, dict[str, Any]] = {}  # ask's or reply's result
                 drafts: list[tuple[str, str]] = []  # (proposal id, DeepSeek's summary) queued this round
                 for call in calls:
-                    if asked is not None or claimed is not None or carded is not None:
+                    if asked is not None or claimed is not None or carded is not None or said:
                         # the turn ended; every call still needs a result
                         self.history.append({"role": "tool", "tool_call_id": call.id,
                                              "content": NOT_RUN if asked is not None else
+                                             NOT_RUN_ASK if "ask" in said else NOT_RUN_REPLY if said else
                                              NOT_RUN_CLAIM if claimed is not None else
                                              NOT_RUN_CARD if carded.get("status") == AWAITING else NOT_RUN_PICK})
                         continue
@@ -384,7 +413,7 @@ class Agent:
                             outcome = self.actor.run(call.name, call.arguments)
                         else:
                             outcome = run_tool(self.session, call.name, call.arguments, self.profile, self.edit_log,
-                                               self.claims)
+                                               self.claims, self.place)
                     for_model = getattr(self.actor, "for_model", None)
                     if for_model is not None:
                         outcome.text = for_model(outcome.text)
@@ -408,6 +437,8 @@ class Agent:
                         asked = outcome.result
                     elif outcome.ok and outcome.name == "report_already_satisfied":
                         claimed = outcome.result
+                    elif outcome.ok and outcome.name in ("ask", "reply"):
+                        said = {outcome.name: outcome.result}
                     elif (outcome.ok and self.actor is not None and outcome.name in self.actor.names()
                           and (outcome.result or {}).get("status") in ENDS_TURN_STATUSES):
                         carded = outcome.result  # ★ a card or a pick: no further model call this turn, one at most
@@ -423,6 +454,8 @@ class Agent:
                     return TurnResult(reply.content, rounds, False, asked)
                 if claimed is not None:
                     return TurnResult(reply.content, rounds, False, None, claimed)
+                if said:
+                    return TurnResult(reply.content, rounds, False, question=said.get("ask"), reply=said.get("reply"))
                 if carded is not None:
                     return TurnResult(reply.content, rounds, False, card=carded)
                 if rounds >= MAX_TOOL_ROUNDS:

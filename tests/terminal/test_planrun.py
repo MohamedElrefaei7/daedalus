@@ -248,17 +248,17 @@ def test_resume_uses_the_stored_baseline(proj, fake) -> None:
 
 def test_a_question_stops_the_run_and_resumes_after_the_answer(proj, fake) -> None:
     make_plan(proj, task("t1"), task("t2", files=["tests/test_y2.py"], red_test=["tests/test_y2.py"]))
-    fake.responses += [reply_chunks(tool_calls=[{"name": "ask_user", "args": ASK, "id": "q1"}])]
+    fake.responses += [reply_chunks(tool_calls=[{"name": "ask", "args": ASK, "id": "q1"}])]
     run = runner_for(proj, fake, UI(), Runner(RED, RED)).run("mathx")
     t1 = planruns.task(run.id, "t1")
     assert (run.status, t1.status, t1.stop_reason) == ("stopped", "stopped", "question")
-    qid = loop.load_state(t1.run_id)["question"]["id"]
+    qid = loop.load_state(t1.run_id)["asking"]
     assert qid in t1.text and "SQLite or Postgres" in t1.text
     with pytest.raises(RunError, match=f"waiting for your answer to {qid}"):
         runner_for(proj, fake, UI(), Runner()).run("mathx")
     assert statuses(run.id)[0] == ("t1", "stopped", "question") and planruns.get(run.id).stop_reason == "question"
 
-    accept.answer_question(plain(proj), qid, "1")
+    accept.answer_message(plain(proj), qid, "SQLite")
     fake.responses += [*turn(("write_code", {"rel_path": "tests/test_x.py", "content": "def test_x():\n    pass\n"})),
                        *turn(("write_code", {"rel_path": "tests/test_y2.py", "content": "def test_y2():\n    pass\n"}))]
     runner = Runner(pytest_out(passed=2), pytest_out(passed=2), pytest_out(passed=3), pytest_out(passed=3))
@@ -270,10 +270,10 @@ def test_a_question_stops_the_run_and_resumes_after_the_answer(proj, fake) -> No
 def test_done_tasks_are_never_rerun(proj, fake) -> None:
     make_plan(proj, task("t1"), task("t2", files=["tests/test_y2.py"], red_test=["tests/test_y2.py"]))
     fake.responses += [*turn(("write_code", {"rel_path": "tests/test_x.py", "content": "def test_x():\n    pass\n"})),
-                       reply_chunks(tool_calls=[{"name": "ask_user", "args": ASK, "id": "q1"}])]
+                       reply_chunks(tool_calls=[{"name": "ask", "args": ASK, "id": "q1"}])]
     run = runner_for(proj, fake, UI(), Runner(RED, RED, pytest_out(passed=2), pytest_out(passed=2))).run("mathx")
     assert statuses(run.id) == [("t1", "done", None), ("t2", "stopped", "question")]
-    accept.answer_question(plain(proj), loop.load_state(planruns.task(run.id, "t2").run_id)["question"]["id"], "1")
+    accept.answer_message(plain(proj), loop.load_state(planruns.task(run.id, "t2").run_id)["asking"], "SQLite")
     fake.responses += [*turn(("write_code", {"rel_path": "tests/test_y2.py", "content": "def test_y2():\n    pass\n"}))]
     runner = Runner(pytest_out(passed=3), pytest_out(passed=3))
     runner_for(proj, fake, UI(), runner).run("mathx")

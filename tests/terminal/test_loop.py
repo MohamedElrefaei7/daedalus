@@ -247,32 +247,33 @@ def test_checkins_continue_redirect_and_stop(proj, fake) -> None:
     assert state["stop_reason"] == "stopped at a check-in" and len(state["iterations"]) == 3
 
 
-# 5. ask_user pauses; /answer, then resume, after a restart ------------------------------------
+# 5. A question for Mohamed pauses; /answer, then resume, after a restart ------------------------
 
-ASK = {"question": "Should alpha store its data in SQLite or Postgres?", "category": "data_source",
-       "options": ["SQLite", "Postgres"], "context_refs": ["[[storage-engine]]"]}
+ASK = {"to": "orchestrator", "question": "Should alpha store its data in SQLite or Postgres?", "about": []}
 
 
-def test_ask_user_pauses_and_resume_continues_after_a_restart(proj, fake) -> None:
+def test_a_question_pauses_and_resume_continues_after_a_restart(proj, fake) -> None:
     goal(proj)
-    fake.responses += [reply_chunks(tool_calls=[{"name": "ask_user", "args": ASK, "id": "q1"}])]
+    fake.responses += [reply_chunks(tool_calls=[{"name": "ask", "args": ASK, "id": "q1"}])]
     runner = Runner(pytest_out(passed=1, failed=1), pytest_out(passed=2))
-    state = make_loop(proj, fake, UI(), runner).start("hello")
-    assert (state["status"], state["pause"]) == ("paused", "ask_user")
-    qid = state["question"]["id"]
-    assert "Not run: the agent asked" in (proj.alpha / "logs" / "hello-01.md").read_text()
-    assert len(runner.calls) == 1, "no check ran for the paused iteration"
+    ui = UI()
+    state = make_loop(proj, fake, ui, runner).start("hello")
+    assert (state["status"], state["pause"], state["iterations"]) == ("paused", "asking", [])
+    mid = state["asking"]
+    assert len(runner.calls) == 1 and not (proj.alpha / "logs" / "hello-01.md").exists(), "asking isn't a try"
 
-    with pytest.raises(GoalError, match=f"waiting for your answer to {qid}"):
+    with pytest.raises(GoalError, match=f"waiting for your answer to {mid}"):
         make_loop(proj, fake, UI(), runner).resume()
-    accept.answer_question(plain(proj), qid, "1")
+    made = accept.answer_message(plain(proj), mid, "SQLite")
+    assert (proj.alpha_repo / "vault" / made.decision_ref.split(":")[1]).is_file()
 
     fake.responses += [*turn(("write_code", {"rel_path": "tests/test_x.py", "content": "def test_x():\n    pass\n"}),
-                             done="fix it with SQLite in mind"), lessons_reply()]
+                             done="fix it with SQLite in mind")]
     again = make_loop(proj, fake, UI(), runner).resume()  # a new Loop: state comes from disk
-    assert again["stop_reason"] == "done" and [i["n"] for i in again["iterations"]] == [1, 2]
+    assert again["stop_reason"] == "done" and [i["n"] for i in again["iterations"]] == [1]
     asked = fake.bodies()[1]["messages"][-1]["content"]
-    assert f"Mohamed's answer to your question {qid}" in asked and "answered: true" in asked
+    assert ASK["question"] in asked and "Mohamed answered: SQLite" in asked
+    assert "Mohamed answered: SQLite" in (proj.alpha / "logs" / "hello-01.md").read_text()
 
 
 # 6. Fresh context -----------------------------------------------------------------------------

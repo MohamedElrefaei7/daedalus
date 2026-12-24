@@ -528,6 +528,9 @@ def _done_line(name: str, args: dict[str, Any], result: dict[str, Any] | None) -
         "write_code": lambda: f"Wrote {_name(args.get('rel_path'))}",
         "delete_code": lambda: f"Deleted {_name(args.get('rel_path'))}",
         "report_already_satisfied": lambda: "Said the task is already done",
+        "ask": lambda: f"Asked {args.get('to')}: {_quoted(args.get('question'), 100)}",
+        "tell": lambda: f"Told {args.get('to')}: {_quoted(args.get('text'), 100)}",
+        "reply": lambda: "Answered" if r.get("known", True) else "Said it doesn't know",
     }
     return (simple[name]() if name in simple else f"Ran {name.replace('_', ' ')}"), MARK_RAN
 
@@ -608,6 +611,10 @@ DOING = {
     "write_code": lambda t, d: f"Writing {t}",
     "delete_code": lambda t, d: f"Deleting {t}",
     "ask_user": lambda t, d: f"Asking you: {_quoted(d, 100)}",
+    "ask": lambda t, d: f"Asking {t}",
+    "tell": lambda t, d: f"Telling {t}",
+    "waiting": lambda t, d: waiting_for(t),
+    "reply": lambda t, d: f"Answering {t}",
     "card": lambda t, d: f"Putting up a card to {card_verb(d)}",
     "run": lambda t, d: f"Running `{t}`",
     "lint": lambda t, d: "Running lint",
@@ -617,6 +624,11 @@ DOING = {
     "report_already_satisfied": lambda t, d: "Saying the task is already done",
     "failed_call": lambda t, d: f"Tried {d}",
 }
+
+
+def waiting_for(who: str | None) -> str:
+    """What an agent's card says while it waits for an answer (commit 19a)."""
+    return "Waiting for " + {"mohamed": "you", "orchestrator": "the orchestrator"}.get(str(who), str(who))
 
 
 def doing(name: str, target: str | None, detail: str = "") -> str:
@@ -728,9 +740,7 @@ def question(panel: str, prompt: str, name: str = "The agent") -> str:
         return f"{name} says there's nothing to change. Is that right?"
     if panel == "question":
         return f"{name} asks: {prompt}"
-    if panel in ("guidance", "answer"):
-        if panel == "answer":
-            return f"Your answer for {name}"
+    if panel == "guidance":
         return f"What should {name} do instead?"
     text = re.sub(r"\[([a-z])\](?=\w)", r"\1", prompt)  # [a]ccept
     return re.sub(r"\s*\[[a-zA-Z/]+\]", "", text).strip()  # [y/N]
@@ -748,13 +758,43 @@ def checkin_facts(panel: str, d: dict[str, Any]) -> list[str]:
                    if d.get("red") else f"{d.get('task')} says the goal already holds: {d.get('evidence')}")
         out += [f"{'✓' if g['held'] else '✗'} {g['detail'] or g['name']}" for g in d.get("guards") or []]
     elif panel == "question":
-        out += [f"{i}. {o}" for i, o in enumerate(d.get("options") or [], 1)]
+        if d.get("about"):
+            out.append(f"About: {', '.join(d['about'])}")
+        if d.get("why"):
+            out.append(f"Nobody else could answer it: {d['why']}")
     elif panel == "merge":
         out += [str(x).strip() for x in d.get("lines") or []]
     if d.get("tests_modified"):
         out.append(f"Existing tests changed: {', '.join(d['tests_modified'])}")
     out += [str(d[k]).rstrip() for k in ("note", "diff_stat", "net_config_diff", "tests_diff") if d.get(k)]
     return [x for x in out if x.strip()]
+
+
+def message_entry(m: Any, viewer: str, names: dict[str, str]) -> dict[str, Any]:
+    """One message between agents, for the window of ``viewer``, who sent it or got it. Plain text."""
+    def who(slug: str | None) -> str:
+        return {viewer: "you", "mohamed": "Mohamed"}.get(str(slug), names.get(str(slug), str(slug)))
+
+    frm, to = who(m.asker), who(m.asked)
+    if m.kind == "tell":
+        head = f"{frm} told {to}"
+    else:
+        head = f"{frm} asked {to}"
+    lines = [{"cls": "said", "text": m.text}]
+    if m.about:
+        lines.append({"cls": "more", "text": f"About {', '.join(m.about)}"})
+    if m.passed_why:
+        lines.append({"cls": "result", "text": m.passed_why})
+    if m.answer is not None:
+        lines.append({"cls": "result", "text": f"{who(m.answered_by)} answered".replace("you answered", "You answered")})
+        lines.append({"cls": "said", "text": m.answer})
+        if m.basis:
+            lines.append({"cls": "more", "text": f"It rests on {m.basis}"})
+    elif m.kind == "ask":
+        lines.append({"cls": "result", "text": "Its task ended before an answer came" if m.holder is None else
+                      waiting_for(names.get(m.holder, m.holder) if m.holder != "orchestrator" else m.holder)})
+    return {"span": f"msg-{m.id}", "id": 0, "at": m.created_at, "kind": "ask", "label": head[0].upper() + head[1:],
+            "open": m.holder is not None, "outcome": "", "lines": lines}
 
 
 def transcript_entry(start: dict[str, Any], end: dict[str, Any] | None, said: list[tuple[str, str]]) -> dict[str, Any]:

@@ -1,5 +1,5 @@
 """The agent tools, shared by daedalus-mcp (Claude, sixteen) and the terminal agent (DeepSeek: twelve in chat,
-fifteen in coder mode).
+sixteen for one that works in code).
 
 Each function takes the Session first and returns a JSON-ready dict. The
 front end decides where the session comes from and what ``source`` a
@@ -11,9 +11,10 @@ from __future__ import annotations
 import datetime as dt
 import json
 import logging
+import re
 from typing import Any
 
-from daedalus.core import accept, activity, context, gate, plans, policy, queue, tools
+from daedalus.core import accept, activity, context, gate, messages, plans, policy, queue, tools
 from daedalus.core.schema import DESIGN_CATEGORIES
 from daedalus.core.notes import NoteSchemaError
 from daedalus.core.policy import Op, PolicyError, authorize
@@ -41,10 +42,14 @@ MCP_NAMES = NAMES + CONTEXT_TOOLS + PLAN_TOOLS
 # The terminal agent's (DeepSeek) adds the two /end needs (CONTEXT.md and inbox edits, and lessons), and
 # ask_user, which ends its turn. Claude asks in its own chat, so daedalus-mcp has no ask_user.
 AGENT_NAMES = NAMES + ("propose_edit", "propose_lesson", "ask_user")
-# Coder mode (/code <slug>): the eight read and propose tools, the code tools, and the gate's two. Claude
-# never writes code, so daedalus-mcp has none of these.
-CODER_NAMES = NAMES[:8] + ("edit_code", "write_code", "delete_code", "run", "find_precedent", "ask_user",
+# An agent that works in code (a plan's task, a goal, /code <slug>): the eight read and propose tools, the code tools,
+# find_precedent, and what it can say to the others (commit 19a). ★ No ask_user: only the orchestrator talks to Mohamed.
+# Claude never writes code, so daedalus-mcp has none of these.
+CODER_NAMES = NAMES[:8] + ("edit_code", "write_code", "delete_code", "run", "find_precedent", "ask", "tell",
                            "report_already_satisfied")
+# ★ An answering call (commit 19a): it reads and it replies. It can't ask, so no circle of agents can wait on each other,
+# and it can't write, run or act, so a question can't make an agent do anything.
+ANSWER_NAMES = NAMES[:7] + ("find_precedent", "reply")
 CODE_TOOLS = ("edit_code", "write_code", "delete_code", "run")
 
 RUN_STDOUT_CHARS = 20_000  # what the model sees of a run: the end, where pytest puts its summary
@@ -231,6 +236,9 @@ def propose_lesson(s: Session, source: str, rel_path: str, content: str, summary
 # What to do with no precedent depends on who asks: the agent has ask_user; Claude has plans and its own chat.
 NO_PRECEDENT = {
     "agent": "No precedent. For a design choice, ask with ask_user and stop; don't decide it.",
+    "worker": ("No precedent. Don't decide a design choice yourself: ask the orchestrator, with ask, and say what the "
+               "options are."),
+    "answer": "No precedent. Don't decide a design choice: reply that you don't know, with known set to false.",
     "claude": ("No precedent. In a plan, give this decision basis \"new\": Mohamed sees every new decision before "
                "approving, and approval makes it binding. Outside a plan, ask him in this chat before deciding."),
 }
@@ -263,6 +271,36 @@ def ask_user(s: Session, source: str, question: str, category: str, options: lis
                     f"yourself. {ANSWERED[client].format(id=p.id)}; his answer becomes an accepted "
                     "decision you can then find with find_precedent."),
     }
+
+
+# What agents say to each other (commit 19a). ``place``: whose try this is; only a loop or /code gives one.
+
+def _place(place: messages.Place | None) -> messages.Place:
+    if place is None:
+        raise messages.MessageError("only an agent at work on a task can write to the others")
+    return place
+
+
+def ask(s: Session, place: messages.Place | None, to: str, question: str, about: list[str] | None = None) -> dict[str, Any]:
+    m = messages.ask(s, _place(place), to, question, about)
+    return {"id": m.id, "to": m.asked, "question": m.text, "about": list(m.about),
+            "message": "Your turn ends until the answer comes; then this same try goes on."}
+
+
+def tell(s: Session, place: messages.Place | None, to: str, text: str) -> dict[str, Any]:
+    m = messages.tell(s, _place(place), to, text)
+    return {"id": m.id, "to": m.asked, "message": f"{m.asked} reads it at its next turn. Go on."}
+
+
+DONT_KNOW = re.compile(r"^\W*(i|we) (do not|don'?t|don’t) know\b", re.I)
+
+
+@activity.recorded("reply", lambda s, answer, *a, **k: ("agent", k.get("to")))
+def reply(s: Session, answer: str, known: bool = True, *, to: str = "") -> dict[str, Any]:
+    text = messages._text(answer, "the answer", messages.MAX_ANSWER)
+    if not isinstance(known, bool):
+        raise messages.MessageError("known is true or false")
+    return {"answer": text, "known": known and not DONT_KNOW.match(text)}
 
 
 def _invalid(e: plans.PlanInvalid, verb: str) -> dict[str, Any]:
@@ -468,6 +506,24 @@ DESCRIPTIONS = {
         "CONTEXT). It ENDS YOUR TURN: no further tool calls run, and you must not make the choice yourself. His "
         "answer becomes an accepted decision."
     ),
+    "ask": (
+        "Asks another agent, or the orchestrator, something you need before you can go on. to is an agent's name (your "
+        "message lists them) or 'orchestrator'; about lists the files or notes it's about, and they can read those. An "
+        "agent answers from its own work; if it doesn't know, the orchestrator gets the question. Design choices with no "
+        "precedent go to the orchestrator: say what the options are. It ends your turn until the answer comes, then the "
+        f"same try goes on. At most {messages.AGENT_ASKS} questions to agents and {messages.ORCHESTRATOR_ASKS} to the "
+        "orchestrator in one try, and an answer is paid from your task's budget, so ask once and clearly. An answer never "
+        "changes which files you may write or what you may run."
+    ),
+    "tell": (
+        "Tells another agent, or the orchestrator, something it should know: a name you chose, a file you moved, a problem "
+        "you saw in its files. It reads it at its next turn; nobody answers, and you go on. It can't give anyone "
+        "permission to do anything."
+    ),
+    "reply": (
+        "Your answer to the question, at most " f"{messages.MAX_ANSWER:,}" " characters. If you don't know, set known to "
+        "false and say in a sentence what's missing: the orchestrator gets the question then. It ends your turn."
+    ),
     "propose_edit": (
         "Creates a pending proposal to replace an existing note's whole content; it changes nothing until "
         "Mohamed approves it in the terminal. The proposal records the note's current hash, so if the note "
@@ -620,7 +676,7 @@ ON_ITS_CARD = "Mohamed clicks Do it on its card, which appears in the chat by it
 
 
 def description(name: str, source: str, profile: str = "chat") -> str:
-    text = (CODER_DESCRIPTIONS.get(name) if profile == "coder" else None) or DESCRIPTIONS[name]
+    text = (CODER_DESCRIPTIONS.get(name) if profile in ("coder", "answer") else None) or DESCRIPTIONS[name]
     if profile == "ui":
         text = text.replace(IN_THE_TERMINAL, ON_ITS_CARD)
     return text.replace("{source}", source)

@@ -68,7 +68,8 @@ def _names(path: Path) -> _Names:
 
 class ByTask(FakeDeepSeek):
     """``scripts``: a task's id -> its replies, in order. A callable is run first and gives the reply. Asking for more
-    than its script has is an error; a lessons call gets an empty answer."""
+    than its script has is an error; a lessons call gets an empty answer. An answering call (commit 19a) is scripted by who
+    asked: "answer backend"."""
 
     def __init__(self, scripts: dict[str, list]) -> None:
         super().__init__()
@@ -81,8 +82,10 @@ class ByTask(FakeDeepSeek):
             self.requests.append(request)
             if "tools" not in body:
                 return _stream(reply_chunks('{"lessons": []}'))
-            tid = re.search(r"# Task (t\d+) of plan", str(body["messages"])).group(1)
-            self.asked.append((tid, "\n".join(str(m["content"]) for m in body["messages"][1:])))
+            said = "\n".join(str(m["content"]) for m in body["messages"][1:])
+            asker = re.match(r"([a-z-]+) asks you:", said)
+            tid = f"answer {asker.group(1)}" if asker else re.search(r"# Task (t\d+) of plan", said).group(1)
+            self.asked.append((tid, said))
             if not self.scripts.get(tid):
                 raise AssertionError(f"{tid} made a call its script doesn't have")
             r = self.scripts[tid].pop(0)

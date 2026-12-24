@@ -21,7 +21,7 @@ from typing import Any, Callable
 
 import yaml
 
-from daedalus.core import accept, activity, context, notes, plans, queue, roles, worktree
+from daedalus.core import accept, activity, context, messages, notes, plans, queue, roles, worktree
 from daedalus.core.apply import apply, diff, is_plan_proposal, pending, reject
 from daedalus.core.goals import GoalError
 from daedalus.core.ingest import ingest
@@ -316,6 +316,12 @@ def answer(app: App, a: Args) -> None:
     change_id, _, text = a.rest.partition(" ")
     if not change_id or not text.strip():
         raise ValueError('usage: /answer <question-id> <option-number | "free text">')
+    if messages.exists(change_id):  # an agent's question (commit 19a)
+        made = accept.answer_message(app.session, change_id, text)
+        app.plain(f"answered: {made.chosen}")
+        app.plain(f"accepted {made.decision_ref} (source: human) in commit {made.commit_sha[:7]}; it goes to the agent "
+                  "that asked")
+        return
     done = accept.answer_question(app.session, change_id, text)
     if done.approved_question:
         app.plain(f"approved the question {done.question_ref} (commit {done.approved_question[:7]})")

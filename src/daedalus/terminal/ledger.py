@@ -185,16 +185,20 @@ def totals(since_utc: dt.datetime | None = None, session_id: str | None = None,
 def settled(session_id: str) -> tuple[Totals, float]:
     """(the session's totals, today's spend), for showing beside calls that are running: their reservations left out.
     ★ Only for the meter. The caps count every row (``_spent``)."""
-    here = path()
-    running = sorted(i for p, i in _in_flight.copy() if p == here)  # a copy: other threads add and remove
-    skip = f" AND id NOT IN ({', '.join('?' * len(running))})" if running else ""
+    here, before = path(), _in_flight.copy()
     with closing(connect()) as con:
+        con.execute("BEGIN")  # one view of the rows, taken by the next line
+        con.execute("SELECT MAX(id) FROM calls").fetchone()
+        # ★ Running just before that view or just after it: other threads reserve and settle meanwhile.
+        running = sorted(i for p, i in before | _in_flight.copy() if p == here)
+        skip = f" AND id NOT IN ({', '.join('?' * len(running))})" if running else ""
         row = con.execute(
             "SELECT COUNT(*), COALESCE(SUM(prompt_cache_hit),0), COALESCE(SUM(prompt_cache_miss),0), "
             "COALESCE(SUM(completion),0), COALESCE(SUM(reasoning),0), COALESCE(SUM(cost_usd),0), "
             f"COALESCE(SUM(estimated),0) FROM calls WHERE session_id = ?{skip}", (session_id, *running)).fetchone()
         today = con.execute(f"SELECT COALESCE(SUM(cost_usd),0) FROM calls WHERE ts_utc >= ?{skip}",
                             (_iso(start_of_day(utc_now())), *running)).fetchone()[0]
+        con.execute("COMMIT")
     return Totals(*row[:5], float(row[5]), row[6]), float(today)
 
 

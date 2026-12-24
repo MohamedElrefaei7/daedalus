@@ -27,6 +27,7 @@ export function createFeed(now) {
       };
       for (const e of m.snapshot ? m.open : m.events) {
         out.refresh.add(e.agent);
+        if (e.target_kind === "agent") out.refresh.add(e.target); // a message is in both agents' windows
         if (e.phase === "start") start(e);
         else of(e.agent).end(e.span);
       }
