@@ -507,14 +507,20 @@ def _done_line(name: str, args: dict[str, Any], result: dict[str, Any] | None) -
     return (simple[name]() if name in simple else f"Ran {name.replace('_', ' ')}"), MARK_RAN
 
 
+def failure_line(text: str, limit: int = 300) -> str:
+    """A refusal on one line, its reasons included. A draft refusal's first line is only its header
+    ("…: draft refused:"), with each reason on a line of its own, so the first line alone says nothing."""
+    one = " ".join((text or "").split())
+    return (one[: limit - 1] + "…" if len(one) > limit else one) or "refused"
+
+
 def tool_line(name: str, args: dict[str, Any], ok: bool, result: dict[str, Any] | None, text: str) -> dict[str, str]:
-    """One tool call as one line in the chat: ``{"text", "mark", "detail"}``. ``detail`` is a failure's first
-    line. ``ok`` is the call's own outcome; bad news in what it found is the • mark, never ✗."""
+    """One tool call as one line in the chat: ``{"text", "mark", "detail"}``. ``detail`` is a failure's text on
+    one line (``failure_line``). ``ok`` is the call's own outcome; bad news in what it found is the • mark, never ✗."""
     if not ok:
         verb = _done_line(name, args, None)[0] if name not in ("act", "run") else f"Tried {name}"
         if name == "act":
             verb = f"Tried {str(args.get('command') or 'act').replace('_', ' ')}"
-        first = (text or "refused").strip().splitlines()[0] if (text or "").strip() else "refused"
-        return {"text": f"{verb}: failed", "mark": MARK_FAILED, "detail": first[:300]}
+        return {"text": f"{verb}: failed", "mark": MARK_FAILED, "detail": failure_line(text)}
     line, mark = _done_line(name, args, result)
     return {"text": line, "mark": mark, "detail": ""}

@@ -26,6 +26,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Protocol
 
 from daedalus import toolset
+from daedalus.app.describe import failure_line
 from daedalus.core import tools
 from daedalus.core.schema import DESIGN_CATEGORIES
 from daedalus.core.session import Session
@@ -379,7 +380,7 @@ class Agent:
                         self.runs.append({k: outcome.result[k] for k in ("exit_code", "duration_s", "timed_out")}
                                          | {"argv": outcome.args.get("argv")})
                     log.info("session %s %s %s", self.session_id, tool_label(outcome.name, outcome.args),
-                             "ok" if outcome.ok else f"refused: {outcome.text.splitlines()[0][:200]}")
+                             "ok" if outcome.ok else f"refused: {failure_line(outcome.text, 400)}")
                     ev.tool(outcome)
                     self.tool_calls += 1
                     if outcome.ok and outcome.name in PROPOSING and outcome.result:

@@ -147,7 +147,7 @@ The `Session` is passed in explicitly to every core function. Only `daedalus.cor
 
 ## Search index
 
-One SQLite FTS5 database per vault at `~/.cache/daedalus/index/<sha1 of vault realpath>.sqlite`, never inside a vault. It's refreshed before each query by walking the vault and comparing each file's `(mtime_ns, size)`. The vault's top-level `templates/` holds templates, not notes: one walk (`index.walk_markdown`) skips it for search, link resolution, backlinks, and `list_notes` alike. A template stays readable by explicit path.
+One SQLite FTS5 database per vault at `~/.cache/daedalus/index/<sha1 of vault realpath>.sqlite`, never inside a vault. It's refreshed before each query by walking the vault and comparing each file's `(mtime_ns, size)`. The vault's top-level `templates/` holds templates, not notes: one walk (`index.walk_markdown`) skips it for search, link resolution, backlinks, and `list_notes` alike. A template stays readable by explicit path. ★ **One connection per vault per process, safe from any thread**: `open_index` caches it, opened with `check_same_thread=False`, and every refresh and query holds the index's own lock, because the browser runs each chat turn in a new worker thread (`test_the_index_works_from_any_thread`).
 
 ## Frontmatter schema
 
@@ -377,7 +377,7 @@ Never DeepSeek's, whatever a note or the playbook says (`acts.NEVER_CONTROLS`): 
 
 **The switch message** lists every file the new system prompt was built from, in order, including `PLAYBOOK.md` in the browser (`prompts.sources`, from the same labelled list as `prompts.blocks`, so they can't drift).
 
-★ **Tool calls read as sentences.** Each one is a single collapsed line in the chat, written by `describe.tool_line` ("Ran lint: 5 errors, 4 warnings", "Read storage-layer.md", "Drafted an edit to q-should-…"), with a mark: **✓** the call ran, **✗** the call itself failed (refused, raised, bad arguments, timed out), **•** it ran and what it found is bad news (lint findings, a failing check). Lint finding errors isn't a failed tool call: a free act fails only on a refusal (a red `error: …` line or an unknown command, `acts._Capture`), never because its answer has red in it. The raw arguments and result sit behind the line's chevron, collapsed by default, set as text (`static/chatlines.js`). The REPL keeps its own output.
+★ **Tool calls read as sentences.** Each one is a single collapsed line in the chat, written by `describe.tool_line` ("Ran lint: 5 errors, 4 warnings", "Read storage-layer.md", "Drafted an edit to q-should-…"), with a mark: **✓** the call ran, **✗** the call itself failed (refused, raised, bad arguments, timed out), **•** it ran and what it found is bad news (lint findings, a failing check). Lint finding errors isn't a failed tool call: a free act fails only on a refusal (a red `error: …` line or an unknown command, `acts._Capture`), never because its answer has red in it. A failure's detail is its whole text on one line (`describe.failure_line`), so a draft refusal shows its reasons, not only its header; the log's line is the same. The raw arguments and result sit behind the line's chevron, collapsed by default, set as text (`static/chatlines.js`). The REPL keeps its own output.
 
 ## The Context tab's picker (commit 16b)
 

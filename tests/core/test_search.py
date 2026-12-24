@@ -155,3 +155,25 @@ def test_search_never_returns_templates(world) -> None:
     assert hits, "the fixture's decisions/storage-engine.md should match"
     leaked = [f"{h.vault}:{h.rel_path}" for h in hits if h.rel_path.startswith("templates/")]
     assert not leaked, f"search returned templates: {leaked}"
+
+
+def test_the_index_works_from_any_thread(world) -> None:
+    """The browser runs each chat turn in a new worker thread. A cached sqlite connection is bound to the thread
+    that opened it, so the second turn's search and find_precedent failed with ProgrammingError (16f live check)."""
+    import threading
+
+    write_note(world.alpha, "concepts/rupture.md", "concept", "Fault rupture propagates along the strike.\n")
+    assert rels(search(world.session, "rupture")) == {("alpha", "concepts/rupture.md")}
+    outcomes: list[object] = []
+
+    def turn() -> None:
+        try:
+            outcomes.append(rels(search(world.session, "rupture")))
+        except Exception as exc:  # noqa: BLE001
+            outcomes.append(exc)
+
+    for _ in range(2):
+        t = threading.Thread(target=turn)
+        t.start()
+        t.join()
+    assert outcomes == [{("alpha", "concepts/rupture.md")}] * 2, outcomes

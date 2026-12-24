@@ -186,3 +186,35 @@ def test_a_reference_survives_a_reload_and_a_take_over(proj, fake) -> None:  # n
     assert "It's your reply that starts “SQLite keeps it simple.”, earlier in this conversation" in sent
     assert error["message"] == "reference: there's no message m3 in this session", "never a quote pointing nowhere"
     assert len(fake.bodies()) == 3
+
+
+def test_a_refusals_line_says_why() -> None:
+    """A draft refusal's first line is only its header ("…: draft refused:"); the reasons follow on their own
+    lines. The chat line showed the header alone, so Mohamed couldn't see why (16f live check)."""
+    from daedalus.app import describe
+    from daedalus.core.errors import DraftInvalid
+
+    text = str(DraftInvalid("scratch2:inbox/x.md", ["created is set by the server; leave it out"]))
+    line = describe.tool_line("propose_note", {"rel_path": "inbox/x.md"}, False, None, text)
+    assert line["mark"] == "✗"
+    assert "created is set by the server" in line["detail"], line["detail"]
+    assert describe.tool_line("read_note", {"ref": "x"}, False, None, "")["detail"] == "refused"
+
+
+def test_search_works_on_every_turn(proj, fake) -> None:  # noqa: F811
+    """Each chat turn runs in its own worker thread. In the 16f live check the first turn's search worked and every
+    later search and find_precedent failed: the index's connection was bound to the first turn's thread."""
+    from daedalus.core import tools
+
+    srv = make_server(proj, fake)
+    # Open the index from this thread first. A finished worker's thread id can be reused by the next worker, and
+    # sqlite compares ids, so without this the turns could share one id and the test would prove nothing.
+    tools.search(srv.app.session, "practice", 5)
+    with client(srv) as c, tab(c) as (ws, _):
+        marks = []
+        for n in range(3):
+            seen = ask(fake, ws, f"search {n}", call("search", {"query": "practice"}, f"s{n}"),
+                       call("find_precedent", {"topic": "practice"}, f"p{n}"), then="ok")
+            marks += [(m["text"], m["mark"], m["detail"]) for m in of(seen, "tool_call")]
+    assert all(mark == "✓" for _, mark, _ in marks), marks
+    assert len(marks) == 6

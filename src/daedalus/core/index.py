@@ -17,6 +17,7 @@ import hashlib
 import os
 import re
 import sqlite3
+import threading
 from pathlib import Path
 from typing import Iterator, NamedTuple
 
@@ -152,7 +153,11 @@ class SearchIndex:
         if self.db_path.resolve().is_relative_to(self.root):
             raise ValueError(f"index {self.db_path} would be inside the vault {self.root}")
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        self.con = sqlite3.connect(self.db_path)
+        # One connection per vault per process, cached by open_index and used from whichever thread asks (the
+        # browser runs each chat turn in a new worker thread). sqlite3 binds a connection to the thread that
+        # opened it unless check_same_thread is off; this index's own lock then serializes every use of it.
+        self._lock = threading.RLock()
+        self.con = sqlite3.connect(self.db_path, check_same_thread=False)
         self.con.execute("PRAGMA synchronous = NORMAL")
         self._ensure_schema()
         # In-memory copy of the files table, so a query that finds nothing
@@ -193,6 +198,10 @@ class SearchIndex:
 
     def refresh(self) -> tuple[int, int]:
         """Bring the index up to date with the vault; returns (reindexed, dropped)."""
+        with self._lock:
+            return self._refresh()
+
+    def _refresh(self) -> tuple[int, int]:
         disk = dict(walk_markdown(self.root, stat=True))
         known = self._known_files()
         changed = [rel for rel, sig in disk.items() if (k := known.get(rel)) is None or (k[0], k[1]) != sig]
@@ -224,33 +233,37 @@ class SearchIndex:
         return len(changed), len(dropped)
 
     def search(self, query: str, limit: int = 20, any_word: bool = False) -> list[Hit]:
-        self.refresh()
         fts_query = to_fts_query(query, any_word)
-        if not fts_query or limit <= 0:
-            return []
-        rows = self.con.execute(
-            """
-            SELECT rel, snippet(docs, -1, '[', ']', '…', 12), bm25(docs, 0.0, 5.0, 1.0)
-            FROM docs WHERE docs MATCH ? ORDER BY bm25(docs, 0.0, 5.0, 1.0) LIMIT ?
-            """,
-            (fts_query, limit),
-        )
+        with self._lock:
+            self._refresh()
+            if not fts_query or limit <= 0:
+                return []
+            rows = self.con.execute(
+                """
+                SELECT rel, snippet(docs, -1, '[', ']', '…', 12), bm25(docs, 0.0, 5.0, 1.0)
+                FROM docs WHERE docs MATCH ? ORDER BY bm25(docs, 0.0, 5.0, 1.0) LIMIT ?
+                """,
+                (fts_query, limit),
+            ).fetchall()
         return [Hit(rel, " ".join(snippet.split()), rank) for rel, snippet, rank in rows]
 
     def close(self) -> None:
-        self.con.close()
+        with self._lock:
+            self.con.close()
 
 
 _open: dict[tuple[str, str], SearchIndex] = {}
+_open_lock = threading.Lock()
 
 
 def open_index(vault_root: str | os.PathLike[str]) -> SearchIndex:
     """A cached SearchIndex for ``vault_root``, reopened if its file was deleted."""
     real = os.path.realpath(vault_root)
     key = (real, str(CACHE_ROOT))
-    idx = _open.get(key)
-    if idx is None or not idx.db_path.exists():
-        if idx is not None:
-            idx.close()
-        idx = _open[key] = SearchIndex(real)
-    return idx
+    with _open_lock:
+        idx = _open.get(key)
+        if idx is None or not idx.db_path.exists():
+            if idx is not None:
+                idx.close()
+            idx = _open[key] = SearchIndex(real)
+        return idx
