@@ -58,9 +58,9 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from python_multipart.multipart import MultipartParser, parse_options_header
 
 from daedalus import secrets
-from daedalus.app import acts, commands, describe, frontend, panels, picker, refs
+from daedalus.app import acts, commands, describe, frontend, panels, picker, refs, workspace
 from daedalus.app.state import App
-from daedalus.core import activity, context, playbook, queue, worktree
+from daedalus.core import activity, context, lint, playbook, queue, worktree
 from daedalus.core.ingest import MAX_INPUT_BYTES
 from daedalus.core.registry import SHARED_NAME, RegistryError, load_registry
 from daedalus.core.state import StateError, load_session, set_active
@@ -71,7 +71,7 @@ from daedalus.terminal.ledger import CapExceeded
 from daedalus.terminal.meter import Interrupted
 from daedalus.terminal.config import Config, ConfigError, load_config
 from daedalus.terminal.deepseek import DeepSeek, Reply
-from daedalus.terminal.meter import Reading, render, render_session, session_meter, session_snapshot
+from daedalus.terminal.meter import Reading, bar, render, render_session, session_meter, session_snapshot
 
 from . import cards
 from . import protocol as p
@@ -91,13 +91,14 @@ SECURITY_HEADERS = (
 )
 SAFE_METHODS = ("GET", "HEAD", "OPTIONS")
 STATIC = Path(__file__).parent / "static"
-STATIC_NAME = re.compile(r"^[a-z0-9_-]+\.(js|css|html|svg)$")
+STATIC_NAME = re.compile(r"^[a-z0-9_-]+\.(js|css|html|svg|woff2|txt)$")
 USER_CSS = Path("~/.config/daedalus/ui.css")
 AUTH_TIMEOUT_S = 2.0
 IDLE_CHECK_S = 15.0
 RAW_MAX = 8_000  # a tool call's raw result, behind its chevron in the chat (commit 16e)
 TRANSCRIPT = 2000  # settled events kept for a tab that takes over
 RUN_TAIL_LINES = 12
+LINT_S = 5.0  # at most this often, the cards' lint line is worked out again
 ACTIVITY_S = 0.5  # how often the activity file is checked for other processes' events (this one's wake it at once)
 WATCH_S = 2.0  # how often the queue database is checked for changes other processes made
 UPLOAD_OVERHEAD = 64 * 1024  # multipart headers and boundaries, on top of the file's own limit
@@ -224,6 +225,7 @@ class WebUI:
         self.capture_failed = False
         self.capture_text: list[str] = []  # the same output as plain text: an action card's result, for DeepSeek
         self.tee = False  # captured and still shown in the chat (a card that runs live: a plan run, /end)
+        self.progress: dict[str, dict] = {}  # the loop's last progress of each kind: a check-in's facts
         self.preset: tuple[str, str] | None = None  # (the exact prompt, the answer): the approval tick, once
 
     def start_capture(self, preset: tuple[str, str] | None = None, tee: bool = False) -> None:
@@ -246,7 +248,7 @@ class WebUI:
 
     def send_meter(self, m) -> None:
         self.send(p.Meter(m.input_tokens, m.output_tokens, m.approx, m.session_usd, m.session_cap, m.today_usd,
-                          m.daily_cap, m.period, render_session(m)))
+                          m.daily_cap, m.period, render_session(m), bar(m)))
 
     def notice(self, text: str, level: str = "info") -> None:
         self.send(p.Notice(html_render.text(text, {"warn": "yellow"}.get(level, "")), level))
@@ -254,7 +256,8 @@ class WebUI:
     # emit, confirm, stream
     def emit(self, event: frontend.Event) -> None:
         if isinstance(event, frontend.Progress):  # the live view's own event, never captured, never HTML
-            self.send(p.RunProgress(event.kind, html_render.clean_data(dict(event.data))))
+            self.progress[event.kind] = html_render.clean_data(dict(event.data))
+            self.send(p.RunProgress(event.kind, self.progress[event.kind]))
             return
         rendered = html_render.event(event)
         with self._lock:
@@ -276,12 +279,13 @@ class WebUI:
             raise EOFError("the panel's answer was for another question")
         rid = queue.new_id()
         done = threading.Event()
+        facts = describe.checkin_facts(panel, self.progress[panel]) if panel in self.progress else []
         with self._lock:
             if self.server.closing:
                 raise EOFError("the server is stopping")
             self.pending = {"id": rid, "prompt": prompt, "choices": list(choices), "done": done, "answer": None,
-                            "panel": panel}
-        self.send(p.ConfirmRequest(rid, prompt, list(choices), panel))
+                            "panel": panel, "facts": facts}
+        self.send(p.ConfirmRequest(rid, prompt, list(choices), panel, facts, describe.question(panel, prompt)))
         while not done.wait(0.1):
             if self.server.closing:
                 break
@@ -327,7 +331,8 @@ class WebUI:
             if self.pending is None:
                 return None
             return p.ConfirmRequest(self.pending["id"], self.pending["prompt"], list(self.pending["choices"]),
-                                    self.pending.get("panel", ""))
+                                    self.pending.get("panel", ""), list(self.pending.get("facts", [])),
+                                    describe.question(self.pending.get("panel", ""), self.pending["prompt"]))
 
 
 # The server's state ----------------------------------------------------------------------------------
@@ -383,6 +388,15 @@ class Server:
         # Commit 17a: where each tab is in the activity feed: (project, the last event id it was sent, behind)
         self.feed: dict[WebSocket, tuple[str, int, bool]] = {}
         self.feed_wake: asyncio.Event | None = None
+        self.said: dict[WebSocket, int] = {}  # the newest transcript row each tab knows of
+        # Commit 17b: the workspace's cards, sent to every tab when they change, once a workspace page has opened
+        self.workspace = False
+        self.cards_sent: dict[WebSocket, dict] = {}
+        self.lint_text = "Lint: checking"
+        self.lint_project: str | None = None
+        self.lint_due = False
+        self.lint_at = 0.0
+        self.linting = False
         self._fp_lock = threading.Lock()
 
     # Hosts and origins
@@ -435,11 +449,12 @@ class Server:
             names = sorted(load_registry(self.app.registry_path).projects)
         except RegistryError:
             names = [s.active]
-        projects = [{"name": n, "active": n == s.active, "pulled": n in s.pulled} for n in names]
+        projects = [{"name": n, "active": n == s.active, "pulled": n in s.pulled,
+                     "note": describe.project_note(n == s.active, n in s.pulled)} for n in names]
         m = session_snapshot(self.app.cfg, self.app.session_id)
         meter = {**{k: getattr(m, k) for k in ("input_tokens", "output_tokens", "approx", "session_usd",
                                                "session_cap", "today_usd", "daily_cap", "period")},
-                 "text": render_session(m)}
+                 "text": render_session(m), "bar": bar(m)}
         return p.Hello(role, s.active, SHARED_NAME, projects, list(commands.names(self.registry)),
                        self.app.coding.branch if self.app.coding is not None else None, meter).to_json()
 
@@ -462,7 +477,8 @@ class Server:
 
     def detach(self, ws: WebSocket) -> None:
         self.tabs.discard(ws)
-        self.feed.pop(ws, None)
+        for kept in (self.feed, self.said, self.cards_sent):
+            kept.pop(ws, None)
         if self.live is ws:
             self.live = None
         self.last_active = self.clock()
@@ -494,6 +510,7 @@ class Server:
                     self.check_changes()
                 finally:
                     self.busy = False
+                    self.lint_due = True
                     self.last_active = self.clock()
                     self.ui.send(p.Status(False))
             if after is not None:
@@ -673,8 +690,18 @@ class Server:
         except sqlite3.Error as e:
             log.warning("couldn't read the activity feed: %s", e)
             snap, late = {"open": [], "events": [], "last": 0}, True
-        await ws.send_json(p.Activity(project, True, snap["events"], snap["open"], snap["last"], late).to_json())
+        said = await self._last_said(project)
+        await ws.send_json(p.Activity(project, True, snap["events"], snap["open"], snap["last"], late,
+                                      said).to_json())
+        self.said[ws] = said
+        self.cards_sent.pop(ws, None)
         self.feed[ws] = (project, snap["last"], late)
+
+    async def _last_said(self, project: str) -> int:
+        try:
+            return await asyncio.get_running_loop().run_in_executor(None, activity.last_said, project)
+        except sqlite3.Error:
+            return 0
 
     async def push_activity(self) -> None:
         """Every tab's events since its last one."""
@@ -688,14 +715,53 @@ class Server:
                 events = await run(None, activity.since, last, project)
             except sqlite3.Error:
                 events, late = [], True
-            if (not events and late == was) or ws not in self.feed:
+            said = await self._last_said(project)
+            if (not events and late == was and said <= self.said.get(ws, 0)) or ws not in self.feed:
                 continue
+            if any(e["kind"] == "write" and e["phase"] == "end" for e in events):
+                self.lint_due = True
+            self.said[ws] = max(said, self.said.get(ws, 0))
             last = events[-1]["id"] if events else last
             self.feed[ws] = (project, last, late)
             try:
-                await ws.send_json(p.Activity(project, False, events, [], last, late).to_json())
+                await ws.send_json(p.Activity(project, False, events, [], last, late, self.said[ws]).to_json())
             except Exception:  # noqa: BLE001 - a tab that went away; it detaches itself
                 self.feed.pop(ws, None)
+
+    # The workspace's cards (commit 17b)
+    def agents_now(self) -> dict[str, Any]:
+        req = self.ui.pending_request()
+        cards_open = len(self.desk.open_cards()) + len(self.desk.waiting)
+        if self.lint_project != self.app.session.active:
+            self.lint_text = "Lint: checking"
+        found = workspace.agents(self.app.session, cards=cards_open, confirm=None if req is None else req.panel,
+                                 lint_text=self.lint_text)
+        return p.Agents(found["project"], found["agents"], found["count"], found["waiting"], found["waiting_text"],
+                        describe.BEHIND if activity.behind() is not None else "").to_json()
+
+    async def push_agents(self) -> None:
+        if not self.workspace or not self.feed:
+            return
+        msg = await asyncio.get_running_loop().run_in_executor(None, self.agents_now)
+        for ws in list(self.feed):
+            if self.cards_sent.get(ws) != msg:
+                self.cards_sent[ws] = msg
+                with contextlib.suppress(Exception):  # a tab that went away; it detaches itself
+                    await ws.send_json(msg)
+
+    def lint_now(self) -> None:
+        """The cards' lint line: the project's own findings, looked at again after something was written."""
+        project = self.app.session.active
+        try:
+            with activity.mohamed():  # the card asked, not an agent
+                found = lint.lint(self.app.session.registry, project)
+            self.lint_text = describe.lint_state(sum(f.severity == "error" for f in found),
+                                                 sum(f.severity == "warning" for f in found))
+            self.lint_project = project
+        except Exception:  # noqa: BLE001 - a vault being written under it: the next look has it
+            log.exception("lint for the cards failed")
+        finally:
+            self.linting = False
 
     # Idle and exit
     def idle_due(self) -> bool:
@@ -797,12 +863,18 @@ def create_app(server: Server) -> Any:
     async def index() -> Response:
         return FileResponse(STATIC / "index.html", media_type="text/html")
 
+    @api.get("/classic")
+    async def classic() -> Response:
+        """The page from before the workspace (commit 17b), unchanged."""
+        return FileResponse(STATIC / "classic.html", media_type="text/html")
+
     @api.get("/static/{name}")
     async def static(name: str) -> Response:
         path = STATIC / name
         if not STATIC_NAME.match(name) or not path.is_file():
             return Response("not found", status_code=404, media_type="text/plain")
-        kind = {"js": "text/javascript", "css": "text/css", "html": "text/html", "svg": "image/svg+xml"}
+        kind = {"js": "text/javascript", "css": "text/css", "html": "text/html", "svg": "image/svg+xml",
+                "woff2": "font/woff2", "txt": "text/plain"}
         return FileResponse(path, media_type=kind[name.rsplit(".", 1)[1]])
 
     @api.get("/user.css")
@@ -891,6 +963,22 @@ def create_app(server: Server) -> Any:
         # ★ a diff is untrusted text: cleaned here, shown as text by the page
         return read(request, lambda: html_render.clean_data(panels.worktree_diff(server.app.session, slug)))
 
+    @api.get("/api/graph")
+    def api_graph(request: Request) -> Response:
+        def show() -> dict:
+            server.workspace = server.lint_due = True
+            return html_render.clean_data(workspace.graph(server.app.session))
+        return read(request, show)
+
+    @api.get("/api/transcript")
+    def api_transcript(request: Request, agent: str, event: int = 0, row: int = 0) -> Response:
+        def show() -> dict:
+            if agent not in describe.AGENTS:
+                raise ValueError(f"no agent {agent!r}")
+            # ★ untrusted text: cleaned here, shown as text by the page
+            return html_render.clean_data(workspace.transcript(server.app.session, agent, event, row))
+        return read(request, show)
+
     @api.get("/api/lint")
     def api_lint(request: Request, all: int = 0) -> Response:  # noqa: A002
         """Lint (commit 15): read-only, so a GET. Each finding carries its note's drawer ref (a .md note) and the
@@ -935,6 +1023,8 @@ def create_app(server: Server) -> Any:
             await ws.send_json(server.hello(role))
             if role == "live":
                 for old in list(server.transcript):
+                    if old["type"] == "drafts_waiting" and old["id"] not in server.desk.waiting:
+                        continue  # already shown: nothing waits behind it any more
                     await ws.send_json(old)
                 await ws.send_json(p.Status(server.busy).to_json())
                 req = server.ui.pending_request()
@@ -981,7 +1071,11 @@ async def _close(ws: WebSocket, code: int, reason: str) -> None:
 
 
 async def _handle(server: Server, ws: WebSocket, msg: p.Message) -> None:
-    if isinstance(msg, p.Say):
+    if isinstance(msg, p.Say) and msg.to != workspace.ORCHESTRATOR:
+        # ★ Commit 17b: the orchestrator is the only agent Mohamed talks to. Checked here, not only in the page.
+        await ws.send_json(p.Error(f"{describe.AGENTS.get(msg.to, (msg.to[:40],))[0]} is view only: talk to it "
+                                   "through the orchestrator. Nothing was sent.").to_json())
+    elif isinstance(msg, p.Say):
         said = msg.text.strip()
         text, ref = said, None
         if msg.ref is not None:
@@ -1063,6 +1157,11 @@ async def _activity_watch(server: Server) -> None:
                 swept = loop.time()
                 await loop.run_in_executor(None, activity.close_dead)
             await server.push_activity()
+            await server.push_agents()
+            if server.workspace and server.feed and server.lint_due and not server.linting \
+                    and loop.time() - server.lint_at > LINT_S:
+                server.lint_due, server.linting, server.lint_at = False, True, loop.time()
+                loop.run_in_executor(None, server.lint_now)
         except Exception:  # noqa: BLE001 - never stop watching over one bad look
             log.exception("activity watch failed")
 

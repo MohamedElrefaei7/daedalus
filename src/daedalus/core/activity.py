@@ -631,6 +631,57 @@ def since(event_id: int, project: str) -> list[dict[str, Any]]:
                                   (project, event_id)))
 
 
+def last_said(project: str) -> int:
+    """The id of ``project``'s newest transcript row: when it moves, a window has something new to show."""
+    with _reading() as con:
+        row = None if con is None else con.execute(
+            "SELECT t.id FROM transcript t JOIN events e ON e.id = t.event_id WHERE e.project = ? "
+            "ORDER BY t.id DESC LIMIT 1", (project,)).fetchone()
+        return row[0] if row else 0
+
+
+def last_read(project: str, agent: str) -> str | None:
+    """When ``agent`` last read something in ``project``."""
+    with _reading() as con:
+        row = None if con is None else con.execute(
+            "SELECT at FROM events WHERE project = ? AND agent = ? AND kind = 'read' ORDER BY id DESC LIMIT 1",
+            (project, agent)).fetchone()
+        return row[0] if row else None
+
+
+def transcript(project: str, agent: str, event: int = 0, row: int = 0, limit: int = 500) -> dict[str, Any]:
+    """``agent``'s actions, oldest first, as ``(start, end or None, [(role, body)])``. With a cursor, only those
+    with an event after ``event`` or a transcript row after ``row``; without one, the last ``limit``, and
+    ``earlier`` counts those before them."""
+    out: dict[str, Any] = {"actions": [], "event": event, "row": row, "earlier": 0}
+    with _reading() as con:
+        if con is None:
+            return out
+        if event or row:
+            spans = [r[0] for r in con.execute(
+                "SELECT span FROM events WHERE project = ? AND agent = ? AND id > ? UNION SELECT e.span FROM "
+                "transcript t JOIN events e ON e.id = t.event_id WHERE t.id > ? AND e.project = ? AND e.agent = ?",
+                (project, agent, event, row, project, agent))]
+        else:
+            spans = [r[0] for r in con.execute(
+                "SELECT span FROM events WHERE project = ? AND agent = ? AND phase = 'start' ORDER BY id DESC LIMIT ?",
+                (project, agent, limit))]
+            total = con.execute("SELECT count(*) FROM events WHERE project = ? AND agent = ? AND phase = 'start'",
+                                (project, agent)).fetchone()[0]
+            out["earlier"] = total - len(spans)
+        for span in spans:
+            pair = {e["phase"]: e for e in _dicts(con.execute(f"SELECT {_COLS} FROM events WHERE span = ?", (span,)))}
+            if "start" not in pair:  # pruned
+                continue
+            said = con.execute("SELECT t.id, t.role, t.body FROM transcript t JOIN events e ON e.id = t.event_id "
+                               "WHERE e.span = ? ORDER BY t.id", (span,)).fetchall()
+            out["actions"].append((pair["start"], pair.get("end"), [(r, b) for _, r, b in said]))
+            out["event"] = max(out["event"], *(e["id"] for e in pair.values()))
+            out["row"] = max(out["row"], 0, *(i for i, _, _ in said))
+        out["actions"].sort(key=lambda a: a[0]["id"])
+    return out
+
+
 def open_spans(project: str) -> list[dict[str, Any]]:
     """The start of every action still running in ``project``."""
     with _reading() as con:

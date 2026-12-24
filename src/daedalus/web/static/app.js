@@ -545,3 +545,6 @@ for (const zone of [document.querySelector("main"), document.getElementById("pan
     if (e.dataTransfer && e.dataTransfer.files.length) uploadAll([...e.dataTransfer.files]);
   });
 }
+
+// Commit 17b: the workspace's Plans button links here. ★ It opens a view and nothing else (14c A1).
+if (window.location.hash === "#plans") panels.showTab("plans");

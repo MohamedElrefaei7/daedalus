@@ -907,8 +907,19 @@ Everything an agent does is now recorded, action by action, for the workspace (1
 - **Found by the tests:** a feed file that turns read-only stayed behind after it was writable again, because a reader had made its `-wal` and `-shm` files read-only too; the store resets those when it opens. And a refusal's text can name an absolute path, so failed results are scrubbed before they're stored.
 - **Decided where the spec was silent:** Mohamed's own commands and panels aren't recorded (no agent did them). Nested core calls are one action, except `read_context`'s files and what a free `act` reads. A command that exits nonzero is `ok`, since it ran. A secrets-list file never gets a transcript, whichever agent read it. A tool call that fails before any action is a `state` event, "Tried …". `/goal` runs leave `task` empty. `answer` exists as a kind, but nothing emits it yet.
 
+### 2026-12-24 — Commit 17b: the workspace
+
+`/` is now the workspace: the project's graph, its agents working on it, their cards and their windows. The old page is at `/classic`. CLAUDE.md has the contract ("The workspace").
+
+- **Tests:** 1,497 by default; 58 JS; 14 live sandbox. New: `tests/web/test_workspace.py` and `turn`, `feed`, `targets` and `windows` in `tests/web/js/`.
+- **Breaks, each shown red and restored:** the arrow choice, pairing, nesting, idle and short-way rules; a 5 ms read gone early; a third action replacing one showing; a skipped action missing from its window; positions moving when another folder grows; a secrets-list file drawn; a message for the coder accepted; an agent waiting on Mohamed counted as working; a transcript line as HTML; a colour outside `colors.css`; a card and the project menu skipping the registry.
+- **Looked at in headless Chrome** on throwaway clones of the scratch projects, with a scripted DeepSeek and the real sandbox: idle, a chat turn, a whole plan run, a check-in, a card, dark, narrow, the drawer, switching projects. That found what tests hadn't: the loop's own checks had no result in the coder's window; Claude's window said to talk to it through the orchestrator; a check-in's heading was the terminal's key prompt; Stop showed (and had the focus) in the view-only coder window; `/classic#plans` ran before the session existed.
+- **Decided where the spec was silent:** the picker isn't an agent on the page. The lint line is the project's, on every card but the orchestrator's. Asking Mohamed points at the stage's bottom edge. A check-in counts under the orchestrator's "waiting for you", while the coder shows "Waiting for you". A window opens on the last 500 actions and says how many came before. Uploads and highlight-to-ask stay in `/classic` for now.
+- **Still to do:** the live check with Mohamed (a real run, watched).
+
 ## Key decisions
 
+- ★ **The workspace draws and decides nothing** (commit 17b): positions come from one layout module, sentences from `describe.py`, and every act goes through the cards, prompts and commands that already existed. Only the orchestrator takes a message, checked on the server.
 - ★ **The activity feed is recorded at the core, says who from context, and never stops an agent** (commit 17a). It holds no file contents and no absolute paths.
 - ★ **One command layer, two front ends** (commit 14a). Every slash command is registered once in `daedalus.app.commands` and reaches a screen only through `emit`, `confirm` and `stream`; the REPL and the browser dispatch through the same registry, and a parity test fails if either accepts a command the other doesn't.
 - ★ **Panels change nothing themselves** (commit 14b): every panel action is a slash command through the one registry, and the approval tick is checked on the server.

@@ -107,7 +107,7 @@ class Actor:
             return ToolOutcome("act", data, ok, cap_result(json.dumps(result, ensure_ascii=False)), result=result)
         # ★ A card act: prepared and shown, never run here. Only Mohamed's click runs it (Desk.respond).
         try:
-            with activity.action(app.session, "card", "agent", "mohamed", command.replace("_", " ")) as span:
+            with activity.action(app.session, "card", "agent", "mohamed", command) as span:
                 span.outcome = "refused"
                 card = acts.prepare_card(app, act, args, note, queue.new_id(), self.server.clock())
                 span.outcome = "ok"

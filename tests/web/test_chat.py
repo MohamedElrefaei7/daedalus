@@ -350,8 +350,10 @@ def test_the_user_stylesheet_is_served_after_the_built_in_one(gworld, fake) -> N
     css = gworld.root / "ui.css"
     srv = make_server(gworld, fake, user_css=css)
     with client(srv) as c:
-        page = c.get("/").text
+        page = c.get("/classic").text
         assert page.index('href="/static/style.css"') < page.index('href="/user.css"')
+        page = c.get("/").text  # commit 17b: the workspace, with its colours in one file
+        assert page.index('href="/static/colors.css"') < page.index('href="/user.css"')
         assert c.get("/user.css").text == ""
         css.write_text(":root { --accent: #c2410c; }\n")
         r = c.get("/user.css")

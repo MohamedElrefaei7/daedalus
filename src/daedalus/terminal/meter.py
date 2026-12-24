@@ -97,6 +97,14 @@ def session_snapshot(cfg: Config, session_id: str, when: dt.datetime | None = No
                          None, now)
 
 
+def bar(m: SessionMeter) -> dict[str, Any]:
+    """The workspace's top bar (commit 17b): the same totals as ``render_session``, one piece at a time."""
+    return {"up": f"↑ {m.input_tokens:,}", "down": f"↓ {'≈' if m.approx else ''}{m.output_tokens:,}",
+            "session": f"{money(m.session_usd)} of ${m.session_cap:.2f}",
+            "share": min(1.0, m.session_usd / m.session_cap) if m.session_cap else 1.0,
+            "today": f"Today {money(m.today_usd)} of ${m.daily_cap:.2f}", "period": m.period.capitalize()}
+
+
 def render_session(m: SessionMeter) -> str:
     """The header line: ↑ 12,480   ↓ ≈312   $0.0021 of $1.00 this session   $0.21 of $3.00 today   off-peak"""
     down = f"≈{m.output_tokens:,}" if m.approx else f"{m.output_tokens:,}"

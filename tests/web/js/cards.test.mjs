@@ -80,10 +80,12 @@ test("only a real click sends, and it sends a card_response with the control's v
 });
 
 test("the input box completes and suggests no slash command", () => {
-  const app = readFileSync(new URL("../../../src/daedalus/web/static/app.js", import.meta.url), "utf8");
-  const html = readFileSync(new URL("../../../src/daedalus/web/static/index.html", import.meta.url), "utf8");
-  assert.equal(/complete\.js|els\.suggest|\$\("suggest"\)|key === "Tab"/.test(app), false);
-  assert.equal(/id="suggest"|type \//.test(html), false);
+  for (const [script, page] of [["app.js", "classic.html"], ["workspace.js", "index.html"]]) {
+    const app = readFileSync(new URL(`../../../src/daedalus/web/static/${script}`, import.meta.url), "utf8");
+    const html = readFileSync(new URL(`../../../src/daedalus/web/static/${page}`, import.meta.url), "utf8");
+    assert.equal(/complete\.js|els\.suggest|\$\("suggest"\)|key === "Tab"/.test(app), false);
+    assert.equal(/id="suggest"|type \//.test(html), false);
+  }
 });
 
 test("Cancel on a drafted change's card asks for a reason first: only Reject sends, and it rejects", () => {

@@ -445,11 +445,25 @@ ACT_VERBS = {  # a free act, as one line in the chat; anything else is "Ran <its
 }
 
 
+CARD_VERBS = {  # what a card would do, in a few words: "Put up a card to …"
+    "apply_proposal": "apply a change", "reject_proposal": "reject a change", "wt_merge": "merge a worktree",
+    "wt_drop": "remove a worktree", "wt_new": "make a worktree", "answer_question": "answer a question",
+    "promote_draft": "accept a draft", "add_source": "add a document", "new_project": "make a project",
+    "goal_run": "run a goal", "goal_resume": "resume a goal", "end_session": "end the session", "quit": "quit",
+    "code_start": "start coding in a worktree", "code_off": "stop coding", "review_lessons": "review the lessons",
+    "approve_plan": "approve a plan", "reject_plan": "reject a plan", "run_plan": "run a plan",
+}
+
+
+def card_verb(command: str) -> str:
+    return CARD_VERBS.get(command, command.replace("_", " "))
+
+
 def _act_line(args: dict[str, Any], result: dict[str, Any] | None) -> tuple[str, str]:
     command = str(args.get("command", ""))
     sub = args.get("args") or {}
     if result and result.get("status") == "awaiting_mohamed":
-        return f"Put up a card to {command.replace('_', ' ')}", MARK_RAN
+        return f"Put up a card to {card_verb(command)}", MARK_RAN
     if command == "lint":
         return _lint_line((result or {}).get("output", ""))
     if command == "show_proposal" and sub.get("id"):
@@ -583,7 +597,7 @@ DOING = {
     "write_code": lambda t, d: f"Writing {t}",
     "delete_code": lambda t, d: f"Deleting {t}",
     "ask_user": lambda t, d: f"Asking you: {_quoted(d, 100)}",
-    "card": lambda t, d: f"Putting up a card to {d}",
+    "card": lambda t, d: f"Putting up a card to {card_verb(d)}",
     "run": lambda t, d: f"Running `{t}`",
     "lint": lambda t, d: "Running lint",
     "say": lambda t, d: "Thinking",
@@ -629,3 +643,111 @@ def activity_line(e: dict[str, Any]) -> str:
                     if x)
     end = f": {OUTCOME_WORDS[e['outcome']]}" if e["phase"] == "end" else ""
     return f"{e['at'][11:19]} {e['agent']}{f' ({where.strip()})' if where else ''} · {e['label']}{end}"
+
+
+# The workspace (commit 17b): its top bar, its cards, its windows ---------------------------------------------
+
+AGENTS = {  # who can appear in the workspace today: the name, then what it's for
+    "orchestrator": ("Orchestrator", "Answers you and gets things ready"),
+    "coder": ("Coder", "Builds approved plans, task by task"),
+    "claude": ("Claude", "Writes plans in the Claude app"),
+}
+NOTHING = "Nothing to do right now"
+WINDOW_NOTE = {"claude": "View only: talk to it in the Claude app"}  # the orchestrator can't message Claude
+VIEW_ONLY = "View only: talk to it through the orchestrator"
+BEHIND = "The activity feed is behind: what you see here may be late"
+
+
+def about(slug: str) -> str:
+    specialty = AGENTS[slug][1]
+    return specialty if slug == "orchestrator" else f"{specialty}. {WINDOW_NOTE.get(slug, VIEW_ONLY)}"
+
+
+def earlier(n: int) -> str:
+    return f"{plural(n, 'earlier action')} not shown here" if n else ""
+
+
+def project_note(active: bool, pulled: bool) -> str:
+    return "Open now" if active else "Pulled in, read only" if pulled else "Switch to it: a fresh conversation"
+
+
+def chipping(working: int, total: int) -> str:
+    return f"{working} of {plural(total, 'agent')} chipping away"
+
+
+def waiting_for_you(n: int) -> str:
+    return f"{n} waiting for you" if n else "Nothing waiting for you"
+
+
+def try_count(task: str, n: int, of: int | None) -> str:
+    return f"Working on {task}, try {n}" + (f" of {of}" if of else "")
+
+
+STOPPED_AT = {"question": "it has a question for you", "checkin": "stopped at a check-in",
+              "daily_cap": "out of today's money", "interrupted": "interrupted", "max_iterations": "out of tries",
+              "budget": "out of its budget", "honest_done_refused": "a check didn't hold",
+              "preflight": "it couldn't start", "final_suite": "the full test suite fails"}
+
+
+def stopped_run(title: str, reason: str | None) -> str:
+    return one_line(f"{title}: {STOPPED_AT.get(str(reason), 'stopped')}", 80)
+
+
+def ago(seconds: float) -> str:
+    m = int(seconds // 60)
+    return "Active just now" if m < 1 else f"Active {plural(m, 'minute')} ago"
+
+
+def lint_state(errors: int, warnings: int) -> str:
+    if not errors and not warnings:
+        return "Lint: clean"
+    return "Lint: " + ", ".join(x for x in (plural(errors, "error") if errors else "",
+                                            plural(warnings, "warning") if warnings else "") if x)
+
+
+def folder_label(name: str, files: int, collapsed: bool) -> str:
+    return f"{name} · {files:,} files" if collapsed else name
+
+
+def question(panel: str, prompt: str) -> str:
+    """An open question's heading in the workspace: the prompt without the keys a terminal needs."""
+    if panel == "checkin":
+        return "The coder has stopped to check in with you. How should it go on?"
+    text = re.sub(r"\[([a-z])\](?=\w)", r"\1", prompt)  # [a]ccept
+    return re.sub(r"\s*\[[a-zA-Z/]+\]", "", text).strip()  # [y/N]
+
+
+def checkin_facts(panel: str, d: dict[str, Any]) -> list[str]:
+    """What Mohamed needs to answer a check-in, from the loop's own numbers; diffs last."""
+    out: list[str] = []
+    if panel == "checkin":
+        out.append(f"Why now: {d.get('why')}")
+        out.append(f"Try {d.get('iteration')} of {d.get('max_iterations')}, {money(d.get('total_spent'))} spent so far")
+        out.append(f"Last try: {d.get('last_summary')}")
+    elif panel == "satisfied":
+        out.append(f"{d.get('task')} says the goal already holds: {d.get('evidence')}")
+        out += [f"{'✓' if g['held'] else '✗'} {g['detail'] or g['name']}" for g in d.get("guards") or []]
+    elif panel == "merge":
+        out += [str(x).strip() for x in d.get("lines") or []]
+    if d.get("tests_modified"):
+        out.append(f"Existing tests changed: {', '.join(d['tests_modified'])}")
+    out += [str(d[k]).rstrip() for k in ("note", "diff_stat", "net_config_diff", "tests_diff") if d.get(k)]
+    return [x for x in out if x.strip()]
+
+
+def transcript_entry(start: dict[str, Any], end: dict[str, Any] | None, said: list[tuple[str, str]]) -> dict[str, Any]:
+    """One action in an agent's window: what it did, its result, and the lines it changed. Plain text."""
+    lines: list[dict[str, str]] = []
+    for role, body in said:
+        if role != "tool":
+            lines.append({"cls": "you" if role == "mohamed" else "said", "text": body})
+            continue
+        for i, text in enumerate(body.split("\n")):
+            lines.append({"cls": "result" if i == 0 else {"+": "add", "-": "del"}.get(text[:1], "more"), "text": text})
+    outcome = end["outcome"] if end else None
+    if outcome in ("refused", "failed") and not said:
+        lines.append({"cls": "result", "text": OUTCOME_WORDS[outcome].capitalize()})
+    return {"span": start["span"], "id": start["id"], "at": start["at"], "kind": start["kind"],
+            # a model call with something to show needs no "Thinking" over it
+            "label": "" if start["kind"] == "say" and lines else start["label"], "open": end is None,
+            "outcome": outcome or "", "lines": lines}

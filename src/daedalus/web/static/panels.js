@@ -4,6 +4,7 @@
 // an action's output).
 import { approx, expand, nodeState, toggle, visible } from "./tree.js";
 import { changeLine, pickButton, pickMarks, pickTotals } from "./pick.js";
+import { initDrawer } from "./drawer.js";
 import { card, section, sentences, viewSource } from "./fold.js";
 
 const $ = (id) => document.getElementById(id);
@@ -35,8 +36,6 @@ export function initPanels({ api, sendAction, canAct, askPicker }) {
     sets: $("sets"), setUse: $("set-use"), setName: $("set-name"), setSave: $("set-save"),
     total: $("ctx-total"), meter: $("ctx-meter"), warn: $("ctx-warn"), ctxResult: $("ctx-result"),
     reads: $("reads"), plansList: $("plans-list"),
-    drawer: $("drawer"), drawerTitle: $("drawer-title"), drawerBody: $("drawer-body"),
-    drawerObsidian: $("drawer-obsidian"), drawerClose: $("drawer-close"),
     picker: $("picker"), pickerInput: $("picker-input"), pickerAsk: $("picker-ask"), pickerLive: $("picker-live"),
     pickerHistory: $("picker-history"),
   };
@@ -50,7 +49,6 @@ export function initPanels({ api, sendAction, canAct, askPicker }) {
   let plansSeen = new Set(JSON.parse(sessionStorage.getItem("daedalus-plans-seen") || "[]"));
   let pendingIds = [];
   let tab = "context";
-  let obsidianUrl = null;
   let lastCan = null;
 
   // Tabs -------------------------------------------------------------------------------------------
@@ -459,34 +457,7 @@ export function initPanels({ api, sendAction, canAct, askPicker }) {
   }
 
   // The drawer: a note, read-only ---------------------------------------------------------------------
-  async function openNote(ref) {
-    els.drawer.hidden = false;
-    els.drawerTitle.textContent = ref;
-    els.drawerBody.replaceChildren(el("p", "muted", "loading…"));
-    obsidianUrl = null;
-    try {
-      const n = await api(`/api/note?ref=${encodeURIComponent(ref)}`);
-      els.drawerTitle.textContent = n.ref;
-      // Commit 16d: the open note is a reference container; DeepSeek fetches it with read_note.
-      Object.assign(els.drawerBody.dataset, { refKind: "note", refId: n.ref, refTitle: n.ref });
-      els.drawerBody.innerHTML = n.html; // server-rendered, like model output: no raw HTML, safe links only
-      obsidianUrl = n.obsidian;
-    } catch (e) {
-      els.drawerBody.replaceChildren(el("p", "error", String(e.message || e)));
-    }
-    els.drawerObsidian.disabled = !obsidianUrl;
-  }
-  els.drawerClose.addEventListener("click", () => { els.drawer.hidden = true; });
-  els.drawerObsidian.addEventListener("click", () => {
-    // ★ Only this button uses the obsidian: scheme, and only for a path the server named.
-    if (obsidianUrl && obsidianUrl.startsWith("obsidian://open?path=")) window.location.href = obsidianUrl;
-  });
-  document.addEventListener("click", (e) => {
-    const a = e.target.closest ? e.target.closest(".wikilink") : null;
-    if (!a || !a.dataset.link) return;
-    e.preventDefault();
-    openNote(a.dataset.link);
-  });
+  const openNote = initDrawer({ doc: document, win: window, api });
 
   // From the server -----------------------------------------------------------------------------------
   function resultInto(target, m) {

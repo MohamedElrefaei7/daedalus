@@ -121,6 +121,20 @@ class Activity(Message):
     open: list[dict]  # a snapshot's open spans, each its start event; empty otherwise
     last: int
     behind: bool
+    said: int = 0  # commit 17b: the newest transcript row, so an open window knows there's more to fetch
+
+
+@dataclass(frozen=True)
+class Agents(Message):
+    """The workspace's cards (commit 17b): who is here and what each is doing, in the server's words."""
+
+    TYPE: ClassVar[str] = "agents"
+    project: str
+    agents: list[dict]  # app.workspace.agents
+    count: str  # "1 of 2 agents chipping away"
+    waiting: int
+    waiting_text: str
+    behind: str  # what to say when the feed is behind; empty when it isn't
 
 
 @dataclass(frozen=True)
@@ -137,6 +151,7 @@ class Meter(Message):
     daily_cap: float
     period: str
     text: str
+    bar: dict = field(default_factory=dict)  # commit 17b: the same totals in pieces (terminal.meter.bar)
 
 
 @dataclass(frozen=True)
@@ -146,6 +161,8 @@ class ConfirmRequest(Message):
     prompt: str
     choices: list[str]  # empty: a free-text answer
     panel: str = ""  # commit 14c: "checkin", "satisfied", "guidance" or "merge" shows it as a panel; "" the modal
+    facts: list[str] = field(default_factory=list)  # commit 17b: what the answer rests on, for the workspace
+    heading: str = ""  # commit 17b: the prompt in plain words
 
 
 @dataclass(frozen=True)
@@ -309,6 +326,7 @@ class Say(Message):
     TYPE: ClassVar[str] = "say"
     text: str
     ref: dict | None = None  # commit 16d: highlight-to-ask's {kind, id, title}; checked by app.refs
+    to: str = "orchestrator"  # commit 17b: ★ the server refuses any other agent
 
 
 @dataclass(frozen=True)
@@ -374,7 +392,8 @@ SERVER: dict[str, type[Message]] = {c.TYPE: c for c in (Hello, Token, Usage, Mes
                                                          ConfirmRequest, ConfirmDone, Status, Error, Notice,
                                                          ContextChanged, ReadsChanged, PlansChanged, ActionDone,
                                                          RunProgress, RunsChanged, Card, CardDone, PickerProgress,
-                                                         PickerDone, Said, DraftsWaiting, Activity)}
+                                                         PickerDone, Said, DraftsWaiting, Activity,
+                                                         Agents)}
 CLIENT: dict[str, type[Message]] = {c.TYPE: c for c in (Auth, Say, Command, ConfirmResponse, Cancel, Action,
                                                          CardResponse, PickerAsk, ShowDrafts)}
 

@@ -4,124 +4,57 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>daedalus</title>
-<link rel="stylesheet" href="/static/style.css">
+<link rel="stylesheet" href="/static/colors.css">
+<link rel="stylesheet" href="/static/workspace.css">
 <link rel="stylesheet" href="/user.css">
-<script type="module" src="/static/app.js"></script>
+<script type="module" src="/static/workspace.js"></script>
 </head>
 <body>
 <div id="banner" role="alert" hidden>
   <span id="banner-text"></span>
-  <button id="takeover" type="button">Take over</button>
+  <button id="takeover" type="button" class="btn">Take over</button>
 </div>
-<div id="app">
-  <aside id="sidebar">
-    <div class="brand">daedalus</div>
-    <section>
-      <h2>Always in scope</h2>
-      <ul id="shared" class="vaults"></ul>
-    </section>
-    <section>
-      <h2>Projects</h2>
-      <ul id="projects" class="vaults"></ul>
-    </section>
-    <div id="coding" class="mono" hidden></div>
-  </aside>
-  <div id="resize-left" class="resize" role="separator" aria-orientation="vertical" title="drag to resize; double-click to reset"></div>
-  <main>
-    <header id="header">
-      <button id="toggle-left" type="button" class="quiet toggle" aria-controls="sidebar">☰</button>
-      <span id="project-name"></span>
-      <span id="meter" class="mono" title="this session's tokens and cost, and today's cost, against the caps"></span>
-      <button id="stop" type="button" hidden>Stop</button>
-      <button id="toggle-right" type="button" class="quiet toggle" aria-controls="panel">▤</button>
-    </header>
-    <div id="log" aria-live="polite"></div>
-    <div id="ref-chip" class="ref-chip" hidden>
-      <span id="ref-chip-text"></span>
-      <button id="ref-chip-remove" type="button" class="quiet" title="remove the reference">×</button>
-    </div>
-    <form id="composer" autocomplete="off">
-      <textarea id="input" rows="2" placeholder="Tell DeepSeek what you want done"></textarea>
-      <button type="submit" id="send">Send</button>
-    </form>
-  </main>
-  <div id="resize-right" class="resize" role="separator" aria-orientation="vertical" title="drag to resize; double-click to reset"></div>
-  <aside id="panel">
-    <nav id="tabs">
-      <button type="button" class="tab active" data-tab="context">Context</button>
-      <button type="button" class="tab" data-tab="reads">Reads</button>
-      <button type="button" class="tab" data-tab="plans">Plans <span id="plans-badge" class="badge" hidden></span></button>
-      <button type="button" class="tab" data-tab="runs">Runs <span id="runs-badge" class="badge" hidden>●</span></button>
-      <button type="button" class="tab" data-tab="worktrees">Worktrees</button>
-      <button type="button" class="tab" data-tab="lint">Lint</button>
-    </nav>
-    <section id="tab-context" class="tabpane">
-      <form id="picker" class="toolbar">
-        <input id="picker-input" type="text" placeholder="What should Claude see?" autocomplete="off" maxlength="2000">
-        <button id="picker-ask" type="submit">Ask</button>
-      </form>
-      <div id="picker-live" class="mono" hidden></div>
-      <div id="picker-history"></div>
-      <div class="toolbar">
-        <input id="tree-filter" type="search" placeholder="filter by name" autocomplete="off">
-        <button id="tree-refresh" type="button" class="quiet" title="list the vault and the checkout again">Refresh</button>
-      </div>
-      <div class="toolbar">
-        <select id="sets" title="saved context sets"></select>
-        <button id="set-use" type="button" class="quiet">Use</button>
-        <input id="set-name" type="text" placeholder="save as…" autocomplete="off">
-        <button id="set-save" type="button" class="quiet">Save</button>
-      </div>
-      <div id="tree" class="mono"></div>
-      <footer id="ctx-footer">
-        <div id="ctx-total" class="mono"></div>
-        <meter id="ctx-meter" min="0" value="0"></meter>
-        <div id="ctx-warn" hidden></div>
-        <div id="ctx-result" class="action-result"></div>
-      </footer>
-    </section>
-    <section id="tab-reads" class="tabpane" hidden><div id="reads"></div></section>
-    <section id="tab-plans" class="tabpane" hidden>
-      <div id="plans-list"></div>
-    </section>
-    <section id="tab-runs" class="tabpane" hidden>
-      <div id="live" hidden></div>
-      <div id="runs-list"></div>
-    </section>
-    <section id="tab-lint" class="tabpane" hidden>
-      <div class="toolbar">
-        <select id="lint-severity" title="severity"><option value="">all severities</option><option>error</option><option>warning</option><option>info</option></select>
-        <select id="lint-check" title="check"><option value="">all checks</option></select>
-        <label class="mono"><input id="lint-all" type="checkbox"> --all</label>
-        <button id="lint-rerun" type="button" class="quiet">Re-run</button>
-      </div>
-      <div id="lint-summary" class="muted"></div>
-      <div id="lint-list"></div>
-    </section>
-    <section id="tab-worktrees" class="tabpane" hidden>
-      <div id="wt-list"></div>
-      <div id="wt-panel"></div>
-      <div id="wt-result" class="action-result"></div>
-      <div id="wt-diff"></div>
-    </section>
-  </aside>
-</div>
+<header id="top">
+  <svg id="logo" viewBox="-60 -60 120 120" aria-hidden="true"></svg>
+  <div class="drop">
+    <button id="project" type="button" aria-expanded="false" aria-haspopup="true"><b id="project-name"></b> ▾</button>
+    <div id="project-menu" class="menu" hidden></div>
+  </div>
+  <a id="plans" class="nav" href="/classic#plans">Plans</a>
+  <span class="meter mono"><span id="up"></span> <span id="down"></span></span>
+  <span class="meter">Session <progress id="session-bar" max="1" value="0" aria-label="session spend against its cap"></progress> <span id="session"></span></span>
+  <span class="meter" id="today"></span>
+  <span class="meter" id="period"></span>
+  <span id="count"></span>
+</header>
+<main id="work">
+  <div id="stage">
+    <svg id="graph" role="group" aria-label="Live graph: agents and the files they are using"></svg>
+    <div id="behind" role="status" hidden></div>
+    <div class="key"><span class="act-read">reading</span><span class="act-write">writing</span><span class="act-ask dashed">asking</span></div>
+  </div>
+  <div id="cards"></div>
+</main>
+<dialog id="window" aria-labelledby="window-name">
+  <div class="head">
+    <div><b id="window-name"></b><span id="window-about" class="dim"></span></div>
+    <button id="stop" type="button" class="btn" hidden>Stop</button>
+    <button id="window-close" type="button" aria-label="Close">×</button>
+  </div>
+  <section id="waiting" hidden><h3 id="waiting-title"></h3><div id="waiting-list"></div></section>
+  <div id="log" tabindex="0"></div>
+  <form id="composer" autocomplete="off" hidden>
+    <textarea id="input" rows="1" aria-label="Message the orchestrator" placeholder="Message the orchestrator"></textarea>
+    <button id="send" type="submit" class="btn go">Send</button>
+  </form>
+</dialog>
 <aside id="drawer" hidden>
   <header>
     <span id="drawer-title" class="mono"></span>
-    <button id="drawer-obsidian" type="button" class="quiet">Open in Obsidian</button>
-    <button id="drawer-close" type="button" class="quiet">Close</button>
+    <button id="drawer-obsidian" type="button" class="btn">Open in Obsidian</button>
+    <button id="drawer-close" type="button" class="btn">Close</button>
   </header>
   <div id="drawer-body" class="md"></div>
 </aside>
-<div id="drop-hint" hidden>Drop to add to the vault's sources/ (the same as /add)</div>
-<dialog id="confirm">
-  <form id="confirm-form">
-    <p id="confirm-prompt" class="mono"></p>
-    <input id="confirm-text" class="mono" autocomplete="off" hidden>
-    <div id="confirm-choices"></div>
-  </form>
-</dialog>
-<button id="ask-float" type="button" hidden>Ask</button>
 </body>
 </html>

@@ -66,6 +66,8 @@ daedalus/
 │   │   ├── acts.py           # commit 16a: every command as acts (tier, schema, describe), act's tool, card prep and binding
 │   │   ├── describe.py       # commit 16c: every human sentence the panels show (plans, reads, runs, worktrees, lint)
 │   │   ├── refs.py           # commit 16d: a highlight-to-ask reference, checked, and framed for DeepSeek
+│   │   ├── workspace.py      # commit 17b: the workspace's graph, agent cards and windows; read-only
+│   │   ├── layout.py         # commit 17b: every position in the graph, and the only code that decides one
 │   │   ├── panels.py         # what the browser's panels show (commit 14b): the tree, the set, reads, plans, a note; read-only
 │   │   └── picker.py         # commit 16b: the Context tab's picker: read tools and propose_context, for the picker profile
 │   ├── web/                  # `daedalus ui` (commit 14a): the browser front end
@@ -73,7 +75,7 @@ daedalus/
 │   │   ├── protocol.py       # the WebSocket events (v1) as dataclasses, and their validator
 │   │   ├── cards.py          # commit 16a: the Actor that runs act, and the Desk of action cards only Mohamed's click completes
 │   │   ├── render.py         # server-side HTML: markdown-it-py with HTML off, links http/https/mailto only
-│   │   └── static/           # index.html, style.css (all variables), app.js, boot.js, panels.js, tree.js, runview.js, runs.js, lintview.js, session.js, token.js, cards.js, pick.js (16b), fold.js (16c), ask.js and layout.js (16d), chatlines.js (16e); no build
+│   │   └── static/           # 17b workspace: index.html, colors.css, workspace.css, workspace.js, graph.js, turn.js, slots.js, feed.js, targets.js, windows.js, drawer.js, michroma.woff2; the page before it: classic.html, style.css (all variables), app.js, boot.js, panels.js, tree.js, runview.js, runs.js, lintview.js, session.js, token.js, cards.js, pick.js (16b), fold.js (16c), ask.js and layout.js (16d), chatlines.js (16e); no build
 │   ├── terminal/             # `daedalus`: the REPL (commit 5), now one front end over app/ (commit 14a)
 │   │   ├── repl.py           # Repl: the front-end interface with rich and prompt_toolkit; main() is the script
 │   │   ├── agent.py          # tool specs, the 12-round tool loop, reasoning_content kept in history
@@ -503,13 +505,27 @@ Each check is a generator registered with `@check(id, severity)` over one parsed
 - ★ **A transcript body is at most 4,000 characters, and a cut one says so** in its last line.
 - Events are kept 30 days, pruned only when a front end starts (`activity.startup`), never during a run.
 
-★ **Recorded at the lowest shared point**: the core functions (`@activity.recorded`, or `with activity.action(...)`) and the model client (`metered_call`, for `say`), never in each tool. A recorded function called by another is part of that action. The exceptions (`through=True`) are `read_context`, which also records each file it hands over, and a free `act`, whose command's own reads show. A search records the folder searched, never its hits. A command that exits nonzero is `ok`, because it ran; its exit is in the transcript. **A new tool needs a row in `tests/web/test_activity_feed.py`'s tables**, which call every tool of every client and expect a start and an end.
+★ **Recorded at the lowest shared point**: the core functions (`@activity.recorded`, or `with activity.action(...)`) and the model client (`metered_call`, for `say`), never in each tool. A recorded function called by another is part of that action. The exceptions (`through=True`) are `read_context`, which also records each file it hands over, and a free `act`, whose command's own reads show. A search records the folder searched, never its hits. A command that exits nonzero is `ok`, because it ran; its exit is in the transcript (the coding loop's own checks included, `loop._with_its_result`). **A new tool needs a row in `tests/web/test_activity_feed.py`'s tables**, which call every tool of every client and expect a start and an end.
 
 ★ **Who is acting is context** (a `contextvar`), set where a session or a loop starts: `activity.acting(agent, session, plan_run=, task=, iteration=)`. Agents today: `orchestrator` (the chat, in the browser and the REPL), `coder` (coder mode and the coding loop), `picker` (the Context tab's prompt bar), `claude` (daedalus-mcp). `activity.mohamed()` is his own work (a panel, a command he typed), which isn't an agent's and isn't recorded. With neither, the event says `unknown`, and `state_root` in `tests/core/conftest.py` fails any browser or MCP test that leaves one.
 
 ★ **The feed never stops an agent.** Nothing in it raises into an action. A write that fails is kept in memory (the newest 2,000) and tried again, in order, before the next one; `activity.behind()` says why, and the page shows it. `end` is written when the action raises, too. A process that dies mid-action leaves its spans open; each process holds an OS lock on `activity-procs/<id>.lock`, so `close_dead` can end a dead one's as `failed`, at startup and every 10 seconds while a tab is open.
 
 **Reading.** `activity.since(id, project)`, `open_spans(project)` and `snapshot(project)`. Ids are given in commit order, so reading on from the last id seen misses nothing and repeats nothing. The browser gets an `activity` message: first a snapshot (the open spans, the last 200 events, and the last id), then every later event once. The server's own events wake the watcher at once, and other processes' (daedalus-mcp, the REPL) are looked for every 500 ms. Switching projects sends a new snapshot. `daedalus activity [project] [--follow]` prints the feed as sentences; like `ui` and `lint`, `activity` as the first argument is always the command.
+
+## The workspace (commit 17b)
+
+`/` is the workspace: the active project's graph with its agents in the middle, a card per agent, and a window per agent. The page from 14a to 16f is at `/classic`, unchanged and linked from the project menu; `/classic#plans` opens its Plans tab (a view, never an act). Where this file says "the page" for commits 14 to 16, it means `/classic`. Both are front ends of the same server, session and protocol, and every rule of "The browser" holds for both.
+
+- **`app/workspace.py`** says what's shown, read-only: `graph` (`GET /api/graph`), `agents` (the `agents` message, sent when it changes once a workspace page has opened) and `transcript` (`GET /api/transcript?agent=&event=&row=`, with cursors). Every sentence is `describe.py`'s.
+- ★ **`app/layout.py` decides every position**, agents included, and nothing else does. Positions come from sorted folder and file names, so a file added to one folder moves nothing in another.
+- **What's drawn:** the project's and the shared vault's notes, the checkout's tracked files, and files agents touched lately that aren't on main yet. ★ Never a secrets-list file; an action on one points at its folder. Links are folder membership, wikilinks and `code:` paths. A folder with more than 400 files is one shape with a count, and only its active files appear.
+- **The arrows** (`static/turn.js`) and **the slots** (`static/slots.js`) are pure functions tested with `node --test`: two actions at once, each visible at least 1.2 s, and past 5 waiting the graph skips to the newest. ★ Only the graph skips: a window reads the feed's file, which has every action in its real order.
+- **Who appears:** `orchestrator` (today's chat session), `coder`, and `claude` while its last read is under 10 minutes old. "X of Y agents chipping away" counts agents with an open span. ★ An agent waiting on Mohamed isn't working.
+- ★ **Only the orchestrator takes a message.** `say` carries `to`, and the server refuses anyone else; the other windows are view only. Unanswered cards and check-ins are at the top of the orchestrator's window, with the server's facts (`confirm_request`'s `heading` and `facts`). They're answered by the same `card_response` and `confirm_response` as before, so nothing here is a new way to act.
+- ★ **Window contents are untrusted text**, set with `textContent`. The drawer (`static/drawer.js`, shared with `/classic`) is the only place that inserts HTML, and only the server's rendering of a note.
+- ★ **Every colour is a variable in `static/colors.css`**, and a test scans the workspace's CSS and JS for any other. `ui.css` still overrides them. The colours are placeholders.
+- **The label font** is Michroma (SIL OFL), vendored with its license.
 
 ## The Obsidian bridge: `/open`, `/here`
 

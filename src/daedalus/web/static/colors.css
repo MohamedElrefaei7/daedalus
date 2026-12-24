@@ -1,0 +1,26 @@
+/* ★ Every colour of the workspace, and the only file that may name one (commit 17b; a test scans the rest).
+   Placeholders from docs/design/workspace-prototype.html. ~/.config/daedalus/ui.css is linked after this and overrides
+   any of them. */
+:root {
+  color-scheme: light dark;
+
+  /* the agents and what they do */
+  --ring: #4fc3ca;
+  --arrow: #bf9a68;
+  --read: #2f9e77;
+  --write: #e0643a;
+  --ask: #8877e0;
+  --stage: light-dark(#fafaf9, #111213);
+
+  /* the page */
+  --bg: light-dark(#ffffff, #151617);
+  --panel: light-dark(#f3f3f2, #1f2022);
+  --raise: light-dark(#ffffff, #27292b);
+  --ink: light-dark(#17181a, #ececea);
+  --dim: light-dark(#5e6063, #a3a5a8);
+  --line: light-dark(#d9d9d7, #3a3c3f);
+  --good: light-dark(#1b7a55, #5cc79c);
+  --warn: light-dark(#a34a12, #f0a26f);
+  --shade: rgb(0 0 0 / 45%);
+  --shadow: rgb(0 0 0 / 20%);
+}

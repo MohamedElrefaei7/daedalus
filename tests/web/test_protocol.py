@@ -37,6 +37,8 @@ def test_every_event_the_server_sends_validates(gworld, fake) -> None:
     seen: list[dict] = []
     with client(srv) as c, tab(c) as (ws, hello):
         seen.append(hello)
+        c.get("/api/graph", headers={"authorization": f"Bearer {TOKEN}"})  # a workspace page: 17b's agents
+        until(ws, "agents", seen=seen)
         time.sleep(0.3)  # the watcher's first look is done
         # What daedalus-mcp would do meanwhile: a read and a plan (14b's reads_changed and plans_changed).
         context.Reader().record(Session(gworld.registry, "alpha", ("beta",)), "code", "src/app/main.py",

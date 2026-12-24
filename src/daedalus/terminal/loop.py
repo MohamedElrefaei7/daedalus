@@ -53,6 +53,8 @@ from daedalus.sandbox.config import load_config
 from daedalus.sandbox.errors import SandboxError
 from daedalus.core.policy import PolicyError
 
+from daedalus.app import describe
+
 from . import ledger
 from .agent import Agent, Events
 from .config import Config
@@ -310,6 +312,18 @@ def _as_coder(fn: Callable) -> Callable:
     return inner
 
 
+def _with_its_result(runner: Runner) -> Runner:
+    """The loop's own checks aren't tool calls, so nothing else puts their result in the coder's transcript."""
+    @functools.wraps(runner)
+    def run(session: Session, argv: Any, wt: Any) -> Any:
+        with activity.tool_call() as calls:
+            result = runner(session, argv, wt)
+        got = {"exit_code": result.exit_code, "timed_out": result.timed_out, "stdout_tail": result.stdout_tail}
+        activity.result(calls, session, "run", describe.tool_result("run", {"argv": list(argv)}, True, got, ""), True)
+        return result
+    return run
+
+
 class Loop:
     def __init__(self, session: Session, ds: DeepSeek, cfg: Config, session_id: str, ui: LoopUI,
                  meter: Meter | None = None, runner: Runner | None = None) -> None:
@@ -317,7 +331,7 @@ class Loop:
             raise GoalError("leave coder mode (/code off) before running a goal")
         self.session, self.ds, self.cfg, self.session_id, self.ui = session, ds, cfg, session_id, ui
         self.meter = meter or Meter()
-        self.runner = runner or sandbox_runner.run
+        self.runner = _with_its_result(runner or sandbox_runner.run)
         self.proposals: list[str] = []  # made by the run's agents (questions), for /end's review
         # Called with the state when every other guard held; returns one more Guard (or None). /run sets it.
         self.after_check: Callable[[dict], goals.Guard | None] | None = None

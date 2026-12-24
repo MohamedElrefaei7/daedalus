@@ -128,7 +128,7 @@ def test_every_response_has_the_csp_and_no_cors_headers(gworld, fake) -> None:
     """Break 6 target."""
     srv = make_server(gworld, fake)
     with client(srv) as c:
-        responses = [c.get("/"), c.get("/static/app.js"), c.get("/static/style.css"), c.get("/user.css"),
+        responses = [c.get("/"), c.get("/classic"), c.get("/static/michroma.woff2"), c.get("/static/app.js"), c.get("/static/style.css"), c.get("/user.css"),
                      c.get("/api/hello"), c.get("/api/hello", headers=BEARER), c.get("/nope"),
                      c.get("/static/../server.py"), c.get("/", headers={"host": "evil.example"}),
                      c.post("/api/shutdown", headers={"origin": "https://evil.example"}),
@@ -144,10 +144,11 @@ def test_every_response_has_the_csp_and_no_cors_headers(gworld, fake) -> None:
 def test_the_page_has_no_inline_script_or_style(gworld, fake) -> None:
     import re
 
-    page = (srv_mod.STATIC / "index.html").read_text()
-    assert not re.search(r"<script(?![^>]*\bsrc=)", page), "every script is a file"
-    assert "<style" not in page and " style=" not in page and "javascript:" not in page
-    assert not re.search(r"\bon[a-z]+=", page), "no inline event handlers"
+    for name in ("index.html", "classic.html"):
+        page = (srv_mod.STATIC / name).read_text()
+        assert not re.search(r"<script(?![^>]*\bsrc=)", page), "every script is a file"
+        assert "<style" not in page and " style=" not in page and "javascript:" not in page
+        assert not re.search(r"\bon[a-z]+=", page), "no inline event handlers"
     for js in srv_mod.STATIC.glob("*.js"):
         text = js.read_text()
         assert "eval(" not in text and "new Function" not in text and ".style." not in text, js.name
