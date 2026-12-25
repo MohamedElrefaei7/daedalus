@@ -1019,6 +1019,11 @@ A plan's tasks run at the same time, each agent in its own copy of the plan's br
 - **Rehearsed on a copy of scratch2:** cli-error-paths-v1 merges as it is; power-and-mod-v1 is tested again and merges; pow-cli-subcommand-v1 then conflicts with it in `mathx.py` and `test_power.py`, `main` unchanged. div's and mul's leftover copies are cleaned up at startup.
 - **No home yet, on purpose:** highlight-to-ask on a plan, a run or a try.
 
+### 2026-12-25 — Commit 20 live check (Mohamed)
+
+- **Passed.** The Plans page looks good. And in commit 19's check, nothing reached him that shouldn't have.
+- **What the records show:** his first start of commit 20 removed the leftover copies of `div-cli-subcommand-v1` and `mul-cli-subcommand-v1`, both all in main. Nothing has been run, merged or discarded since: `cli-error-paths-v1`, `power-and-mod-v1` and `pow-cli-subcommand-v1` are still ready to merge, and `stats-cli-subcommand-v1` still waits for his answer about an empty list.
+
 ## Key decisions
 
 - ★ **Agents write working notes without a click; what decides, accepts or merges stays Mohamed's** (commit 19c). A free write takes every step an approved one does, is marked unchecked, and can be undone.
