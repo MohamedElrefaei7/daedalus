@@ -59,7 +59,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from python_multipart.multipart import MultipartParser, parse_options_header
 
 from daedalus import secrets
-from daedalus.app import acts, commands, describe, frontend, panels, picker, refs, startup, waiting, workspace
+from daedalus.app import acts, commands, describe, frontend, panels, picker, planpage, refs, startup, waiting, workspace
 from daedalus.app.orchestrator import Orchestrator
 from daedalus.app.state import App
 from daedalus.core import activity, context, items, lint, playbook, queue, roles, worktree
@@ -1030,7 +1030,9 @@ def create_app(server: Server) -> Any:
         return auth.startswith("Bearer ") and server.token_ok(auth[len("Bearer "):])
 
     @api.get("/")
-    async def index() -> Response:
+    @api.get("/plans")
+    @api.get("/plans/{ref}")
+    async def index(ref: str = "") -> Response:  # noqa: ARG001 - ★ the address opens a view; the page reads it, nothing acts on it
         return FileResponse(STATIC / "index.html", media_type="text/html")
 
     @api.get("/classic")
@@ -1111,6 +1113,27 @@ def create_app(server: Server) -> Any:
             return d
         return read(request, detail)
 
+    # ★ The Plans page (commit 20a): reads only, and everything in them is text, cleaned here
+    @api.get("/api/plan_cards")
+    def api_plan_cards(request: Request) -> Response:
+        return read(request, lambda: html_render.clean_data(planpage.cards(server.app.session, server.ui.listed())))
+
+    @api.get("/api/plan_page")
+    def api_plan_page(request: Request, plan: str) -> Response:
+        return read(request, lambda: html_render.clean_data(planpage.detail(server.app.session, plan, server.ui.listed())))
+
+    @api.get("/api/plan_file")
+    def api_plan_file(request: Request, plan: str, path: str) -> Response:
+        return read(request, lambda: html_render.clean_data(planpage.file_diff(server.app.session, plan, path)))
+
+    @api.get("/api/plan_text")
+    def api_plan_text(request: Request, plan: str) -> Response:
+        def show() -> dict:
+            w = planpage.whole(server.app.session, plan)
+            return {"ref": w["ref"], "html": html_render.note_markdown(w["body"]),
+                    "obsidian": obsidian.open_uri(Path(w["path"])) if w["path"] else None}
+        return read(request, show)
+
     @api.get("/api/note")
     def api_note(request: Request, ref: str) -> Response:
         def show() -> dict:
@@ -1141,12 +1164,14 @@ def create_app(server: Server) -> Any:
         return read(request, show)
 
     @api.get("/api/transcript")
-    def api_transcript(request: Request, agent: str, event: int = 0, row: int = 0) -> Response:
+    def api_transcript(request: Request, agent: str, event: int = 0, row: int = 0, part: str = "") -> Response:
         def show() -> dict:
+            at = part.split(":")
+            back_to = (at[0], at[1], int(at[2])) if len(at) == 3 and at[2].isdigit() else None
             if agent != "claude" and agent not in {r.slug for r in roles.load(server.app.session)}:
                 raise ValueError(f"no agent {agent!r}")
             # ★ untrusted text: cleaned here, shown as text by the page
-            return html_render.clean_data(workspace.transcript(server.app.session, agent, event, row))
+            return html_render.clean_data(workspace.transcript(server.app.session, agent, event, row, back_to))
         return read(request, show)
 
     @api.get("/api/lint")

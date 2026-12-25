@@ -11,13 +11,13 @@ export function initDrawer({ doc, win, api }) {
     els.body.replaceChildren(p);
   };
 
-  async function openNote(ref) {
+  async function openNote(ref, url = `/api/note?ref=${encodeURIComponent(ref)}`) {
     els.drawer.hidden = false;
     els.title.textContent = ref;
     say("muted", "loading…");
     obsidianUrl = null;
     try {
-      const n = await api(`/api/note?ref=${encodeURIComponent(ref)}`);
+      const n = await api(url);
       els.title.textContent = n.ref;
       // Commit 16d: the open note is a reference container; DeepSeek fetches it with read_note.
       Object.assign(els.body.dataset, { refKind: "note", refId: n.ref, refTitle: n.ref });

@@ -7,6 +7,7 @@ export function fakeDoc() {
       append(...kids) { for (const k of kids) this.insertBefore(typeof k === "string" ? doc.text(k) : k, null); },
       insertBefore(kid, before) {
         if (kid === before) return;
+        if (before && before.parent !== this) throw new Error("the node to insert before isn't a child of this one");
         if (kid.parent) kid.moves += 1;
         kid.remove();
         kid.parent = this;
@@ -22,6 +23,7 @@ export function fakeDoc() {
       setAttribute(k, v) { this.attrs[k] = String(v); }, focus() { doc.activeElement = this; },
       addEventListener(n, fn) { this.listeners[n] = fn; },
       classList: { toggle(c, on) { const s = new Set(e.className.split(" ").filter(Boolean)); if (on) s.add(c); else s.delete(c); e.className = [...s].join(" "); } },
+      get parentNode() { return this.parent; },
       get nextSibling() { const s = this.parent?.children || []; return s[s.indexOf(this) + 1] || null; },
       get firstChild() { return this.children[0] || null; },
       get textContent() { return this._text + this.children.map((c) => c.textContent).join("|"); },

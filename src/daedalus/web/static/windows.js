@@ -158,9 +158,11 @@ export function createLog({ doc, log, fetchEntries, onUndo, onNote, folded = () 
     arrange(log, nodes);
   }
 
+  let wanted = ""; // the try its first page must reach back to
+
   async function load() {
     const mine = agent;
-    const got = await fetchEntries(mine, cursor);
+    const got = await fetchEntries(mine, cursor, wanted);
     if (mine !== agent) return; // another window opened meanwhile
     cursor = { event: got.event, row: got.row };
     words = got.words;
@@ -189,7 +191,7 @@ export function createLog({ doc, log, fetchEntries, onUndo, onNote, folded = () 
   return {
     refresh,
     agent: () => agent,
-    async open(slug) {
+    async open(slug, part = "") { // `part`: the try to open it at
       agent = slug;
       entries = [];
       made = new Map();
@@ -198,9 +200,17 @@ export function createLog({ doc, log, fetchEntries, onUndo, onNote, folded = () 
       output = null;
       earlier = "";
       cursor = { event: 0, row: 0 };
+      wanted = part;
       log.replaceChildren();
       await refresh();
       log.scrollTop = log.scrollHeight;
+      if (!part || agent !== slug) return;
+      const at = blocks(entries).find((b) => b.part === part);
+      if (at) {
+        toggled.set(at.key, { open: true, bad: at.steps.filter(isBad).length });
+        render();
+        made.get(at.key).node.scrollIntoView({ block: "start" });
+      } else if (words) this.aside(words.gone);
     },
     close() { agent = null; },
     aside(text) { // what the session itself says: a command's output, a refusal

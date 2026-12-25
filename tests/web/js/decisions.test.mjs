@@ -2,8 +2,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { createStack } from "../../../src/daedalus/web/static/decisions.js";
-import { click, fakeDoc, find, seen } from "./fakedom.mjs";
+import { createDecisions, createPlaces, createStack } from "../../../src/daedalus/web/static/decisions.js";
+import { button, click, fakeDoc, find, seen } from "./fakedom.mjs";
 
 function world(ids = ["a", "b", "c"]) {
   const doc = fakeDoc(), box = Object.assign(doc.createElement("div"), { scrollTop: 0 });
@@ -72,4 +72,29 @@ test("answering one opens the next, and never the card that's only there to skim
   assert.deepEqual(w.opened(), []);
   assert.equal(w.stack.count(), 0);
   assert.match(seen(w.box), /^Nothing is waiting for you\./);
+});
+
+test("the window and a plan's page show one list: answered in either, it's answered in both", () => { // 20a's break 7
+  const doc = fakeDoc(), sent = [];
+  const places = createPlaces((name, args) => sent.push([name, args]));
+  const place = (plan) => {
+    const box = doc.createElement("div");
+    places.add(createDecisions({ doc, box, empty: "Nothing.", scroller: null, act: places.act, openNote() {} }), plan);
+    return box;
+  };
+  const item = (id, plan) => ({ id, plan, kind: "decision", label: "Decision", source: "Asked by Backend", heading: `${id}?`, summary: "s", summary_note: "",
+    facts: [`fact ${id}`], short: [`fact ${id}`], more: "", options: ["Exit 1"], buttons: [], field: true });
+  const [win, page] = [place(), place(() => "x-v1")];
+  places.set({ first: [], items: [item("a", "x-v1"), item("b", "y-v1")], without_you: [] });
+  places.setEnabled(true);
+  const find1 = (box) => find(box, (e) => e.dataset.id === "a"), body = (box) => find(find1(box), (e) => e.className === "item");
+  assert.equal(find(page, (e) => e.dataset.id === "b"), undefined, "another plan's item is on this plan's page");
+  assert.equal(seen(body(win)), seen(body(page)), "the page's card isn't the window's");
+  click(button(page, "Exit 1"));
+  assert.deepEqual(sent, [["answer", { id: "a", text: "Exit 1" }]]);
+  assert.ok(button(win, "Exit 1").disabled, "answered on the page, and the window still offers it");
+  places.done("a", false, "it's been answered");
+  assert.ok(!button(win, "Exit 1").disabled && seen(win).includes("it's been answered"));
+  places.set({ first: [], items: [item("b", "y-v1")], without_you: [] });
+  assert.deepEqual([find1(win), find1(page)], [undefined, undefined]);
 });

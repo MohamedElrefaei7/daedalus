@@ -7,12 +7,13 @@ import { buildCard, statusLabel } from "./cards.js";
 import { controls } from "./session.js";
 import { titleWithBadge } from "./runs.js";
 import { createQuestions } from "./questions.js";
-import { createAnswered, createItems } from "./items.js";
 import { initDrawer } from "./drawer.js";
 import { createFeed } from "./feed.js";
 import { createGraph, symbol } from "./graph.js";
 import { createLog } from "./windows.js";
-import { createStack } from "./decisions.js";
+import { createDecisions, createPlaces } from "./decisions.js";
+import { createPlans } from "./plans.js";
+import { planPath, route } from "./route.js";
 import { initSplit } from "./split.js";
 
 const $ = (id) => document.getElementById(id);
@@ -46,9 +47,12 @@ function act(name, args, item) {
   if (item) asked.set(id, item);
   send({ type: "action", id, name, args });
 }
-const items = createItems(document, act, (id, answer) => { if (can().live) send({ type: "confirm_response", id, answer }); });
-const answered = createAnswered(document, { act, openNote: (ref) => showNote(ref) });
-const stack = createStack({ doc: document, box: $("stack"), empty: "Nothing is waiting for you." });
+const confirm = (id, answer) => { if (can().live) send({ type: "confirm_response", id, answer }); };
+const places = createPlaces(act);
+const decisions = createDecisions({ doc: document, box: $("stack"), empty: "Nothing is waiting for you.", act: places.act, confirm,
+  openNote: (ref) => showNote(ref), openPlan: (ref) => go(planPath(ref)) });
+places.add(decisions);
+let planRef = ""; // the plan whose page is open
 let waits = { items: [], without_you: [] }; // the server's list
 const can = () => controls({ role, ended, busy, talk });
 
@@ -67,9 +71,9 @@ async function api(path) {
 const still = window.matchMedia("(prefers-reduced-motion: reduce)");
 const feed = createFeed(() => performance.now());
 const openNote = initDrawer({ doc: document, win: window, api });
-function showNote(ref) { // over the window it was opened from, which is modal
+function showNote(ref, url) { // over the window it was opened from, which is modal
   (win.open ? win : document.body).append($("drawer"));
-  openNote(ref);
+  openNote(ref, url);
 }
 let timer = null;
 let drawAt = 0;
@@ -107,7 +111,7 @@ let shownAt = 0;
 requestAnimationFrame(function tick(t) { // the browser stops calling this in a hidden tab
   const dt = Math.min(0.1, (t - shownAt) / 1000);
   shownAt = t;
-  graph.frame(dt);
+  if (!$("work").hidden) graph.frame(dt);
   requestAnimationFrame(tick);
 });
 let missed = new Set();
@@ -251,6 +255,7 @@ function showAgents(m) {
   }
   waits = m;
   showDecisions();
+  plansMoved();
   log.keepingPlace(() => {
     $("brief-text").textContent = m.brief;
     $("brief").hidden = !m.brief || log.agent() !== ORCHESTRATOR;
@@ -264,11 +269,62 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden && pr
 const win = $("window");
 initSplit({ doc: document, win: window, box: $("split"), grip: $("grip") });
 
+// The Plans page ----------------------------------------------------------------------------------------------
+const plans = createPlans({
+  doc: document, box: $("plans"), api, go,
+  openNote: (ref) => showNote(ref),
+  openPlan: (ref) => showNote(ref, `/api/plan_text?plan=${encodeURIComponent(ref)}`),
+  openWindow: (slug, part) => openWindow(slug, part),
+  waiting() {
+    const box = el("div", "stack");
+    const onPlan = createDecisions({ doc: document, box, empty: "Nothing about this plan is waiting for you.", scroller: null, act: places.act, confirm, openNote: (ref) => showNote(ref) });
+    places.add(onPlan, () => planRef);
+    return { box, answered: onPlan.answered, setAnswered: onPlan.setAnswered, openFirst: onPlan.openFirst,
+      set(ref) {
+        planRef = ref || "";
+        showDecisions();
+      } };
+  },
+});
+
+function go(path) { // ★ to a view, and nothing else
+  if (win.open) win.close();
+  window.history.pushState(null, "", path);
+  showView();
+}
+
+function showView() {
+  const at = route(window.location.pathname);
+  $("work").hidden = at.view !== "work";
+  $("plans").hidden = at.view === "work";
+  for (const [id, on] of [["nav-work", at.view === "work"], ["nav-plans", at.view !== "work"]]) {
+    if (on) $(id).setAttribute("aria-current", "page");
+    else $(id).removeAttribute("aria-current");
+  }
+  if (project) plans.show(at);
+}
+window.addEventListener("popstate", showView);
+for (const id of ["nav-work", "nav-plans"]) {
+  $(id).addEventListener("click", (e) => {
+    if (e.metaKey || e.ctrlKey || e.shiftKey) return;
+    e.preventDefault();
+    go($(id).getAttribute("href"));
+  });
+}
+
+let plansTimer = null;
+function plansMoved() { // something in the records changed: at most a few times a second
+  if (plansTimer || !project) return;
+  plansTimer = setTimeout(() => {
+    plansTimer = null;
+    plans.refresh();
+  }, 300);
+}
+
 function showDecisions() { // everything that waits for him: the session's questions and cards, then the list
-  stack.set([...questions.list(),
-    ...[...cards].map(([id, v]) => ({ id: `c-${id}`, small: v.small, title: v.title, body: v.box })),
-    ...items.update(waits.items), ...answered.update(waits.without_you)]);
-  const title = stack.count() ? `Decisions (${stack.count()})` : "Decisions";
+  places.set({ first: [...questions.list(),
+    ...[...cards].map(([id, v]) => ({ id: `c-${id}`, small: v.small, title: v.title, body: v.box }))], items: waits.items, without_you: waits.without_you });
+  const title = decisions.count() ? `Decisions (${decisions.count()})` : "Decisions";
   $("decisions-title").textContent = title;
   $("tab-decisions").textContent = title;
 }
@@ -286,10 +342,10 @@ const log = createLog({
   onUndo: (id) => { if (can().live) send({ type: "action", id: `undo-${id}`, name: "undo", args: { id } }); },
   onNote: (ref) => showNote(ref),
   folded: (slug) => slug === ORCHESTRATOR, // the others' steps are what he opened their window for
-  fetchEntries: (agent, at) => api(`/api/transcript?agent=${encodeURIComponent(agent)}&event=${at.event}&row=${at.row}`),
+  fetchEntries: (agent, at, part) => api(`/api/transcript?agent=${encodeURIComponent(agent)}&event=${at.event}&row=${at.row}&part=${encodeURIComponent(part)}`),
 });
 
-async function openWindow(slug) {
+async function openWindow(slug, part = "") {
   const a = agents.find((x) => x.slug === slug);
   if (!a) return;
   $("window-name").textContent = a.name;
@@ -300,10 +356,10 @@ async function openWindow(slug) {
   $("brief").hidden = !two || !$("brief-text").textContent;
   pickTab(false);
   if (!win.open) win.showModal();
-  const loading = log.open(slug);
+  const loading = log.open(slug, part);
   setEnabled();
-  stack.openFirst();
-  if (two && !stack.count()) $("input").focus();
+  decisions.openFirst();
+  if (two && !decisions.count()) $("input").focus();
   await loading;
 }
 $("window-close").addEventListener("click", () => win.close());
@@ -349,8 +405,7 @@ function setEnabled() {
     }
   }
   questions.setEnabled(c.live);
-  items.setEnabled(c.live); // an agent may be waiting, so these don't wait for the plan
-  answered.setEnabled(c.live);
+  places.setEnabled(c.live); // an agent may be waiting, so these don't wait for the plan
 }
 
 // What waits for Mohamed: action cards, the loop's check-ins, and any other question a command asks.
@@ -424,7 +479,9 @@ function showBanner(text, canTakeOver = true) {
 }
 
 function onHello(m) {
-  if (project !== m.project) {
+  const first = project === null;
+  const moved = project !== m.project;
+  if (moved) {
     project = m.project;
     agents = [];
     missed = new Set();
@@ -445,9 +502,13 @@ function onHello(m) {
   early = [];
   for (const x of mine) handlers[x.type](x);
   loadGraph();
+  if (moved && !first && route(window.location.pathname).view === "plan") go("/plans"); // that plan is another project's
+  else showView();
 }
 
 const handlers = {
+  plans_changed: plansMoved,
+  runs_changed: plansMoved,
   hello: onHello,
   meter: (m) => onMeter(m.bar),
   status: (m) => {
@@ -483,7 +544,7 @@ const handlers = {
     } else if (asked.has(m.id)) {
       const item = asked.get(m.id);
       asked.delete(m.id);
-      if (!items.done(item, m.ok, textOf(m.html)) && !m.ok) aside(textOf(m.html));
+      if (!places.done(item, m.ok, textOf(m.html)) && !m.ok) aside(textOf(m.html));
     } else if (!m.ok) aside(textOf(m.html));
     adding = null;
   },

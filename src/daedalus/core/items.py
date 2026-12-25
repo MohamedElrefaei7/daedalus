@@ -178,6 +178,11 @@ def for_claude(project: str) -> list[Item]:
     return [i for i in waiting(project) if i.kind == DECISION and i.claude_why]
 
 
+def saved_in_plan(plan_run: str) -> list[Item]:
+    """What was saved for Claude in a plan, settled since or not."""
+    return _rows("plan_run = ? AND claude_why IS NOT NULL ORDER BY id", (plan_run,))
+
+
 def unanswered_by_claude(project: str) -> int:
     return sum(i.suggestion is None for i in for_claude(project))
 
@@ -249,6 +254,10 @@ def set_brief(plan_run: str, text: str) -> None:
 
 
 def brief(plan_run: str | None) -> str:
+    return (brief_of(plan_run) or ("",))[0]
+
+
+def brief_of(plan_run: str | None) -> tuple[str, str] | None:
+    """``(the summary, when it was written)``, or None."""
     with closing(queue.connect()) as con:
-        row = con.execute("SELECT text FROM briefs WHERE plan_run = ?", (plan_run,)).fetchone()
-    return row[0] if row else ""
+        return con.execute("SELECT text, updated_at FROM briefs WHERE plan_run = ?", (plan_run,)).fetchone()

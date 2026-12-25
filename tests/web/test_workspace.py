@@ -357,7 +357,7 @@ def test_the_page_never_parses_html() -> None:
 def test_the_workspace_is_the_front_page_and_the_old_one_is_at_classic(gworld, fake) -> None:
     srv = make_server(gworld, fake)
     with client(srv) as c:
-        assert "/static/workspace.js" in c.get("/").text and 'href="/classic#plans"' in c.get("/").text
+        assert "/static/workspace.js" in c.get("/").text and 'href="/plans"' in c.get("/").text
         assert "/static/app.js" in c.get("/classic").text
         font = c.get("/static/michroma.woff2")
         assert font.headers["content-type"] == "font/woff2" and font.content[:4] == b"wOF2"

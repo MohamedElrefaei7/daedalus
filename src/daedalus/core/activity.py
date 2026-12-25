@@ -667,10 +667,11 @@ def last_read(project: str, agent: str) -> str | None:
         return row[0] if row else None
 
 
-def transcript(project: str, agent: str, event: int = 0, row: int = 0, limit: int = 500) -> dict[str, Any]:
+def transcript(project: str, agent: str, event: int = 0, row: int = 0, limit: int = 500,
+               back_to: tuple[str, str, int] | None = None) -> dict[str, Any]:
     """``agent``'s actions, oldest first, as ``(start, end or None, [(role, body)])``. With a cursor, only those
     with an event after ``event`` or a transcript row after ``row``; without one, the last ``limit``, and
-    ``earlier`` counts those before them."""
+    ``earlier`` counts those before them. ``back_to``: a plan run, a task and a try that must be among them."""
     out: dict[str, Any] = {"actions": [], "event": event, "row": row, "earlier": 0}
     with _reading() as con:
         if con is None:
@@ -684,6 +685,12 @@ def transcript(project: str, agent: str, event: int = 0, row: int = 0, limit: in
             spans = [r[0] for r in con.execute(
                 "SELECT span FROM events WHERE project = ? AND agent = ? AND phase = 'start' ORDER BY id DESC LIMIT ?",
                 (project, agent, limit))]
+            if back_to is not None and (first := con.execute(
+                    "SELECT min(id) FROM events WHERE project = ? AND agent = ? AND plan_run = ? AND task = ? AND iteration = ?",
+                    (project, agent, *back_to)).fetchone()[0]) is not None:
+                more = [r[0] for r in con.execute("SELECT span FROM events WHERE project = ? AND agent = ? AND phase = 'start' "
+                                                  "AND id >= ? ORDER BY id DESC", (project, agent, first))]
+                spans = max(spans, more, key=len)
             total = con.execute("SELECT count(*) FROM events WHERE project = ? AND agent = ? AND phase = 'start'",
                                 (project, agent)).fetchone()[0]
             out["earlier"] = total - len(spans)

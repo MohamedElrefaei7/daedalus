@@ -650,12 +650,18 @@ def is_plan(p: queue.Proposal, session: Session) -> bool:
 
 def versions(session: Session, slug: str) -> list[Version]:
     """Every version of ``slug`` in the active project, oldest first: from the queue, and any in plans/."""
-    out: dict[int, Version] = {}
+    return every_version(session, slug).get(slug, [])
+
+
+def every_version(session: Session, only: str | None = None) -> dict[str, list[Version]]:
+    """Every plan in the active project, by slug, each with its versions, oldest first."""
+    found: dict[str, dict[int, Version]] = {}
     for p in queue.select(vault=session.active):
         parsed = _parse_rel(p.rel_path)
-        if parsed is None or parsed[0] != slug:
+        if parsed is None or (only is not None and parsed[0] != only):
             continue
-        n = parsed[1]
+        slug, n = parsed
+        out = found.setdefault(slug, {})
         if n in out:  # versions are numbered past every record, so this is only a hand-made duplicate
             continue
         sup = _fm_of(p.content).get("supersedes")
@@ -663,16 +669,17 @@ def versions(session: Session, slug: str) -> list[Version]:
                          sup if isinstance(sup, str) else None, p.updated_at)
     folder = session.active_vault / FOLDER
     if folder.is_dir():
-        for path in sorted(folder.glob(f"{slug}-v*.md")):
+        for path in sorted(folder.glob("*.md")):
             parsed = _parse_rel(f"{FOLDER}/{path.name}")
-            if parsed is None or parsed[0] != slug or parsed[1] in out:
+            if parsed is None or (only is not None and parsed[0] != only) or parsed[1] in found.setdefault(parsed[0], {}):
                 continue
+            slug, out = parsed[0], found[parsed[0]]
             fm = _fm_of(path.read_text("utf-8", errors="replace"))
             sup = fm.get("supersedes")
             out[parsed[1]] = Version(slug, parsed[1], f"{FOLDER}/{path.name}", None,
                                      str(fm.get("status", "unknown")), None,
                                      sup if isinstance(sup, str) else None, None)
-    return [out[n] for n in sorted(out)]
+    return {s: [out[n] for n in sorted(out)] for s, out in sorted(found.items())}
 
 
 def resolve(session: Session, plan_ref: str) -> tuple[str, Version]:

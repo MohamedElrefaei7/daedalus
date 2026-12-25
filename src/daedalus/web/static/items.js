@@ -23,7 +23,7 @@ function form(doc, { label, hint, submit }) {
 }
 
 // act(name, args, item): a command of Mohamed's, through the server. confirm(id, answer): his answer to a check-in.
-export function createItems(doc, act, confirm = () => {}) {
+export function createItems(doc, act, confirm = () => {}, openPlan = null) {
   const open = new Map(); // id -> {body, parts, fixed, controls, shown, all, busy}
   let enabled = false;
 
@@ -39,6 +39,7 @@ export function createItems(doc, act, confirm = () => {}) {
       submit: (text) => go(item.id, () => act("answer", { id: item.id, text }, item.id)) }) : null;
     if (own) body.append(own.row);
     body.append(told);
+    if (openPlan && item.plan) body.append(button(doc, item.plan_text, "linkish", () => openPlan(item.plan)));
     return { body, parts: { says, facts, claude, choices, told }, fixed: own ? own.controls : [], controls: [], shown: "", all: false, busy: false };
   }
 
@@ -94,6 +95,12 @@ export function createItems(doc, act, confirm = () => {}) {
         fill(open.get(i.id), i);
         return { id: i.id, small: i.source ? `${i.label}. ${i.source}` : i.label, title: i.heading, body: open.get(i.id).body };
       });
+    },
+    wait(id) { // it was answered somewhere else on the page: his answer is on its way
+      const v = open.get(id);
+      if (!v) return;
+      v.busy = true;
+      able(v);
     },
     done(id, ok, text) { // how his answer went. A refusal is on the card it was for.
       const v = open.get(id);
@@ -153,6 +160,6 @@ export function createAnswered(doc, { act, openNote }) {
       enabled = on;
       for (const v of rows.values()) for (const c of v.controls) c.disabled = !on;
     },
-    count: () => rows.size,
+    body,
   };
 }

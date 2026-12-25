@@ -103,7 +103,7 @@ def plan_title(session: Session, run: planruns.PlanRun) -> str:
 def _merge(session: Session, i: Item, names: dict[str, str]) -> dict[str, Any]:
     run = planruns.get(i.ref)
     written = [w.rel_path for w in freenotes.in_plan(run.id) if not w.undone_at]
-    answered = sum(m.plan_run == run.id for m in messages.without_mohamed(session.active))
+    answered = len(messages.without_mohamed(session.active, plan_run=run.id))
     return {"heading": describe.merge_title(plan_title(session, run)), "source": f"Plan {run.slug}-v{run.version}", "options": [], "field": False,
             "facts": describe.merge_facts(planruns.tasks(run.id), run.stop_text,
                                           _stat(session.active_repo, run.branch, run.updated_at),
@@ -142,11 +142,18 @@ def mergeable(run: planruns.PlanRun) -> bool:
     return run.status == "done" and not run.closed and Path(run.worktree_path).is_dir()
 
 
+def _plan_ref(plan_run: str | None) -> str:
+    if plan_run is None:
+        return ""
+    run = planruns.get(plan_run)
+    return f"{run.slug}-v{run.version}"
+
+
 def view(session: Session, i: Item, names: dict[str, str], prompts: dict[str, Any]) -> dict[str, Any]:
     late = _age(i.created_at) > SUMMARY_S
     v = _checkin(i, prompts) if i.kind == items.CHECKIN else VIEWS[i.kind](session, i, names)
     short, more = describe.short_facts(v["facts"], v.pop("whole", 0))
-    return {"id": i.id, "kind": i.kind, "label": describe.KIND_LABELS[i.kind], "summary": i.summary or "",
+    return {"id": i.id, "kind": i.kind, "plan": _plan_ref(i.plan_run), "plan_text": describe.OPEN_PLAN, "label": describe.KIND_LABELS[i.kind], "summary": i.summary or "",
             "summary_note": "" if i.summary else describe.SUMMARY_NONE if late else describe.SUMMARY_WRITING,
             **v, "short": short, "more": more}
 
@@ -169,7 +176,7 @@ def _basis_ref(session: Session, basis: str, kind: str | None) -> str | None:
     return None if m is None else f"{'shared' if kind == 'practice' else session.active}:{m.group(1)}.md"
 
 
-def without_you(session: Session) -> list[dict[str, Any]]:
+def without_you(session: Session, plan_run: str | None = None) -> list[dict[str, Any]]:
     """★ Every answer given without Mohamed: the question, the answer, and what it rests on."""
     names = _names(session)
     return [{"id": m.id, "label": describe.BASIS_LABELS[m.basis_kind],
@@ -178,7 +185,7 @@ def without_you(session: Session) -> list[dict[str, Any]]:
              "basis": describe.basis_line(m.basis, names.get(m.answered_by, m.answered_by)),
              "ref": _basis_ref(session, m.basis, m.basis_kind), "corrected": describe.corrected(m.corrected),
              "corrected_ref": _basis_ref(session, m.corrected, "decision") if m.corrected else None}
-            for m in messages.without_mohamed(session.active)]
+            for m in messages.without_mohamed(session.active, plan_run=plan_run)]
 
 
 def brief(session: Session) -> str:

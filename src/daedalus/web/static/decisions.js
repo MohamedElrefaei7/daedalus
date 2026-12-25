@@ -2,10 +2,12 @@
 // orchestrator's window and the plans page show the same component.
 // ★ A card arriving, changing or moving never closes, moves or clears the open one. ★ Everything here is text.
 import { arrange, el } from "./dom.js";
+import { createAnswered, createItems } from "./items.js";
 
+// `scroller`: what scrolls round the stack, or null where the browser keeps his place by itself.
 // entries: [{id, small, title, body, last}]. `body` is the caller's element, one per id, kept as it is. `last`: a card
 // that's only there to skim, never opened by itself.
-export function createStack({ doc, box, empty }) {
+export function createStack({ doc, box, empty, scroller = box }) {
   const cards = new Map(); // id -> {node, head, small, title, holder}
   const nothing = el(doc, "p", "none", empty);
   let order = [];
@@ -45,7 +47,7 @@ export function createStack({ doc, box, empty }) {
       const had = order, was = current, gone = was !== null && !entries.some((e) => e.id === was);
       const lost = gone && cards.get(was).node.contains(doc.activeElement);
       const open = gone || was === null ? null : cards.get(was).node;
-      const before = open ? open.offsetTop - box.scrollTop : 0;
+      const before = open ? open.offsetTop : 0;
       for (const [id, c] of [...cards]) {
         if (entries.some((e) => e.id === id)) continue;
         c.node.remove();
@@ -60,7 +62,7 @@ export function createStack({ doc, box, empty }) {
       }
       order = entries.filter((e) => !e.last).map((e) => e.id);
       arrange(box, [...(order.length ? [] : [nothing]), ...entries.map((e) => cards.get(e.id).node)], open);
-      if (open) box.scrollTop = open.offsetTop - before; // ★ what he's reading stays where it is on the screen
+      if (open && scroller) scroller.scrollTop += open.offsetTop - before; // ★ what he's reading stays where it is on the screen
       if (gone) { // answered, or settled elsewhere: the next one opens
         const after = had.slice(had.indexOf(was) + 1).find((id) => cards.has(id));
         show(after || order[0] || null);
@@ -71,10 +73,54 @@ export function createStack({ doc, box, empty }) {
     openFirst() { // the window was opened
       shut = false;
       show(order[0] || null);
-      box.scrollTop = 0;
+      if (scroller) scroller.scrollTop = 0;
     },
     open: (id) => { if (cards.has(id)) show(id); },
     current: () => current,
     count: () => order.length,
+  };
+}
+
+// What waits for him, whole: the cards, their contents and "Answered without you". ★ The orchestrator's window and a
+// plan's page each have one of these, fed the same list from the server, so answering on either settles both.
+export function createDecisions({ doc, box, empty, scroller, act, confirm, openNote, openPlan }) {
+  const items = createItems(doc, act, confirm, openPlan);
+  const answered = createAnswered(doc, { act, openNote });
+  const stack = createStack({ doc, box, empty, scroller });
+  return {
+    set({ first = [], items: waits, without_you: without }) {
+      stack.set([...first, ...items.update(waits), ...(without ? answered.update(without) : [])]);
+    },
+    setAnswered: (list) => answered.update(list), // on their own, outside the stack
+    answered: answered.body,
+    setEnabled(on) {
+      items.setEnabled(on);
+      answered.setEnabled(on);
+    },
+    wait: items.wait,
+    done: items.done,
+    openFirst: stack.openFirst,
+    count: stack.count,
+  };
+}
+
+// ★ The two places that show his list: the orchestrator's window has all of it, a plan's page that plan's. Whatever
+// happens to an item in one happens in the other, so an item answered in one can't be answered again in the other.
+export function createPlaces(send) {
+  const places = []; // {view, plan: () => the plan it shows, or null for everything}
+  return {
+    add: (view, plan = () => null) => places.push({ view, plan }),
+    act(name, args, item) {
+      for (const p of places) p.view.wait(item);
+      send(name, args, item);
+    },
+    set({ first, items, without_you }) {
+      for (const { view, plan } of places) {
+        const ref = plan();
+        view.set(ref === null ? { first, items, without_you } : { items: items.filter((i) => ref && i.plan === ref) });
+      }
+    },
+    done: (id, ok, text) => places.map((p) => p.view.done(id, ok, text)).some(Boolean),
+    setEnabled: (on) => { for (const p of places) p.view.setEnabled(on); },
   };
 }

@@ -661,7 +661,7 @@ class Loop:
                 + (f"Its edits ({len(changes)} paths) were committed on resume as {sha[:7]}." if sha else
                    "It left no edits.") + "\n")
         tools.write_log(s, f"{state['goal_slug']}-{nn:02d}", body, SOURCE)
-        state["iterations"].append({"n": n, "nn": nn, "summary": "interrupted", "next": "", "plan": "",
+        state["iterations"].append({"n": n, "nn": nn, "at": activity.now(), "summary": "interrupted", "next": "", "plan": "",
                                     "edits": [c[3:] for c in changes], "commit": sha, "exit_code": None,
                                     "counts": None, "guards": [], "done": False, "config": [], "interrupted": True})
         state["next"], state["carried"] = n + 1, []
@@ -864,7 +864,7 @@ class Loop:
         config = goals.config_paths([e.partition(" ")[2] for e in edits])
         state["carried"] = []
         record: dict[str, Any] = {
-            "n": n, "nn": nn, "plan": _reply_field(reply, "PLAN"), "summary": _reply_field(reply, "DONE"),
+            "n": n, "nn": nn, "at": None, "plan": _reply_field(reply, "PLAN"), "summary": _reply_field(reply, "DONE"),
             "next": _reply_field(reply, "NEXT"), "edits": edits, "config": config, "commit": None,
             "exit_code": None, "counts": None, "guards": [], "done": False,
             "rounds_stopped": bool(turn and turn.stopped), "after_join_failed": join_failed,
@@ -881,6 +881,7 @@ class Loop:
         changes = worktree.uncommitted(s)
         if changes:
             record["commit"] = worktree.commit(s, f"iter {nn:02d}: {_one_line(record['summary'], 60)}")
+        record["at"] = activity.now()
         state["iterations"].append(record)
         state["config_changed"] = sorted(set(state["config_changed"]) | set(config))
         state["next"] = n + 1

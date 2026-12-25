@@ -1,0 +1,322 @@
+"""The Plans page (commit 20a): every plan in the project as a card, and one plan on its own page. Read-only.
+
+★ Status, tasks, tries and costs always come from the records (the queue, the runs, the ledger, git). The orchestrator's
+summary of a plan sits beside them as its words, with when it was written, and nothing here reads it to decide anything.
+★ Only the active project's plans: every lookup goes through ``plans`` with the session.
+"""
+
+from __future__ import annotations
+
+import subprocess
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+from daedalus.core import freenotes, goals, items, messages, planruns, plans, queue, roles, worktree
+from daedalus.core.plans import Version
+from daedalus.core.planruns import PlanRun
+from daedalus.core.session import Session
+
+from . import describe, panels, waiting
+
+SHOWN_TASKS = 6  # on a card; the sheet fades out anyway
+
+
+def _text(session: Session, v: Version) -> str:
+    """An approved plan reads from its note, any other from its proposal. A note that's gone falls back to the proposal."""
+    if v.id is None or v.status == "applied":
+        text = panels._note_content(session, v.rel_path)
+        if text or v.id is None:
+            return text
+    return queue.get(v.id).content
+
+
+def _view(session: Session, v: Version) -> plans.PlanView:
+    return plans.view(_text(session, v), v.rel_path)
+
+
+def find(session: Session, plan_ref: str) -> tuple[str, Version]:
+    """★ Only the active project's own plans, by ``<slug>-v<N>``."""
+    slug, _, n = plan_ref.rpartition("-v")
+    for v in plans.versions(session, slug) if slug else ():
+        if str(v.version) == n:
+            return slug, v
+    raise panels.PanelError(describe.NO_SUCH_PLAN.format(ref=plan_ref))
+
+
+def ref_of(slug: str, version: int) -> str:
+    return f"{slug}-v{version}"
+
+
+def _run_of(session: Session, v: Version) -> PlanRun | None:
+    return planruns.for_plan(session.active, v.id) if v.id and v.status == "applied" else None
+
+
+def has_work(session: Session, run: PlanRun) -> bool:
+    """The plan's branch is still there."""
+    return run.wt_slug in worktree.records(session.active)
+
+
+def status_of(session: Session, v: Version, run: PlanRun | None, waits: set[str], old_format: bool = False) -> tuple[str, str]:
+    """★ Where a plan really is, from the records alone: ``(status, why)``. ``waits``: the runs an agent's question or a
+    check-in holds up."""
+    if v.status in ("pending", "applying"):
+        return "pending", describe.PLAN_WHY["pending"]
+    if v.status == "rejected":
+        return "rejected", describe.rejected_line(v.reason)
+    if v.status == "superseded":
+        return "replaced", ""
+    if v.status not in ("applied", "accepted"):
+        return "revise", describe.PLAN_WHY["broken"]
+    if run is None:
+        return ("revise", describe.PLAN_WHY["old_format"]) if old_format else ("needs_you", describe.PLAN_WHY["not_run"])
+    if run.closed:
+        return "merged", describe.merged_line(run.merged_sha)
+    if run.status == "running":
+        return ("needs_you", describe.PLAN_WHY["question"]) if run.id in waits else ("progress", "")
+    if not has_work(session, run):
+        return "discarded", describe.PLAN_WHY["discarded"]
+    if run.status == "done":
+        return "ready", describe.PLAN_WHY["ready"]
+    if run.status == "stopped" and run.stop_reason in queue.RESUMABLE:
+        if run.id in waits or run.stop_reason == "question":
+            return "needs_you", describe.PLAN_WHY["question" if run.id in waits else "answered"]
+        why = describe.run_status_phrase({"status": "stopped", "stop_reason": run.stop_reason})
+        return "needs_you", why[:1].upper() + why[1:]
+    if run.status == "pending":
+        return "needs_you", describe.PLAN_WHY["not_run"]
+    why = describe.run_status_phrase({"status": "failed", "stop_reason": run.stop_reason})
+    return "revise", why[:1].upper() + why[1:]
+
+
+def _waits(session: Session, prompts: Any) -> set[str]:
+    return {i.plan_run for i in items.waiting(session.active)
+            if i.plan_run and (i.kind == items.DECISION or (i.kind == items.CHECKIN and i.ref in prompts))}
+
+
+def _tasks(pv: plans.PlanView, run: PlanRun | None) -> list[tuple[plans.TaskView, planruns.PlanTask | None]]:
+    rows = {t.task_id: t for t in planruns.tasks(run.id)} if run is not None else {}
+    return [(t, rows.get(t.id)) for t in pv.tasks]
+
+
+def _old_format(session: Session, v: Version) -> bool:
+    return goals.before_roles(plans._fm_of(_text(session, v)).get("tasks") or [])
+
+
+def _stands(session: Session, pv: plans.PlanView, run: PlanRun | None, status: str) -> dict[str, Any]:
+    """Where it stands: the orchestrator's summary with when it was written, or one made here from the records, and
+    labelled so. ★ One written before the last finished try says so."""
+    tasks = [(t.id, row) for t, row in _tasks(pv, run)]
+    if run is not None and (found := items.brief_of(run.id)) is not None:
+        text, at = found
+        last = last_try_at(run)
+        return {"text": text, "note": describe.brief_note(when(at), last is not None and _time(at) < last),
+                "stale": last is not None and _time(at) < last, "made": False}
+    return {"text": describe.stands_from_records(status, tasks), "note": describe.STANDS_MADE, "stale": False, "made": True}
+
+
+def _time(at: str) -> datetime:
+    return datetime.fromisoformat(at.replace("Z", "+00:00")).astimezone()
+
+
+def when(at: str) -> str:
+    """A time as Mohamed reads it, on his own clock."""
+    t = _time(at)
+    return f"{t:%b} {t.day}, {t:%H:%M}" + ("" if t.year == datetime.now().year else f", {t.year}")
+
+
+def _tries(t: planruns.PlanTask) -> list[dict[str, Any]]:
+    from daedalus.terminal import loop
+
+    if t.run_id is None:
+        return []
+    try:
+        return loop.load_state(t.run_id)["iterations"]
+    except goals.GoalError:  # its state file is gone; the queue still has the counts
+        return []
+
+
+def last_try_at(run: PlanRun) -> datetime | None:
+    """When the last try to finish did."""
+    found = []
+    for t in planruns.tasks(run.id):
+        found += [i["at"] for i in _tries(t) if i.get("at")]
+        if t.ended_at and t.iterations:
+            found.append(t.ended_at)
+    return max(map(_time, found), default=None)
+
+
+# The page of plans ------------------------------------------------------------------------------------------------
+
+def cards(session: Session, prompts: Any = ()) -> dict[str, Any]:
+    """Every plan, by status and newest first. A plan is at its latest version; an earlier one is there too only while its
+    own work is, so nothing Mohamed could still merge disappears behind a revision."""
+    from daedalus.terminal import planrun
+
+    planrun.reconcile_merged(session)
+    waits, by_status = _waits(session, prompts), {s: [] for s in describe.PLAN_STATUSES}
+    for slug, chain in plans.every_version(session).items():
+        for v in chain:
+            run = _run_of(session, v)
+            if v is not chain[-1] and (run is None or run.closed or not has_work(session, run)):
+                continue
+            pv = _view(session, v)
+            status, why = status_of(session, v, run, waits, run is None and _old_format(session, v))
+            label, tone = describe.PLAN_STATUSES.get(status, ("", ""))
+            stands = _stands(session, pv, run, status)
+            tasks = [describe.task_state_line(t.id, t.summary, row.status if row else None, row.stop_reason if row else None)
+                     for t, row in _tasks(pv, run)]
+            by_status.setdefault(status, []).append({
+                "ref": ref_of(slug, v.version), "title": pv.title, "summary": pv.summary, "status": status, "label": label,
+                "tone": tone, "why": why, "stands": stands["text"], "stands_note": stands["note"] if stands["stale"] else "",
+                "tasks": tasks[:SHOWN_TASKS], "finished": status in describe.PLAN_FINISHED,
+                "newest": queue.get(v.id).created_at if v.id else str(plans._fm_of(_text(session, v)).get("created", ""))})
+    out = [c for s in by_status for c in sorted(by_status[s], key=lambda c: (c["newest"], c["ref"]), reverse=True)]
+    done = sum(c["finished"] for c in out)
+    return {"project": session.active, "cards": out, "words": {**describe.PLANS_WORDS, "finished": f"Finished ({done})" if done else ""}}
+
+
+# One plan ---------------------------------------------------------------------------------------------------------
+
+def _git(repo: Path, *args: str) -> str:
+    return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, check=True, timeout=60).stdout
+
+
+def change_range(session: Session, run: PlanRun | None) -> str | None:
+    """What git compares to show the plan's changes: its branch against main, or, once merged, what the merge brought."""
+    from daedalus.terminal import planrun
+
+    if run is None:
+        return None
+    repo = session.active_repo
+    try:
+        if not run.closed:
+            _git(repo, "rev-parse", "--verify", "-q", f"refs/heads/{run.branch}")
+            return f"HEAD...{run.branch}"
+        parents = _git(repo, "rev-list", "--parents", "-n1", str(run.merged_sha)).split()[1:]
+        if len(parents) == 2:
+            return f"{parents[0]}...{parents[1]}"
+        bases = [t.base for t in planruns.tasks(run.id) if t.base]  # merged by hand, with no merge commit
+        heads = planrun._merged_heads(session, run)
+        return f"{bases[0]}...{heads[-1]}" if bases and heads else None
+    except subprocess.CalledProcessError:
+        return None
+
+
+def changed_files(session: Session, run: PlanRun | None) -> list[dict[str, Any]]:
+    wanted = change_range(session, run)
+    if wanted is None:
+        return []
+    try:
+        out = _git(session.active_repo, "diff", "--numstat", "-z", "--no-renames", "--no-ext-diff", wanted)
+    except subprocess.CalledProcessError:
+        return []
+    rows = [r.split("\t", 2) for r in out.split("\0") if r]
+    return [{"path": path, "text": describe.file_change(path, add, gone)} for add, gone, path in rows]
+
+
+def file_diff(session: Session, plan_ref: str, path: str) -> dict[str, Any]:
+    """One changed file's diff. ★ Only a file the plan really changed: the path is looked up, never opened."""
+    _, v = find(session, plan_ref)
+    run = _run_of(session, v)
+    if path not in {f["path"] for f in changed_files(session, run)}:
+        raise panels.PanelError(f"{plan_ref} didn't change {path}")
+    text = _git(session.active_repo, "diff", "--no-color", "--no-ext-diff", "--no-renames", str(change_range(session, run)), "--", path)
+    got = panels.diff_files(text)
+    return {"path": path, "lines": [ln for f in got["files"] for ln in f["lines"] if ln["kind"] != "meta"],
+            "cut": describe.DIFF_CUT if got["cut"] else ""}
+
+
+def _joined(i: dict[str, Any]) -> list[dict[str, Any]]:
+    """A try that passed its own checks can still be sent back, when its work didn't fit with the others'."""
+    return [{"name": "joined", "held": False, "detail": i["join_failed"]}] if i.get("join_failed") else []
+
+
+def _task(session: Session, t: plans.TaskView, row: planruns.PlanTask | None, run: PlanRun | None,
+          names: dict[str, str]) -> dict[str, Any]:
+    from daedalus.terminal import ledger
+
+    cost = ledger.spent(run_id=row.run_id) if row is not None and row.run_id else 0.0
+    tries = _tries(row) if row is not None else []
+    status, reason = (row.status, row.stop_reason) if row is not None else (None, None)
+    state, tone = describe.task_state(status, reason)
+    shown = [{"n": i["n"], "text": describe.try_sentence(i), "guards": describe.guard_checklist([*(i.get("guards") or []), *_joined(i)]),
+              # ★ a link only opens that agent's window there
+              "window": {"agent": t.agent, "part": f"{run.id}:{t.id}:{i['n']}", "text": describe.open_window(names[t.agent])}
+              if t.agent in names else None} for i in tries]
+    return {"id": t.id, "title": f"{t.id}: {describe.one_line(t.summary, 200)}", "state": state, "tone": tone,
+            "facts": describe.task_line(names.get(t.agent, t.agent.capitalize()), row.iterations if row else 0, t.max_iterations,
+                                        cost, t.budget_usd, t.after),
+            "note": describe.one_line(row.text, 600) if row is not None and row.text and row.stop_reason != "question" else "", "tries": shown,
+            "plan": [describe.task_sentence({"summary": t.summary, "goal": t.goal, "done_when": t.done_when}),
+                     *describe.task_facts({"files": t.files, "red_test": t.red_test, "red_test_note": t.red_test_note,
+                                           "max_iterations": t.max_iterations, "budget_usd": t.budget_usd, "protected": t.protected})]}
+
+
+def _decisions(session: Session, pv: plans.PlanView, run: PlanRun | None, names: dict[str, str]) -> list[dict[str, Any]]:
+    """The plan's own decisions, then what Mohamed answered while it ran, each with the note it's in."""
+    out = [{"text": describe.decision_sentence({"choice": d.choice, "basis": d.basis, "consequences": d.consequences}),
+            "ref": (d.note if d.is_new else d.basis) or None} for d in pv.decisions]
+    if run is None:
+        return out
+    seen: dict[str, dict[str, Any]] = {}
+    for m in messages.of_plan(session.active, run.id, 1_000):
+        if m.status == messages.ANSWERED and m.answered_by == messages.MOHAMED:
+            row = seen.setdefault(m.item or m.id, {"who": [], "ask": m.text, "answer": m.answer, "ref": m.basis})
+            row["who"] = list(dict.fromkeys([*row["who"], names.get(m.asker, m.asker)]))
+    return out + [{"text": describe.your_answer(r["who"], r["ask"], str(r["answer"])), "ref": r["ref"]}
+                  for r in seen.values()]
+
+
+def _saved(run: PlanRun | None) -> list[dict[str, str]]:
+    return [] if run is None else [
+        {"question": "\n".join(m.text for m in messages.in_item(i.id)), "answer": i.suggestion or describe.CLAUDE_NOT_YET,
+         "suggested": bool(i.suggestion)} for i in items.saved_in_plan(run.id)]
+
+
+def _versions(session: Session, slug: str, here: int, waits: set[str]) -> list[dict[str, Any]]:
+    """The other versions, newest first, and what each changed from the one before it."""
+    chain = plans.versions(session, slug)
+    if len(chain) < 2:
+        return []
+    out = []
+    for v in reversed(chain):
+        status, why = status_of(session, v, run := _run_of(session, v), waits, run is None and _old_format(session, v))
+        out.append({"ref": ref_of(slug, v.version), "here": v.version == here, "changes": panels.version_changes(session, slug, v.version),
+                    "text": describe.version_line(v.version, v.version == here, status, why)})
+    return out
+
+
+def detail(session: Session, plan_ref: str, prompts: Any = ()) -> dict[str, Any]:
+    from daedalus.terminal import planrun
+
+    planrun.reconcile_merged(session)
+    slug, v = find(session, plan_ref)
+    pv, run, waits = _view(session, v), _run_of(session, v), _waits(session, prompts)
+    names = {r.slug: r.name for r in roles.load(session)}
+    status, why = status_of(session, v, run, waits, run is None and _old_format(session, v))
+    label, tone = describe.PLAN_STATUSES.get(status, (describe.PLAN_REPLACED, "dim"))
+    old = panels.plan_detail(session, v.id or v.rel_path)
+    files = changed_files(session, run)
+    wrote = [w for w in (freenotes.in_plan(run.id) if run is not None else []) if not w.undone_at]
+    latest = plans.versions(session, slug)[-1].version
+    return {
+        "project": session.active, "ref": ref_of(slug, v.version), "id": v.id, "title": pv.title, "summary": pv.summary,
+        "status": status, "label": label, "tone": tone, "why": why, "words": describe.PLAN_WORDS,
+        "newer": {"ref": ref_of(slug, latest), "text": describe.newer_version(latest)} if latest > v.version else None,
+        "stands": _stands(session, pv, run, status),
+        "tasks": [_task(session, t, row, run, names) for t, row in _tasks(pv, run)],
+        "decisions": _decisions(session, pv, run, names),
+        "without_you": waiting.without_you(session, run.id) if run is not None else [],
+        "saved": _saved(run),
+        "notes": [{"text": f"{names.get(w.role, w.role)}: {describe.written(w)}", "ref": f"{w.project}:{w.rel_path}"} for w in wrote],
+        "files": files, "files_note": "" if files else describe.no_changes(run is not None, change_range(session, run) is not None),
+        "spec": pv.spec, "reads": old["reads_text"], "versions": _versions(session, slug, v.version, waits),
+    }
+
+
+def whole(session: Session, plan_ref: str) -> dict[str, Any]:
+    """The plan as it was written, for the drawer."""
+    slug, v = find(session, plan_ref)
+    return {"ref": ref_of(slug, v.version), "body": _view(session, v).body,
+            "path": str(session.active_vault / v.rel_path) if (session.active_vault / v.rel_path).is_file() else None}

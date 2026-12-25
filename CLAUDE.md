@@ -72,6 +72,7 @@ daedalus/
 │   │   ├── waiting.py        # commit 19b: the list that waits for Mohamed and "Answered without you", from the records; read-only
 │   │   ├── workspace.py      # commit 17b: the workspace's graph, agent cards and windows; read-only
 │   │   ├── layout.py         # commit 17b: every position in the graph, and the only code that decides one
+│   │   ├── planpage.py       # commit 20a: the Plans page, every plan and one plan, from the records; read-only
 │   │   ├── panels.py         # what the browser's panels show (commit 14b): the tree, the set, reads, plans, a note; read-only
 │   │   └── picker.py         # commit 16b: the Context tab's picker: read tools and propose_context, for the picker profile
 │   ├── web/                  # `daedalus ui` (commit 14a): the browser front end
@@ -79,7 +80,7 @@ daedalus/
 │   │   ├── protocol.py       # the WebSocket events (v1) as dataclasses, and their validator
 │   │   ├── cards.py          # commit 16a: the Actor that runs act, and the Desk of action cards only Mohamed's click completes
 │   │   ├── render.py         # server-side HTML: markdown-it-py with HTML off, links http/https/mailto only
-│   │   └── static/           # 17b workspace: index.html, colors.css, workspace.css, workspace.js, graph.js, turn.js, slots.js, feed.js, targets.js, windows.js, decisions.js, items.js, questions.js, split.js and dom.js (20.0), drawer.js, michroma.woff2; the page before it: classic.html, style.css (all variables), app.js, boot.js, panels.js, tree.js, runview.js, runs.js, lintview.js, session.js, token.js, cards.js, pick.js (16b), fold.js (16c), ask.js and layout.js (16d), chatlines.js (16e); no build
+│   │   └── static/           # 17b workspace: index.html, colors.css, workspace.css, workspace.js, graph.js, turn.js, slots.js, feed.js, targets.js, windows.js, decisions.js, items.js, questions.js, split.js and dom.js (20.0), route.js and plans.js (20a), drawer.js, michroma.woff2; the page before it: classic.html, style.css (all variables), app.js, boot.js, panels.js, tree.js, runview.js, runs.js, lintview.js, session.js, token.js, cards.js, pick.js (16b), fold.js (16c), ask.js and layout.js (16d), chatlines.js (16e); no build
 │   ├── terminal/             # `daedalus`: the REPL (commit 5), now one front end over app/ (commit 14a)
 │   │   ├── repl.py           # Repl: the front-end interface with rich and prompt_toolkit; main() is the script
 │   │   ├── agent.py          # tool specs, the 12-round tool loop, reasoning_content kept in history
@@ -544,6 +545,19 @@ Each check is a generator registered with `@check(id, severity)` over one parsed
 - ★ **Every colour is a variable in `static/colors.css`**, and a test scans the workspace's CSS and JS for any other. `ui.css` still overrides them. The colours are placeholders.
 - ★ **A card's lint line covers only that agent's files** (commit 18c): its task's `files` while it works, else what it `owns`. A finding is about the code its note's `code:` names (`lint.about_code`).
 - **The label font** is Michroma (SIL OFL), vendored with its license.
+
+## The Plans page (commit 20a)
+
+`/plans` is every plan in the active project, and `/plans/<slug>-v<N>` is one of them. It's the workspace's own page (`/`, `/plans` and a plan's address all serve `index.html`), so the top bar, the session and the agents' windows stay. `app/planpage.py` says what's shown, read-only; `static/plans.js` shows it.
+- ★ **Status, tasks, tries and costs come from the records, never from the orchestrator's summary.** `planpage.status_of` is the one place a plan's status is decided. In the page's order: Needs you, In progress, Ready to merge, Needs revision, Waiting for approval, then Merged, Rejected and Discarded under "Finished", closed.
+- **Where it stands** is the orchestrator's `brief` with when it was written. ★ One older than the last finished try says so. Without one, a summary is made from the records and labelled as made from them.
+- A plan is one card, at its latest version. An earlier version has its own card only while its unmerged work is still there.
+- **No card moves, comes or goes while the pointer is over the grid.** Its words still change.
+- ★ **"Waiting for you" is the Decisions panel's own component** (`decisions.createDecisions`), fed from the same `agents` message. `createPlaces` keeps the two alike: an item answered in one can't be answered again in the other.
+- ★ **An address opens a view and does nothing else.** `route.js` reads only the path; the query is never read, and the fragment only by the token's code.
+- ★ Another project's plan isn't found. A changed file's diff is shown only for a file the plan changed.
+- Everything is text, except a note and the whole plan, which open in the drawer as the server renders them.
+- A try's record has `at`, when it finished. A try whose own checks passed but whose work didn't fit with the others' shows that as a ✗ line.
 
 ## The Obsidian bridge: `/open`, `/here`
 

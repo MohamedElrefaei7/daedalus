@@ -20,7 +20,7 @@
     <button id="project" type="button" aria-expanded="false" aria-haspopup="true"><b id="project-name"></b> ▾</button>
     <div id="project-menu" class="menu" hidden></div>
   </div>
-  <a id="plans" class="nav" href="/classic#plans">Plans</a>
+  <nav><a id="nav-work" class="nav" href="/">Workspace</a><a id="nav-plans" class="nav" href="/plans">Plans</a></nav>
   <span class="meter mono"><span id="up"></span> <span id="down"></span></span>
   <span class="meter">Session <progress id="session-bar" max="1" value="0" aria-label="session spend against its cap"></progress> <span id="session"></span></span>
   <span class="meter" id="today"></span>
@@ -35,6 +35,7 @@
   </div>
   <div id="cards"></div>
 </main>
+<main id="plans" hidden></main>
 <dialog id="window" aria-labelledby="window-name">
   <div class="head">
     <div><b id="window-name"></b><span id="window-about" class="dim"></span></div>

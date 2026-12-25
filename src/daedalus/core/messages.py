@@ -295,10 +295,11 @@ def in_item(item: str) -> list[Message]:
     return _rows("item = ? ORDER BY id", (item,))
 
 
-def without_mohamed(project: str, limit: int = 30) -> list[Message]:
-    """★ Every answer given without him, newest first."""
-    return _rows("project = ? AND status = ? AND answered_by != ? ORDER BY updated_at DESC, id DESC LIMIT ?",
-                 (project, ANSWERED, MOHAMED, limit))
+def without_mohamed(project: str, limit: int = 30, plan_run: str | None = None) -> list[Message]:
+    """★ Every answer given without him, newest first: the latest ones, or all of a plan's."""
+    where, args = ("AND plan_run = ?", (plan_run,)) if plan_run else ("", ())
+    return _rows(f"project = ? AND status = ? AND answered_by != ? {where} ORDER BY updated_at DESC, id DESC LIMIT ?",
+                 (project, ANSWERED, MOHAMED, *args, -1 if plan_run else limit))
 
 
 def answers_by_mohamed(project: str, limit: int = 60) -> list[tuple[str, str, list[str], str]]:

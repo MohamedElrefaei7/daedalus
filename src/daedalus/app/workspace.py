@@ -224,10 +224,11 @@ def agents(session: Session, *, cards: int = 0, questions: tuple[str | None, ...
 
 # The windows ----------------------------------------------------------------------------------------
 
-def transcript(session: Session, agent: str, event: int = 0, row: int = 0) -> dict[str, Any]:
+def transcript(session: Session, agent: str, event: int = 0, row: int = 0,
+               back_to: tuple[str, str, int] | None = None) -> dict[str, Any]:
     """An agent's actions in their real order, whole: the latest ones, or those with anything new since a cursor.
     ★ From the feed's file, not from what the graph had time to show."""
-    got = activity.transcript(session.active, agent, event, row)
+    got = activity.transcript(session.active, agent, event, row, back_to=back_to)
     names = {r.slug: r.name for r in roles.load(session)}
     # A message is stored once and shown in both its windows, so the calls that sent it show nothing of their own.
     ours = [t for t in got["actions"] if not (t[0]["kind"] in ("ask", "answer") and t[0]["target_kind"] == "agent"

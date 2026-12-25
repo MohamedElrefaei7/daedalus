@@ -1003,6 +1003,14 @@ A plan's tasks run at the same time, each agent in its own copy of the plan's br
 - **Decisions the prompt didn't specify:** a group of steps never spans two tries. A model call that said nothing isn't shown. An event turn's line is written by the server from the records. A running plan's own printed lines are one closed line, "The run's own log". Bold and heading marks are dropped from replies, and a lesson's raw data is shown as its title and fix. The orchestrator's brief is a closed line at the top of Activity. Action cards and check-ins are cards in Decisions, first. A merge's facts start with the tasks done, the tests and the files.
 - **Breaks, all red and restored:** a dropped step, and a reordered one; a failed step inside a closed group; a new item closing the open card, and clearing a half-typed answer; a summary without the facts; "Show all" without its count; an answer sent by position; storage that throws; a step's output as HTML.
 
+### 2026-12-24 — Commit 20a: the Plans page
+
+- **`/plans`** is a page of sheets, one per plan, and `/plans/<slug>-v<N>` is everything about one: where it stands, its tasks and every try, what waits for him, decisions, notes, what changed, what Claude read, versions. Read-only; 20b adds the buttons.
+- **From the records:** `planpage.status_of` decides a status from the queue, the run and git. The orchestrator's summary sits beside it, dated, and says when it's from before the latest try.
+- **Added:** a "Discarded" status, for a run whose branch is gone without a merge. An approved plan nobody has run is "Needs you". One from before roles is "Needs revision", because it can't run.
+- **Found on the way:** a try whose own checks passed but whose work didn't fit with the others' showed eight ✓ and "not done". It now has a ✗ line for that.
+- **One list, two places:** `createPlaces` feeds the window's panel and the plan's page, and holds an item's buttons in both while an answer is on its way.
+
 ## Key decisions
 
 - ★ **Agents write working notes without a click; what decides, accepts or merges stays Mohamed's** (commit 19c). A free write takes every step an approved one does, is marked unchecked, and can be undone.

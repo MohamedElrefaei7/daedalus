@@ -19,7 +19,7 @@ export function button(doc, label, cls, go) {
 export function arrange(box, nodes, keep = null) {
   const want = new Set(nodes);
   for (const c of [...box.children]) if (!want.has(c)) c.remove();
-  const pin = nodes.indexOf(keep);
+  const pin = keep && keep.parentNode === box ? nodes.indexOf(keep) : -1; // one that isn't in the box yet has no place to keep
   if (pin < 0) {
     let at = box.firstChild;
     for (const n of nodes) {

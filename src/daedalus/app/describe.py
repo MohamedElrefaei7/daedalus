@@ -264,6 +264,7 @@ GUARDS: dict[str, tuple[str, str]] = {
     "red_fails": ("The new test fails, as it should at this point.", "The new test doesn't fail against the code as it was."),
     "red_only_tests": ("Only test files changed.", "The task changed more than its test files."),
     "still_passing": ("Every test that passed still passes.", "Tests that used to pass don't any more."),
+    "joined": ("Its work fits with the others'.", "Its work doesn't fit with the others' finished work."),
     "only_tests_changed": ("Only the red test's files changed.", "Files besides the red test's changed too."),
 }
 
@@ -346,6 +347,109 @@ def task_run_sentence(t: dict[str, Any]) -> str:
 def iteration_sentence(i: dict[str, Any]) -> str:
     verdict = f" {one_line(i['verdict'], 200)}" if i.get("verdict") else ""
     return f"Iteration {i.get('n')}: {one_line(i.get('summary'), 200) or 'no summary'}.{verdict}".replace("..", ".")
+
+
+# The Plans page (commit 20a) ------------------------------------------------------------------------------------
+
+# ★ Every status a plan can have, in the page's order: what it's called, and its tone.
+PLAN_STATUSES = {"needs_you": ("Needs you", "warn"), "progress": ("In progress", "good"), "ready": ("Ready to merge", "good"),
+                 "revise": ("Needs revision", "warn"), "pending": ("Waiting for approval", "warn"), "merged": ("Merged", "dim"),
+                 "rejected": ("Rejected", "dim"), "discarded": ("Discarded", "dim")}
+PLAN_FINISHED = ("merged", "rejected", "discarded")
+PLAN_REPLACED = "Replaced by a newer version"
+PLAN_WHY = {"pending": "Read it and approve it, or say why not", "broken": "It couldn't be approved as it is",
+            "old_format": "It's from before agents had roles, so it can't run as it is", "not_run": "Approved, and not run yet",
+            "question": "Something waits for your answer", "answered": "Your answer is in. Resume it to go on.", "discarded": "Its work was thrown away",
+            "ready": "Every task is done and the full test suite passed"}
+PLANS_WORDS = {"heading": "Plans", "search": "Search plans", "stands": "Where it stands", "tasks": "Tasks",
+               "empty": "No plans yet. Ask Claude for one and it will show up here.", "none_found": "No plan matches that."}
+PLAN_WORDS = {"back": "All plans", "stands": "Where it stands", "tasks": "What was asked, and what's done", "waiting": "Waiting for you",
+              "decisions": "Decisions", "no_decisions": "It made none.",
+              "answered": "Answered without you", "saved": "Saved for Claude", "notes": "Notes written during the plan",
+              "files": "What changed", "reads": "What Claude read while planning", "versions": "Versions", "whole": "Read the whole plan",
+              "spec": "Read what it was asked for", "no_tries": "No tries yet.", "open_note": "Open the note",
+              "asked": "What it was given"}
+STANDS_MADE = "Made from the records. The orchestrator hasn't summed this plan up."
+NO_SUCH_PLAN = "There's no plan called {ref} in this project."
+CLAUDE_NOT_YET = "Claude hasn't answered yet."
+DIFF_CUT = "The rest of this file's changes are too long to show here."
+
+
+def merged_line(sha: str | None) -> str:
+    return f"Merged into main as {str(sha or '')[:7]}"
+
+
+def brief_note(at: str, stale: bool) -> str:
+    """★ An old summary says it's old."""
+    return f"The orchestrator wrote this on {at}" + (", before the latest try finished" if stale else "")
+
+
+def task_state(status: str | None, reason: str | None) -> tuple[str, str]:
+    """A task's state in words, and its tone."""
+    if status in ("done", "satisfied_at_base"):
+        return ("Done" if status == "done" else "Already true at the start"), "good"
+    if status in (None, "pending"):
+        return "Not started", "dim"
+    if status == "running":
+        return "Under way", "good"
+    phrase = STOP_PHRASES.get(str(reason), "stopped").removeprefix("stopped: ")
+    return (f"Failed: {phrase}" if status == "failed" else phrase[:1].upper() + phrase[1:]), "warn"
+
+
+def task_state_line(task: str, summary: str, status: str | None, reason: str | None) -> str:
+    return f"{one_line(summary, 90).rstrip('.')}: {task_state(status, reason)[0]}"
+
+
+def stands_from_records(status: str, tasks: list[tuple[str, Any]]) -> str:
+    """Where a plan stands when the orchestrator hasn't said: only what the records hold."""
+    if status in ("pending", "rejected", "replaced"):
+        return f"{plural(len(tasks), 'task')} planned. Nothing has been built."
+    done = sum(row is not None and row.finished for _, row in tasks)
+    bad = [f"{tid} {task_state(row.status, row.stop_reason)[0][:1].lower()}{task_state(row.status, row.stop_reason)[0][1:]}"
+           for tid, row in tasks if row is not None and row.status in ("failed", "stopped")]
+    return f"{done} of {plural(len(tasks), 'task')} done." + (f" {'; '.join(bad)}." if bad else "")
+
+
+def task_line(agent: str, tries: int, most: Any, cost: float, budget: Any, after: Iterable[str]) -> str:
+    parts = [agent] if agent else []
+    parts.append(f"{tries} of {plural(int(most), 'try', 'tries')}" if isinstance(most, int) else plural(tries, "try", "tries"))
+    parts.append(money(cost) + (f" of {money(budget)}" if isinstance(budget, (int, float)) else ""))
+    if after := list(after):
+        parts.append(f"after {' and '.join(after)}")
+    return " · ".join(parts)
+
+
+def try_sentence(i: dict[str, Any]) -> str:
+    """One try: what the agent said it did, and how it ended."""
+    if i.get("interrupted"):
+        return f"Try {i['n']}: stopped before its checks ran"
+    end = "done" if i.get("done") else "not done"
+    return f"Try {i['n']}, {end}: {one_line(i.get('summary'), 300) or 'it said nothing about it'}"
+
+
+def open_window(name: str) -> str:
+    return f"See it in the {name} window"
+
+
+def your_answer(who: list[str], question: str, answer: str) -> str:
+    return f"You answered {' and '.join(who)}. {one_line(question, 300)} {one_line(answer, 400)}"
+
+
+def file_change(path: str, added: str, removed: str) -> str:
+    return f"{path}: not text" if added == "-" else f"{path}: {added} added, {removed} removed"
+
+
+def no_changes(ran: bool, readable: bool) -> str:
+    return "Nothing yet: it hasn't run." if not ran else "No files changed." if readable else "Its branch is gone, so its changes can't be shown."
+
+
+def version_line(n: int, here: bool, status: str, why: str) -> str:
+    label = PLAN_STATUSES.get(status, (PLAN_REPLACED,))[0]
+    return f"Version {n}{' (this one)' if here else ''}: {why if status == 'rejected' else label}"
+
+
+def newer_version(n: int) -> str:
+    return f"There's a newer version of this plan: version {n}"
 
 
 # Worktrees -----------------------------------------------------------------------------------------------------
@@ -753,6 +857,7 @@ def decision_heading(who: list[str]) -> str:
     return f"{' and '.join(who)} {'need' if len(who) > 1 else 'needs'} a decision from you"
 
 
+OPEN_PLAN = "Open the plan's page"
 CLAUDE_ASKED = "Saved for Claude. Ask it which questions are waiting."
 SUITE_PASSED = "Tests: the full suite passed when the plan finished"
 PRACTICE_HEADING = "A lesson from this work. Keep it for every project?"
@@ -946,7 +1051,7 @@ PAST = {"Reading": "Read", "Checking": "Checked", "Looking": "Looked", "Listing"
 # The page fills in the numbers and {doing}; the words are these. {doing}: what the latest step is.
 STEP_WORDS = {"one": "1 step: {doing}", "many": "{n} steps: {doing}", "bad_one": "1 step {how}: {doing}",
               "bad_many": "{n} steps, {bad} {how}: {doing}", "refused": "refused", "failed": "failed",
-              "mixed": "failed or refused", "output": "The run's own log, {n} lines", "empty": "It hasn't done anything in this project yet."}
+              "mixed": "failed or refused", "output": "The run's own log, {n} lines", "gone": "What it did then isn't kept any more. This is the latest.", "empty": "It hasn't done anything in this project yet."}
 _BOLD = re.compile(r"(?<![\w*])\*\*(?=\S)([^*\n]+?)(?<=\S)\*\*(?![\w*])")
 
 
