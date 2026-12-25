@@ -990,6 +990,12 @@ A plan's tasks run at the same time, each agent in its own copy of the plan's br
 - **Decisions the prompt didn't specify:** a working note is always a draft, whatever status the agent gives it. An edit is one exact replacement. The "not checked by Mohamed" mark lasts until the note differs from what the agent wrote. The orchestrator's six writes are counted per plan run, or per session in the chat. A finished plan from before this commit that still isn't merged gets its merge item too. A check-in is an item only while its prompt is open. "Keep it" on a lesson applies and promotes it in one click (two commits). The final suite's counts are now stored for the merge item.
 - **Breaks, all red and restored:** a free write into `decisions/`, `plans/`, `agents/`, a root file and the shared vault; one without the link check, and without the stale check; one over a note Mohamed was editing; a concept taken as precedent; Undo over a later change, and touching another note; an item waiting for its summary; an item dropped, and a grouped question hidden; a summary in place of the facts; an answer reaching one agent of two; a suggestion freeing the agent, and settling the decision; a merge item for a plan that isn't done; Claude writing a note.
 
+### 2026-12-24 — Commit 19 live check (Mohamed)
+
+- **Passed, as far as it went.** Nothing reached him that shouldn't have, and nothing was missing. He stopped at the open question: at the time of writing, `stats-cli-subcommand-v1` is still running and waiting for his answer, so answering, Undo and Merge weren't tried on this plan.
+- **His one complaint:** "reading anything from the orchestrator window is really difficult." He wants two panels side by side, Decisions and the activity with the message box. That's commit 20.0.
+- **From the records** (run `1man8hk9f0ghes`): tests (t1) asked the orchestrator what an empty list should do 12 s after the plan started, and it was in his list 2 s later, with four options. Claude's suggestion came 70 s after that. No agent went on because of it. The orchestrator used 7 calls ($0.0024) and tests 6 ($0.0040). It also wrote summaries for the three older plans that were never merged.
+
 ## Key decisions
 
 - ★ **Agents write working notes without a click; what decides, accepts or merges stays Mohamed's** (commit 19c). A free write takes every step an approved one does, is marked unchecked, and can be undone.
