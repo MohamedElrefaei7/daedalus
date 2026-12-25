@@ -1127,7 +1127,7 @@ def create_app(server: Server) -> Any:
     def api_note(request: Request, ref: str) -> Response:
         def show() -> dict:
             n = panels.note(server.app.session, ref)
-            return {"ref": n["ref"], "vault": n["vault"], "rel_path": n["rel_path"],
+            return {"ref": n["ref"], "unchecked": n["unchecked"], "vault": n["vault"], "rel_path": n["rel_path"],
                     "html": html_render.frontmatter(n["frontmatter"]) + html_render.note_markdown(n["body"]),
                     "obsidian": obsidian.open_uri(Path(n["path"]))}  # ★ the app's own button: by path, never name
         return read(request, show)
@@ -1347,8 +1347,8 @@ _ID = re.compile(r"^[0-9a-z]{4,40}$")
 _SET = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 ACTIONS = ("context_add", "context_rm", "context_use", "context_save", "context_clear", "context_pick",
            "context_undo", "approve", "reject", "run", "resume", "wt_merge", "discard", "agent_new", "answer", "correct",
-           "ask_claude", "undo", "promote")
-BESIDE = ("answer", "correct", "ask_claude", "undo", "promote", "reject")  # these run while a plan does: an agent may be waiting for one
+           "ask_claude", "undo", "promote", "checked")
+BESIDE = ("answer", "correct", "ask_claude", "undo", "promote", "reject", "checked")  # these run while a plan does: an agent may be waiting for one
 BESIDE_CARDS = ("answer_question",)
 LIVE_ACTIONS = ("run", "resume")  # their output goes to the chat and the live view, as a typed /run's does
 _REF = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,90}$")
@@ -1481,6 +1481,14 @@ def action_line(server: Server, name: str, args: dict) -> tuple[str, tuple[str, 
         if not isinstance(args["id"], str) or not _ID.match(args["id"]):
             raise ActionRefused("id: what it's about")
         return f"/{'claude' if name == 'ask_claude' else name} {args['id']}", None
+    if name == "checked":  # commit 21: the note in the drawer, as he was shown it
+        _keys(args, {"ref", "seen"})
+        ref, seen = args["ref"], args["seen"]
+        if not isinstance(ref, str) or ref.startswith("-") or not re.fullmatch(r"[^\0\r\n]{1,300}", ref):
+            raise ActionRefused("ref: a note")
+        if not isinstance(seen, str) or not re.fullmatch(r"[0-9a-f]{12}", seen):
+            raise ActionRefused("seen: which text he was shown")
+        return f"/checked {shlex.join([ref, seen])}", None
     if name in ("answer", "correct"):  # commit 19b: an item in his list, or an answer given without him
         _keys(args, {"id", "text"})
         text = " ".join(str(args["text"]).split())

@@ -396,7 +396,10 @@ def _agent_errors(session: Session, where: str, t: dict[str, Any], team: dict[st
     except (ValueError, IndexError):
         program = None  # done_when's own check says what's wrong
     allowed = commands.get()
-    if allowed is not None and program in allowed.allow and program not in role.can_run:
+    if program in role.missing:
+        errors.append(f"{where}.done_when: {program} is allowed for {slug} but isn't installed in {session.active}, so this "
+                      "check could never run. Mohamed can add it to the project's dependencies; or use another command")
+    elif allowed is not None and program in allowed.allow and program not in role.can_run:
         errors.append(f"{where}.done_when: {slug} can't run {program} (it can run {', '.join(role.can_run) or 'nothing'})")
     return errors
 

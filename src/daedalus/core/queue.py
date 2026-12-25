@@ -43,7 +43,7 @@ from .errors import (  # re-exported: callers import these from daedalus.core.qu
 
 STATE_ROOT = Path("~/.local/state/daedalus").expanduser()
 MAX_CONTENT_BYTES = 256 * 1024
-SCHEMA_VERSION = 13
+SCHEMA_VERSION = 14
 
 KINDS = ("create", "edit")
 STATUSES = ("pending", "applying", "applied", "rejected", "stale", "failed", "superseded")
@@ -254,6 +254,17 @@ _PICK_TABLES = (
         updated_at TEXT NOT NULL
     )""",
     "CREATE INDEX context_picks_by_project ON context_picks (project, created_at)",
+)
+# v14 (commit 21): Mohamed's Mark as checked, on a note agents wrote. It holds up to the last write he had seen.
+_CHECK_TABLES = (
+    """CREATE TABLE note_checks (
+        project    TEXT NOT NULL,
+        rel_path   TEXT NOT NULL,
+        upto       TEXT NOT NULL REFERENCES note_writes (change_id),
+        sha256     TEXT NOT NULL,
+        checked_at TEXT NOT NULL
+    )""",
+    "CREATE INDEX note_checks_by_note ON note_checks (project, rel_path)",
 )
 # v13 (commit 19): messages between agents.
 _MESSAGE_TABLES = (
@@ -492,6 +503,9 @@ def _ensure_schema(con: sqlite3.Connection) -> None:
                 con.execute(ddl)
         if version < 13:  # tables added, nothing rebuilt
             for ddl in _MESSAGE_TABLES:
+                con.execute(ddl)
+        if version < 14:  # a table added, nothing rebuilt
+            for ddl in _CHECK_TABLES:
                 con.execute(ddl)
         for ddl in _INDEXES:
             con.execute(ddl)

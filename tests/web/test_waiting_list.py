@@ -13,7 +13,8 @@ from test_loop import LESSON, plain, proj, turn  # noqa: F401  (proj is a fixtur
 from test_orchestrator import open_question, tool
 from test_parallel import CONF, plan, two  # noqa: F401  (two is a fixture)
 from test_several import BEARER, finish, run_it, several, waiting_items
-from web_helpers import action, client, tab, until
+from fakes import FakeDeepSeek
+from web_helpers import action, client, make_server, spy_registry, tab, until
 
 from daedalus.app import describe, waiting, workspace
 from daedalus.core import activity, freenotes, items, messages, planruns, queue, tools
@@ -250,3 +251,20 @@ def test_a_note_is_undone_from_its_agents_window(two) -> None:  # noqa: F811
     (entry,) = window()
     assert entry["undo"] is None and entry["lines"][0]["text"] == "You undid this"
     assert not (two.alpha / "concepts/rows.md").exists() and "His line." in path.read_text()
+
+
+def test_a_note_is_marked_as_checked_from_the_drawer(two) -> None:  # noqa: F811
+    """Commit 21: the button is bound to the text he was shown, and runs its command through the registry."""
+    with activity.acting("backend"):
+        freenotes.write_note(plain(two), messages.Place("alpha", "backend", "r1", 1), "concepts/rows.md", NOTE, "what a row is")
+    registry, calls = spy_registry()
+    with client(make_server(two, FakeDeepSeek(), registry=registry)) as c, tab(c) as (ws, _):
+        note = lambda: c.get("/api/note?ref=alpha:concepts/rows.md", headers=BEARER).json()  # noqa: E731
+        shown = note()["unchecked"]
+        assert shown["text"] == "Backend wrote or changed this note. You haven't checked it."
+        for args in ({"ref": "alpha:concepts/rows.md"}, {"ref": "alpha:concepts/rows.md", "seen": "yes"},
+                     {"ref": "--x", "seen": shown["seen"]}):
+            assert not action(ws, "checked", args, aid="bad")["ok"]
+        assert calls == [], "a refused action reached the command"
+        assert action(ws, "checked", {"ref": "alpha:concepts/rows.md", "seen": shown["seen"]})["ok"]
+        assert calls == [("/checked", f"alpha:concepts/rows.md {shown['seen']}")] and note()["unchecked"] is None

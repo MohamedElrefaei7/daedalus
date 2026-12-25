@@ -14,7 +14,7 @@ import logging
 import re
 from typing import Any
 
-from daedalus.core import accept, activity, context, freenotes, gate, items, messages, planruns, plans, policy, queue, tools
+from daedalus.core import accept, activity, context, freenotes, gate, items, messages, planruns, plans, policy, queue, roles, tools
 from daedalus.core.schema import DESIGN_CATEGORIES
 from daedalus.core.notes import NoteSchemaError
 from daedalus.core.policy import Op, PolicyError, authorize
@@ -146,7 +146,7 @@ def read_note(s: Session, ref: str, reason: str | None = None,
             raise
 
     match, (note, errors) = tools.open_note(s, ref, strict=False, before=boundary if reader is not None else None)
-    marked = freenotes.mark(match.vault, match.rel_path, note.path.read_bytes())
+    marked = freenotes.mark(match.vault, match.rel_path)
     out = {
         **({"unchecked": marked} if marked else {}),  # ★ an agent's own note says so, first
         "vault": match.vault,
@@ -163,14 +163,11 @@ def read_note(s: Session, ref: str, reason: str | None = None,
 
 def search(s: Session, query: str, limit: int = 20) -> dict[str, Any]:
     hits = tools.search(s, query, max(1, min(limit, MAX_SEARCH)))
-    return {"hits": [{**_marked(s, h.vault, h.rel_path), **h._asdict()} for h in hits]}
+    return {"hits": [{**_marked(h.vault, h.rel_path), **h._asdict()} for h in hits]}
 
 
-def _marked(s: Session, vault: str, rel_path: str) -> dict[str, str]:
-    try:
-        said = freenotes.mark(vault, rel_path, (s.vault_root(vault) / rel_path).read_bytes())
-    except OSError:
-        said = None
+def _marked(vault: str, rel_path: str) -> dict[str, str]:
+    said = freenotes.mark(vault, rel_path)
     return {"unchecked": said} if said else {}
 
 
@@ -339,7 +336,7 @@ def _invalid(e: plans.PlanInvalid, verb: str) -> dict[str, Any]:
             "message": f"Nothing was queued. Fix every error listed (there are {len(e.errors)}) and call {verb} again."}
 
 
-def _submitted(r: plans.Submitted) -> dict[str, Any]:
+def _submitted(s: Session, r: plans.Submitted) -> dict[str, Any]:
     p = r.proposal
     out = {"status": p.status, "id": p.id, "slug": r.slug, "version": r.version, "vault": p.vault,
            "rel_path": p.rel_path, "source": p.source,
@@ -348,6 +345,8 @@ def _submitted(r: plans.Submitted) -> dict[str, Any]:
                        "rejecting it.")}
     if r.superseded:
         out["superseded"] = r.superseded
+    if gone := roles.missing(s):
+        out["not_installed"] = [f"{line}. Tell Mohamed: until it is, the agents work without it" for line in gone]
     return out
 
 
@@ -362,7 +361,7 @@ def _reads(s: Session, reader: context.Reader | None) -> dict[str, Any]:
 def submit_plan(s: Session, source: str, slug: str, frontmatter: dict[str, Any], body: str,
                 session_cap_usd: float | None = None, reader: context.Reader | None = None) -> dict[str, Any]:
     try:
-        return _submitted(plans.submit(s, source, slug, frontmatter, body, session_cap_usd, **_reads(s, reader)))
+        return _submitted(s, plans.submit(s, source, slug, frontmatter, body, session_cap_usd, **_reads(s, reader)))
     except plans.PlanInvalid as e:  # every error, as data: one round trip gives Claude all it must fix
         return _invalid(e, "submit_plan")
 
@@ -370,7 +369,7 @@ def submit_plan(s: Session, source: str, slug: str, frontmatter: dict[str, Any],
 def revise_plan(s: Session, source: str, plan_ref: str, frontmatter: dict[str, Any], body: str,
                 session_cap_usd: float | None = None, reader: context.Reader | None = None) -> dict[str, Any]:
     try:
-        return _submitted(plans.revise(s, source, plan_ref, frontmatter, body, session_cap_usd, **_reads(s, reader)))
+        return _submitted(s, plans.revise(s, source, plan_ref, frontmatter, body, session_cap_usd, **_reads(s, reader)))
     except plans.PlanInvalid as e:
         return _invalid(e, "revise_plan")
 

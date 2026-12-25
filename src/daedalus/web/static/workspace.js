@@ -57,7 +57,9 @@ let waits = { items: [], without_you: [] }; // the server's list
 const can = () => controls({ role, ended, busy, talk });
 
 function send(obj) {
-  if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ v: V, ...obj }));
+  if (!ws || ws.readyState !== WebSocket.OPEN) return false;
+  ws.send(JSON.stringify({ v: V, ...obj }));
+  return true;
 }
 
 async function api(path) {
@@ -70,7 +72,8 @@ async function api(path) {
 // The graph -------------------------------------------------------------------------------------------------
 const still = window.matchMedia("(prefers-reduced-motion: reduce)");
 const feed = createFeed(() => performance.now());
-const openNote = initDrawer({ doc: document, win: window, api });
+const openNote = initDrawer({ doc: document, win: window, api,
+  mark: (ref, seen) => can().live && send({ type: "action", id: "checked", name: "checked", args: { ref, seen } }) });
 function showNote(ref, url) { // over the window it was opened from, which is modal
   (win.open ? win : document.body).append($("drawer"));
   openNote(ref, url);
@@ -542,7 +545,11 @@ const handlers = {
   },
   action_done: (m) => {
     if (adding && adding.id === m.id) adding.said.textContent = textOf(m.html);
-    else if (m.id.startsWith("undo-")) {
+    else if (m.id === "checked") {
+      if (!m.ok) aside(textOf(m.html));
+      openNote.again();
+      log.refresh();
+    } else if (m.id.startsWith("undo-")) {
       log.aside(textOf(m.html)); // in the window it was pressed in, with the diff if it couldn't
       log.refresh();
     } else if (asked.has(m.id)) {

@@ -58,7 +58,7 @@ def test_iterations_are_counted_across_resumes(proj, fake) -> None:
     again = runner_for(proj, fake, ui, Runner(RED, RED, RED)).run("mathx")
     t1 = planruns.task(again.id, "t1")
     assert (t1.status, t1.stop_reason, t1.iterations) == ("failed", "max_iterations", 2), t1.text
-    assert "t1 · task t1 · 1 of 2 iterations used · $" in ui.said[1]
+    assert any("t1 · task t1 · 1 of 2 iterations used · $" in s for s in ui.said)
     assert any(s.startswith("\n── iteration 2 of 2 · $") for s in ui.said)
     assert [b["stop"] for b in t1.batches] == ["checkin", "max_iterations"]
     out = planrun.read_runs(plain(proj))["tasks"][0]

@@ -290,6 +290,7 @@ class PlanRunner:
         rec, slug, n, fields, run = launchable(self.session, plan_ref)
         fields = in_order(fields)
         tasks = [goals.load(self.session, f"plan:{rec.id}#{t.get('id')}") for t in fields]  # the launch rule
+        self._check_commands(tasks)
         limit = max_agents(self.session.active_repo) if self.parallel else 1
         if run is None:
             made = worktree.create(self.session, f"plan-{slug}-v{n}")
@@ -344,6 +345,19 @@ class PlanRunner:
         self.ui.say(f"Plan {slug} v{n}: every task is done and the full suite passes on {run.branch}. Review it with "
                     f"/wt diff {run.wt_slug}, then /wt merge {run.wt_slug}.", "bold green")
         return planruns.get(run.id)
+
+    def _check_commands(self, tasks: list[Goal]) -> None:
+        """★ Every command a role may run is there, or Mohamed is told; one a task's check needs, and nothing starts."""
+        try:
+            venvs.ensure_venv(self.session.active, self.session.active_repo, goal_loop.sandbox_runner.spawn)
+        except SandboxError:
+            return  # the first task's preflight says why, and stops there
+        for line in roles.missing(self.session):
+            self.ui.say(f"⚠ {line}, so agents work without it.", "yellow")
+        gone = {r.slug: r.missing for r in roles.load(self.session)}
+        if stuck := [f"{t.slug}: `{' '.join(t.argv)}`" for t in tasks if t.argv[0] in gone.get(t.agent, ())]:
+            raise RunError(f"{'; '.join(stuck)} can't run, because the command isn't installed in {self.session.active}. "
+                           "Add it to the project's dependencies, or revise the plan. Nothing was started.")
 
     def _ended_unfinished(self, run: PlanRun, jobs: list[schedule.Job], before: dict[str, str]) -> PlanRun:
         """★ A failed task stopped only what waits for it. If anything can still go on (a question, a check-in, Stop),

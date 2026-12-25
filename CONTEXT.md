@@ -1024,6 +1024,13 @@ A plan's tasks run at the same time, each agent in its own copy of the plan's br
 - **Passed.** The Plans page looks good. And in commit 19's check, nothing reached him that shouldn't have.
 - **What the records show:** his first start of commit 20 removed the leftover copies of `div-cli-subcommand-v1` and `mul-cli-subcommand-v1`, both all in main. Nothing has been run, merged or discarded since: `cli-error-paths-v1`, `power-and-mod-v1` and `pow-cli-subcommand-v1` are still ready to merge, and `stats-cli-subcommand-v1` still waits for his answer about an empty list.
 
+### 2026-12-25 — Commit 21.0: follow-ups from commits 19 and 20
+
+- **Only Mohamed clears "not checked by Mohamed".** Any agent's write to a note marks it, and Mark as checked in the drawer is the only thing that clears it (queue schema v14, `note_checks`).
+- **A command an agent may run must exist.** One that isn't installed is left out of what the agent is told, and said to Mohamed; a plan whose check needs it is refused. In scratch2 that's `ruff`, for backend.
+- **What the orchestrator really cost** (the ledger, commit 19's live run `1man8hk9f0ghes`, the only one there is): the orchestrator 7 calls, 55,293 tokens in and 1,341 out, $0.0024; the one worker, tests, 6 calls, 73,503 in and 1,565 out, $0.0040; answering calls, none. Nothing has run on commit 20.
+- **"Answered without you" is empty.** In the live runs one question was asked, tests' about an empty list, and the orchestrator brought it to Mohamed. So nothing there shows yet whether it answers what it shouldn't.
+
 ## Key decisions
 
 - ★ **Agents write working notes without a click; what decides, accepts or merges stays Mohamed's** (commit 19c). A free write takes every step an approved one does, is marked unchecked, and can be undone.

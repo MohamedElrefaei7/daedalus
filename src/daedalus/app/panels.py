@@ -9,13 +9,14 @@ show the same numbers.
 from __future__ import annotations
 
 import difflib
+import hashlib
 import os
 from dataclasses import replace
 from typing import Any
 
 import yaml
 
-from daedalus.core import context, index, notes, plans, planruns, queue, tools
+from daedalus.core import context, freenotes, index, notes, plans, planruns, queue, roles, tools
 from daedalus.core.policy import Op, PolicyError, authorize, secret_match
 from daedalus.core.registry import SHARED_NAME
 from daedalus.core.session import Session
@@ -569,10 +570,14 @@ def note(session: Session, ref: str) -> dict[str, Any]:
         raise PanelError(f"{target}: refused by rule {e.rule}: {e.reason}") from None
     except tools.RefError as e:
         raise PanelError(str(e)) from None
-    text = auth.path.read_text(encoding="utf-8")
-    raw, body = notes.split_frontmatter(text)
+    data = auth.path.read_bytes()
+    raw, body = notes.split_frontmatter(data.decode("utf-8"))
     fm = notes.load_frontmatter(raw)[0] if raw is not None else {}
-    return {"ref": f"{m.vault}:{m.rel_path}", "vault": m.vault, "rel_path": m.rel_path, "path": str(auth.path),
+    w = freenotes.unchecked(m.vault, m.rel_path) if m.vault == session.active else None
+    names = {r.slug: r.name for r in roles.load(session)}
+    return {"ref": f"{m.vault}:{m.rel_path}", "unchecked": None if w is None else {  # what Mark as checked is about
+                "text": describe.unchecked(names.get(w.role, w.role)), "button": describe.MARK_CHECKED,
+                "seen": hashlib.sha256(data).hexdigest()[:12]}, "vault": m.vault, "rel_path": m.rel_path, "path": str(auth.path),
             "frontmatter": fm if isinstance(fm, dict) else {}, "body": body}
 
 

@@ -4,7 +4,7 @@
     name       what it's called on the page
     specialty  one line, what it's for
     owns       the files it may write: patterns relative to the checkout (``src/**``, ``docs/*.md``, ``README.md``)
-    can_run    the programs it may run, each on daedalus.toml's list
+    can_run    the programs it may run, each on daedalus.toml's list, and installed (commit 21: one that isn't is left out)
 
 and in the body, ``## How this agent works`` goes into its prompt. ★ At most HOW_MAX characters: a longer one makes the
 note invalid, and nothing is ever cut.
@@ -20,7 +20,7 @@ from __future__ import annotations
 import os
 import posixpath
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -53,6 +53,7 @@ class Role:
     paused: bool
     how: str
     problems: tuple[str, ...] = ()  # why it can't work, in words for Mohamed
+    missing: tuple[str, ...] = ()  # listed in can_run, and not installed in the project, so ★ never in ``can_run``
 
     @property
     def active(self) -> bool:
@@ -150,7 +151,22 @@ def load_from(vault: Path, repo: Path) -> list[Role]:
 
 
 def load(session: Session) -> list[Role]:
-    return load_from(session.active_vault, session.active_repo)
+    """The project's roles. ★ ``can_run`` has only what's installed: an agent isn't told of a command that isn't there."""
+    found = load_from(session.active_vault, session.active_repo)
+    from daedalus.sandbox.venv import not_installed
+
+    gone = set(not_installed(session.active, session.active_repo, {c for r in found for c in r.can_run}))
+    return [replace(r, can_run=tuple(c for c in r.can_run if c not in gone), missing=tuple(c for c in r.can_run if c in gone))
+            for r in found] if gone else found
+
+
+def missing(session: Session) -> list[str]:
+    """What the roles may run and the project doesn't have, in words for Mohamed: one line a program."""
+    names: dict[str, list[str]] = {}
+    for r in load(session):
+        for c in r.missing:
+            names.setdefault(c, []).append(r.slug)
+    return [f"{c} is allowed for {' and '.join(who)} but isn't installed in {session.active}" for c, who in names.items()]
 
 
 def workers(session: Session) -> dict[str, Role]:
@@ -210,4 +226,4 @@ def create(session: Session, slug: str) -> str:
 
 
 __all__ = ["DEFAULT", "FOLDER", "ORCHESTRATOR", "Role", "RoleError", "create", "get", "is_test_file", "load",
-           "load_from", "summary", "why_not", "workers"]
+           "load_from", "missing", "summary", "why_not", "workers"]

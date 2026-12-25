@@ -1,9 +1,11 @@
 // The drawer: a note, read-only (commit 14b; its own file since 17b, for both pages). ★ Its HTML is the server's:
 // rendered with the same settings as model output, no raw HTML, safe links only.
-export function initDrawer({ doc, win, api }) {
+// ``mark(ref, seen)`` (commit 21): his Mark as checked, for a note an agent wrote or changed; ``seen`` says which text he was shown.
+export function initDrawer({ doc, win, api, mark = null }) {
   const $ = (id) => doc.getElementById(id);
   const els = { drawer: $("drawer"), title: $("drawer-title"), body: $("drawer-body"), obsidian: $("drawer-obsidian"), close: $("drawer-close") };
   let obsidianUrl = null;
+  let shown = null;
   const say = (cls, text) => {
     const p = doc.createElement("p");
     p.className = cls;
@@ -11,11 +13,31 @@ export function initDrawer({ doc, win, api }) {
     els.body.replaceChildren(p);
   };
 
+  function unchecked(n) {
+    const box = $("drawer-unchecked");
+    if (!box) return;
+    box.replaceChildren();
+    box.hidden = !n || !n.unchecked;
+    if (box.hidden) return;
+    const said = doc.createElement("p");
+    said.textContent = n.unchecked.text;
+    box.append(said);
+    if (!mark) return;
+    const b = doc.createElement("button");
+    b.type = "button";
+    b.className = "btn";
+    b.textContent = n.unchecked.button;
+    b.addEventListener("click", (e) => { if (e.isTrusted && mark(n.ref, n.unchecked.seen)) b.disabled = true; });
+    box.append(b);
+  }
+
   async function openNote(ref, url = `/api/note?ref=${encodeURIComponent(ref)}`) {
+    shown = [ref, url];
     els.drawer.hidden = false;
     els.title.textContent = ref;
     say("muted", "loading…");
     obsidianUrl = null;
+    unchecked(null);
     try {
       const n = await api(url);
       els.title.textContent = n.ref;
@@ -23,6 +45,7 @@ export function initDrawer({ doc, win, api }) {
       Object.assign(els.body.dataset, { refKind: "note", refId: n.ref, refTitle: n.ref });
       els.body.innerHTML = n.html; // server-rendered, like model output: no raw HTML, safe links only
       obsidianUrl = n.obsidian;
+      unchecked(n);
     } catch (e) {
       say("error", String(e.message || e));
     }
@@ -39,5 +62,6 @@ export function initDrawer({ doc, win, api }) {
     e.preventDefault();
     openNote(a.dataset.link);
   });
+  openNote.again = () => { return shown && !els.drawer.hidden ? openNote(...shown) : null; }; // as it is now
   return openNote;
 }

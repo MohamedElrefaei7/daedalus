@@ -179,20 +179,52 @@ def _diff(rel: str, a: str, b: str) -> str:
                                         f"before the agent's write/{rel}", f"now/{rel}"))
 
 
-# What a model is told about such a note ---------------------------------------------------------------------------
+# Whether Mohamed has checked it ----------------------------------------------------------------------------------
 
-def mark(vault: str | None, rel_path: str, text: str | bytes) -> str | None:
-    """★ The line that goes with an agent's note wherever a model reads it: it's as an agent left it, so nobody has
-    checked it. Once Mohamed changes it, or applies a change to it, it's his."""
-    if vault is None or not rel_path.startswith(FOLDERS):
-        return None
+def checked_upto(project: str, rel_path: str) -> str:
+    """The last of the agents' writes to a note that Mohamed had seen when he marked it checked, or ""."""
     with closing(queue.connect()) as con:
-        row = con.execute("SELECT w.role FROM note_writes w JOIN proposals p ON p.id = w.change_id WHERE w.project = ? AND "
-                          "p.rel_path = ? AND p.status = 'applied' AND w.undone_at IS NULL AND w.after_sha256 = ? LIMIT 1",
-                          (vault, rel_path, _sha(text))).fetchone()
-    return None if row is None else (f"Written by an agent ({row[0]}), not checked by Mohamed. It isn't precedent: don't "
-                                     "treat what it says as decided.")
+        return con.execute("SELECT COALESCE(MAX(upto), '') FROM note_checks WHERE project = ? AND rel_path = ?",
+                           (project, rel_path)).fetchone()[0]
 
 
-__all__ = ["DraftInvalid", "MAX_CHARS", "MAX_WRITES", "NoteChanged", "Written", "by_agent", "edit_note", "in_plan", "mark",
-           "undo", "write_note", "writer"]
+def unchecked(project: str, rel_path: str) -> Written | None:
+    """★ The last write by an agent to this note that Mohamed hasn't checked, or None. Whoever wrote the note first, any
+    agent's write makes it unchecked. Only his /checked clears it (``check``): not another agent's edit, nor his own."""
+    with closing(queue.connect()) as con:
+        row = con.execute(
+            f"SELECT {_COLS} FROM note_writes w JOIN proposals p ON p.id = w.change_id WHERE w.project = ? AND p.rel_path = ? "
+            "AND p.status = 'applied' AND w.undone_at IS NULL AND w.change_id > ? ORDER BY w.change_id DESC LIMIT 1",
+            (project, rel_path, checked_upto(project, rel_path))).fetchone()
+    return None if row is None else Written(*row)
+
+
+def check(session: Session, ref: str, seen: str | None = None) -> str:
+    """★ Mohamed's own action: this note, as it is now, is checked. ``seen``: the start of the SHA-256 of the text he was
+    shown; if the note isn't that any more, nothing is marked. A later write by an agent makes it unchecked again."""
+    vault, _, rel = ref.rpartition(":")
+    if (vault or session.active) != session.active:
+        raise ProposalError(f"{ref} is in another vault; switch to it to mark its notes")
+    with write_lock():
+        auth = authorize(session.active_vault / rel, Op.READ, session)
+        last = unchecked(session.active, auth.rel)
+        if last is None:
+            raise ProposalError(f"{session.active}:{auth.rel} has no change by an agent that you haven't checked")
+        if seen is not None and not _sha(auth.path.read_bytes()).startswith(seen):
+            raise ProposalError(f"{session.active}:{auth.rel} has changed since you opened it. Read it again; nothing was marked.")
+        with closing(queue.connect()) as con:
+            con.execute("INSERT INTO note_checks (project, rel_path, upto, sha256, checked_at) VALUES (?, ?, ?, ?, ?)",
+                        (session.active, auth.rel, last.change_id, _sha(auth.path.read_bytes()), activity.now()))
+    return f"{session.active}:{auth.rel}"
+
+
+def mark(vault: str | None, rel_path: str) -> str | None:
+    """★ The line that goes with such a note wherever a model reads it."""
+    if vault is None or not rel_path.startswith(FOLDERS) or (w := unchecked(vault, rel_path)) is None:
+        return None
+    return (f"Written or changed by an agent ({w.role}), not checked by Mohamed. It isn't precedent: don't treat what it "
+            "says as decided.")
+
+
+__all__ = ["DraftInvalid", "MAX_CHARS", "MAX_WRITES", "NoteChanged", "Written", "by_agent", "check", "checked_upto", "edit_note", "in_plan", "mark",
+           "unchecked", "undo", "write_note", "writer"]

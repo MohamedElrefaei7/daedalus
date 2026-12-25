@@ -934,13 +934,20 @@ def written(w: Any) -> str:
     return f"{'Wrote' if w.kind == 'create' else 'Edited'} {note_name(w.rel_path)}: {w.summary}"
 
 
-def note_entry(w: Any) -> dict[str, Any]:
-    """A note an agent wrote, in its window, with Undo."""
+MARK_CHECKED = "Mark as checked"
+
+
+def unchecked(who: str) -> str:
+    return f"{who} wrote or changed this note. You haven't checked it."
+
+
+def note_entry(w: Any, waits: bool) -> dict[str, Any]:
+    """A note an agent wrote, in its window, with Undo. ``waits``: Mohamed hasn't checked the note since."""
     return {"span": f"note-{w.change_id}", "id": 0, "at": w.at, "kind": "write", "label": written(w), "open": False,
             "outcome": "", "verb": "Wrote" if w.kind == "create" else "Edited", "rest": f"{note_name(w.rel_path)}: {w.summary}",
             "doing": f"writing {note_name(w.rel_path)}", "show": "step", "turn": "", "part": "",
             "undo": None if w.undone_at else w.change_id, "ref": None if w.undone_at and w.kind == "create" else f"{w.project}:{w.rel_path}",
-            "lines": [{"cls": "result", "text": "You undid this" if w.undone_at else "Not checked by you"}]}
+            "lines": [{"cls": "result", "text": "You undid this" if w.undone_at else "Not checked by you" if waits else "Checked by you"}]}
 
 
 def held_up(tasks: list[str]) -> str:
@@ -1008,6 +1015,10 @@ def stopped_run(title: str, reason: str | None) -> str:
 def ago(seconds: float) -> str:
     m = int(seconds // 60)
     return "Active just now" if m < 1 else f"Active {plural(m, 'minute')} ago"
+
+
+def not_installed(programs: tuple[str, ...], project: str) -> str:
+    return f"May run {', '.join(programs)}, but {'it isn' if len(programs) == 1 else 'they aren'}'t installed in {project}"
 
 
 def lint_state(errors: int, warnings: int) -> str:

@@ -192,6 +192,8 @@ def agents(session: Session, *, cards: int = 0, questions: tuple[str | None, ...
         held = MOHAMED if asking else next((names.get(e["target"], e["target"]) for e in spans if e["agent"] == r.slug
                                             and e["kind"] == "ask" and e["target_kind"] == "agent"), None)
         now = acts[-1]["label"] if acts else describe.NOTHING
+        if r.missing and not acts:  # ★ said on its card, and it isn't told it can run them (roles.load)
+            now = describe.not_installed(r.missing, project)
         if r.problems:
             state, tone, now = describe.NEEDS_FIXING, "warn", describe.one_line("; ".join(r.problems), 300)
         elif r.slug == ORCHESTRATOR:
@@ -248,4 +250,4 @@ def transcript(session: Session, agent: str, event: int = 0, row: int = 0,
             "earlier": describe.earlier(got["earlier"]), "words": describe.STEP_WORDS,
             "entries": [describe.transcript_entry(*t, turn_of(t[0])) for t in ours],
             "messages": [describe.message_entry(m, agent, names) for m in messages.of_agent(session.active, agent)]
-            + [describe.note_entry(w) for w in wrote] + answers}
+            + [describe.note_entry(w, w.change_id > freenotes.checked_upto(w.project, w.rel_path)) for w in wrote] + answers}

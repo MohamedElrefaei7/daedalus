@@ -329,15 +329,96 @@ SAMPLE_PICK_ROWS_V11 = (
 V12_TABLES = (*V11_TABLES, "INSERT INTO task_stop_reasons VALUES ('integration')",
               "INSERT INTO run_stop_reasons VALUES ('needs_revision')")
 
+# v13 (commit 19), frozen: v12 plus the messages, the items and the notes agents wrote.
+V13_TABLES = (
+    *V12_TABLES,
+    "CREATE TABLE message_kinds (name TEXT PRIMARY KEY) WITHOUT ROWID",
+    "INSERT INTO message_kinds VALUES ('ask'), ('tell')",
+    "CREATE TABLE message_statuses (name TEXT PRIMARY KEY) WITHOUT ROWID",
+    "INSERT INTO message_statuses VALUES ('open'), ('passed'), ('waiting'), ('answered'), ('closed'), ('sent')",
+    "CREATE TABLE basis_kinds (name TEXT PRIMARY KEY) WITHOUT ROWID",
+    "INSERT INTO basis_kinds VALUES ('plan'), ('decision'), ('practice'), ('fact')",
+    "CREATE TABLE item_kinds (name TEXT PRIMARY KEY) WITHOUT ROWID",
+    "INSERT INTO item_kinds VALUES ('decision'), ('practice'), ('merge'), ('checkin')",
+    "CREATE TABLE item_statuses (name TEXT PRIMARY KEY) WITHOUT ROWID",
+    "INSERT INTO item_statuses VALUES ('open'), ('done'), ('gone')",
+    """CREATE TABLE items (
+        id           TEXT PRIMARY KEY,
+        project      TEXT NOT NULL,
+        kind         TEXT NOT NULL REFERENCES item_kinds (name),
+        plan_run     TEXT,
+        task         TEXT,
+        ref          TEXT,          -- a practice's proposal, a merge's plan run, a check-in's prompt
+        summary      TEXT,          -- the orchestrator's words, beside the facts and never instead of them
+        options      TEXT NOT NULL, -- JSON: answers the orchestrator suggests
+        position     INTEGER NOT NULL,
+        status       TEXT NOT NULL REFERENCES item_statuses (name),
+        claude_why   TEXT,          -- saved for Claude, and why
+        suggestion   TEXT,          -- Claude's; never an answer by itself
+        suggested_at TEXT,
+        created_at   TEXT NOT NULL,
+        updated_at   TEXT NOT NULL
+    )""",
+    "CREATE INDEX items_by_project ON items (project, status)",
+    """CREATE TABLE note_writes (        -- a working note an agent wrote without a click (core.freenotes)
+        change_id    TEXT PRIMARY KEY REFERENCES proposals (id),
+        project      TEXT NOT NULL,
+        role         TEXT NOT NULL,
+        run_id       TEXT NOT NULL,     -- what its limit is counted over: a task's run
+        plan_run     TEXT,
+        task         TEXT,
+        after_sha256 TEXT NOT NULL,
+        undone_at    TEXT
+    )""",
+    "CREATE INDEX note_writes_by_run ON note_writes (run_id)",
+    "CREATE TABLE briefs (plan_run TEXT PRIMARY KEY, text TEXT NOT NULL, updated_at TEXT NOT NULL)",
+    """CREATE TABLE messages (
+        id          TEXT PRIMARY KEY,
+        project     TEXT NOT NULL,
+        plan_run    TEXT,
+        run_id      TEXT NOT NULL,     -- the asker's coding-loop run: its budget pays for the answer
+        task        TEXT,
+        attempt     INTEGER NOT NULL,  -- the asker's try
+        origin      TEXT NOT NULL,     -- a wikilink to the plan or goal it came from
+        kind        TEXT NOT NULL REFERENCES message_kinds (name),
+        asker       TEXT NOT NULL,
+        asked       TEXT NOT NULL,
+        text        TEXT NOT NULL,
+        about       TEXT NOT NULL,     -- JSON: the files and notes it names
+        status      TEXT NOT NULL REFERENCES message_statuses (name),
+        passed_why  TEXT,              -- why the one it was sent to didn't answer it
+        answer      TEXT,
+        answered_by TEXT,
+        basis       TEXT,              -- what the answer rests on
+        basis_kind  TEXT REFERENCES basis_kinds (name),
+        item        TEXT REFERENCES items (id),  -- the one Mohamed has it in
+        corrected   TEXT,              -- a wikilink to the decision that corrects the answer
+        cost_usd    REAL NOT NULL,     -- the answering calls
+        seen        INTEGER NOT NULL CHECK (seen IN (0, 1)),
+        created_at  TEXT NOT NULL,
+        updated_at  TEXT NOT NULL,
+        CHECK ((status = 'answered') = (answer IS NOT NULL))
+    )""",
+    "CREATE INDEX messages_by_project ON messages (project, id)",
+    "CREATE INDEX messages_by_run ON messages (run_id, attempt)",
+)
+SAMPLE_MESSAGE_ROWS_V13 = (
+    "INSERT INTO items VALUES ('i1', 'alpha', 'decision', NULL, 't1', NULL, 'Which one?', '[]', 1, 'open', NULL, NULL, NULL, 'x', 'x')",
+    "INSERT INTO briefs VALUES ('r1', 'Going well.', 'x')",
+    "INSERT INTO messages VALUES ('m1', 'alpha', NULL, 'run', 't1', 1, '[[g]]', 'ask', 'tests', 'orchestrator', 'What?', '[]', "
+    "'waiting', NULL, NULL, NULL, NULL, NULL, 'i1', NULL, 0.0, 0, 'x', 'x')",
+)
+
 DDL = {3: (V3_PROPOSALS, *CHANGESETS, INDEX), 4: (V4_PROPOSALS, *CHANGESETS, INDEX),
        5: (V4_PROPOSALS, *CHANGESETS, INDEX, *V5_PLAN_RUNS), 6: (V4_PROPOSALS, *CHANGESETS, INDEX, *V6_PLAN_RUNS),
        7: (V4_PROPOSALS, *CHANGESETS, INDEX, *V7_PLAN_RUNS), 8: V8_TABLES, 9: V9_TABLES, 10: V10_TABLES,
-       11: V11_TABLES, 12: V12_TABLES}
+       11: V11_TABLES, 12: V12_TABLES, 13: V13_TABLES}
 SAMPLE_ROWS = {5: SAMPLE_PLAN_ROWS, 6: SAMPLE_PLAN_ROWS_V6, 7: SAMPLE_PLAN_ROWS_V7, 8: SAMPLE_PLAN_ROWS_V7,
                9: (*SAMPLE_PLAN_ROWS_V7, *SAMPLE_CONTEXT_ROWS_V9),
                10: (*SAMPLE_PLAN_ROWS_V7, *SAMPLE_CONTEXT_ROWS_V10),
                11: (*SAMPLE_PLAN_ROWS_V7, *SAMPLE_CONTEXT_ROWS_V10, *SAMPLE_PICK_ROWS_V11)}
 SAMPLE_ROWS[12] = SAMPLE_ROWS[11]
+SAMPLE_ROWS[13] = (*SAMPLE_ROWS[12], *SAMPLE_MESSAGE_ROWS_V13)
 
 COLUMNS = ("id", "vault", "rel_path", "kind", "content", "base_sha256", "base_content", "source", "summary",
            "created_at", "updated_at", "status", "status_reason", "commit_sha", "target_path", "repo_path",

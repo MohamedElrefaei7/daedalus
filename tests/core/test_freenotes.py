@@ -203,7 +203,7 @@ def test_six_notes_a_task_and_eight_thousand_characters_a_note(w) -> None:
     write(w, "logs/n6.md", "# A log\n", replace(PLACE, run_id="run-2"))  # another task has its own
 
 
-def test_a_model_is_told_nobody_checked_it_until_mohamed_changes_it(w) -> None:
+def test_a_model_is_told_nobody_checked_it(w) -> None:
     write(w)
     read = toolset.read_note(w.session, "rows")
     assert next(iter(read)) == "unchecked" and "not checked by Mohamed" in read["unchecked"]
@@ -211,10 +211,49 @@ def test_a_model_is_told_nobody_checked_it_until_mohamed_changes_it(w) -> None:
     context.add(claude, ["rows"])
     assert "not checked by Mohamed" in str(toolset.read_context(claude, context.Reader()))
     assert any("not checked by Mohamed" in str(h) for h in toolset.search(w.session, "reading")["hits"])
-    path = w.alpha / "concepts/rows.md"
-    path.write_text(path.read_text() + "\nChecked.\n")
-    assert "unchecked" not in toolset.read_note(w.session, "rows")
 
+
+def unchecked(w, ref="rows") -> bool:
+    return "unchecked" in toolset.read_note(w.session, ref)
+
+
+def test_only_mohamed_clears_the_mark(w) -> None:
+    """Break 21.0/1 target: not another agent's edit, not his own in Obsidian. A later agent's edit brings it back."""
+    write(w)
+    edit(w, "One row per reading.", "One row for each reading.", "concepts/rows.md", replace(PLACE, asker="tests", run_id="run-2"))
+    assert unchecked(w), "another agent's edit cleared the mark"
+    path = w.alpha / "concepts/rows.md"
+    path.write_text(path.read_text() + "\nHis line.\n")
+    assert unchecked(w), "his own edit cleared the mark"
+    freenotes.check(w.session, "alpha:concepts/rows.md")
+    assert not unchecked(w)
+    git_commit_all(w.alpha_repo)
+    edit(w, "One row for each reading.", "One row, one reading.", "concepts/rows.md")
+    assert unchecked(w), "an agent changed it after he checked it, and nothing says so"
+
+
+def test_an_agents_edit_marks_a_note_he_wrote(w) -> None:
+    assert not unchecked(w, "operands")
+    made = edit(w)
+    assert unchecked(w, "operands"), "an agent changed his note, and nothing says so"
+    freenotes.undo(w.session, made.change_id)
+    assert not unchecked(w, "operands")
+
+
+def test_he_checks_what_he_was_shown(w) -> None:
+    import hashlib
+
+    write(w)
+    path = w.alpha / "concepts/rows.md"
+    seen = hashlib.sha256(path.read_bytes()).hexdigest()[:12]
+    edit(w, "One row per reading.", "One row for each reading.", "concepts/rows.md")
+    with pytest.raises(ProposalError, match="changed since you opened it"):
+        freenotes.check(w.session, "alpha:concepts/rows.md", seen)
+    assert unchecked(w)
+    with pytest.raises(ProposalError, match="no change by an agent"):
+        freenotes.check(w.session, "alpha:decisions/storage-engine.md")
+    with pytest.raises(ProposalError, match="another vault"):
+        freenotes.check(w.session, "shared:practices/x.md")
 
 def test_a_write_that_died_before_it_landed_waits_for_nobody(w, monkeypatch) -> None:
     def die(*_a):

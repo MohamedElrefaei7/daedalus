@@ -24,6 +24,7 @@ import hashlib
 import os
 import shutil
 from pathlib import Path
+from typing import Iterable
 
 from .errors import VenvError
 from .exec import Executor
@@ -73,6 +74,18 @@ def ensure_venv(project: str, repo: str | os.PathLike[str], executor: Executor) 
             raise VenvError(f"building the {project} venv from uv.lock {why}:\n{done.stderr_tail[-4000:]}")
         (path / READY).write_text(lock_hash(repo) + "\n")
     return path
+
+
+def not_installed(project: str, repo: str | os.PathLike[str], programs: Iterable[str]) -> list[str]:
+    """Which of these the project's environment doesn't have (rule 7 runs nothing from anywhere else). ★ Nothing is built
+    here: before the environment for the current uv.lock exists, there's nothing to say, and the list is empty."""
+    try:
+        path = venv_path(project, repo)
+    except (VenvError, OSError):
+        return []
+    if not (path / READY).is_file():
+        return []
+    return sorted(p for p in programs if not os.access(path / "bin" / p, os.X_OK))
 
 
 def base_python_prefix(venv: Path) -> Path | None:

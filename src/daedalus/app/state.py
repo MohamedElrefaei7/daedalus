@@ -19,6 +19,9 @@ from daedalus.core.apply import apply, diff, is_plan_proposal, reject
 from daedalus.core.policy import PolicyError
 from daedalus.core.session import Session
 from daedalus.core.state import set_active
+from daedalus.sandbox import venv as venvs
+from daedalus.sandbox.errors import SandboxError
+from daedalus.sandbox.exec import spawn
 from daedalus.terminal import loop as goal_loop
 from daedalus.terminal import asking, closing, obsidian, planrun, prompts
 from daedalus.terminal.agent import Agent
@@ -349,6 +352,22 @@ class App:
                 except (PolicyError, queue.ProposalError) as e:
                     self.say(f"error: {e}", "red")
                 break
+
+    def check_commands(self) -> None:
+        """Before a plan is approved (commit 21): the project's environment, built now if it never was, so a command an
+        agent may run but the project doesn't have is said before anything is decided, not when the plan starts."""
+        repo = self.session.active_repo
+        if not (repo / "uv.lock").is_file():
+            return  # /run says what to do about that
+        try:
+            if not (venvs.venv_path(self.session.active, repo) / venvs.READY).is_file():
+                self.say(f"Installing {self.session.active}'s dependencies from uv.lock, once …", "dim")
+                venvs.ensure_venv(self.session.active, repo, spawn)
+        except SandboxError as e:
+            self.say(f"The project's environment couldn't be built, so what the agents may run isn't checked: {e}", "yellow")
+            return
+        for line in roles.missing(self.session):
+            self.say(f"⚠ {line}, so agents work without it.", "yellow")
 
     def run_plan(self, plan_ref: str) -> None:
         if self.coding is not None:

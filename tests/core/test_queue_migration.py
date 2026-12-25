@@ -437,6 +437,7 @@ def v10(state_root, monkeypatch):
 V13_OBJECTS = {"messages", "message_kinds", "message_statuses", "messages_by_project", "messages_by_run",
                "items", "item_kinds", "item_statuses", "items_by_project", "briefs", "basis_kinds",
                "note_writes", "note_writes_by_run"}
+V14_OBJECTS = {"note_checks", "note_checks_by_note"}
 PICK_TABLES = ("context_reasons", "context_picks", "context_pick_statuses")
 
 
@@ -449,7 +450,7 @@ def test_v10_to_v11_adds_the_picker_tables_and_keeps_every_row(v10) -> None:
         statuses = [r[0] for r in con.execute("SELECT name FROM context_pick_statuses ORDER BY name")]
     after = all_table_sql(v10)
     assert {k: v for k, v in after.items() if k in ddl} == ddl, "no table changes"
-    assert set(after) - set(ddl) == {*PICK_TABLES, "context_picks_by_project", *V13_OBJECTS}
+    assert set(after) - set(ddl) == {*PICK_TABLES, "context_picks_by_project", *V13_OBJECTS, *V14_OBJECTS}
     assert statuses == sorted(queue.PICK_STATUSES)
     assert _context_rows(v10) == ctx_before and _plan_rows(v10) == plan_before
     assert dump(v10) == {**before, "user_version": queue.SCHEMA_VERSION}
@@ -498,7 +499,7 @@ def test_v11_to_v12_adds_two_stop_reasons_and_changes_no_table(v11) -> None:
         assert con.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         assert con.execute("SELECT COUNT(*) FROM task_stop_reasons WHERE name = 'integration'").fetchone()[0] == 1
         assert con.execute("SELECT COUNT(*) FROM run_stop_reasons WHERE name = 'needs_revision'").fetchone()[0] == 1
-    assert {k: v for k, v in all_table_sql(v11).items() if k not in V13_OBJECTS} == ddl
+    assert {k: v for k, v in all_table_sql(v11).items() if k not in V13_OBJECTS | V14_OBJECTS} == ddl
     assert (_plan_rows(v11), _context_rows(v11), _picks(v11)) == (plan_before, ctx_before, picks)
     assert dump(v11) == {**before, "user_version": queue.SCHEMA_VERSION}
 
@@ -535,7 +536,7 @@ def test_v12_to_v13_adds_the_messages_and_keeps_every_row(v12) -> None:
         assert con.execute("PRAGMA foreign_key_check").fetchall() == []
         assert con.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
     after = all_table_sql(v12)
-    assert {k: v for k, v in after.items() if k in ddl} == ddl and set(after) - set(ddl) == V13_OBJECTS
+    assert {k: v for k, v in after.items() if k in ddl} == ddl and set(after) - set(ddl) == V13_OBJECTS | V14_OBJECTS
     assert (_plan_rows(v12), _context_rows(v12), _picks(v12)) == rows
     assert dump(v12) == {**before, "user_version": queue.SCHEMA_VERSION}
 
@@ -555,3 +556,51 @@ def test_a_failed_v13_migration_leaves_the_file_at_v12(v12, monkeypatch) -> None
         queue.connect()
     monkeypatch.setattr(queue.sqlite3, "connect", real_connect)
     assert dump(v12) == before and all_table_sql(v12) == ddl
+
+
+# v13 → v14 (commit 21): Mark as checked. A table added, nothing rebuilt. --------------------------------------------
+
+@pytest.fixture
+def v13(state_root, monkeypatch):
+    monkeypatch.setattr(queue, "_reconciling", True)
+    build_queue(queue.queue_path(), 13, proposals=sample_proposals((*V3_STATUSES, "superseded")), extra_sql=(
+        "INSERT INTO note_writes SELECT id, 'alpha', 'backend', 'run', NULL, 't1', 'abc', NULL FROM proposals LIMIT 1",))
+    return queue.queue_path()
+
+
+def _messages(path):
+    con = sqlite3.connect(path)
+    try:
+        return [con.execute(f"SELECT * FROM {t}").fetchall() for t in ("items", "briefs", "messages", "note_writes")]
+    finally:
+        con.close()
+
+
+def test_v13_to_v14_adds_the_checks_and_keeps_every_row(v13) -> None:
+    before, ddl = dump(v13), all_table_sql(v13)
+    rows = (_plan_rows(v13), _context_rows(v13), _picks(v13), _messages(v13))
+    assert all(_messages(v13))
+    with queue.connect() as con:
+        assert con.execute("PRAGMA foreign_key_check").fetchall() == []
+        assert con.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+    after = all_table_sql(v13)
+    assert {k: v for k, v in after.items() if k in ddl} == ddl and set(after) - set(ddl) == V14_OBJECTS
+    assert (_plan_rows(v13), _context_rows(v13), _picks(v13), _messages(v13)) == rows
+    assert dump(v13) == {**before, "user_version": queue.SCHEMA_VERSION}
+
+
+def test_a_failed_v14_migration_leaves_the_file_at_v13(v13, monkeypatch) -> None:
+    before, ddl = dump(v13), all_table_sql(v13)
+    real_connect = sqlite3.connect
+
+    class _Fails(sqlite3.Connection):
+        def execute(self, sql, *args):
+            if sql.strip().startswith("CREATE INDEX note_checks_by_note"):
+                raise sqlite3.OperationalError("injected: disk I/O error")
+            return super().execute(sql, *args)
+
+    monkeypatch.setattr(queue.sqlite3, "connect", lambda *a, **k: real_connect(*a, factory=_Fails, **k))
+    with pytest.raises(sqlite3.OperationalError, match="injected"):
+        queue.connect()
+    monkeypatch.setattr(queue.sqlite3, "connect", real_connect)
+    assert dump(v13) == before and all_table_sql(v13) == ddl

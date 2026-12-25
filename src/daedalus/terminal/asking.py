@@ -90,7 +90,7 @@ def named(session: Session, about: tuple[str, ...]) -> str:
             if messages.is_note(ref):
                 _, (note, _errors) = tools.open_note(session, ref, strict=False)
                 vault, _, rel = ref.partition(":")
-                said = freenotes.mark(vault, rel, note.path.read_bytes())
+                said = freenotes.mark(vault, rel)
                 text = (f"[{said}]\n" if said else "") + note.body
             else:
                 text = tools.read_code(session, ref).text

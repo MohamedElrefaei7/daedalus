@@ -14,9 +14,10 @@ from core_conftest import git, write_note
 from fakes import reply_chunks
 from test_loop import ASK, UI, Runner, lessons_reply, plain, proj, pytest_out, turn  # noqa: F401
 
-from daedalus.core import accept, goals, planruns, plans, queue, worktree
+from daedalus.core import accept, goals, planruns, plans, queue, roles, worktree
 from daedalus.core.goals import GoalError
 from daedalus.core.planruns import RunError
+from daedalus.sandbox import venv
 from daedalus.terminal import ledger, loop, planrun
 from daedalus.terminal.config import Config
 
@@ -174,23 +175,60 @@ def test_a_red_test_that_already_passes_stops_with_preflight(proj, fake) -> None
     assert len(runner.calls) == 1
 
 
-@pytest.mark.parametrize("change, words", [
-    ({"protected": ["tests/test_nope.py"]}, None),
-    ({"done_when": "ruff check"}, "rule 7"),
-])
-def test_preflight_stops(proj, fake, change, words) -> None:
-    if "protected" in change:  # protected on main when approved, gone by the time the branch is made
-        (proj.alpha_repo / "tests" / "test_nope.py").write_text("def test_nope():\n    pass\n")
-        make_plan(proj, task("t1", **change))
-        git(proj.alpha_repo, "rm", "-q", "tests/test_nope.py")
-        git(proj.alpha_repo, "commit", "-q", "-m", "drop test_nope")
-        words = "doesn't exist on agent/plan-mathx-v1"
-    else:
-        make_plan(proj, task("t1", **change))
+def test_preflight_stops_when_a_protected_path_is_gone(proj, fake) -> None:
+    (proj.alpha_repo / "tests" / "test_nope.py").write_text("def test_nope():\n    pass\n")
+    make_plan(proj, task("t1", protected=["tests/test_nope.py"]))  # there when approved, gone when the branch is made
+    git(proj.alpha_repo, "rm", "-q", "tests/test_nope.py")
+    git(proj.alpha_repo, "commit", "-q", "-m", "drop test_nope")
+    words = "doesn't exist on agent/plan-mathx-v1"
     run = runner_for(proj, fake, UI(), Runner()).run("mathx")
     t1 = planruns.task(run.id, "t1")
     assert (t1.status, t1.stop_reason) == ("failed", "preflight") and words in t1.text, t1.text
     assert fake.bodies() == []
+
+
+# Commands that aren't installed (commit 21) ---------------------------------------------------------
+
+def _installed(w, on: bool) -> None:
+    ruff = venv.venv_path("alpha", w.alpha_repo) / "bin" / "ruff"
+    ruff.unlink(missing_ok=True)
+    if on:
+        ruff.write_text("#!/bin/sh\n")
+        ruff.chmod(0o755)
+
+
+def test_a_command_that_isnt_installed_is_never_offered(proj, fake) -> None:
+    """Break 21.0/2 target: daedalus.toml and the role's note allow ruff, and the project doesn't have it."""
+    make_plan(proj, task("t1", max_iterations=1))
+    fake.responses += [*turn(done="nothing")]
+    ui = UI()
+    runner_for(proj, fake, ui, Runner(RED, RED, RED)).run("mathx")
+    told = fake.bodies()[0]["messages"][0]["content"]
+    assert "You may run: pytest\n" in told, "the agent was told it can run ruff"
+    assert "ruff is allowed for backend but isn't installed in alpha" in "\n".join(ui.said)
+    (backend,) = [r for r in roles.load(plain(proj)) if r.slug == "backend"]
+    assert (backend.can_run, backend.missing) == (("pytest",), ("ruff",))
+    assert all("ruff" not in r["can_run"] for r in roles.summary(plain(proj)))
+    _installed(proj, True)
+    assert "ruff" in roles.get(plain(proj), "backend").can_run and roles.missing(plain(proj)) == []
+
+
+def test_a_check_that_isnt_installed_refuses_the_plan_at_every_step(proj, fake) -> None:
+    said = "ruff is allowed for backend but isn't installed in alpha"
+    with pytest.raises(plans.PlanInvalid, match=said):
+        make_plan(proj, task("t1", done_when="ruff check"))
+    (proj.alpha_repo / "more.txt").write_text("x\n")  # make_plan commits
+    _installed(proj, True)
+    p = make_plan(proj, task("t1", done_when="ruff check"), approve=False)
+    _installed(proj, False)
+    with pytest.raises(plans.PlanInvalid, match=said):
+        plans.approve_plan(plain(proj), p.id, session_cap_usd=1.0)
+    _installed(proj, True)
+    plans.approve_plan(plain(proj), p.id, session_cap_usd=1.0)
+    _installed(proj, False)
+    with pytest.raises(RunError, match="isn't installed in alpha.*Nothing was started"):
+        runner_for(proj, fake, UI(), Runner()).run("mathx")
+    assert not worktree.records("alpha") and fake.bodies() == []
 
 
 def test_a_task_too_big_for_todays_room_stops_with_daily_cap(proj, fake) -> None:

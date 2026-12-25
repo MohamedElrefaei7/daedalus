@@ -52,6 +52,7 @@ HELP = """\
 /correct <id> <text>   correct an answer given without you: it becomes a decision, and the agent is told
 /claude <id>           save an agent's question for Claude, who can suggest an answer
 /undo <id>             take back one note an agent wrote
+/checked <note>        mark a note an agent wrote or changed as checked by you
 /promote <note> [dir]  accept an inbox draft into the folder its type maps to (e.g. components/)
 /wt new <slug>         a git worktree for the agent, on branch agent/<slug>, from your checkout's HEAD
 /wt list               worktrees: branch, commits ahead, uncommitted changes
@@ -368,6 +369,15 @@ def undo(app: App, a: Args) -> None:
         app.plain(e.diff)
         raise
     app.plain(f"undid {w.role}'s write to {w.rel_path} in commit {sha[:7]}")
+
+
+@command("/checked")
+def checked(app: App, a: Args) -> None:
+    """★ Mohamed's (commit 21): the only thing that clears "not checked by Mohamed"."""
+    words = a.words
+    if not 1 <= len(words) <= 2:
+        raise ValueError("usage: /checked <note>")
+    app.plain(f"{freenotes.check(app.session, *words)} is marked as checked by you, until an agent changes it")
 
 
 @command("/promote")
@@ -924,6 +934,7 @@ def approve(app: App, a: Args) -> None:
 
 def approve_plan(app: App, change_id: str) -> None:
     """/approve on a plan: re-check it, show the decisions again, and write nothing without an explicit y."""
+    app.check_commands()
     try:
         prep = plans.prepare_approval(app.session, change_id, session_cap_usd=app.cfg.session_cap_usd)
     except plans.PlanInvalid as e:

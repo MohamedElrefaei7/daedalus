@@ -786,7 +786,7 @@ def _unchecked(item: Item) -> str | None:
     from . import freenotes
 
     vault, _, rel = item.path.partition(":")
-    return freenotes.mark(vault, rel, item.text) if item.kind == "note" else None
+    return freenotes.mark(vault, rel) if item.kind == "note" else None
 
 
 def read_context(session: Session, reader: Reader) -> dict[str, Any]:
