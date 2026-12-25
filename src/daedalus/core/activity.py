@@ -70,7 +70,7 @@ ACTIONS: dict[str, str] = {
     "ask_user": "ask", "card": "ask", "ask": "ask", "tell": "ask", "waiting": "ask", "reply": "answer", "escalate": "ask",
     "save_for_claude": "ask", "read_messages": "read", "brief": "state", "summarize": "state", "order": "state", "open_questions": "read", "suggest_answer": "ask",
     "run": "run", "lint": "lint", "say": "say",
-    "get_scope": "state", "act": "state", "report_already_satisfied": "state", "failed_call": "state",
+    "get_scope": "state", "act": "state", "report_already_satisfied": "state", "failed_call": "state", "event_turn": "state",
 }
 
 _SCHEMA = f"""
@@ -698,6 +698,17 @@ def transcript(project: str, agent: str, event: int = 0, row: int = 0, limit: in
             out["row"] = max(out["row"], 0, *(i for i, _, _ in said))
         out["actions"].sort(key=lambda a: a[0]["id"])
     return out
+
+
+def spans_labelled(project: str, agent: str, label: str, limit: int = 200) -> list[dict[str, Any]]:
+    """The newest actions of ``agent`` with this label, as ``{span, start, end}``: where each begins and ends in the feed."""
+    with _reading() as con:
+        if con is None:
+            return []
+        return [{"span": s, "start": a, "end": b} for s, a, b in con.execute(
+            "SELECT s.span, s.id, e.id FROM events s LEFT JOIN events e ON e.span = s.span AND e.phase = 'end' "
+            "WHERE s.project = ? AND s.agent = ? AND s.phase = 'start' AND s.label = ? ORDER BY s.id DESC LIMIT ?",
+            (project, agent, label, limit))]
 
 
 def open_spans(project: str) -> list[dict[str, Any]]:

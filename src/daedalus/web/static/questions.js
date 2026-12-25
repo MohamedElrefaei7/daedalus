@@ -1,5 +1,5 @@
 // The open questions in the orchestrator's window (commit 18c): several agents may be waiting at once, so each is its
-// own box, keyed by the server's id. ★ A box answers only its own question. Its words are the server's, as text.
+// own card in the Decisions panel, keyed by the server's id. ★ A box answers only its own question. Its words are the server's, as text.
 import { choiceButtons } from "./runs.js";
 
 function el(doc, tag, cls, text) {
@@ -15,8 +15,7 @@ export function createQuestions(doc, send) {
   function add(m) {
     close(m.id);
     const box = el(doc, "div", "question");
-    box.append(el(doc, "div", "card-heading", m.heading),
-      ...m.facts.map((f) => el(doc, "div", f.includes("\n") ? "fact mono" : "fact", f)));
+    box.append(...m.facts.map((f) => el(doc, "div", f.includes("\n") ? "fact mono" : "fact", f)));
     const row = el(doc, "div", "choices");
     const controls = [];
     const button = (label, value) => {
@@ -37,7 +36,7 @@ export function createQuestions(doc, send) {
       button("OK", () => input.value);
     }
     box.append(row);
-    open.set(m.id, { box, controls });
+    open.set(m.id, { box, controls, heading: m.heading });
     return box;
   }
 
@@ -51,6 +50,7 @@ export function createQuestions(doc, send) {
 
   return {
     add, close,
+    list: () => [...open].map(([id, v]) => ({ id: `q-${id}`, small: "Waiting for your answer", title: v.heading, body: v.box })),
     count: () => open.size,
     setEnabled(on) { for (const v of open.values()) for (const c of v.controls) c.disabled = !on; },
   };

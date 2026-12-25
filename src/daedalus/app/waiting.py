@@ -61,7 +61,8 @@ def _decision(session: Session, i: Item, names: dict[str, str]) -> dict[str, Any
     # ★ What Claude says is its suggestion, labelled so. Only Mohamed's click makes it the answer.
     buttons = [_button("Use Claude's answer", "answer", id=i.id, text=i.suggestion)] if i.suggestion else \
         [] if i.claude_why else [_button("Ask Claude", "ask_claude", id=i.id)]
-    return {"heading": describe.decision_heading(who), "facts": facts, "options": list(i.options), "field": True,
+    return {"heading": describe.question_title([m.text for m in asked]) if asked else describe.decision_heading(who),
+            "source": describe.asked_by(who), "whole": len(asked), "facts": facts, "options": list(i.options), "field": True,
             "buttons": buttons, "claude": i.suggestion or "",
             "claude_note": describe.CLAUDE_ASKED if i.claude_why and not i.suggestion else ""}
 
@@ -76,7 +77,8 @@ def _practice(session: Session, i: Item, names: dict[str, str]) -> dict[str, Any
     fm = notes.load_frontmatter(raw or "")[0]
     run = planruns.get(i.plan_run) if i.plan_run else None
     where = f"the plan {run.slug}-v{run.version}, {i.task}" if run is not None else "a goal"
-    return {"heading": describe.PRACTICE_HEADING, "options": [], "field": False,
+    title = next((ln[2:].strip() for ln in body.splitlines() if ln.startswith("# ")), describe.PRACTICE_HEADING)
+    return {"heading": title, "source": f"From {where}", "options": [], "field": False,
             "facts": describe.practice_facts(where, next(iter(fm.get("project_refs") or []), None),
                                              list(fm.get("applies_to") or []), body),
             "buttons": [_button("Keep it", "promote", id=p.id),
@@ -89,11 +91,20 @@ def _stat(repo: Path, branch: str, _updated: str) -> str:
     return done.stdout.rstrip() if done.returncode == 0 else f"can't be read: {done.stderr.strip()[:200]}"
 
 
+def plan_title(session: Session, run: planruns.PlanRun) -> str:
+    from . import orchestrator
+
+    try:
+        return orchestrator.plan_view(session, run).title
+    except (OSError, ValueError):
+        return f"{run.slug}-v{run.version}"  # its note is gone; the run isn't
+
+
 def _merge(session: Session, i: Item, names: dict[str, str]) -> dict[str, Any]:
     run = planruns.get(i.ref)
     written = [w.rel_path for w in freenotes.in_plan(run.id) if not w.undone_at]
     answered = sum(m.plan_run == run.id for m in messages.without_mohamed(session.active))
-    return {"heading": describe.MERGE_HEADING.format(plan=f"{run.slug}-v{run.version}"), "options": [], "field": False,
+    return {"heading": describe.merge_title(plan_title(session, run)), "source": f"Plan {run.slug}-v{run.version}", "options": [], "field": False,
             "facts": describe.merge_facts(planruns.tasks(run.id), run.stop_text,
                                           _stat(session.active_repo, run.branch, run.updated_at),
                                           list(dict.fromkeys(written)), answered),
@@ -106,7 +117,7 @@ VIEWS = {items.DECISION: _decision, items.PRACTICE: _practice, items.MERGE: _mer
 def _checkin(i: Item, prompts: dict[str, Any]) -> dict[str, Any]:
     """The loop's own question, exactly as it was asked: its facts, and its choices, answered by its id."""
     q = prompts[i.ref]
-    return {"heading": q.heading, "facts": list(q.facts), "options": [], "field": False, "buttons": [],
+    return {"heading": q.heading, "source": f"From {i.task}" if i.task else "", "facts": list(q.facts), "options": [], "field": False, "buttons": [],
             "confirm": {"id": q.id, "panel": q.panel, "choices": list(q.choices)}}
 
 
@@ -133,9 +144,11 @@ def mergeable(run: planruns.PlanRun) -> bool:
 
 def view(session: Session, i: Item, names: dict[str, str], prompts: dict[str, Any]) -> dict[str, Any]:
     late = _age(i.created_at) > SUMMARY_S
+    v = _checkin(i, prompts) if i.kind == items.CHECKIN else VIEWS[i.kind](session, i, names)
+    short, more = describe.short_facts(v["facts"], v.pop("whole", 0))
     return {"id": i.id, "kind": i.kind, "label": describe.KIND_LABELS[i.kind], "summary": i.summary or "",
             "summary_note": "" if i.summary else describe.SUMMARY_NONE if late else describe.SUMMARY_WRITING,
-            **(_checkin(i, prompts) if i.kind == items.CHECKIN else VIEWS[i.kind](session, i, names))}
+            **v, "short": short, "more": more}
 
 
 def _names(session: Session) -> dict[str, str]:

@@ -1,20 +1,15 @@
-// What waits for Mohamed, and what was answered without him (commit 19b), in the orchestrator's window. ★ An item shows
-// the orchestrator's summary and the server's facts side by side, each labelled, and the facts are always whole. The server
-// sends every word and every button; it's all text here. A box is changed in place, so what he's typing stays.
+// What waits for Mohamed, and what was answered without him (commit 19b; the cards' layout is 20.0's), as the bodies of
+// the Decisions panel's cards. ★ An open card always shows the orchestrator's summary and the server's facts, each
+// labelled, and says how many lines of the facts it isn't showing. The server sends every word and every button, and it's
+// all text here. ★ A button carries its item's id, never its place. A body is changed in place, so what he types stays.
+import { button, el } from "./dom.js";
 import { choiceButtons } from "./runs.js";
-
-function el(doc, tag, cls, text) {
-  const e = doc.createElement(tag);
-  if (cls) e.className = cls;
-  if (text !== undefined) e.textContent = text;
-  return e;
-}
 
 // One field and its button: the words go with the server's id, on a real click or Enter only.
 function form(doc, { label, hint, submit }) {
-  const row = el(doc, "form", "choices");
+  const row = el(doc, "form", "own");
   const input = el(doc, "input");
-  const ok = el(doc, "button", "", label);
+  const ok = el(doc, "button", "btn", label);
   input.type = "text";
   input.setAttribute("aria-label", hint);
   input.placeholder = hint;
@@ -27,109 +22,114 @@ function form(doc, { label, hint, submit }) {
   return { row, controls: [input, ok] };
 }
 
-// act(name, args): a command of Mohamed's, through the server. confirm(id, answer): his answer to a check-in, by its id.
-export function createItems(doc, box, act, confirm = () => {}) {
-  const open = new Map(); // id -> {node, parts, controls, shown}
+// act(name, args, item): a command of Mohamed's, through the server. confirm(id, answer): his answer to a check-in.
+export function createItems(doc, act, confirm = () => {}) {
+  const open = new Map(); // id -> {body, parts, fixed, controls, shown, all, busy}
   let enabled = false;
 
   function build(item) {
-    const node = el(doc, "div", "item");
-    const kind = el(doc, "div", "item-kind", item.label);
-    const heading = el(doc, "div", "card-heading");
+    const body = el(doc, "div", "item");
     const says = el(doc, "div", "item-says");
     const facts = el(doc, "div", "item-facts");
     const claude = el(doc, "div", "item-claude");
     const choices = el(doc, "div", "choices");
-    node.append(kind, heading, says, facts, claude, choices);
-    const own = item.field ? form(doc, { label: "Answer", hint: "Your own answer", submit: (text) => act("answer", { id: item.id, text }) }) : null;
-    if (own) node.append(own.row);
-    return { node, parts: { heading, says, facts, claude, choices }, fixed: own ? own.controls : [], controls: [], shown: "" };
+    const told = el(doc, "div", "item-told");
+    body.append(says, facts, claude, choices);
+    const own = item.field ? form(doc, { label: "Send", hint: "Or write your own answer",
+      submit: (text) => go(item.id, () => act("answer", { id: item.id, text }, item.id)) }) : null;
+    if (own) body.append(own.row);
+    body.append(told);
+    return { body, parts: { says, facts, claude, choices, told }, fixed: own ? own.controls : [], controls: [], shown: "", all: false, busy: false };
+  }
+
+  const able = (v) => { for (const c of v.controls) c.disabled = !enabled || v.busy; };
+
+  function go(id, run) { // one answer at a time: the buttons wait until the server has said how it went
+    const v = open.get(id);
+    v.busy = true;
+    v.parts.told.textContent = "";
+    able(v);
+    run();
+  }
+
+  function showFacts(v, item) {
+    const whole = v.all || !item.more;
+    const lines = (whole ? item.facts : item.short).map((f) => el(doc, "li", f.includes("\n") ? "fact mono" : "fact", f));
+    const list = el(doc, "ul", "facts");
+    list.append(...lines);
+    v.parts.facts.replaceChildren(el(doc, "h4", "", "From the records"), list, ...(whole ? [] : [button(doc, item.more, "linkish", () => { // ★ how many
+      v.all = true;
+      showFacts(v, item);
+    })]));
   }
 
   function fill(v, item) {
     const text = JSON.stringify(item);
     if (text === v.shown) return;
     v.shown = text;
-    const { heading, says, facts, claude, choices } = v.parts;
-    heading.textContent = item.heading;
-    says.replaceChildren(el(doc, "div", "item-part", "The orchestrator's summary"),
+    v.busy = false;
+    const { says, claude, choices } = v.parts;
+    says.replaceChildren(el(doc, "h4", "", "Orchestrator's summary"),
       el(doc, "div", item.summary ? "said" : "dim", item.summary || item.summary_note));
-    facts.replaceChildren(el(doc, "div", "item-part", "From the records"),
-      ...item.facts.map((f) => el(doc, "div", f.includes("\n") ? "fact mono" : "fact", f)));
-    claude.replaceChildren(...(item.claude ? [el(doc, "div", "item-part", "Claude suggests"), el(doc, "div", "said", item.claude)] : []),
+    showFacts(v, item);
+    claude.replaceChildren(...(item.claude ? [el(doc, "h4", "", "Claude suggests"), el(doc, "div", "said", item.claude)] : []),
       ...(item.claude_note ? [el(doc, "div", "dim", item.claude_note)] : []));
-    const pressed = (label, go) => {
-      const b = el(doc, "button", "", label);
-      b.type = "button";
-      b.addEventListener("click", (e) => { if (e.isTrusted) go(); }); // ★ only a real click
-      return b;
-    };
-    const button = (label, name, args) => pressed(label, () => act(name, args));
-    const made = [...item.options.map((o) => button(o, "answer", { id: item.id, text: o })),
-      ...item.buttons.map((b) => button(b.label, b.name, b.args)),
+    const press = (label, name, args) => button(doc, label, "btn", () => go(item.id, () => act(name, args, item.id)));
+    const made = [...item.options.map((o) => press(o, "answer", { id: item.id, text: o })),
+      ...item.buttons.map((b) => press(b.label, b.name, b.args)),
       ...(item.confirm ? choiceButtons(item.confirm.panel, item.confirm.choices) : []) // ★ exactly the check-in's choices
-        .map((c) => pressed(c.label, () => confirm(item.confirm.id, c.value)))];
+        .map((c) => button(doc, c.label, "btn", () => confirm(item.confirm.id, c.value)))];
+    if (made.length) made[0].className = "btn go";
     choices.replaceChildren(...made);
     v.controls = [...made, ...v.fixed];
-    for (const c of v.controls) c.disabled = !enabled;
+    able(v);
   }
 
   return {
-    update(items) { // the server's list, in its order
+    update(items) { // the server's list, in its order: the cards for the panel
       const ids = new Set(items.map((i) => i.id));
-      for (const [id, v] of [...open]) {
-        if (ids.has(id)) continue;
-        v.node.remove();
-        open.delete(id);
-      }
-      const had = [...open.keys()].join();
-      for (const i of items) {
+      for (const id of [...open.keys()]) if (!ids.has(id)) open.delete(id);
+      return items.map((i) => {
         if (!open.has(i.id)) open.set(i.id, build(i));
         fill(open.get(i.id), i);
-      }
-      const order = items.map((i) => i.id);
-      if (had === order.join()) return;
-      const typing = doc.activeElement;
-      box.append(...order.map((id) => open.get(id).node)); // moves what's there, builds nothing again
-      for (const id of order) if (open.get(id).fixed.includes(typing)) typing.focus();
+        return { id: i.id, small: i.source ? `${i.label}. ${i.source}` : i.label, title: i.heading, body: open.get(i.id).body };
+      });
+    },
+    done(id, ok, text) { // how his answer went. A refusal is on the card it was for.
+      const v = open.get(id);
+      if (!v) return false;
+      v.busy = false;
+      v.parts.told.textContent = ok ? "" : text;
+      able(v);
+      return true;
     },
     setEnabled(on) {
       enabled = on;
-      for (const v of open.values()) for (const c of v.controls) c.disabled = !on;
+      for (const v of open.values()) able(v);
     },
-    count: () => open.size,
   };
 }
 
-// "Answered without you": the question, the answer, what it rests on, and Correct this.
-export function createAnswered(doc, box, { act, openNote }) {
+// "Answered without you": the question, the answer, what it rests on, and Correct this. The panel's last card.
+export function createAnswered(doc, { act, openNote }) {
+  const body = el(doc, "div", "answered-list");
   const rows = new Map();
   let enabled = false;
-
-  function link(text, ref) {
-    if (!ref) return el(doc, "div", "dim", text);
-    const b = el(doc, "button", "linkish", text);
-    b.type = "button";
-    b.addEventListener("click", () => openNote(ref));
-    return b;
-  }
+  const link = (text, ref) => (ref ? button(doc, text, "linkish", () => openNote(ref)) : el(doc, "div", "dim", text));
 
   function build(a) {
     const node = el(doc, "div", "answered");
-    node.append(el(doc, "div", "item-kind", a.label), el(doc, "div", "fact", a.question), el(doc, "div", "said", a.answer),
-      link(a.basis, a.ref));
+    node.append(el(doc, "h4", "", a.question), el(doc, "div", "said", a.answer), link(a.basis, a.ref));
     const controls = [];
     if (a.corrected) node.append(link(a.corrected, a.corrected_ref));
     else {
-      const show = el(doc, "button", "btn", "Correct this");
-      show.type = "button";
       const f = form(doc, { label: "Correct", hint: "What the answer should have been", submit: (text) => act("correct", { id: a.id, text }) });
-      f.row.hidden = true;
-      show.addEventListener("click", () => {
+      const show = button(doc, "Correct this", "btn", () => {
         show.hidden = true;
         f.row.hidden = false;
         f.controls[0].focus();
       });
+      f.row.hidden = true;
       node.append(show, f.row);
       controls.push(show, ...f.controls);
     }
@@ -138,18 +138,16 @@ export function createAnswered(doc, box, { act, openNote }) {
   }
 
   return {
-    update(list) {
-      let changed = list.length !== rows.size;
+    update(list) { // the panel's card for them, or nothing
       const next = list.map((a) => {
         const was = rows.get(a.id);
-        if (was && was.shown === JSON.stringify(a)) return [a.id, was];
-        changed = true;
-        return [a.id, build(a)];
+        return [a.id, was && was.shown === JSON.stringify(a) ? was : build(a)];
       });
-      if (!changed) return;
       rows.clear();
       for (const [id, v] of next) rows.set(id, v);
-      box.replaceChildren(...next.map(([, v]) => v.node));
+      const nodes = next.map(([, v]) => v.node);
+      if (nodes.length !== body.children.length || nodes.some((n, i) => n !== body.children[i])) body.replaceChildren(...nodes);
+      return list.length ? [{ id: "answered", small: "For you to skim", title: `Answered without you (${list.length})`, body, last: true }] : [];
     },
     setEnabled(on) {
       enabled = on;

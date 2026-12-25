@@ -1,77 +1,118 @@
-// An agent's window (commit 17b). Break 8's target. Run by tests/web/test_js.py.
+// An agent's window (commit 17b, laid out in 20.0). Breaks 1, 2 and 8's target. Run by tests/web/test_js.py.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { atBottom, createLog, entryNode } from "../../../src/daedalus/web/static/windows.js";
+import { atBottom, blocks, createLog, stepNode } from "../../../src/daedalus/web/static/windows.js";
+import { all, byClass, click, fakeDoc, seen } from "./fakedom.mjs";
 
-function fakeDoc() {
-  const make = (tag) => ({
-    tag, className: "", children: [], _text: "",
-    insertBefore(kid, before) { kid.parent = this; const i = before ? this.children.indexOf(before) : this.children.length;
-      this.children.splice(i, 0, kid); },
-    append(...kids) { for (const k of kids) { k.parent = this; this.children.push(k); } },
-    replaceWith(other) { const p = this.parent; p.children[p.children.indexOf(this)] = other; other.parent = p; },
-    get textContent() { return this._text + this.children.map((c) => c.textContent).join("|"); },
-    set textContent(v) { this._text = String(v); },
-    set innerHTML(_v) { throw new Error("a transcript line never sets innerHTML"); },
-    insertAdjacentHTML() { throw new Error("a transcript line never becomes HTML"); },
-  });
-  return { createElement: make };
-}
 const EVIL = "<img src=x onerror=alert(1)>";
-const entry = (span, more = {}) => ({ span, id: 1, kind: "write", label: `Editing ${EVIL}`, open: false, outcome: "ok",
-  lines: [{ cls: "result", text: `✓ Edited ${EVIL}` }, { cls: "add", text: `+${EVIL}` }], ...more });
+const WORDS = { one: "1 step: {doing}", many: "{n} steps: {doing}", bad_one: "1 step {how}: {doing}", bad_many: "{n} steps, {bad} {how}: {doing}",
+  refused: "refused", failed: "failed", mixed: "failed or refused", output: "The run's own log, {n} lines", empty: "It hasn't done anything in this project yet." };
+const step = (span, more = {}) => ({ span, id: 1, at: "2026-12-01T00:00:01Z", kind: "read", show: "step", turn: "", part: "", verb: "Read", rest: span,
+  doing: `reading ${span}`, open: false, outcome: "ok", lines: [], ...more });
+const say = (span, cls = "said", more = {}) => step(span, { kind: "say", show: "say", lines: [{ cls, text: `words of ${span}` }], ...more });
 
-test("every line is text: markup stays characters", () => {
-  const n = entryNode(fakeDoc(), entry("a"));
-  assert.equal(n.textContent, `Editing ${EVIL}|✓ Edited ${EVIL}|+${EVIL}`);
-  assert.equal(n.className, "entry act-write");
-  assert.deepEqual(n.children.map((c) => c.className), ["did", "ln result", "ln add"]);
-  assert.equal(entryNode(fakeDoc(), entry("a", { open: true, outcome: "" })).className, "entry act-write open");
-  assert.equal(entryNode(fakeDoc(), entry("a", { outcome: "refused" })).className, "entry act-write bad");
+function log(pages, folded = () => true) {
+  const doc = fakeDoc();
+  const box = Object.assign(doc.createElement("div"), { scrollHeight: 1000, scrollTop: 0, clientHeight: 300 });
+  const asked = [];
+  const l = createLog({ doc, log: box, folded, fetchEntries: async (agent, at) => {
+    asked.push({ agent, ...at });
+    return { event: asked.length, row: 1, words: WORDS, entries: [], ...pages.shift() };
+  } });
+  const steps = () => all(box, (e) => e.className.split(" ").includes("st")).map((e) => e.children[1].textContent.trim());
+  return { l, box, asked, steps };
+}
+
+test("every step is in the window, in order", async () => { // break 1
+  const entries = [say("hi", "you"), step("a"), step("b", { kind: "write" }), step("quiet", { show: "none" }), step("c"), say("so"), step("d"),
+    step("e", { turn: "T" }), step("mine", { part: "r:t1:1" }), step("T", { show: "line", turn: "T", lines: [{ cls: "said", text: "Tests asked something." }] }),
+    step("f", { turn: "T" }), step("g")];
+  const { l, steps, box } = log([{ entries }]);
+  await l.open("orchestrator");
+  assert.deepEqual(steps(), ["a", "b", "c", "d", "e", "f", "mine", "g"], "a step was dropped or moved");
+  assert.deepEqual(box.children.map((n) => n.className), ["say", "steps", "say", "steps", "steps", "steps", "steps"]);
+  assert.equal(seen(box), "words of hi|3 steps: reading c|words of so|1 step: reading d|Tests asked something.|1 step: reading mine|1 step: reading g");
+  assert.deepEqual(blocks([step("x", { part: "1" }), step("y", { part: "2" })]).length, 2, "another try is another group");
 });
 
-function log(pages) {
-  const doc = fakeDoc();
-  const box = Object.assign(doc.createElement("div"), { scrollHeight: 1000, scrollTop: 0, clientHeight: 300,
-    replaceChildren() { this.children = []; } });
-  const asked = [];
-  const l = createLog({ doc, log: box, fetchEntries: async (agent, at) => { asked.push({ agent, ...at }); return pages.shift(); } });
-  return { l, box, asked };
-}
-
-test("an action's entry is updated in place, and only what's new is asked for", async () => {
-  const { l, box, asked } = log([
-    { event: 4, row: 2, entries: [entry("a"), entry("b", { open: true, outcome: "" })] },
-    { event: 6, row: 3, entries: [entry("b"), entry("c")] },
-  ]);
-  await l.open("coder");
+test("a failed step is never folded away, and the closed line says so", async () => { // break 2
+  const bad = step("b", { kind: "write", outcome: "refused", verb: "Wrote", lines: [{ cls: "result", text: "Refused by rule 6" }] });
+  const { l, box } = log([{ entries: [step("a")] }, { entries: [bad] }, { entries: [step("c")] }, { entries: [{ ...bad, span: "d", outcome: "failed" }] }]);
+  await l.open("orchestrator");
+  const group = box.children[0];
+  assert.ok(!group.open, "they start closed in the orchestrator's window");
   await l.refresh();
-  assert.deepEqual(box.children.map((c) => c.className), Array(3).fill("entry act-write"));
-  assert.deepEqual(asked, [{ agent: "coder", event: 0, row: 0 }, { agent: "coder", event: 4, row: 2 }]);
+  assert.ok(seen(box).includes("Refused by rule 6"), "a failed step hides inside a closed group");
+  assert.match(group.children[0].textContent, /^2 steps, 1 refused: /);
+  click(group.children[0]); // he closes it himself
+  await l.refresh();
+  assert.ok(!group.open);
+  await l.refresh();
+  assert.ok(group.open, "another one failed");
+  assert.match(group.children[0].textContent, /^4 steps, 2 failed or refused: /);
+});
+
+test("the other agents' groups start open, and what he opens or closes stays so", async () => {
+  const { l, box } = log([{ entries: [step("a"), step("b")] }, { entries: [step("c")] }], () => false);
+  await l.open("backend");
+  const group = box.children[0];
+  assert.ok(group.open);
+  click(group.children[0]);
+  await l.refresh();
+  assert.ok(!group.open && box.children[0] === group);
+});
+
+test("every line is text: markup stays characters", () => { // break 8
+  const n = stepNode(fakeDoc(), step("x", { kind: "run", verb: "Ran", rest: EVIL, lines: [{ cls: "result", text: `Exit 1 ${EVIL}` }, { cls: "code", text: EVIL }, { cls: "add", text: `+${EVIL}` }] }));
+  assert.equal(n.textContent, `Ran| ${EVIL}|Exit 1 ${EVIL}|${EVIL}|+${EVIL}`);
+  assert.equal(byClass(n, "code").children.length, 2, "a command's output and changed lines share one monospace box");
+  assert.equal(stepNode(fakeDoc(), step("a", { outcome: "refused" })).className, "st act-read bad");
+});
+
+test("what a running plan prints is one closed line, whole behind it", async () => {
+  const { l, box } = log([{ entries: [say("a")] }, { entries: [step("b")] }]);
+  await l.open("orchestrator");
+  l.output(`one ${EVIL}`);
+  await l.refresh();
+  l.output("two\nthree");
+  assert.equal(seen(box), "words of a|The run's own log, 3 lines|1 step: reading b");
+  assert.ok(box.children[1].textContent.includes(`one ${EVIL}|two\nthree`));
+});
+
+test("a step is updated in place, and only what's new is asked for", async () => {
+  const { l, box, asked, steps } = log([{ event: 4, row: 2, entries: [step("a"), step("b", { open: true, outcome: "" })] }, { event: 6, row: 3, entries: [step("b"), step("c")] }]);
+  await l.open("backend");
+  const first = all(box, (e) => e.className === "st act-read")[0];
+  await l.refresh();
+  assert.deepEqual(steps(), ["a", "b", "c"]);
+  assert.equal(all(box, (e) => e.className === "st act-read")[0], first);
+  assert.deepEqual(asked, [{ agent: "backend", event: 0, row: 0 }, { agent: "backend", event: 4, row: 2 }]);
 });
 
 test("a message sits where it was sent, once, and its answer fills it in", async () => {
-  const at = (n) => `2026-12-01T00:00:0${n}Z`;
-  const msg = (more) => entry("msg-1", { at: at(2), kind: "ask", label: "you asked Tests", ...more });
-  const { l, box } = log([
-    { event: 1, row: 1, entries: [entry("a", { at: at(1) }), entry("b", { at: at(3) })], messages: [msg({ open: true })] },
-    { event: 2, row: 1, entries: [entry("c", { at: at(4) })], messages: [msg({})] },
-  ]);
+  const at = (n) => ({ at: `2026-12-01T00:00:0${n}Z` });
+  const { l, steps } = log([{ entries: [step("a", at(1)), step("b", at(3))], messages: [step("msg", { ...at(2), open: true })] },
+    { entries: [step("c", at(4))], messages: [step("msg", at(2))] }]);
   await l.open("backend");
   await l.refresh();
-  assert.deepEqual(box.children.map((c) => c.className), ["entry act-write", "entry act-ask", "entry act-write", "entry act-write"]);
+  assert.deepEqual(steps(), ["a", "msg", "b", "c"]);
 });
 
-test("the window scrolls itself only when it's already at the bottom", async () => {
-  const page = () => ({ event: 1, row: 1, entries: [entry("a")] });
-  const { l, box } = log([page(), page(), page()]);
-  await l.open("coder");
+test("the window scrolls itself only when it's already at the bottom, and the reply being written stays last", async () => {
+  const { l, box } = log([{ entries: [say("a")] }, { entries: [say("b")] }, { entries: [say("c")] }, {}]);
+  await l.open("backend");
   box.scrollTop = 100;
   await l.refresh();
   assert.equal(box.scrollTop, 100, "Mohamed was reading back");
   box.scrollTop = 660;
   assert.ok(atBottom(box));
+  const tail = fakeDoc().createElement("div");
+  l.setTail(tail);
   await l.refresh();
   assert.equal(box.scrollTop, 1000);
+  assert.equal(box.children.at(-1), tail);
+  l.setTail(null);
+  await l.open("tests");
+  assert.equal(seen(box), WORDS.empty);
 });

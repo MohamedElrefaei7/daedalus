@@ -20,6 +20,7 @@ from test_planrun import runner_for, statuses, task
 from daedalus.core import accept, activity, messages, planruns, queue
 from daedalus.core.policy import PolicyError
 from daedalus.terminal import agent, asking, ledger, loop
+from daedalus.terminal.pricing import is_peak
 
 
 def say(*calls: tuple[str, dict]) -> list[dict]:
@@ -240,7 +241,8 @@ def test_an_answer_is_paid_by_the_asker(two) -> None:  # noqa: F811
 
 
 def test_a_budget_with_no_room_for_an_answer_stops_the_asker(two) -> None:  # noqa: F811
-    plan(two, t1={"budget_usd": 0.0068})  # room for one call's worst case, not for a second
+    peak = 2 if is_peak(ledger.utc_now()) else 1  # prices double at peak hours
+    plan(two, t1={"budget_usd": 0.0068 * peak})  # room for one call's worst case, not for a second
     fake = ByTask({"t1": [reply_chunks(tool_calls=[{"name": "ask", "args": {"to": "tests", "question": "What?"}, "id": "q"}],
                                        use={"prompt_tokens": 20000, "completion_tokens": 1000, "total_tokens": 21000,
                                             "prompt_cache_hit_tokens": 0, "prompt_cache_miss_tokens": 20000})],

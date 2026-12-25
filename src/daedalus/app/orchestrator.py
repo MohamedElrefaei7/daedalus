@@ -178,6 +178,7 @@ class Event:
     plan_run: str | None
     text: str
     question: str | None = None  # the question's id
+    short: str = ""  # what his window says happened
 
 
 class _TooLong(KeyboardInterrupt):
@@ -252,11 +253,11 @@ class Orchestrator:
 
     # Waking ---------------------------------------------------------------------------------------------------
 
-    def wake(self, text: str, plan_run: str | None, question: str | None = None) -> None:
+    def wake(self, text: str, plan_run: str | None, question: str | None = None, short: str = "") -> None:
         with self.lock:
             if self.closing:
                 return
-            self.events.append(Event(self.app.session.active, plan_run, text, question))
+            self.events.append(Event(self.app.session.active, plan_run, text, question, short or text))
             if self.worker is None or not self.worker.is_alive():
                 self.worker = threading.Thread(target=self._work, name="daedalus-orchestrator", daemon=True)
                 self.worker.start()
@@ -266,7 +267,7 @@ class Orchestrator:
         """An agent waits here for its question to be answered or become Mohamed's. ★ Never longer than ``WAIT_S``."""
         if m.plan_run in self.spent:
             return items.hand_over(m, describe.ORCHESTRATOR_SPENT)
-        self.wake(describe.event_question(m.asker, m.id), m.plan_run, m.id)
+        self.wake(describe.event_question(m.asker, m.id), m.plan_run, m.id, describe.asked_something(m.asker.capitalize()))
         until = time.monotonic() + WAIT_S
         with self.lock:
             while (now := messages.get(m.id)).holder == ORCHESTRATOR:
@@ -322,34 +323,36 @@ class Orchestrator:
             return
         run_id = next((e.plan_run for e in batch if e.plan_run), None)
         why, view, self.did = "", None, []
-        try:
-            if run_id in self.spent:
-                raise _Spent
-            session = self.session(run_id)
-            app = self.app
-            with activity.acting(ORCHESTRATOR, session):
-                agent = Agent(session, app.ds, app.cfg, app.session_id, profile="event", actor=EventActor(app.actor),
-                              run_id=f"orchestrator-{run_id}" if run_id else None,
-                              run_cap=orchestrator_budget(session.active_repo) if run_id else None)
-                view = _Timed(app.ui.stream("orchestrator"), self.stopped, time.monotonic() + TURN_S)
-                agent.turn(event_message(session, run_id, batch, self._prompts()), view)
-        except _Spent:
-            why = describe.ORCHESTRATOR_SPENT
-        except CapExceeded as e:
-            if e.cap == "goal":
-                self.spent.add(run_id)
+        with activity.acting(ORCHESTRATOR, self.app.session), activity.action(self.app.session, "event_turn", through=True) as span:
+            try:
+                if run_id in self.spent:
+                    raise _Spent
+                session = self.session(run_id)
+                app = self.app
+                with activity.acting(ORCHESTRATOR, session):
+                    agent = Agent(session, app.ds, app.cfg, app.session_id, profile="event", actor=EventActor(app.actor),
+                                  run_id=f"orchestrator-{run_id}" if run_id else None,
+                                  run_cap=orchestrator_budget(session.active_repo) if run_id else None)
+                    view = _Timed(app.ui.stream("orchestrator"), self.stopped, time.monotonic() + TURN_S)
+                    agent.turn(event_message(session, run_id, batch, self._prompts()), view)
+            except _Spent:
                 why = describe.ORCHESTRATOR_SPENT
-            else:
-                why = f"The orchestrator couldn't answer: {e}"
-        except (KeyboardInterrupt, Interrupted) as e:
-            cut = isinstance(getattr(e, "cause", e), _TooLong)
-            why = describe.ORCHESTRATOR_LATE if cut else "The orchestrator's turn was cut short."
-        except Exception as e:  # noqa: BLE001 - ★ whatever it is, the questions reach Mohamed
-            log.warning("an event turn failed: %s", e, exc_info=True)
-            why = f"The orchestrator couldn't answer: {describe.one_line(str(e) or type(e).__name__, 200)}"
-        finally:
-            if view is not None:
-                view.end()
+            except CapExceeded as e:
+                if e.cap == "goal":
+                    self.spent.add(run_id)
+                    why = describe.ORCHESTRATOR_SPENT
+                else:
+                    why = f"The orchestrator couldn't answer: {e}"
+            except (KeyboardInterrupt, Interrupted) as e:
+                cut = isinstance(getattr(e, "cause", e), _TooLong)
+                why = describe.ORCHESTRATOR_LATE if cut else "The orchestrator's turn was cut short."
+            except Exception as e:  # noqa: BLE001 - ★ whatever it is, the questions reach Mohamed
+                log.warning("an event turn failed: %s", e, exc_info=True)
+                why = f"The orchestrator couldn't answer: {describe.one_line(str(e) or type(e).__name__, 200)}"
+            finally:
+                if view is not None:
+                    view.end()
+            span.say("agent", describe.turn_line([e.short for e in batch], self.did, why))  # ★ from the records
         for e in batch:
             if why:
                 self._pass_on(e, why)
@@ -417,7 +420,7 @@ class Orchestrator:
         session = self.session(m.plan_run)
         rests_on, kind = check_basis(session, m, basis)
         messages.reply(session, m, text, ORCHESTRATOR, basis=rests_on, basis_kind=kind)
-        self.did.append(f"answered {m.asker} from {rests_on}")
+        self.did.append(f"answered {m.asker.capitalize()} from {rests_on}")
         return {"answered": m.id, "basis": rests_on, "kind": kind,
                 "message": f"{m.asker} goes on with it. Mohamed can see and correct it."}
 

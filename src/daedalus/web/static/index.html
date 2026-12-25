@@ -41,14 +41,23 @@
     <button id="stop" type="button" class="btn" hidden>Stop</button>
     <button id="window-close" type="button" aria-label="Close">×</button>
   </div>
-  <section id="waiting" hidden><h3 id="waiting-title"></h3><div id="items"></div><div id="waiting-list"></div></section>
-  <p id="brief" hidden></p>
-  <details id="answered" hidden><summary id="answered-title"></summary><div id="answered-list"></div></details>
-  <div id="log" tabindex="0"></div>
-  <form id="composer" autocomplete="off" hidden>
-    <textarea id="input" rows="1" aria-label="Message the orchestrator" placeholder="Message the orchestrator"></textarea>
-    <button id="send" type="submit" class="btn go">Send</button>
-  </form>
+  <div class="tabs"><button id="tab-decisions" type="button" aria-pressed="true">Decisions</button><button id="tab-activity" type="button" aria-pressed="false">Activity</button></div>
+  <div id="split">
+    <section id="decisions" class="pane" aria-labelledby="decisions-title">
+      <h2 id="decisions-title">Decisions</h2>
+      <div id="stack" tabindex="0"></div>
+    </section>
+    <button id="grip" type="button" role="separator" aria-orientation="vertical" aria-label="Resize the two panels" aria-valuemin="30" aria-valuemax="70"></button>
+    <section id="activity" class="pane" aria-labelledby="activity-title">
+      <h2 id="activity-title">Activity</h2>
+      <details id="brief" hidden><summary>Where the plan stands</summary><p id="brief-text"></p></details>
+      <div id="log" tabindex="0"></div>
+      <form id="composer" autocomplete="off">
+        <textarea id="input" rows="1" aria-label="Message the orchestrator" placeholder="Message the orchestrator"></textarea>
+        <button id="send" type="submit" class="btn go">Send</button>
+      </form>
+    </section>
+  </div>
 </dialog>
 <aside id="drawer" hidden>
   <header>

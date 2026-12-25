@@ -444,3 +444,33 @@ def test_an_event_turn_never_moves_his_session(two) -> None:  # noqa: F811
     out = orchestrator.EventActor(srv.app.actor).run("act", json.dumps({"command": "switch_project", "args": {"name": "beta"}}))
     assert not out.ok and srv.app.session.active == "alpha"
     assert queue.select("pending", "alpha") == []
+
+
+# Its window (commit 20.0) --------------------------------------------------------------------------------
+
+def until_idle(orchestrator) -> None:
+    import time
+
+    end = time.monotonic() + 10
+    while orchestrator.busy() and time.monotonic() < end:
+        time.sleep(0.02)
+
+
+def test_an_event_turn_and_his_answer_are_one_line_each(two) -> None:  # noqa: F811
+    """★ The orchestrator's window (20.0): its steps in an event turn belong to that turn's line, which is the records'."""
+    from daedalus.app import workspace
+    from daedalus.core import accept, activity
+
+    srv, fake = several(two, {})
+    q = open_question(two)
+    fake.event = deciding(lambda ids: [("read_note", {"ref": "storage-engine"}), ("escalate", {"questions": ids, "summary": "Your call."})])
+    srv.app.orchestrator.settle(q, lambda: False)
+    until_idle(srv.app.orchestrator)
+    with activity.mohamed():
+        accept.answer_message(plain(two), messages.get(q.id).item, "Exit 1")
+    got = workspace.transcript(srv.app.session, "orchestrator")
+    (turn,) = [e for e in got["entries"] if e["show"] == "line"]
+    assert turn["lines"][0]["text"] == "Backend asked something. The orchestrator put 1 question to you."
+    did = [e for e in got["entries"] if e["show"] == "step"]
+    assert [e["verb"] for e in did[:2]] == ["Read", "Put"] and {e["turn"] for e in did} == {turn["span"]}
+    assert [m["lines"][0]["text"] for m in got["messages"] if m["show"] == "line"] == ["You answered Backend: Exit 1"]

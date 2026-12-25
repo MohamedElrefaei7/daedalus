@@ -235,8 +235,16 @@ def transcript(session: Session, agent: str, event: int = 0, row: int = 0) -> di
     wrote = freenotes.by_agent(session.active, agent)  # so is a note it wrote, which has its own entry, with Undo
     refs = {f"{w.project}:{w.rel_path}" for w in wrote}
     ours = [t for t in ours if not (t[0]["kind"] == "write" and t[0]["target"] in refs and (t[1] or {}).get("outcome") == "ok")]
+    turns = activity.spans_labelled(session.active, agent, describe.EVENT_TURN) if agent == ORCHESTRATOR else []
+
+    def turn_of(e: dict[str, Any]) -> str:
+        """The event turn a step is part of: it has one turn at a time, and a plan's own checks are in no turn."""
+        return next((t["span"] for t in turns if t["start"] <= e["id"] <= (t["end"] or e["id"])), "") if e["plan_run"] is None else ""
+
+    answers = [describe.answer_entry(item, at, [names.get(a, a) for a in who], text)
+               for item, at, who, text in messages.answers_by_mohamed(session.active)] if agent == ORCHESTRATOR else []
     return {"project": session.active, "agent": agent, "event": got["event"], "row": got["row"],
-            "earlier": describe.earlier(got["earlier"]),
-            "entries": [describe.transcript_entry(*t) for t in ours],
+            "earlier": describe.earlier(got["earlier"]), "words": describe.STEP_WORDS,
+            "entries": [describe.transcript_entry(*t, turn_of(t[0])) for t in ours],
             "messages": [describe.message_entry(m, agent, names) for m in messages.of_agent(session.active, agent)]
-            + [describe.note_entry(w) for w in wrote]}
+            + [describe.note_entry(w) for w in wrote] + answers}

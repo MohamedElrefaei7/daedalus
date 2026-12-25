@@ -10,6 +10,7 @@ returns markup.
 
 from __future__ import annotations
 
+import json
 import re
 import shlex
 from typing import Any, Iterable
@@ -631,10 +632,10 @@ DOING = {
     "save_for_claude": lambda t, d: "Saving a question for Claude",
     "read_messages": lambda t, d: "Reading what the agents said to each other",
     "brief": lambda t, d: "Updating its summary of the plan",
-    "summarize": lambda t, d: "Summing up something that waits for Mohamed",
-    "order": lambda t, d: "Putting Mohamed's list in order",
+    "summarize": lambda t, d: "Summing up something that waits for you",
+    "order": lambda t, d: "Putting your list in order",
     "open_questions": lambda t, d: "Reading the questions saved for it",
-    "suggest_answer": lambda t, d: "Suggesting an answer to Mohamed",
+    "suggest_answer": lambda t, d: "Suggesting an answer to you",
     "card": lambda t, d: f"Putting up a card to {card_verb(d)}",
     "run": lambda t, d: f"Running `{t}`",
     "lint": lambda t, d: "Running lint",
@@ -643,12 +644,16 @@ DOING = {
     "act": lambda t, d: f"Running {d}",
     "report_already_satisfied": lambda t, d: "Saying the task is already done",
     "failed_call": lambda t, d: f"Tried {d}",
+    "event_turn": lambda t, d: EVENT_TURN,
 }
 
 
 def waiting_for(who: str | None) -> str:
     """What an agent's card says while it waits for an answer (commit 19a)."""
     return "Waiting for " + {"mohamed": "you", "orchestrator": "the orchestrator"}.get(str(who), str(who))
+
+
+EVENT_TURN = "Looking at what happened in the plan"  # an event turn (commit 20.0): one line in the orchestrator's window
 
 
 def doing(name: str, target: str | None, detail: str = "") -> str:
@@ -749,24 +754,51 @@ def decision_heading(who: list[str]) -> str:
 
 
 CLAUDE_ASKED = "Saved for Claude. Ask it which questions are waiting."
-MERGE_HEADING = "The plan {plan} is done. Merge it?"
 SUITE_PASSED = "Tests: the full suite passed when the plan finished"
 PRACTICE_HEADING = "A lesson from this work. Keep it for every project?"
+SHORT_LINES = 6  # an open card's facts show at most this many lines until "Show all" (commit 20.0)
+
+
+def merge_title(plan: str) -> str:
+    return f"Merge “{plan}” into main"
+
+
+def asked_by(who: list[str]) -> str:
+    return f"Asked by {' and '.join(who)}"
+
+
+def question_title(texts: list[str]) -> str:
+    """A decision's closed line: the question itself, and how many more are in it. ★ Each is whole in the facts."""
+    more = len(texts) - 1
+    return one_line(texts[0], 200) + (f" (and {more} more)" if more else "")
+
+
+def short_facts(facts: list[str], whole: int = 0) -> tuple[list[str], str]:
+    """The facts to show first, and what "Show all" says: ★ how many lines aren't shown. The first ``whole`` facts
+    (what agents asked) are never cut."""
+    out, room, hidden = [], SHORT_LINES, 0
+    for n, fact in enumerate(facts):
+        lines = fact.split("\n")
+        take = len(lines) if n < whole else max(0, min(room, len(lines)))
+        if take:
+            out.append("\n".join(lines[:take]))
+        room -= take
+        hidden += len(lines) - take
+    return out, f"Show all ({plural(hidden, 'more line')})" if hidden else ""
 
 
 def merge_facts(tasks: list[Any], suite: str | None, stat: str, notes: list[str], answered: int) -> list[str]:
     """What a finished plan really holds, from the records alone."""
     done = sum(t.finished for t in tasks)
-    out = [f"{done} of {plural(len(tasks), 'task')} done"]
+    each, _, total = stat.rpartition("\n")  # git's own last line adds the files up
+    out = [f"{done} of {plural(len(tasks), 'task')} done", f"Tests: {suite}" if suite else SUITE_PASSED,
+           f"Files: {total.strip() or 'none changed'}", f"Notes agents wrote: {', '.join(notes) if notes else 'none'}",
+           f"Answered without you: {answered or 'nothing'}"]
     for t in tasks:
         what = f"{t.task_id}: {t.summary}. "
         out.append(what + ("It was already true, so nothing was built for it" if t.status == "satisfied_at_base" else
                            f"Done in {plural(t.iterations, 'try', 'tries')}" if t.finished else f"Not finished ({t.status})"))
-    out.append(f"Tests: {suite}" if suite else SUITE_PASSED)
-    out.append(f"Files changed:\n{stat}" if "\n" in stat else f"Files changed: {stat or 'none'}")
-    out.append(f"Notes agents wrote: {', '.join(notes) if notes else 'none'}")
-    out.append(f"Answered without you: {answered or 'nothing'}")
-    return out
+    return out + ([f"Each file:\n{each}"] if each else [])
 
 
 def practice_facts(where: str, log: str | None, tags: list[str], text: str) -> list[str]:
@@ -783,7 +815,9 @@ def written(w: Any) -> str:
 def note_entry(w: Any) -> dict[str, Any]:
     """A note an agent wrote, in its window, with Undo."""
     return {"span": f"note-{w.change_id}", "id": 0, "at": w.at, "kind": "write", "label": written(w), "open": False,
-            "outcome": "", "undo": None if w.undone_at else w.change_id, "ref": None if w.undone_at and w.kind == "create" else f"{w.project}:{w.rel_path}",
+            "outcome": "", "verb": "Wrote" if w.kind == "create" else "Edited", "rest": f"{note_name(w.rel_path)}: {w.summary}",
+            "doing": f"writing {note_name(w.rel_path)}", "show": "step", "turn": "", "part": "",
+            "undo": None if w.undone_at else w.change_id, "ref": None if w.undone_at and w.kind == "create" else f"{w.project}:{w.rel_path}",
             "lines": [{"cls": "result", "text": "You undid this" if w.undone_at else "Not checked by you"}]}
 
 
@@ -801,6 +835,17 @@ def corrected(decision: str | None) -> str:
 
 def event_question(asker: str, mid: str) -> str:
     return f"{asker} asked you something and is waiting (question {mid})"
+
+
+def asked_something(asker: str) -> str:
+    return f"{asker} asked something"
+
+
+def turn_line(happened: list[str], did: list[str], why: str) -> str:
+    """An event turn in the orchestrator's window: what happened, and what it did, from the server's records."""
+    what = "; ".join(did).replace("Mohamed's", "your").replace("Mohamed", "you")
+    what = re.sub(r" \(item \w+\)", "", what)
+    return one_line(f"{'. '.join(x.rstrip('.') for x in happened)}. " + (why or (f"The orchestrator {what}." if what else "Nothing was needed.")), 300)
 
 
 def event_task(task: str, agent: str, status: str, reason: str | None, text: str | None = None) -> str:
@@ -892,16 +937,57 @@ def checkin_facts(panel: str, d: dict[str, Any]) -> list[str]:
     return [x for x in out if x.strip()]
 
 
+# A window's steps (commit 20.0): each label's first word once it's done. A label keeps its own word while it goes on.
+PAST = {"Reading": "Read", "Checking": "Checked", "Looking": "Looked", "Listing": "Listed", "Searching": "Searched",
+        "Finding": "Looked for", "Drafting": "Drafted", "Choosing": "Chose", "Submitting": "Submitted", "Revising": "Revised",
+        "Writing": "Wrote", "Editing": "Edited", "Deleting": "Deleted", "Asking": "Messaged", "Telling": "Messaged",
+        "Waiting": "Waited", "Answering": "Answered", "Putting": "Put", "Saving": "Saved", "Updating": "Updated",
+        "Summing": "Summed", "Suggesting": "Suggested", "Running": "Ran", "Thinking": "Thought", "Saying": "Said"}
+# The page fills in the numbers and {doing}; the words are these. {doing}: what the latest step is.
+STEP_WORDS = {"one": "1 step: {doing}", "many": "{n} steps: {doing}", "bad_one": "1 step {how}: {doing}",
+              "bad_many": "{n} steps, {bad} {how}: {doing}", "refused": "refused", "failed": "failed",
+              "mixed": "failed or refused", "output": "The run's own log, {n} lines", "empty": "It hasn't done anything in this project yet."}
+_BOLD = re.compile(r"(?<![\w*])\*\*(?=\S)([^*\n]+?)(?<=\S)\*\*(?![\w*])")
+
+
+def plain_reply(text: str) -> str:
+    """A reply as plain reading text: it's shown as text, so markdown's bold and heading marks would only be noise."""
+    if text.lstrip().startswith('{"lessons"'):  # the loop asks for its lessons as data
+        try:
+            found = [f"{x['title']}. {x['fix']}" for x in json.loads(text)["lessons"]]
+        except (ValueError, KeyError, TypeError):
+            return "Wrote up what it learned."
+        return "What it learned:\n" + "\n".join(found) if found else "Nothing to learn from this one."
+    return re.sub(r"(?m)^#{1,6} +", "", _BOLD.sub(r"\1", text)).strip()
+
+
+def _lower(text: str) -> str:
+    return text[:1].lower() + text[1:] if text[1:2].islower() else text
+
+
+def _step(label: str, done: bool) -> dict[str, str]:
+    first, _, rest = label.partition(" ")
+    return {"verb": PAST.get(first, first) if done else first, "rest": rest.replace("`", ""), "doing": _lower(label).replace("`", "")}
+
+
+def _found(kind: str, line: str) -> str:
+    """A result line without what the step already says: "✓ Ran `pytest`: exit 1" → "Exit 1"."""
+    mark, _, text = line.partition(" ")
+    if mark not in (MARK_RAN, MARK_BAD_NEWS, MARK_FAILED):
+        return line
+    if mark == MARK_FAILED:
+        return ""  # what went wrong is on the next line
+    said = text.rpartition("`: ")[2] if kind == "run" and "`: " in text else text.partition(": ")[2]
+    return said[:1].upper() + said[1:]
+
+
 def message_entry(m: Any, viewer: str, names: dict[str, str]) -> dict[str, Any]:
     """One message between agents, for the window of ``viewer``, who sent it or got it. Plain text."""
     def who(slug: str | None) -> str:
         return {viewer: "you", "mohamed": "Mohamed"}.get(str(slug), names.get(str(slug), str(slug)))
 
     frm, to = who(m.asker), who(m.asked)
-    if m.kind == "tell":
-        head = f"{frm} told {to}"
-    else:
-        head = f"{frm} asked {to}"
+    head = f"{frm} {'told' if m.kind == 'tell' else 'asked'} {to}"
     lines = [{"cls": "said", "text": m.text}]
     if m.about:
         lines.append({"cls": "more", "text": f"About {', '.join(m.about)}"})
@@ -915,23 +1001,52 @@ def message_entry(m: Any, viewer: str, names: dict[str, str]) -> dict[str, Any]:
     elif m.kind == "ask":
         lines.append({"cls": "result", "text": "Its task ended before an answer came" if m.holder is None else
                       waiting_for(names.get(m.holder, m.holder) if m.holder != "orchestrator" else m.holder)})
+    mine = m.asker == viewer
+    other = names.get(m.asked if mine else m.asker, m.asked if mine else m.asker)
     return {"span": f"msg-{m.id}", "id": 0, "at": m.created_at, "kind": "ask", "label": head[0].upper() + head[1:],
+            "verb": "Messaged" if mine else "Message", "rest": other if mine else f"from {other}",
+            "doing": f"{'messaging' if mine else 'a message from'} {other}", "show": "step", "turn": "", "part": "",
             "open": m.holder is not None, "outcome": "", "lines": lines}
 
 
-def transcript_entry(start: dict[str, Any], end: dict[str, Any] | None, said: list[tuple[str, str]]) -> dict[str, Any]:
-    """One action in an agent's window: what it did, its result, and the lines it changed. Plain text."""
+def answer_entry(item: str, at: str, who: list[str], text: str) -> dict[str, Any]:
+    """An answer Mohamed gave, as one short line in the orchestrator's window."""
+    line = one_line(f"You answered {' and '.join(who)}: {text}", 300)
+    return {"span": f"answer-{item}", "id": 0, "at": at, "kind": "answer", "label": line, "verb": "", "rest": "", "doing": "",
+            "show": "line", "turn": "", "part": "", "open": False, "outcome": "", "lines": [{"cls": "line", "text": line}]}
+
+
+def transcript_entry(start: dict[str, Any], end: dict[str, Any] | None, said: list[tuple[str, str]],
+                     turn: str = "") -> dict[str, Any]:
+    """One action in an agent's window: what it did, its result, and the lines it changed. Plain text.
+
+    ``show``: ``say`` (what somebody said), ``step`` (what the agent did), ``line`` (an event turn, in one line), or
+    ``none`` (a call to the model that said nothing: its steps are what it did). ``turn``: the event turn it's part of."""
     lines: list[dict[str, str]] = []
+    outcome = end["outcome"] if end else None
+    kind, bad = start["kind"], outcome in ("refused", "failed")
     for role, body in said:
         if role != "tool":
-            lines.append({"cls": "you" if role == "mohamed" else "said", "text": body})
+            lines.append({"cls": "you" if role == "mohamed" else "said", "text": body if role == "mohamed" else plain_reply(body)})
             continue
         for i, text in enumerate(body.split("\n")):
-            lines.append({"cls": "result" if i == 0 else {"+": "add", "-": "del"}.get(text[:1], "more"), "text": text})
-    outcome = end["outcome"] if end else None
-    if outcome in ("refused", "failed") and not said:
-        lines.append({"cls": "result", "text": OUTCOME_WORDS[outcome].capitalize()})
-    return {"span": start["span"], "id": start["id"], "at": start["at"], "kind": start["kind"],
-            # a model call with something to show needs no "Thinking" over it
-            "label": "" if start["kind"] == "say" and lines else start["label"], "open": end is None,
-            "outcome": outcome or "", "lines": lines}
+            if i == 0:
+                if text := _found(kind, text):
+                    lines.append({"cls": "result", "text": text})
+            else:  # a command's output and changed lines are code; anything else is words
+                code = not bad and (kind == "run" or (kind == "write" and text[:1] in ("+", "-", " ")))
+                lines.append({"cls": {"+": "add", "-": "del"}.get(text[:1], "code") if code and kind == "write" else
+                              "code" if code else "result", "text": text})
+    event = start["label"] == EVENT_TURN
+    if bad and not said:
+        lines.append({"cls": "result", "text": OUTCOME_WORDS[str(outcome)].capitalize()})
+    spoke = kind == "say" and any(x["cls"] in ("you", "said") for x in lines)
+    show = "line" if event else "step" if turn and (spoke or bad) else "say" if spoke else \
+        "none" if kind == "say" and end is not None and not bad else "step"
+    if show == "none" and lines:
+        show = "step"
+    label = "" if spoke else start["label"]  # a model call with something to show needs no "Thinking" over it
+    part = f"{start['plan_run']}:{start['task']}:{start['iteration']}" if start.get("task") and start.get("iteration") else ""
+    return {"span": start["span"], "id": start["id"], "at": start["at"], "kind": kind, "label": label,
+            **_step("Saying" if spoke else start["label"], end is not None), "show": show, "turn": turn, "part": part,
+            "open": end is None, "outcome": outcome or "", "lines": lines}

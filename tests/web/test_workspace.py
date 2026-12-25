@@ -233,7 +233,7 @@ def test_a_real_run_and_its_check_in_reach_the_workspace(proj, fake) -> None:
         after = until(ws, lambda m: m["type"] == "agents" and m["waiting"] == 0)
     assert after["agents"][1]["state"] == "t1: stopped at a check-in"
     wrote = [e for e in got["entries"] if e["kind"] == "write" and e["label"].endswith("conftest.py")]
-    assert len(wrote) == 1 and {"result", "add"} <= {ln["cls"] for ln in wrote[0]["lines"]}
+    assert len(wrote) == 1 and "add" in {ln["cls"] for ln in wrote[0]["lines"]}
 
 
 def test_the_try_count_comes_from_the_plan(proj) -> None:
@@ -274,11 +274,12 @@ def test_a_window_has_every_action_in_its_real_order(gworld, fake) -> None:
 
         got = get()
         assert [e["label"] for e in got["entries"]] == [f"Reading src/f{n:02}.py" for n in range(20)]
-        assert got["entries"][3]["lines"] == [{"cls": "result", "text": "✓ Read f03.py"}]
+        step = got["entries"][3]
+        assert (step["show"], step["verb"], step["rest"], step["lines"]) == ("step", "Read", "src/f03.py", []), "nothing said twice"
         assert get(event=got["event"], row=got["row"])["entries"] == []
         act("backend", "write_code", "file", "src/new.py", "✓ Wrote new.py\n+X = 1")
         (new,) = get(event=got["event"], row=got["row"])["entries"]
-        assert [ln["cls"] for ln in new["lines"]] == ["result", "add"] and new["outcome"] == "ok"
+        assert [ln["cls"] for ln in new["lines"]] == ["add"] and new["outcome"] == "ok"
         assert c.get("/api/transcript?agent=nobody", headers=BEARER).status_code == 404
         assert c.get("/api/transcript?agent=backend").status_code == 401
         assert c.get("/api/graph").status_code == 401
@@ -294,11 +295,11 @@ def test_a_long_window_says_what_it_leaves_out(gworld) -> None:
 
 
 def test_a_transcript_is_cleaned_text(gworld, fake) -> None:
-    act("backend", "run", "command", "pytest -q", "✓ Ran\n\x1b[31mFAILED\x1b[0m <img src=x onerror=alert(1)>\x07")
+    act("backend", "run", "command", "pytest -q", "✓ Ran `pytest -q`: it passed\n\x1b[31mFAILED\x1b[0m <img src=x onerror=alert(1)>\x07")
     srv = make_server(gworld, fake)
     with client(srv) as c:
         (e,) = c.get("/api/transcript?agent=backend", headers=BEARER).json()["entries"]
-    assert e["lines"][1] == {"cls": "more", "text": "FAILED <img src=x onerror=alert(1)>"}
+    assert e["lines"][1] == {"cls": "code", "text": "FAILED <img src=x onerror=alert(1)>"}
 
 
 @pytest.mark.parametrize("to", ["tests", "claude", "picker", "backend", "", "Orchestrator"])
@@ -325,7 +326,7 @@ def test_a_message_to_the_orchestrator_is_the_chat(gworld, fake) -> None:
 # The page -------------------------------------------------------------------------------------------
 
 WORKSPACE_FILES = ("index.html", "workspace.css", "workspace.js", "graph.js", "windows.js", "feed.js", "slots.js",
-                   "turn.js", "targets.js", "drawer.js")
+                   "turn.js", "targets.js", "drawer.js", "decisions.js", "items.js", "questions.js", "dom.js", "split.js")
 
 
 def test_every_colour_is_in_the_variables_file() -> None:
@@ -382,6 +383,23 @@ def test_what_the_page_does_goes_through_the_command_layer(gworld, fake) -> None
     assert sent == {"command", "say", "cancel", "confirm_response", "show_drafts", "action"}, "a new way to act needs a test here"
 
 
+def test_a_long_list_of_facts_says_how_much_isnt_shown() -> None:
+    """Break 5's other half: the count is the server's, and what an agent asked is never cut."""
+    facts = [f"fact {n}" for n in range(5)] + ["Each file:\n a\n b\n c"]
+    assert describe.short_facts(facts) == ([*facts[:5], "Each file:"], "Show all (3 more lines)")
+    assert describe.short_facts(facts[:5]) == (facts[:5], "")
+    asked = "Backend asks:\n" + "\n".join("abcdefgh")
+    assert describe.short_facts([asked, "About src/a.py"], whole=1) == ([asked], "Show all (1 more line)")
+
+
+def test_a_reply_reads_as_text() -> None:
+    assert describe.plain_reply("## Now\n\n**Tests** is on `t1`, 2**3 = 8, **two\nlines**") == \
+        "Now\n\nTests is on `t1`, 2**3 = 8, **two\nlines**"
+    assert describe.plain_reply('{"lessons": [{"title": "Check it all", "fix": "Read the whole output"}]}') == \
+        "What it learned:\nCheck it all. Read the whole output"
+    assert describe.plain_reply('{"lessons": [{"title": "cut') == "Wrote up what it learned."
+
+
 def test_the_loops_own_checks_show_their_result(gworld) -> None:
     from types import SimpleNamespace
 
@@ -394,7 +412,8 @@ def test_the_loops_own_checks_show_their_result(gworld) -> None:
     with activity.acting("backend", gworld.session):
         assert _with_its_result(check)(gworld.session, ["pytest", "-q"], gworld.alpha_repo).exit_code == 1
     (e,) = workspace.transcript(gworld.session, "backend")["entries"]
-    assert [ln["text"] for ln in e["lines"]] == ["• Ran `pytest -q`: exit 1", "1 failed in 0.04s"]
+    assert [ln["text"] for ln in e["lines"]] == ["Exit 1", "1 failed in 0.04s"]
+    assert (e["verb"], e["rest"], e["doing"]) == ("Ran", "pytest -q", "running pytest -q")
 
 
 def test_a_question_reads_without_the_terminals_keys() -> None:

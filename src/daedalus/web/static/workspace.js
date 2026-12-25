@@ -11,7 +11,9 @@ import { createAnswered, createItems } from "./items.js";
 import { initDrawer } from "./drawer.js";
 import { createFeed } from "./feed.js";
 import { createGraph, symbol } from "./graph.js";
-import { atBottom, createLog } from "./windows.js";
+import { createLog } from "./windows.js";
+import { createStack } from "./decisions.js";
+import { initSplit } from "./split.js";
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => {
@@ -36,10 +38,18 @@ let streaming = null; // the reply being written, until the transcript has it
 const questions = createQuestions(document, (m) => send(m)); // what agents wait on, each by its id
 let adding = null; // the agent being added: {id, said}
 const cards = new Map(); // unanswered action cards, by id
-const act = (name, args) => { if (can().live) send({ type: "action", id: `w${Date.now()}`, name, args }); };
-const items = createItems(document, $("items"), act,
-  (id, answer) => { if (can().live) send({ type: "confirm_response", id, answer }); }); // the list that waits for him
-const answered = createAnswered(document, $("answered-list"), { act, openNote: (ref) => openNote(ref) });
+const asked = new Map(); // an action's id -> the item it was for, so what the server says about it goes on that card
+let acts = 0;
+function act(name, args, item) {
+  if (!can().live) return;
+  const id = `w${acts += 1}-${Date.now()}`;
+  if (item) asked.set(id, item);
+  send({ type: "action", id, name, args });
+}
+const items = createItems(document, act, (id, answer) => { if (can().live) send({ type: "confirm_response", id, answer }); });
+const answered = createAnswered(document, { act, openNote: (ref) => showNote(ref) });
+const stack = createStack({ doc: document, box: $("stack"), empty: "Nothing is waiting for you." });
+let waits = { items: [], without_you: [] }; // the server's list
 const can = () => controls({ role, ended, busy, talk });
 
 function send(obj) {
@@ -57,6 +67,10 @@ async function api(path) {
 const still = window.matchMedia("(prefers-reduced-motion: reduce)");
 const feed = createFeed(() => performance.now());
 const openNote = initDrawer({ doc: document, win: window, api });
+function showNote(ref) { // over the window it was opened from, which is modal
+  (win.open ? win : document.body).append($("drawer"));
+  openNote(ref);
+}
 let timer = null;
 let drawAt = 0;
 
@@ -81,7 +95,7 @@ function paint() {
 const graph = createGraph({
   doc: document, svg: $("graph"), still, feed, later,
   onAgent: (slug) => openWindow(slug),
-  onNote: (ref) => openNote(ref),
+  onNote: (ref) => showNote(ref),
   onUnknown: (target) => {
     if (missed.has(target)) return; // asked once: a secrets-list file never comes, and its folder stands for it
     missed.add(target);
@@ -235,14 +249,12 @@ function showAgents(m) {
     c.doing.title = a.doing;
     c.state.className = a.tone;
   }
-  $("waiting-title").textContent = m.waiting_text;
-  const end = atBottom($("log")); // the list above it changes its height, so it would stop following
-  items.update(m.items);
-  answered.update(m.without_you);
-  $("answered-title").textContent = `Answered without you (${m.without_you.length})`;
-  $("brief").textContent = m.brief;
-  showExtras();
-  if (end) $("log").scrollTop = $("log").scrollHeight;
+  waits = m;
+  showDecisions();
+  log.keepingPlace(() => {
+    $("brief-text").textContent = m.brief;
+    $("brief").hidden = !m.brief || log.agent() !== ORCHESTRATOR;
+  });
   document.title = titleWithBadge(`daedalus · ${project}`, document.hidden && m.waiting > 0);
   graph.setAgents(agents);
 }
@@ -250,10 +262,30 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden && pr
 
 // The windows ------------------------------------------------------------------------------------------------
 const win = $("window");
+initSplit({ doc: document, win: window, box: $("split"), grip: $("grip") });
+
+function showDecisions() { // everything that waits for him: the session's questions and cards, then the list
+  stack.set([...questions.list(),
+    ...[...cards].map(([id, v]) => ({ id: `c-${id}`, small: v.small, title: v.title, body: v.box })),
+    ...items.update(waits.items), ...answered.update(waits.without_you)]);
+  const title = stack.count() ? `Decisions (${stack.count()})` : "Decisions";
+  $("decisions-title").textContent = title;
+  $("tab-decisions").textContent = title;
+}
+
+function pickTab(activity) { // on a narrow window the two panels are tabs
+  $("split").classList.toggle("activity", activity);
+  $("tab-activity").setAttribute("aria-pressed", String(activity));
+  $("tab-decisions").setAttribute("aria-pressed", String(!activity));
+  if (activity) $("log").scrollTop = $("log").scrollHeight;
+}
+$("tab-decisions").addEventListener("click", () => pickTab(false));
+$("tab-activity").addEventListener("click", () => pickTab(true));
 const log = createLog({
   doc: document, log: $("log"),
   onUndo: (id) => { if (can().live) send({ type: "action", id: `undo-${id}`, name: "undo", args: { id } }); },
-  onNote: (ref) => openNote(ref),
+  onNote: (ref) => showNote(ref),
+  folded: (slug) => slug === ORCHESTRATOR, // the others' steps are what he opened their window for
   fetchEntries: (agent, at) => api(`/api/transcript?agent=${encodeURIComponent(agent)}&event=${at.event}&row=${at.row}`),
 });
 
@@ -262,35 +294,43 @@ async function openWindow(slug) {
   if (!a) return;
   $("window-name").textContent = a.name;
   $("window-about").textContent = a.about;
-  $("composer").hidden = slug !== ORCHESTRATOR; // ★ every other window is view only; the server refuses too
+  const two = slug === ORCHESTRATOR;
+  win.classList.toggle("duo", two);
+  $("composer").hidden = !two; // ★ every other window is view only; the server refuses too
+  $("brief").hidden = !two || !$("brief-text").textContent;
+  pickTab(false);
   if (!win.open) win.showModal();
   const loading = log.open(slug);
   setEnabled();
-  if (slug === ORCHESTRATOR) $("input").focus();
+  stack.openFirst();
+  if (two && !stack.count()) $("input").focus();
   await loading;
-  if (log.agent() === slug && !$("log").childElementCount) $("log").append(el("div", "empty", "It hasn't done anything in this project yet."));
 }
 $("window-close").addEventListener("click", () => win.close());
-win.addEventListener("close", () => { log.close(); streaming = null; });
+win.addEventListener("close", () => {
+  log.close();
+  streaming = null;
+  $("drawer").hidden = true;
+});
 win.addEventListener("click", (e) => { if (e.target === win) win.close(); }); // the backdrop
 
 function aside(text) { // what the session itself says: a command's output, a refusal
   if (!text || replaying) return;
-  if (log.agent() === ORCHESTRATOR) log.append(el("div", "aside", text));
+  if (log.agent() === ORCHESTRATOR) log.aside(text);
 }
 
 function onToken(m) {
   if (m.kind !== "content" || log.agent() !== ORCHESTRATOR) return;
-  if (!streaming || !streaming.box.isConnected) {
-    streaming = { box: el("div", "streaming"), done: false };
-    log.append(streaming.box);
+  if (!streaming) {
+    streaming = { box: el("div", "said streaming"), done: false };
+    log.setTail(streaming.box);
   }
-  streaming.box.append(m.text); // a text node
+  log.keepingPlace(() => streaming.box.append(m.text)); // a text node
 }
 function replyLanded() { // the transcript has the reply now, so the streamed copy goes
   if (streaming && streaming.done) {
-    streaming.box.remove();
     streaming = null;
+    log.setTail(null);
   }
 }
 
@@ -311,21 +351,13 @@ function setEnabled() {
   questions.setEnabled(c.live);
   items.setEnabled(c.live); // an agent may be waiting, so these don't wait for the plan
   answered.setEnabled(c.live);
-  showExtras();
-}
-
-function showExtras() { // the orchestrator's window only
-  const here = log.agent() === ORCHESTRATOR;
-  $("waiting").hidden = !here || (!cards.size && !questions.count() && !items.count());
-  $("brief").hidden = !here || !$("brief").textContent;
-  $("answered").hidden = !here || !answered.count();
 }
 
 // What waits for Mohamed: action cards, the loop's check-ins, and any other question a command asks.
 function onCard(m) {
   const view = buildCard(document, m, (msg) => { if (can().actions) send(msg); });
-  cards.set(m.id, view);
-  $("waiting-list").append(view.box);
+  cards.set(m.id, Object.assign(view, { small: "To do. The orchestrator suggests it", title: m.heading }));
+  showDecisions();
   setEnabled();
 }
 
@@ -333,9 +365,8 @@ function onCardDone(m) {
   const view = cards.get(m.id);
   if (!view) return;
   cards.delete(m.id);
-  view.box.remove();
-  const heading = view.box.querySelector(".card-heading").textContent;
-  aside(`${statusLabel(m.status)}: ${heading}\n${textOf(m.html)}`);
+  showDecisions();
+  aside(`${statusLabel(m.status)}: ${view.title}\n${textOf(m.html)}`);
   setEnabled();
 }
 
@@ -347,23 +378,25 @@ function onDrafts(m) {
     if (!e.isTrusted || !can().actions) return;
     send({ type: "show_drafts", id: m.id });
     cards.delete(m.id);
-    box.remove();
+    showDecisions();
     setEnabled();
   });
-  box.append(el("div", "card-heading", m.text), show);
-  cards.set(m.id, { box, show });
-  $("waiting-list").append(box);
+  box.append(show);
+  cards.set(m.id, { box, show, small: "Drafts", title: m.text });
+  showDecisions();
   setEnabled();
 }
 
 function onConfirm(m) {
   if (m.item) return; // it's in the list
-  $("waiting-list").prepend(questions.add(m));
+  questions.add(m);
+  showDecisions();
   setEnabled();
 }
 
 function closeQuestion(id = null) {
   questions.close(id);
+  showDecisions();
   setEnabled();
 }
 
@@ -397,6 +430,8 @@ function onHello(m) {
     missed = new Set();
     graphText = "";
     if (win.open) win.close();
+    waits = { items: [], without_you: [] };
+    showDecisions();
   }
   role = m.role;
   $("project-name").textContent = m.project;
@@ -415,7 +450,13 @@ function onHello(m) {
 const handlers = {
   hello: onHello,
   meter: (m) => onMeter(m.bar),
-  status: (m) => { busy = m.busy; talk = m.talk; replaying = false; setEnabled(); },
+  status: (m) => {
+    if (!m.talk) log.endOutput();
+    busy = m.busy;
+    talk = m.talk;
+    replaying = false;
+    setEnabled();
+  },
   activity: onActivity,
   agents: onAgents,
   token: onToken,
@@ -437,13 +478,19 @@ const handlers = {
   action_done: (m) => {
     if (adding && adding.id === m.id) adding.said.textContent = textOf(m.html);
     else if (m.id.startsWith("undo-")) {
-      log.append(el("div", "aside", textOf(m.html))); // in the window it was pressed in, with the diff if it couldn't
+      log.aside(textOf(m.html)); // in the window it was pressed in, with the diff if it couldn't
       log.refresh();
+    } else if (asked.has(m.id)) {
+      const item = asked.get(m.id);
+      asked.delete(m.id);
+      if (!items.done(item, m.ok, textOf(m.html)) && !m.ok) aside(textOf(m.html));
     } else if (!m.ok) aside(textOf(m.html));
     adding = null;
   },
   notice: (m) => {
-    aside(textOf(m.html));
+    const text = textOf(m.html);
+    if (talk && m.level === "info" && text && !replaying && log.agent() === ORCHESTRATOR) log.output(text); // a plan is running, and this is its log
+    else aside(text);
     if (m.level !== "ended") return;
     ended = true;
     setEnabled();
@@ -472,7 +519,7 @@ $("takeover").addEventListener("click", (e) => {
   if (!e.isTrusted) return; // ★ take_over only from a real click
   cards.clear();
   questions.close();
-  $("waiting-list").replaceChildren();
+  showDecisions();
   session.takeOver(e);
 });
 

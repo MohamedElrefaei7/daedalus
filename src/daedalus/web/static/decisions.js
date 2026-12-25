@@ -1,0 +1,80 @@
+// The Decisions panel (commit 20.0): everything that waits for Mohamed, one card each, one card open at a time. The
+// orchestrator's window and the plans page show the same component.
+// ★ A card arriving, changing or moving never closes, moves or clears the open one. ★ Everything here is text.
+import { arrange, el } from "./dom.js";
+
+// entries: [{id, small, title, body, last}]. `body` is the caller's element, one per id, kept as it is. `last`: a card
+// that's only there to skim, never opened by itself.
+export function createStack({ doc, box, empty }) {
+  const cards = new Map(); // id -> {node, head, small, title, holder}
+  const nothing = el(doc, "p", "none", empty);
+  let order = [];
+  let current = null;
+  let shut = false; // he closed the open one himself, so nothing opens by itself
+
+  function show(id) {
+    current = id;
+    for (const [k, c] of cards) {
+      c.holder.hidden = k !== id;
+      c.head.setAttribute("aria-expanded", String(k === id));
+      c.node.className = k === id ? "it open" : "it";
+    }
+  }
+
+  function build(e) {
+    const node = el(doc, "div", "it");
+    const head = el(doc, "button", "it-head");
+    const small = el(doc, "small");
+    const title = el(doc, "span");
+    const holder = el(doc, "div", "it-body");
+    head.type = "button";
+    holder.hidden = true;
+    node.dataset.id = e.id;
+    head.setAttribute("aria-expanded", "false");
+    head.append(small, title);
+    head.addEventListener("click", () => {
+      shut = current === e.id;
+      show(shut ? null : e.id);
+    });
+    node.append(head, holder);
+    return { node, head, small, title, holder };
+  }
+
+  return {
+    set(entries) {
+      const had = order, was = current, gone = was !== null && !entries.some((e) => e.id === was);
+      const lost = gone && cards.get(was).node.contains(doc.activeElement);
+      const open = gone || was === null ? null : cards.get(was).node;
+      const before = open ? open.offsetTop - box.scrollTop : 0;
+      for (const [id, c] of [...cards]) {
+        if (entries.some((e) => e.id === id)) continue;
+        c.node.remove();
+        cards.delete(id);
+      }
+      for (const e of entries) {
+        if (!cards.has(e.id)) cards.set(e.id, build(e));
+        const c = cards.get(e.id);
+        if (c.small.textContent !== e.small) c.small.textContent = e.small;
+        if (c.title.textContent !== e.title) c.title.textContent = e.title;
+        if (c.holder.firstChild !== e.body) c.holder.replaceChildren(e.body);
+      }
+      order = entries.filter((e) => !e.last).map((e) => e.id);
+      arrange(box, [...(order.length ? [] : [nothing]), ...entries.map((e) => cards.get(e.id).node)], open);
+      if (open) box.scrollTop = open.offsetTop - before; // ★ what he's reading stays where it is on the screen
+      if (gone) { // answered, or settled elsewhere: the next one opens
+        const after = had.slice(had.indexOf(was) + 1).find((id) => cards.has(id));
+        show(after || order[0] || null);
+        if (lost && current) cards.get(current).head.focus();
+      } else if (was === null && !shut && order.length) show(order[0]);
+      else show(current); // new cards start closed
+    },
+    openFirst() { // the window was opened
+      shut = false;
+      show(order[0] || null);
+      box.scrollTop = 0;
+    },
+    open: (id) => { if (cards.has(id)) show(id); },
+    current: () => current,
+    count: () => order.length,
+  };
+}

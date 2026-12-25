@@ -19,6 +19,7 @@ from daedalus.core import activity, lint, planruns
 from daedalus.terminal import ledger
 from daedalus.terminal.config import Config
 from daedalus.terminal.meter import Reading, several_meter
+from daedalus.terminal.pricing import rates
 
 BEARER = {"authorization": f"Bearer {TOKEN}"}
 TOML = ("write_code", {"rel_path": "pyproject.toml", "content": "[project]\nname = \"x\"\n"})
@@ -131,7 +132,8 @@ def test_tokens_stay_out_of_the_chat_and_lines_say_whose_they_are(two) -> None: 
     assert {(d["task"], d["agent"]) for d in work} == {("t1", "backend"), ("t2", "tests")}
     meters = [m for m in seen if m["type"] == "meter"]
     total = ledger.totals(session_id=srv.app.session_id).cost_usd
-    assert max(m["session_usd"] for m in meters) < 8000 * 0.60 / 1e6, "a running call's reserved worst case is never shown as spent"
+    reserve = 8000 * float(rates("deepseek-flash", ledger.utc_now())["output"])  # doubled at peak hours
+    assert max(m["session_usd"] for m in meters) < reserve, "a running call's reserved worst case is never shown as spent"
     assert meters[-1]["session_usd"] == pytest.approx(total) and not meters[-1]["approx"]
 
 

@@ -301,6 +301,16 @@ def without_mohamed(project: str, limit: int = 30) -> list[Message]:
                  (project, ANSWERED, MOHAMED, limit))
 
 
+def answers_by_mohamed(project: str, limit: int = 60) -> list[tuple[str, str, list[str], str]]:
+    """What he answered: ``(item, when, who asked, his answer)``, oldest first. One answer can go to several agents."""
+    out: dict[str, tuple[str, str, list[str], str]] = {}
+    for m in _rows("project = ? AND status = ? AND answered_by = ? ORDER BY updated_at DESC, id LIMIT ?",
+                   (project, ANSWERED, MOHAMED, limit)):
+        at, who, text = out.get(m.item or m.id, (m.item, m.updated_at, [], m.answer))[1:]
+        out[m.item or m.id] = (m.item or m.id, at, [*dict.fromkeys([*who, m.asker])], str(text))
+    return list(out.values())[::-1]
+
+
 def set_corrected(mid: str, decision: str) -> None:
     with closing(queue.connect()) as con:
         con.execute("UPDATE messages SET corrected = ? WHERE id = ?", (decision, mid))

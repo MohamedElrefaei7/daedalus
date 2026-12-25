@@ -996,6 +996,13 @@ A plan's tasks run at the same time, each agent in its own copy of the plan's br
 - **His one complaint:** "reading anything from the orchestrator window is really difficult." He wants two panels side by side, Decisions and the activity with the message box. That's commit 20.0.
 - **From the records** (run `1man8hk9f0ghes`): tests (t1) asked the orchestrator what an empty list should do 12 s after the plan started, and it was in his list 2 s later, with four options. Claude's suggestion came 70 s after that. No agent went on because of it. The orchestrator used 7 calls ($0.0024) and tests 6 ($0.0040). It also wrote summaries for the three older plans that were never merged.
 
+### 2026-12-24 — Commit 20.0: a readable orchestrator window
+
+- The orchestrator's window is two panels, Decisions and Activity. Each item is a card with one open at a time; what agents did is folded into groups of steps. `docs/design/workspace-prototype.html` is the new reference.
+- **Fixed on the way:** two tests assumed off-peak DeepSeek prices and failed during peak hours.
+- **Decisions the prompt didn't specify:** a group of steps never spans two tries. A model call that said nothing isn't shown. An event turn's line is written by the server from the records. A running plan's own printed lines are one closed line, "The run's own log". Bold and heading marks are dropped from replies, and a lesson's raw data is shown as its title and fix. The orchestrator's brief is a closed line at the top of Activity. Action cards and check-ins are cards in Decisions, first. A merge's facts start with the tasks done, the tests and the files.
+- **Breaks, all red and restored:** a dropped step, and a reordered one; a failed step inside a closed group; a new item closing the open card, and clearing a half-typed answer; a summary without the facts; "Show all" without its count; an answer sent by position; storage that throws; a step's output as HTML.
+
 ## Key decisions
 
 - ★ **Agents write working notes without a click; what decides, accepts or merges stays Mohamed's** (commit 19c). A free write takes every step an approved one does, is marked unchecked, and can be undone.

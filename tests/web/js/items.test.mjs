@@ -3,77 +3,77 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { createAnswered, createItems } from "../../../src/daedalus/web/static/items.js";
-import { entryNode } from "../../../src/daedalus/web/static/windows.js";
+import { stepNode } from "../../../src/daedalus/web/static/windows.js";
+import { button, fakeDoc, find, seen } from "./fakedom.mjs";
 import { controls } from "../../../src/daedalus/web/static/session.js";
 
-function fakeDoc() {
-  const doc = { activeElement: null, createElement(tag) {
-    const e = { tag, className: "", children: [], listeners: {}, disabled: false, hidden: false, value: "", _text: "", parent: null,
-      append(...kids) { for (const k of kids) { k.remove(); k.parent = this; this.children.push(k); } },
-      replaceChildren(...kids) { for (const c of this.children) c.parent = null; this.children = []; this.append(...kids); },
-      remove() { if (this.parent) this.parent.children = this.parent.children.filter((c) => c !== this); this.parent = null; },
-      setAttribute() {}, focus() { doc.activeElement = this; },
-      addEventListener(n, fn) { this.listeners[n] = fn; },
-      set textContent(v) { this._text = String(v); }, get textContent() { return this._text + this.children.map((c) => c.textContent).join("|"); },
-      set innerHTML(_v) { throw new Error("an item never sets innerHTML"); } };
-    return e;
-  } };
-  return doc;
-}
-const find = (n, ok) => (ok(n) ? n : n.children.map((c) => find(c, ok)).find(Boolean));
-const button = (n, label) => find(n, (e) => e.tag === "button" && e._text === label);
 const item = (id, more = {}) => ({ id, kind: "decision", label: "Decision", heading: `${id}?`, summary: "", summary_note: "No summary",
-  facts: [`Backend (t1) asks: <b>${id}</b>`], options: ["Exit 1"], buttons: [], field: true, ...more });
+  source: "Asked by Backend", facts: [`Backend (t1) asks: <b>${id}</b>`], short: [`Backend (t1) asks: <b>${id}</b>`], more: "", options: ["Exit 1"], buttons: [], field: true, ...more });
 
-test("the summary and the facts are both shown, each labelled, and one never replaces the other", () => {
-  const doc = fakeDoc(), box = doc.createElement("div");
-  const items = createItems(doc, box, () => {});
-  items.update([item("a")]);
-  assert.match(box.textContent, /The orchestrator's summary\|No summary/);
-  assert.match(box.textContent, /From the records\|Backend \(t1\) asks: <b>a<\/b>/, "as text, whole");
+const LONG = ["2 of 2 tasks done", "Each file:\n a | 1\n b | 2\n c | 3"];
+
+test("an open item always shows the summary and the facts, each labelled, and one never replaces the other", () => { // break 4
+  const items = createItems(fakeDoc(), () => {});
+  const [{ body, small, title }] = items.update([item("a")]);
+  assert.deepEqual([small, title], ["Decision. Asked by Backend", "a?"]);
+  assert.match(seen(body), /Orchestrator's summary\|No summary/);
+  assert.match(seen(body), /From the records\|Backend \(t1\) asks: <b>a<\/b>/, "as text, whole");
   items.update([item("a", { summary: "All tests pass", summary_note: "" })]);
-  assert.match(box.textContent, /The orchestrator's summary\|All tests pass/);
-  assert.match(box.textContent, /From the records\|Backend \(t1\) asks: <b>a<\/b>/);
+  assert.match(seen(body), /Orchestrator's summary\|All tests pass/);
+  assert.match(seen(body), /From the records\|Backend \(t1\) asks: <b>a<\/b>/, "an open card shows the summary without the facts");
 });
 
-test("an answer names its own item, on a real click only", () => {
-  const sent = [], doc = fakeDoc(), box = doc.createElement("div");
-  const items = createItems(doc, box, (name, args) => sent.push([name, args]));
-  items.update([item("a"), item("b")]);
+test("long facts say how much isn't shown, and Show all shows it", () => { // break 5
+  const items = createItems(fakeDoc(), () => {});
+  const long = item("m", { facts: LONG, short: [LONG[0]], more: "Show all (4 more lines)" });
+  const [{ body }] = items.update([long]);
+  assert.ok(!seen(body).includes("b | 2"));
+  const more = button(body, "Show all (4 more lines)");
+  assert.ok(more, "the list doesn't say how much is hidden");
+  more.listeners.click({ isTrusted: true });
+  assert.ok(seen(body).includes("b | 2") && !button(body, "Show all (4 more lines)"));
+  items.update([{ ...long, summary: "a word" }]);
+  assert.ok(seen(body).includes("b | 2"), "and it stays open when the item changes");
+});
+
+test("an answer names its own item, wherever the list has moved it, on a real click only", () => { // break 6
+  const sent = [];
+  const items = createItems(fakeDoc(), (name, args) => sent.push([name, args]));
+  const [a, b] = items.update([item("a"), item("b")]).map((c) => c.body);
   items.setEnabled(true);
-  const [a, b] = box.children;
-  button(b, "Exit 1").listeners.click({ isTrusted: true });
-  button(a, "Exit 1").listeners.click({ isTrusted: false });
-  const form = find(a, (e) => e.tag === "form");
+  const press = button(a, "Exit 1").listeners.click; // rendered while a was first
+  items.update([item("b"), item("c"), item("a")]);
+  press({ isTrusted: true });
+  assert.deepEqual(sent.pop(), ["answer", { id: "a", text: "Exit 1" }], "the answer went to another item");
+  button(b, "Exit 1").listeners.click({ isTrusted: false });
+  const form = find(b, (e) => e.tag === "form");
   form.children[0].value = " Print nothing ";
   form.listeners.submit({ isTrusted: true, preventDefault() {} });
-  assert.deepEqual(sent, [["answer", { id: "b", text: "Exit 1" }], ["answer", { id: "a", text: "Print nothing" }]]);
+  assert.deepEqual(sent, [["answer", { id: "b", text: "Print nothing" }]]);
 });
 
-test("a change to the list keeps what he's typing, and takes the server's order", () => {
-  const doc = fakeDoc(), box = doc.createElement("div");
-  const items = createItems(doc, box, () => {});
-  items.update([item("a"), item("b")]);
-  const input = find(box.children[0], (e) => e.tag === "input");
-  input.value = "half an ans";
-  input.focus();
-  items.update([item("b"), item("a", { summary: "now it has one" }), item("c")]);
-  assert.deepEqual(box.children.map((c) => c.children[1]._text), ["b?", "a?", "c?"]);
-  assert.equal(find(box.children[1], (e) => e.tag === "input"), input, "the same field");
-  assert.deepEqual([input.value, doc.activeElement === input, items.count()], ["half an ans", true, 3]);
-  items.update([item("c")]);
-  assert.equal(items.count(), 1);
+test("while an answer is on its way its buttons wait, and a refusal is said on its own card", () => {
+  const items = createItems(fakeDoc(), () => {});
+  const [a, b] = items.update([item("a"), item("b")]).map((c) => c.body);
+  items.setEnabled(true);
+  button(a, "Exit 1").listeners.click({ isTrusted: true });
+  assert.deepEqual([button(a, "Exit 1").disabled, button(b, "Exit 1").disabled], [true, false]);
+  assert.ok(items.done("a", false, "error: main has changed"));
+  assert.ok(!button(a, "Exit 1").disabled && seen(a).includes("main has changed") && !seen(b).includes("main has changed"));
+  assert.ok(!items.done("gone", true, ""));
 });
 
 test("answered without you: the basis opens, a correction is sent, and he can talk while a plan runs", () => {
-  const sent = [], opened = [], doc = fakeDoc(), box = doc.createElement("div");
-  const answered = createAnswered(doc, box, { act: (n, a) => sent.push([n, a]), openNote: (r) => opened.push(r) });
+  const sent = [], opened = [], doc = fakeDoc();
+  const answered = createAnswered(doc, { act: (n, a) => sent.push([n, a]), openNote: (r) => opened.push(r) });
   answered.setEnabled(true);
+  const [{ body: box, title, last }] = answered.update([{ id: "q", label: "Fact", question: "Which file?", answer: "src/a.py", basis: "It rests on [[x]]", ref: "alpha:x.md", corrected: "", corrected_ref: null }]);
+  assert.deepEqual([title, last, answered.update([]).length], ["Answered without you (1)", true, 0]);
   answered.update([{ id: "q", label: "Fact", question: "Which file?", answer: "src/a.py", basis: "It rests on [[x]]", ref: "alpha:x.md", corrected: "", corrected_ref: null }]);
-  button(box, "It rests on [[x]]").listeners.click({});
+  button(box, "It rests on [[x]]").listeners.click({ isTrusted: true });
   const form = find(box, (e) => e.tag === "form");
   assert.ok(form.hidden);
-  button(box, "Correct this").listeners.click({});
+  button(box, "Correct this").listeners.click({ isTrusted: true });
   assert.ok(!form.hidden);
   form.children[0].value = "src/b.py";
   form.listeners.submit({ isTrusted: true, preventDefault() {} });
@@ -83,13 +83,12 @@ test("answered without you: the basis opens, a correction is sent, and he can ta
 });
 
 test("Claude's suggestion is labelled as its own, and a check-in gets exactly its choices, by its id", () => {
-  const sent = [], answers = [], doc = fakeDoc(), box = doc.createElement("div");
-  const items = createItems(doc, box, (name, args) => sent.push([name, args]), (id, answer) => answers.push([id, answer]));
+  const sent = [], answers = [], doc = fakeDoc();
+  const items = createItems(doc, (name, args) => sent.push([name, args]), (id, answer) => answers.push([id, answer]));
   items.setEnabled(true);
-  items.update([
+  const [a, c] = items.update([
     item("a", { claude: "<b>Exit 1</b>", buttons: [{ label: "Use Claude's answer", name: "answer", args: { id: "a", text: "Exit 1" } }] }),
-    item("c", { field: false, options: [], confirm: { id: "p7", panel: "checkin", choices: ["c", "r", "s"] } })]);
-  const [a, c] = box.children;
+    item("c", { field: false, options: [], confirm: { id: "p7", panel: "checkin", choices: ["c", "r", "s"] } })]).map((x) => x.body);
   assert.match(a.textContent, /Claude suggests\|<b>Exit 1<\/b>/);
   assert.match(a.textContent, /From the records\|Backend/, "beside the facts, not in them");
   button(a, "Use Claude's answer").listeners.click({ isTrusted: true });
@@ -101,12 +100,12 @@ test("Claude's suggestion is labelled as its own, and a check-in gets exactly it
 
 test("a note an agent wrote has Undo in its window, on a real click only", () => {
   const undone = [], opened = [], doc = fakeDoc();
-  const e = { span: "note-n1", id: 0, at: "2026-12-24T10:00:00.000Z", kind: "write", label: "Wrote rows", open: false, outcome: "",
+  const e = { span: "note-n1", id: 0, at: "2026-12-24T10:00:00.000Z", kind: "write", label: "Wrote rows", verb: "Wrote", rest: "rows", open: false, outcome: "",
     undo: "n1", ref: "alpha:concepts/rows.md", lines: [{ cls: "result", text: "Not checked by you" }] };
-  const node = entryNode(doc, e, { onUndo: (id) => undone.push(id), onNote: (r) => opened.push(r) });
+  const node = stepNode(doc, e, { onUndo: (id) => undone.push(id), onNote: (r) => opened.push(r) });
   button(node, "Undo").listeners.click({ isTrusted: false });
   button(node, "Undo").listeners.click({ isTrusted: true });
   button(node, "Open").listeners.click({ isTrusted: true });
   assert.deepEqual([undone, opened], [["n1"], ["alpha:concepts/rows.md"]]);
-  assert.equal(button(entryNode(doc, { ...e, undo: null }, { onUndo() {} }), "Undo"), undefined);
+  assert.equal(button(stepNode(doc, { ...e, undo: null }, { onUndo() {} }), "Undo"), undefined);
 });
