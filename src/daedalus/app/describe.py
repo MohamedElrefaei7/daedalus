@@ -1094,6 +1094,101 @@ def lint_state(errors: int, warnings: int) -> str:
                                             plural(warnings, "warning") if warnings else "") if x)
 
 
+# Choosing what Claude sees, on the graph (commit 21b) ----------------------------------------------------------
+
+def _size(tokens: int) -> str:
+    return f"{tokens:,}" if tokens < 1000 else f"{tokens / 1000:.1f}k".replace(".0k", "k")
+
+
+def claude_sees(n: int) -> str:
+    return f"Claude sees {plural(n, 'file')}"
+
+
+def set_now(files: int, tokens: int, cap: int) -> str:
+    """The line under the bar: how much, and when it's more than he set as the limit, that."""
+    if not files:
+        return "Nothing chosen yet."
+    size = f"{plural(files, 'file')}, about {_size(tokens)} tokens"
+    return f"{size}. That's over your limit of {_size(cap)}, and Claude reads all of it each time." if tokens > cap else f"{size}."
+
+
+SET_HINT = "Click a file or folder to add or remove it."
+
+
+def _named(paths: list[str], most: int = 4) -> str:
+    """Files by name; one that shares its name with another of them by its path."""
+    short = [p.rpartition(":")[2] if p.endswith("/") else p.rpartition("/")[2].rpartition(":")[2].removesuffix(".md") for p in paths]
+    names = [p if short.count(s) > 1 else s for p, s in zip(paths, short)]
+    if len(names) > most:
+        return f"{', '.join(names[:most])} and {len(names) - most} more"
+    return " and ".join([", ".join(names[:-1]), names[-1]] if len(names) > 1 else names)
+
+
+UNREADABLE = "it's on the list of files Claude can't read"
+
+
+def _why_out(why: str) -> str:
+    return UNREADABLE if "secrets deny list" in why else one_line(why, 200)
+
+
+def left_out(skipped: list[dict[str, str]], where: str = "") -> str:
+    """★ Which files a folder was added without, and why: every one of them by name, never only a count."""
+    by: dict[str, list[str]] = {}
+    for s in skipped:
+        by.setdefault(_why_out(s["why"]), []).append(s["path"].rpartition(":")[2])
+    return " ".join(f"Left out{f' of {where}' if where else ''}: {', '.join(paths)}, because {why}." for why, paths in by.items())
+
+
+def set_changed(changed: Any, asked: list[str]) -> str:
+    """What one add or removal did. A folder of code goes in as itself, and what it leaves out is said for as long as
+    it's in the set (``workspace.seen``); a folder of notes goes in as its notes, so that's said here."""
+    def named(entries: list[Any]) -> str:
+        folder = asked[0].partition(":")[2] if len(asked) == 1 and len(entries) > 1 and ":" in asked[0] else ""
+        return folder if folder.endswith("/") else _named([e.path for e in entries])
+
+    parts = []
+    if changed.expanded:
+        parts.append(f"Took out {_named(changed.expanded)}. The rest of its folder stays.")
+    elif changed.removed:
+        parts.append(f"Took out {named(changed.removed)}.")
+    elif changed.added:
+        parts.append(f"Added {named(changed.added)}.")
+    elif changed.already:
+        parts.append(f"{_named([e.path for e in changed.already])} was already there.")
+    elif changed.missing:
+        parts.append(f"{_named(changed.missing)} wasn't there.")
+    inside = tuple(e.path for e in changed.added + changed.already if e.is_dir)
+    if gone := [s for s in changed.skipped if not s["path"].startswith(inside or "\0")]:
+        parts.append(left_out(gone))
+    return " ".join(parts)
+
+
+def pick_line(pick: dict[str, Any], cap: int) -> str:
+    """What the picker found, by name; past the limit, that nothing has changed yet."""
+    add = [c["path"] for c in pick["changes"] if c["op"] == "add"]
+    gone = [c["path"] for c in pick["changes"] if c["op"] == "remove"]
+    if pick["status"] == "over_cap":
+        return (f"Found {_named(add or gone)}. That would make it about {_size(pick['tokens_after'])} tokens, over your limit of "
+                f"{_size(cap)}, so nothing has changed yet.")
+    return " ".join([f"Added {_named(add)}."] * bool(add) + [f"Took out {_named(gone)}."] * bool(gone))
+
+
+def picker_left_out(names: list[str]) -> str:
+    return f"Left out {_named(names)}: {UNREADABLE}." if names else ""
+
+
+def in_the_set(reason: str | None, folder: str = "") -> str:
+    """Why a chosen file is there, on hover."""
+    return " ".join([f"In {folder}, which you chose."] * bool(folder) + [sentence(reason)] * bool(reason)) or "You chose it."
+
+
+def working_from(files: int, refused: int = 0, claude: bool = False) -> str:
+    if not files and not refused:
+        return ""
+    said = f"{'Read' if claude else 'Working from'} {plural(files, 'file')}"
+    return f"{said}, and {plural(refused, 'read was', 'reads were')} refused" if refused else said
+
+
 def folder_label(name: str, files: int, collapsed: bool) -> str:
     return f"{name} · {files:,} files" if collapsed else name
 

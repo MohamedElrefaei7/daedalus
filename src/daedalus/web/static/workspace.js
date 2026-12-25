@@ -9,6 +9,7 @@ import { titleWithBadge } from "./runs.js";
 import { createQuestions } from "./questions.js";
 import { initDrawer } from "./drawer.js";
 import { createAgentCard } from "./agentcard.js";
+import { createChooser } from "./choose.js";
 import { createFeed } from "./feed.js";
 import { createGraph, symbol } from "./graph.js";
 import { createLog } from "./windows.js";
@@ -44,11 +45,12 @@ const asked = new Map(); // an action's id -> the item it was for, so what the s
 let acts = 0;
 const fixing = new Map(); // a Fix's action id -> its agent, so what came of it goes on that card
 function act(name, args, item) {
-  if (!can().live) return;
+  if (!can().live) return null;
   const id = `w${acts += 1}-${Date.now()}`;
   if (item) asked.set(id, item);
   if (name === "fix") fixing.set(id, args.agent);
   send({ type: "action", id, name, args });
+  return id;
 }
 const confirm = (id, answer) => { if (can().live) send({ type: "confirm_response", id, answer }); };
 const places = createPlaces(act);
@@ -105,7 +107,9 @@ function paint() {
 const graph = createGraph({
   doc: document, svg: $("graph"), still, feed, later,
   onAgent: (slug) => openWindow(slug),
-  onNote: (ref) => showNote(ref),
+  onPress: (id, all) => { // ★ choosing: it adds or removes. Otherwise a note opens, and nothing else happens
+    if (!chooser.press(graph.index(), id, all) && graph.index().files.get(id)?.note) showNote(id);
+  },
   onUnknown: (target) => {
     if (missed.has(target)) return; // asked once: a secrets-list file never comes, and its folder stands for it
     missed.add(target);
@@ -113,6 +117,15 @@ const graph = createGraph({
     refetch = setTimeout(loadGraph, 250);
   },
 });
+const chooser = createChooser({
+  doc: document, stage: $("stage"), see: $("see"), bar: $("pick"), api, act, graph, live: () => can().live,
+  ask(text) {
+    const id = `k${Date.now()}`;
+    return send({ type: "picker_ask", id, text }) ? id : null;
+  },
+  onError: () => {}, // the next change asks again
+});
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !win.open && $("drawer").hidden) chooser.off(); });
 let shownAt = 0;
 requestAnimationFrame(function tick(t) { // the browser stops calling this in a hidden tab
   const dt = Math.min(0.1, (t - shownAt) / 1000);
@@ -259,6 +272,7 @@ function showAgents(m) {
     $("brief-text").textContent = m.brief;
     $("brief").hidden = !m.brief || log.agent() !== ORCHESTRATOR;
   });
+  showFrom();
   document.title = titleWithBadge(`daedalus · ${project}`, document.hidden && m.waiting > 0);
   graph.setAgents(agents);
 }
@@ -344,6 +358,27 @@ const log = createLog({
   fetchEntries: (agent, at, part) => api(`/api/transcript?agent=${encodeURIComponent(agent)}&event=${at.event}&row=${at.row}&part=${encodeURIComponent(part)}`),
 });
 
+let fromText = "";
+function showFrom() { // what the window's agent is working from; for Claude, what it read and why
+  const from = agents.find((a) => a.slug === log.agent())?.from;
+  const text = JSON.stringify([log.agent(), from]);
+  if (text === fromText) return;
+  fromText = text;
+  $("from").hidden = !from || !from.line;
+  if (!from) return;
+  $("from").querySelector("summary").textContent = from.line;
+  $("from").querySelector("ul").replaceChildren(...from.rows.map((r) => {
+    const li = el("li", "", r.ref ? "" : r.text);
+    if (r.ref) {
+      const b = el("button", "link", r.text);
+      b.type = "button";
+      b.addEventListener("click", () => showNote(r.ref));
+      li.append(b);
+    }
+    return li;
+  }));
+}
+
 async function openWindow(slug, part = "") {
   const a = agents.find((x) => x.slug === slug);
   if (!a) return;
@@ -356,6 +391,8 @@ async function openWindow(slug, part = "") {
   pickTab(false);
   if (!win.open) win.showModal();
   const loading = log.open(slug, part);
+  $("from").open = false;
+  showFrom();
   showDecisions();
   setEnabled();
   decisions.openFirst();
@@ -408,6 +445,7 @@ function setEnabled() {
   questions.setEnabled(c.live);
   for (const a of agentCards.values()) a.setEnabled(c.actions);
   plans.setEnabled(c);
+  chooser.allow();
   places.setEnabled(c.live); // an agent may be waiting, so these don't wait for the plan
 }
 
@@ -490,6 +528,7 @@ function onHello(m) {
     missed = new Set();
     graphText = "";
     if (win.open) win.close();
+    chooser.reset();
     waits = { items: [], without_you: [] };
     showDecisions();
   }
@@ -505,6 +544,7 @@ function onHello(m) {
   early = [];
   for (const x of mine) handlers[x.type](x);
   loadGraph();
+  chooser.refresh();
   if (moved && !first && route(window.location.pathname).view === "plan") go("/plans"); // that plan is another project's
   else showView();
 }
@@ -512,6 +552,8 @@ function onHello(m) {
 const handlers = {
   plans_changed: plansMoved,
   runs_changed: plansMoved,
+  context_changed: () => chooser.refresh(), // changed here, in another window or in the terminal
+  picker_done: (m) => chooser.found(m),
   hello: onHello,
   meter: (m) => onMeter(m.bar),
   status: (m) => {
@@ -541,6 +583,7 @@ const handlers = {
   },
   action_done: (m) => {
     if (adding && adding.id === m.id) adding.said.textContent = textOf(m.html);
+    else if (chooser.done(m, textOf(m.html))) return;
     else if (fixing.has(m.id)) {
       if (!m.ok) agentCards.get(fixing.get(m.id))?.say(textOf(m.html));
       fixing.delete(m.id);

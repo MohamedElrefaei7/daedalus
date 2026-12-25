@@ -237,6 +237,7 @@ class ActionDone(Message):
     name: str
     ok: bool
     html: str
+    line: str = ""  # the same in one plain line, where the page shows the rest itself (Claude's set, commit 21b)
 
 
 @dataclass(frozen=True)
@@ -310,6 +311,7 @@ class PickerDone(Message):
     ok: bool
     text: str
     pick: str | None
+    left_out: str = ""  # commit 21b: what was asked for that Claude can't read, in the server's words
 
 
 # Client → server ------------------------------------------------------------------------------------

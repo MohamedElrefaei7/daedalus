@@ -21,12 +21,14 @@ them; that isn't solved here.
 
 from __future__ import annotations
 
+import functools
 import json
 import os
 import re
+import threading
 from contextlib import closing
 from dataclasses import dataclass, field, replace
-from typing import Any, Iterable
+from typing import Any, Callable, Iterable
 
 from . import activity, index, notes, queue, roles, schema, tools
 from .links import link_scope, resolve
@@ -39,6 +41,18 @@ HARD_CAP = 100_000  # read_context returns at most this many characters; anythin
 MAX_WHERE_IS = 30
 SET_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
 BINARY_SNIFF = 8192
+
+
+_changing = threading.RLock()  # the browser runs clicks at once, and each one reads the set and writes it back
+
+
+def _one_at_a_time(fn: Callable) -> Callable:
+    @functools.wraps(fn)
+    def inner(*args: Any, **kwargs: Any) -> Any:
+        with _changing:
+            return fn(*args, **kwargs)
+
+    return inner
 
 
 class ContextError(ValueError):
@@ -170,6 +184,7 @@ def _check_name(name: str) -> str:
     return name
 
 
+@_one_at_a_time
 def save(project: str, name: str) -> tuple[ActiveSet, bool]:
     """Save the active set under ``name`` (replacing a saved set of that name). Returns (active set, replaced)."""
     name = _check_name(name)
@@ -183,6 +198,18 @@ def save(project: str, name: str) -> tuple[ActiveSet, bool]:
     return _put(project, current.entries, name), replaced
 
 
+@_one_at_a_time
+def delete(project: str, name: str) -> ActiveSet:
+    """Forget a saved set. The active set keeps its files, and isn't named for one that's gone."""
+    name = _check_name(name)
+    with closing(queue.connect()) as con:
+        if con.execute("DELETE FROM context_sets WHERE project = ? AND name = ?", (project, name)).rowcount == 0:
+            raise ContextError(f"no saved set {name!r} for {project}")
+    current = active(project)
+    return _put(project, current.entries, None) if current.name == name else current
+
+
+@_one_at_a_time
 def use(project: str, name: str) -> ActiveSet:
     name = _check_name(name)
     for n, entries, _ in saved(project):
@@ -192,6 +219,7 @@ def use(project: str, name: str) -> ActiveSet:
     raise ContextError(f"no saved set {name!r} for {project} (saved: {known})")
 
 
+@_one_at_a_time
 def clear(project: str) -> ActiveSet:
     return _put(project, (), None)
 
@@ -323,28 +351,60 @@ class Changed:
     expanded: list[str] = field(default_factory=list)  # paths unchecked inside a directory entry (``remove``)
 
 
+def folder_entries(session: Session, raw: str) -> tuple[list[str], list[dict[str, str]]] | None:
+    """What adding one of the graph's folders adds, and what it leaves out and why (commit 21b), or None if ``raw``
+    isn't one of these: a vault folder (``alpha:concepts/``, every note in it), because a set holds notes; and a root
+    (``alpha:`` or ``./``), which stands for the files directly in it, never the whole project."""
+    raw = raw.strip()
+    vault, sep, rel = raw.partition(":")
+    if raw == "./":
+        files, skipped = dir_files(session, ".")
+        return [f for f in files if "/" not in f], [s for s in skipped if "/" not in s["path"]]
+    if not sep or vault not in {name for name, _ in session.scope} or (rel and not rel.endswith("/")):
+        return None
+    out, skipped = [], []
+    for note, _ in index.walk_markdown(session.vault_root(vault)):
+        if not (note.startswith(rel) if rel else "/" not in note):
+            continue
+        hit = secret_match(note)
+        if hit is not None:
+            skipped.append({"path": f"{vault}:{note}", "why": f"'{hit[0]}' matches the secrets deny list ({hit[1]})"})
+        else:
+            out.append(f"{vault}:{note}")
+    if not out and not skipped:
+        raise ContextError(f"{raw!r} is a folder with no note in it")
+    return sorted(out), skipped
+
+
 def note_code_paths(session: Session, note_path: str) -> list[str]:
     vault, _, rel = note_path.partition(":")
     text = authorize(session.vault_root(vault) / rel, Op.READ, _claude(session)).path.read_text("utf-8")
     return tools.code_links(text)
 
 
+@_one_at_a_time
 def add(session: Session, raws: Iterable[str], with_code: bool = False) -> Changed:
     """Add entries to the project's active set. ★ All or nothing: if any entry is refused, nothing is added and
     every refusal is in the error. With ``with_code``, a note's code: paths are added too; any that can't be
     (not there yet, on the deny list, ...) are listed as skipped, never refused."""
     resolved: list[Resolved] = []
     errors: list[str] = []
+    skipped: list[dict[str, str]] = []
     for raw in raws:
         try:
-            resolved.append(resolve_entry(session, raw))
+            inside = folder_entries(session, raw)
+            if inside is None:
+                resolved.append(resolve_entry(session, raw))
+                continue
+            resolved += [resolve_entry(session, r) for r in inside[0]]
+            skipped += inside[1]
         except ContextError as e:
             errors.append(str(e))
     if errors:
         raise ContextError("nothing was added:\n  " + "\n  ".join(errors))
     if not resolved:
-        raise ContextError("name at least one note or code path")
-    skipped: list[dict[str, str]] = []
+        raise ContextError("nothing was added: Claude can't read any file in that folder" if skipped else
+                           "name at least one note or code path")
     if with_code:
         for r in list(resolved):
             if r.entry.kind != "note":
@@ -372,23 +432,27 @@ def add(session: Session, raws: Iterable[str], with_code: bool = False) -> Chang
     return out
 
 
+@_one_at_a_time
 def remove(session: Session, raws: Iterable[str]) -> Changed:
     """Take entries out of the set. ★ A code path that isn't an entry itself but sits under a directory entry
     (unchecking one file of a checked folder) expands that entry: it's replaced by explicit entries for every
     sibling at each level down to the path, so everything else stays in the set (``expand``). It's one write,
-    checked first: the files the new set stands for must be exactly the old ones minus the path's."""
+    checked first: the files the new set stands for must be exactly the old ones minus the path's. A folder takes the
+    entries inside it along."""
     current = active(session.active)
     have = list(current.entries)
     out = Changed(current)
     for raw in raws:
         found = _match_existing(session, have, raw)
-        if found is not None:
-            have.remove(found)
-            out.removed.append(found)
-            continue
-        target = _covered_code(session, have, raw)
+        inside = _entries_inside(session, have, found.path if found is not None else raw)
+        for e in ([found] if found is not None else []) + [e for e in inside if e != found]:
+            have.remove(e)
+            out.removed.append(e)
+        # Still there: a folder that is an entry too covers it, so that one is expanded.
+        target = _covered_code(session, have, found.path if found is not None else raw)
         if target is None:
-            out.missing.append(raw)
+            if found is None and not inside:
+                out.missing.append(raw)
             continue
         before = covered_files(session, have)
         have, gone, added = expand(session, have, target)
@@ -404,6 +468,16 @@ def remove(session: Session, raws: Iterable[str]) -> Changed:
         out.expanded.append(target)
     out.active = _put(session.active, have, current.name) if (out.removed or out.added) else current
     return out
+
+
+def _entries_inside(session: Session, have: list[Entry], raw: str) -> list[Entry]:
+    """The entries inside the folder ``raw`` names, as the graph draws folders: a root has only its own files."""
+    raw = raw.strip()
+    if raw == "./":
+        return [e for e in have if e.kind == "code" and "/" not in e.path]
+    if raw.endswith(":"):
+        return [e for e in have if e.kind == "note" and e.path.startswith(raw) and "/" not in e.path]
+    return [e for e in have if raw.endswith("/") and e.path.startswith(raw) and e.path != raw]
 
 
 def _covered_code(session: Session, have: list[Entry], raw: str) -> str | None:
@@ -1263,6 +1337,7 @@ class Picked:
     soft_cap: int
 
 
+@_one_at_a_time
 def apply_pick(session: Session, pick_id: str, anyway: bool = False) -> Picked:
     """Apply a pick at once, unless it would put the set over the soft cap: then it waits (status over_cap) for Apply
     anyway (``anyway``). Its entries are checked again first; the set it replaces is kept for Undo."""
@@ -1291,6 +1366,7 @@ def apply_pick(session: Session, pick_id: str, anyway: bool = False) -> Picked:
     return Picked(get_pick(pick_id), True, after_chars > cap, cap)
 
 
+@_one_at_a_time
 def undo_pick(session: Session, pick_id: str) -> Pick:
     """★ Put the set back exactly as it was before the pick: entries, order, name and reasons. Refused if the set
     changed since the pick applied, since Undo would throw that change away too."""

@@ -96,6 +96,16 @@ class App:
     def ui(self, ui: Frontend) -> None:
         self._ui = ui
 
+    @property
+    def agent(self) -> Agent:
+        return self._agent
+
+    @agent.setter
+    def agent(self, agent: Agent) -> None:
+        old, self._agent = getattr(self, "_agent", None), agent
+        if old is not None and old is not agent:
+            old.forget()
+
     def showing_on(self, ui: Any):
         """What this thread shows goes to ``ui``, and nobody else's does."""
         return activity._set(_ui_here, ui)

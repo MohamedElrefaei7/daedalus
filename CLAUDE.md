@@ -275,7 +275,7 @@ The desktop app's entry, merged into `~/Library/Application Support/Claude/claud
 - `/wt new <slug>`, `/wt list`, `/wt diff <slug>`, `/wt merge <slug>`, `/wt drop <slug> [--force]`, `/code <slug> [agent]`, `/code off`;
 - `/agent new <name>` (commit 18b); `/correct <id> <answer>` (commit 19b); `/claude <item>`, `/undo <id>` (commit 19c); `/checked <note>` (commit 21);
 - `/fix <agent>` (commit 21a); `/goal <note> [agent]`, `/goal resume [guidance]`, `/goal list`, `/review lessons`;
-- `/context`, `/context add <entry>… [--with-code]`, `/context rm <entry>…`, `/context clear`, `/context save <name>`, `/context use <name>`, `/context list`, `/context log`, `/context adopt` (commit 13; below);
+- `/context`, `/context add <entry>… [--with-code]`, `/context rm <entry>…`, `/context clear`, `/context save <name>`, `/context use <name>`, `/context delete <name>`, `/context list`, `/context log`, `/context adopt` (commit 13; below);
 - `/cost`, `/pending`, `/plans`, `/diff <id>`, `/approve <id>`, `/reject <id> <reason>`, `/run <plan>`, `/runs [plan]`, `/lint [project] [--all]`, `/help`, `/quit`.
 
 `daedalus` isn't on your PATH: run it as `uv run --directory ~/code/daedalus daedalus [project]`, or `… daedalus ui [project]` for the browser (below). Since commit 14a the commands are the command layer's (`daedalus.app`), shared with the browser.
@@ -564,6 +564,14 @@ Each check is a generator registered with `@check(id, severity)` over one parsed
 - A prompt that follows something he did on a plan's page shows there; with the window open, it shows in the window.
 - The bottom of `/plans` names every copy that belongs to no open plan and wasn't cleaned up.
 - A try's record has `at`, when it finished. A try whose own checks passed but whose work didn't fit with the others' shows that as a ✗ line.
+
+## What Claude sees, and what each agent is working from (commit 21b)
+
+- **"Claude sees N files"**, at the graph's top right, turns choosing on; Done or Escape turns it off. ★ **Only then does a press change the set** (`static/choose.js`), and only by an `action` the server runs as `/context`. What stands out is what `/api/seen` (`workspace.seen`) says the set is, never what was pressed. The page asks again at every `context_changed`, wherever the change was made. These actions and the picker don't wait for a running plan.
+- **A folder:** code goes in as one folder entry; a vault folder goes in as its notes (`context.folder_entries`); a root is only the files directly in it. ★ What a folder leaves out is said by name, with why, for as long as it's in the set. A folder too big to draw opens when pressed, and "Add all" beside it adds it.
+- **The bar** is 16b's picker, with its Undo and its question past the soft cap. ★ If he or DeepSeek asks for a file on the secrets list, the server says it was left out (`picker.kept_out`); it doesn't wait for DeepSeek to say so.
+- **Hovering or focusing an agent** lights the files it's working from, and its window lists them. ★ That's exactly what its conversation has read and still holds: `Agent.held`, kept beside `history` and written to the feed's file (`activity.hold`). A read that was refused or failed isn't in it, a turn that failed takes its reads out again, and a try that ends takes everything. What the server puts in every prompt (`AGENTS.md`, `CONTEXT.md`, practices) isn't counted. For Claude it's the latest read window: refused reads first, each file with its reason.
+- `/context delete <name>` forgets a saved set; what Claude sees stays as it is.
 
 ## Fix: errors nobody is working on (commit 21a)
 
@@ -1090,7 +1098,7 @@ Verified, it's a check-in: `t1 says the goal already holds at <sha12>: <evidence
 **REPL `/context`:**
 - `/context` shows the active set: each entry with its size in characters and ≈ tokens (characters ÷ 4, always labelled ≈), then the total, with sizes first and the path whole at the end of the line. It warns above `context_soft_cap`.
 - `add <entry>… [--with-code]` adds entries. `--with-code` also adds a note's `code:` paths, listing any it can't add as skipped. Note stems, vault paths, code files, and folders tab-complete through prompt_toolkit.
-- `rm`, `clear`, `save <name>` (which replaces a saved set of that name), `use <name>`, and `list`. Since commit 14b, `rm` of a code path inside a folder entry expands that entry, keeping every sibling (see The panels).
+- `rm` (a folder takes the entries inside it along), `clear`, `save <name>` (which replaces a saved set of that name), `use <name>`, `delete <name>`, and `list`. Since commit 14b, `rm` of a code path inside a folder entry expands that entry, keeping every sibling (see The panels).
 - `log` shows the latest window's reads: refused reads first in their own group (tool, target, the refusal, any reason given; no sizes), then outside reads, each path with its total characters, its tools, and its reasons, most characters first, then in-set reads.
 - `adopt` offers each outside path from the latest window that isn't in the set yet, one `y`/`n` per path. It reads a line, like the other confirmations.
 

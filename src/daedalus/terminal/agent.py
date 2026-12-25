@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 import logging
+import secrets
 from dataclasses import dataclass, field
 from typing import Any, Callable, Protocol
 
@@ -367,11 +368,23 @@ class Agent:
         self.proposals: list[str] = []  # ids of proposals made this conversation, in order
         self.edit_log = tools.EditLog()  # this conversation's code edits (coder mode)
         self.runs: list[dict[str, Any]] = []  # this conversation's run results: exit code, duration, timed out
+        self.conversation = secrets.token_hex(8)
+        self.held: list[str] = []  # the files whose contents are in ``history`` (commit 21b): the graph lights them
 
     def rebuild(self, session: Session) -> None:
         """Point at a new session (a /pull or /drop) and rebuild the system prompt; history is kept."""
         self.session = session
         self.system = system_prompt(session, self.profile, self.role)
+
+    def _hold(self, held: list[str]) -> None:
+        if held != self.held:
+            self.held = held
+            activity.hold(self.conversation, self.session.active, held)
+
+    def forget(self) -> None:
+        """This conversation is over, so its agent isn't working from its files any more."""
+        with activity.acting_unless_set(self.feed_name, self.session):
+            self._hold([])
 
     def one_shot(self, system: str, user: str) -> str:
         """One metered call outside the conversation, with no tools: it can't act, and history is untouched."""
@@ -396,7 +409,7 @@ class Agent:
 
     def _turn(self, text: str, events: Events | None) -> TurnResult:
         ev = events or Events()
-        mark = len(self.history)
+        mark, had = len(self.history), self.held
         self.history.append({"role": "user", "content": text})
         try:
             rounds = 0
@@ -442,6 +455,7 @@ class Agent:
                              "ok" if outcome.ok else f"refused: {failure_line(outcome.text, 400)}")
                     activity.result(acted, self.session, outcome.name, describe.tool_result(
                         outcome.name, outcome.args, outcome.ok, outcome.result, outcome.text), outcome.ok)
+                    self._hold(self.held + [t for t in dict.fromkeys(activity.reads_of(acted)) if t not in self.held])
                     ev.tool(outcome)
                     self.tool_calls += 1
                     if outcome.ok and outcome.name in PROPOSING and outcome.result:
@@ -483,4 +497,5 @@ class Agent:
                     return TurnResult(reply.content, rounds, True)
         except BaseException:
             del self.history[mark:]
+            self._hold(had)  # what this turn read went with it
             raise

@@ -342,6 +342,21 @@ def _as_agent(fn: Callable) -> Callable:
     return inner
 
 
+def _then_forgets(fn: Callable) -> Callable:
+    """A try is one conversation: when it ends, whichever way, its agent isn't working from what it read (commit 21b)."""
+
+    @functools.wraps(fn)
+    def inner(self: "Loop", state: dict) -> str:
+        self.trying: Agent | None = None
+        try:
+            return fn(self, state)
+        finally:
+            if self.trying is not None:
+                self.trying.forget()
+
+    return inner
+
+
 def _with_its_result(runner: Runner) -> Runner:
     """The loop's own checks aren't tool calls, so nothing else puts their result in the agent's transcript."""
     @functools.wraps(runner)
@@ -768,6 +783,7 @@ class Loop:
         return path.read_text("utf-8") if path.is_file() else f"(log {nn:02d} is missing)"
 
     @_as_agent
+    @_then_forgets
     def iterate(self, state: dict) -> str:
         """One iteration. Returns "ok", "paused", or "finished" (a cap stopped the run)."""
         n = state["next"]
@@ -790,6 +806,7 @@ class Loop:
                       claims=self.verify_satisfied is not None and bool(state.get("red"))
                       and state.get("goal") != "red", place=place,
                       lint=lambda: linting.said(self.lint(state).as_dict()))
+        self.trying = agent
         carried = list(state.get("carried") or [])  # what this try changed before it was stopped with a question open
         join_failed = state.get("join_failed")
         capped: CapExceeded | None = None

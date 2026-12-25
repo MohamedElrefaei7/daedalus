@@ -36,7 +36,7 @@ from daedalus.terminal import loop as goal_loop
 from daedalus.terminal.deepseek import DeepSeekError
 from daedalus.toolset import refusal
 
-from . import frontend, panels
+from . import describe, frontend, panels
 from .state import App, LoopView
 
 HELP = """\
@@ -540,9 +540,9 @@ def review_lessons(app: App, a: Args) -> None:
 
 # Context sets (commit 13) -------------------------------------------------------------------------------
 
-CONTEXT_USAGE = ("usage: /context [add <entry>… [--with-code] | rm <entry>… | clear | save <name> | use <name> | "
+CONTEXT_USAGE = ("usage: /context [add <entry>… [--with-code] | rm <entry>… | clear | save <name> | use <name> | delete <name> | "
                  "list | log | adopt | pick <id> [--anyway] | undo <id>]")
-CONTEXT_SUBCOMMANDS = ("add", "rm", "clear", "save", "use", "list", "log", "adopt", "pick", "undo")
+CONTEXT_SUBCOMMANDS = ("add", "rm", "clear", "save", "use", "delete", "list", "log", "adopt", "pick", "undo")
 
 
 @command("/context")
@@ -564,6 +564,7 @@ def context_(app: App, a: Args) -> None:
             app.say_path(f"  already in the set: {e.kind}  ", e.path, "dim")
         for sk in changed.skipped:
             app.say_path("  skipped  ", f"{sk['path']}: {sk['why']}", "yellow")
+        set_line(app, describe.set_changed(changed, entries))
         show_context(app)
     elif sub == "rm":
         if not args:
@@ -577,21 +578,31 @@ def context_(app: App, a: Args) -> None:
             app.say_path("  left out (its folder entry was expanded so everything else stays)  ", target)
         for raw in changed.missing:
             app.say(f"  not in the set: {raw}", "yellow")
+        set_line(app, describe.set_changed(changed, args))
         show_context(app)
     elif sub == "clear":
         context.clear(project)
         app.plain(f"cleared {project}'s context set.")
+        set_line(app, "Took everything out.")
     elif sub == "save":
         if len(args) != 1:
             raise ValueError("usage: /context save <name>")
         st, replaced = context.save(project, args[0])
         app.plain(f"saved {project}'s context set as {st.name} ({len(st.entries)} entries"
                   + (", replacing the saved set of that name)" if replaced else ")"))
+        set_line(app, f"Saved as {st.name}{', replacing the one before' if replaced else ''}.")
     elif sub == "use":
         if len(args) != 1:
             raise ValueError("usage: /context use <name>")
         context.use(project, args[0])
+        set_line(app, f"Using {args[0]}.")
         show_context(app)
+    elif sub == "delete":
+        if len(args) != 1:
+            raise ValueError("usage: /context delete <name>")
+        context.delete(project, args[0])
+        app.plain(f"deleted the saved set {args[0]}. {project}'s set now is unchanged.")
+        set_line(app, f"Deleted the saved set {args[0]}.")
     elif sub == "list":
         found = context.saved(project)
         if not found:
@@ -625,9 +636,15 @@ def context_(app: App, a: Args) -> None:
             raise ValueError("usage: /context undo <id>")
         pk = context.undo_pick(app.session, args[0])
         app.plain(f"undid pick {pk.id}: {project}'s set is back as it was before it.")
+        set_line(app, "Undone: the files are as they were.")
         show_context(app)
     else:
         raise ValueError(CONTEXT_USAGE)
+
+
+def set_line(app: App, text: str) -> None:
+    """What changed, in one line, for a page that shows the set itself (commit 21b)."""
+    app.ui.emit(frontend.Progress("context", {"line": text}))
 
 
 def show_context(app: App) -> None:
@@ -744,7 +761,7 @@ def context_completions(app: App, text: str) -> tuple[list[str], str]:
         pool = context.completions(app.session) + (["--with-code"] if word.startswith("-") else [])
     elif sub == "rm":
         pool = [e.path for e in context.active(app.session.active).entries]
-    elif sub == "use":
+    elif sub in ("use", "delete"):
         pool = [n for n, _, _ in context.saved(app.session.active)]
     else:
         return [], word

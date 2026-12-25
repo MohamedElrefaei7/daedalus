@@ -381,7 +381,8 @@ def test_what_the_page_does_goes_through_the_command_layer(gworld, fake) -> None
     assert calls == [("/wt", "new tidy"), ("/vault", "beta")]
     sent = set(re.findall(r'send\(\{ type: "(\w+)"', "".join(
         (srv_mod.STATIC / name).read_text() for name in ("workspace.js", "questions.js"))))
-    assert sent == {"command", "say", "cancel", "confirm_response", "show_drafts", "action"}, "a new way to act needs a test here"
+    assert sent == {"command", "say", "cancel", "confirm_response", "show_drafts", "action",
+                    "picker_ask"}, "a new way to act needs a test here"  # 16b's bar: test_seen, test_picker
 
 
 def test_a_long_list_of_facts_says_how_much_isnt_shown() -> None:

@@ -189,8 +189,10 @@ def test_a_finished_plan_is_merged_from_the_list(two) -> None:  # noqa: F811
         assert "concepts/rows.md" in facts and "Answered without you: nothing" in facts
         assert "Tests: the full suite passed" in facts
         (merge,) = item["buttons"]
-        assert action(ws, merge["name"], merge["args"], aid="m1")["ok"]
-        until(ws, lambda m: m["type"] == "agents" and not m["items"], timeout=30)
+        seen: list[dict] = []  # the list can empty before the action is said to be done
+        assert action(ws, merge["name"], merge["args"], aid="m1", seen=seen)["ok"]
+        if not any(m["type"] == "agents" and not m["items"] for m in seen):
+            until(ws, lambda m: m["type"] == "agents" and not m["items"], timeout=30)
     run = planruns.latest("alpha")
     assert run.merged_sha and git(two.alpha_repo, "show", "HEAD:src/a.py").strip() == "A = 0"
     assert [i.status for i in items.of_plan(run.id, items.MERGE)] == ["done"]

@@ -67,6 +67,37 @@ progress::-moz-progress-bar { background: var(--ring); }
 .lit .nl { opacity: .8; }
 .on .nd { opacity: 1; fill: var(--c); }
 .on .nl { opacity: 1; font-weight: 600; }
+.mem .nd { opacity: .95; }
+.mem .nl { opacity: 1; }
+
+/* choosing what Claude sees (commit 21b): agents and lines step back, files show their names */
+#see { position: absolute; top: 12px; right: 16px; min-height: 44px; padding: 8px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--raise); font-size: 14px; }
+#see:hover { border-color: var(--dim); }
+#see[aria-pressed="true"] { border: 2px solid var(--ring); }
+.see .key { display: none; }
+.see .n, .see .all { cursor: pointer; outline: none; }
+.see .agents, .see .beams { opacity: .22; }
+.see .nl { opacity: .55; }
+.see .on:not(.set) .nd { fill: currentColor; opacity: .4; }
+.see .on:not(.set) .nl { font-weight: 400; }
+.see .some .nd { opacity: .7; stroke: var(--ring); stroke-width: 2; }
+.see .set .nd { opacity: 1; fill: var(--ring); }
+.see .set .nl { opacity: 1; font-weight: 600; }
+.see .n:focus-visible .grab { stroke: var(--ask); stroke-width: 2; }
+.all { font-size: 13px; fill: currentColor; text-decoration: underline; paint-order: stroke; stroke: var(--stage); stroke-width: 5px; stroke-linejoin: round; }
+.all:focus-visible { fill: var(--ask); }
+.why { font-size: 13px; fill: var(--dim); paint-order: stroke; stroke: var(--stage); stroke-width: 5px; stroke-linejoin: round; pointer-events: none; }
+#pick { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(560px, calc(100% - 32px)); max-height: calc(100% - 32px); overflow: auto; padding: 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--raise); box-shadow: 0 12px 36px var(--shadow); }
+#pick form { display: flex; flex-wrap: wrap; gap: 8px; }
+#pick label { flex: 0 0 100%; font-weight: 600; }
+#pick input { flex: 1; min-width: 0; }
+#pick p { margin: 10px 2px 0; font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
+#pick details { margin: 10px 2px 0; font-size: 14px; }
+#pick summary { min-height: 32px; cursor: pointer; }
+.set-row { display: flex; align-items: center; gap: 12px; }
+.set-row span { flex: 1; }
+.link { min-height: 32px; padding: 0; text-decoration: underline; text-underline-offset: 3px; }
+.link[aria-current] { font-weight: 600; }
 
 .ag { cursor: pointer; outline: none; }
 .ring { fill: none; stroke: var(--ring); stroke-width: 2.6; }
@@ -156,6 +187,8 @@ dialog:not(.duo) #decisions, dialog:not(.duo) #grip, dialog:not(.duo) .pane h2, 
 .card .card-do, .question button:first-child { background: var(--ink); color: var(--bg); }
 .card-says { margin-top: 12px; font-size: 14px; color: var(--dim); }
 
+#from { flex: none; max-height: 40%; overflow: auto; margin: 4px 24px 12px; font-size: 14px; }
+#from ul { margin: 6px 0 0; padding-left: 18px; line-height: 1.5; overflow-wrap: anywhere; }
 #brief { flex: none; max-height: 40%; overflow: auto; margin: 0 24px 10px; color: var(--dim); }
 #brief p { margin: 6px 0 0; max-width: 68ch; white-space: pre-wrap; font-size: 16px; line-height: 1.6; color: var(--ink); }
 summary { cursor: pointer; }

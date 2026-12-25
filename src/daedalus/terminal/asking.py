@@ -129,6 +129,8 @@ def answer(asker: Session, m: Message, *, ds: Any, cfg: Any, session_id: str, ru
             if stop_asked() or isinstance(getattr(e, "cause", None), KeyboardInterrupt):
                 raise KeyboardInterrupt from None
             said = {"answer": f"couldn't answer: {e}", "known": False}
+        finally:
+            agent.forget()
     cost = max(ledger.spent(run_id=m.run_id) - before, 0.0)
     if said["known"]:
         return messages.reply(asker, m, said["answer"][:messages.MAX_ANSWER], m.asked, cost=cost)

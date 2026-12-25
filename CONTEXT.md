@@ -1038,6 +1038,15 @@ A plan's tasks run at the same time, each agent in its own copy of the plan's br
 - **Tried for real:** ruff 0.17 in the real sandbox, on a throwaway project: an unused import found, given to backend, fixed (a scripted model), every guard held. The live sandbox tests don't cover it, because scratch2's environment has no ruff.
 - **Decided here:** only ruff, flake8, pylint and mypy can be named, since their output has to be read (pyright downloads its own runtime, so it can't run in the sandbox; its comments and settings are guarded all the same). Any settings change counts, looser or not, so nobody has to judge which. A file with uncommitted changes isn't looked at for Fix, because a fix starts from what's committed.
 
+### 2026-12-25 — Commit 21b: context is seen and chosen on the graph
+
+- **Lit files come from the conversation, not from the feed's events.** Events say what an agent did; only its history says what it still has. So `Agent.held` sits beside `history`, is rolled back with it, and is written to `activity.sqlite` (a `held` table, one row per conversation, ended with its process). An agent with two conversations (the orchestrator's chat and an event turn) lights both.
+- **Not counted as "working from":** what the server puts in every prompt, search hits, and files an agent wrote without reading.
+- **Vault folders** weren't entries before and still aren't: adding one adds its notes. The two roots stand for the files directly in them, so one press never adds a whole project.
+- `/context rm <folder>` now takes the entries inside it along, and removing a file that's in the set twice (itself and its folder) takes it out in one go. `/context delete` is new.
+- The context actions and the picker run beside a plan. A lock in `core.context` keeps two quick presses from losing one of them.
+- Clicking past the soft cap only says so; the picker asks first, as in 16b.
+
 ## Key decisions
 
 - ★ **Agents write working notes without a click; what decides, accepts or merges stays Mohamed's** (commit 19c). A free write takes every step an approved one does, is marked unchecked, and can be undone.
@@ -1220,7 +1229,7 @@ A plan's tasks run at the same time, each agent in its own copy of the plan's br
 
 The overhaul (commit 17.0; direction in CLAUDE.md, "Where Daedalus is going"), in this order:
 
-1. **21:** context chosen from the graph; uploads and highlight-to-ask on the new page; the old page removed.
+1. **21c:** uploads and highlight-to-ask on the new page; the old page removed.
 2. **22:** a real project, start to finish.
 3. **Later:** a frontend agent, which needs JavaScript support in the sandbox and in the "done" checks. Also a better graph layout, and possibly agents that move.
 

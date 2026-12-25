@@ -31,6 +31,8 @@
   <div id="stage">
     <svg id="graph" role="group" aria-label="Live graph: agents and the files they are using"></svg>
     <div id="behind" role="status" hidden></div>
+    <button id="see" type="button" aria-pressed="false" hidden></button>
+    <div id="pick" hidden></div>
     <div class="key"><span class="act-read">reading</span><span class="act-write">writing</span><span class="act-ask dashed">asking</span></div>
   </div>
   <div id="cards"></div>
@@ -52,6 +54,7 @@
     <section id="activity" class="pane" aria-labelledby="activity-title">
       <h2 id="activity-title">Activity</h2>
       <details id="brief" hidden><summary>Where the plan stands</summary><p id="brief-text"></p></details>
+      <details id="from" hidden><summary></summary><ul></ul></details>
       <div id="log" tabindex="0"></div>
       <form id="composer" autocomplete="off">
         <textarea id="input" rows="1" aria-label="Message the orchestrator" placeholder="Message the orchestrator"></textarea>

@@ -35,7 +35,6 @@ def ask(ws, text, rid="r1"):
     ws.send_json({"v": 1, "type": "picker_ask", "id": rid, "text": text})
     seen: list[dict] = []
     done = until(ws, lambda m: m["type"] == "picker_done" and m["id"] == rid, timeout=20, seen=seen)
-    until(ws, lambda m: m["type"] == "status" and m["busy"] is False, timeout=20, seen=seen)  # the job is over
     return done, seen
 
 
@@ -163,7 +162,7 @@ def test_the_picker_has_only_read_tools_and_is_metered(gworld, fake) -> None:
     with client(srv) as c, tab(c) as (ws, _):
         done, seen = ask(ws, "anything?")
     assert done == {"v": 1, "type": "picker_done", "id": "r1", "ok": True,
-                    "text": "Nothing to change: the set already covers it.", "pick": None}
+                    "text": "Nothing to change: the set already covers it.", "pick": None, "left_out": ""}
     (body,) = fake.bodies()
     assert [t["function"]["name"] for t in body["tools"]] == list(p.names())
     assert body["messages"][0]["content"].startswith("You pick what Claude should see.")

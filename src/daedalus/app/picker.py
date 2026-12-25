@@ -165,10 +165,21 @@ class Picker:
         self.app = app
         self.request = request
         self.pick: context.Pick | None = None
+        # ★ Files he or DeepSeek asked for that Claude may not read (commit 21b): he's told, by the server.
+        self.kept_out: dict[str, None] = dict.fromkeys(self._asked_for_secrets())
 
     @property
     def session(self) -> Session:
         return _claude(self.app.session)
+
+    def _asked_for_secrets(self) -> list[str]:
+        words = [w for raw in self.request.split() if secret_match(w := raw.strip("\"'`“”‘’,;:!?()[]").removesuffix("."))]
+        if not words:
+            return []
+        repo = self.app.session.active_repo
+        names = {p.rpartition("/")[2] for p in panels.checkout_files(self.app.session)}
+        return [w for w in words if not w.startswith(("/", "~")) and ".." not in w.split("/")
+                and (w in names or (repo / w).is_file())]
 
     def specs(self) -> list[dict[str, Any]]:
         return [{"type": "function", "function": {"name": n, "description": d, "parameters": p}}
@@ -221,6 +232,8 @@ class Picker:
             else:
                 result = read_head(s, str(args["path"]))
         except PolicyError as e:
+            if e.rule == 8:
+                self.kept_out[str(args.get("path") or args.get("note"))] = None
             return ToolOutcome(name, args, False, f"refused by rule {e.rule}: {e.reason}")
         except (context.ContextError, tools.RefError, ValueError, OSError) as e:
             return ToolOutcome(name, args, False, str(e))
@@ -235,6 +248,9 @@ class Picker:
     def _record(self, args: dict[str, Any]) -> ToolOutcome:
         if self.pick is not None:
             return ToolOutcome("propose_context", args, False, "You already proposed this request's changes.")
+        for c in args["changes"] if isinstance(args.get("changes"), list) else ():
+            if isinstance(c, dict) and c.get("op") == "add" and isinstance(c.get("entry"), str) and secret_match(c["entry"]):
+                self.kept_out[c["entry"]] = None
         changes, errors = context.check_changes(self.app.session, args.get("changes"))
         if errors:
             return ToolOutcome("propose_context", args, False,

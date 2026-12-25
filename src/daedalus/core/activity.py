@@ -27,8 +27,10 @@ import contextlib
 import contextvars
 import fcntl
 import functools
+import json
 import logging
 import os
+import posixpath
 import re
 import secrets
 import sqlite3
@@ -111,6 +113,10 @@ CREATE TABLE IF NOT EXISTS open_spans (  -- a start with no end yet, and the pro
     process  TEXT NOT NULL
 );
 """
+# What each conversation has read and still holds (commit 21b): replaced whole whenever it changes, gone when it ends.
+_HELD = """CREATE TABLE IF NOT EXISTS held (
+    conversation TEXT PRIMARY KEY, project TEXT NOT NULL, agent TEXT NOT NULL, targets TEXT NOT NULL, process TEXT NOT NULL
+)"""
 _REFERENCE = {"event_kinds": KINDS, "event_phases": PHASES, "event_outcomes": OUTCOMES,
               "target_kinds": TARGET_KINDS, "transcript_roles": ROLES}
 COLUMNS = ("id", "span", "at", "project", "agent", "plan_run", "task", "iteration", "kind", "phase", "outcome",
@@ -309,6 +315,7 @@ class _Store:
             con.execute("PRAGMA foreign_keys = ON")
             if con.execute("SELECT 1 FROM sqlite_master WHERE name = 'open_spans'").fetchone() is None:
                 con.executescript("BEGIN IMMEDIATE;" + _SCHEMA + "COMMIT;")
+            con.execute(_HELD)
             for table, names in _REFERENCE.items():  # a value added later is a row, never a new table
                 if con.execute(f"SELECT count(*) FROM {table}").fetchone()[0] < len(names):
                     con.executemany(f"INSERT OR IGNORE INTO {table} VALUES (?)", [(n,) for n in names])
@@ -422,6 +429,7 @@ class Span:
     row: dict[str, Any] = field(default_factory=dict)  # empty: not recorded
     outcome: str | None = None
     roots: tuple[str, ...] = ()
+    ended: str | None = None  # how it ended; never put in ``row``, which may still be waiting to be written
 
     def say(self, role: str, body: str) -> None:
         """A transcript row on this action. ★ Never for a file on the secrets list."""
@@ -471,6 +479,7 @@ def _end(span: Span, outcome: str) -> None:
     if not span.row:
         return
     row = {**span.row, "at": now(), "phase": "end", "outcome": outcome}
+    span.ended = outcome
 
     def op(con: sqlite3.Connection) -> None:
         _insert(con, row)
@@ -558,6 +567,45 @@ def take_said() -> str | None:
     return said.pop() if said else None
 
 
+# What an agent is working from (commit 21b) ----------------------------------------------------------
+
+def reads_of(calls: list[Span]) -> list[str]:
+    """The files and notes these actions read, and got: a refused or failed read put nothing in the conversation."""
+    out = []
+    for s in calls:
+        kind, target = s.row.get("target_kind"), s.row.get("target")
+        if s.row.get("kind") == "read" and s.ended == "ok" and kind in ("note", "file") and target != OUTSIDE:
+            vault, colon, rel = target.rpartition(":")
+            out.append(f"{vault}{colon}{posixpath.normpath(rel)}")
+    return out
+
+
+def hold(conversation: str, project: str, targets: list[str]) -> None:
+    """★ Exactly what this conversation has read and still has, by the agent acting here. Empty: it's over."""
+    agent, process = _who.get().agent or UNKNOWN, _get_store().process
+
+    def op(con: sqlite3.Connection) -> None:
+        if targets:
+            con.execute("INSERT OR REPLACE INTO held VALUES (?, ?, ?, ?, ?)",
+                        (conversation, project, agent, json.dumps(targets), process))
+        else:
+            con.execute("DELETE FROM held WHERE conversation = ?", (conversation,))
+
+    _write(op)
+
+
+def holding(project: str) -> dict[str, list[str]]:
+    """Each agent's files, from every conversation it has open, in the order it read them."""
+    out: dict[str, list[str]] = {}
+    with _reading() as con:
+        if con is None or con.execute("SELECT 1 FROM sqlite_master WHERE name = 'held'").fetchone() is None:
+            return out
+        for agent, targets in con.execute("SELECT agent, targets FROM held WHERE project = ? ORDER BY rowid", (project,)):
+            mine = out.setdefault(agent, [])
+            mine += [t for t in json.loads(targets) if t not in mine]
+    return out
+
+
 # Startup --------------------------------------------------------------------------------------------
 
 def startup() -> None:
@@ -596,13 +644,15 @@ def close_dead() -> int:
     def op(con: sqlite3.Connection) -> None:
         nonlocal closed
         mine = _get_store().process
-        others = [p for (p,) in con.execute("SELECT DISTINCT process FROM open_spans WHERE process != ?", (mine,))]
+        others = [p for (p,) in con.execute("SELECT process FROM open_spans WHERE process != ? UNION SELECT process FROM held "
+                                            "WHERE process != ?", (mine, mine))]
         for process in [p for p in others if _is_dead(p)]:
             rows = con.execute(f"SELECT {', '.join('e.' + c for c in COLUMNS)} FROM events e JOIN open_spans o "
                                "ON o.event_id = e.id WHERE o.process = ? ORDER BY e.id", (process,)).fetchall()
             for r in rows:
                 _insert(con, {**dict(zip(COLUMNS, r)), "at": now(), "phase": "end", "outcome": "failed"})
             con.execute("DELETE FROM open_spans WHERE process = ?", (process,))
+            con.execute("DELETE FROM held WHERE process = ?", (process,))
             closed += len(rows)
             with contextlib.suppress(OSError):
                 (_procs() / f"{process}.lock").unlink()

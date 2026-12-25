@@ -322,7 +322,7 @@ class Orchestrator:
         if not batch or self.stopped():
             return
         run_id = next((e.plan_run for e in batch if e.plan_run), None)
-        why, view, self.did = "", None, []
+        why, view, agent, self.did = "", None, None, []
         with activity.acting(ORCHESTRATOR, self.app.session), activity.action(self.app.session, "event_turn", through=True) as span:
             try:
                 if run_id in self.spent:
@@ -352,6 +352,8 @@ class Orchestrator:
             finally:
                 if view is not None:
                     view.end()
+                if agent is not None:
+                    agent.forget()
             span.say("agent", describe.turn_line([e.short for e in batch], self.did, why))  # ★ from the records
         for e in batch:
             if why:

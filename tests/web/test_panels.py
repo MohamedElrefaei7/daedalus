@@ -98,6 +98,7 @@ def test_each_panel_action_runs_its_command_through_the_registry(gworld, fake) -
             ("context_save", {"name": "cli"}, ("/context", "save cli")),
             ("context_rm", {"paths": ["src/scratch2/__init__.py"]}, ("/context", "rm src/scratch2/__init__.py")),
             ("context_use", {"name": "cli"}, ("/context", "use cli")),
+            ("context_delete", {"name": "cli"}, ("/context", "delete cli")),
             ("context_clear", {}, ("/context", "clear")),
         ]
         for n, (name, args, expected) in enumerate(steps):
@@ -125,7 +126,6 @@ def test_each_panel_action_runs_its_command_through_the_registry(gworld, fake) -
         before = len(calls)
         ws.send_json({"v": 1, "type": "picker_ask", "id": "k1", "text": "the CLI spec"})
         done = until(ws, lambda m: m["type"] == "picker_done", timeout=20)
-        until(ws, lambda m: m["type"] == "status" and m["busy"] is False, timeout=20)
         assert calls[before:] == [("/context", f"pick {done['pick']}")]
         assert [e.path for e in context.active("alpha").entries] == ["alpha:concepts/mathx-cli-spec.md"]
         undo = action(ws, "context_undo", {"id": done["pick"]}, aid="u1")

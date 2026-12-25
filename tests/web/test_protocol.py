@@ -71,7 +71,6 @@ def test_every_event_the_server_sends_validates(gworld, fake) -> None:
                            reply_chunks("Nothing to change.")]
         ws.send_json({"v": 1, "type": "picker_ask", "id": "k1", "text": "what about main?"})
         seen.append(until(ws, "picker_done", seen=seen))
-        idle_after_job(ws, seen)
         command(ws, "/context adopt")
         req = until(ws, "confirm_request", seen=seen)
         ws.send_json({"v": 1, "type": "confirm_response", "id": req["id"], "answer": "n"})

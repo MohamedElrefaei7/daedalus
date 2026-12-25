@@ -214,22 +214,17 @@ class TaskEvents(WebEvents):
         self.ui.live_reading(self.task, None)
 
 
-class PickerEvents(WebEvents):
-    """A picker turn (commit 16b): metered like any chat (the header's session meter moves), but its tokens, tool
-    calls and reply go to the Context tab's history, never to the chat."""
+class PickerEvents(TaskEvents):
+    """A picker turn (commit 16b): metered like any other call, beside whatever else is running, but what it says goes
+    to the bar that asked, never to the chat."""
 
     def __init__(self, ui: "WebUI", rid: str) -> None:
-        super().__init__(ui)
+        super().__init__(ui, "picker")
         self.rid = rid
 
-    def delta(self, kind: str, text: str) -> None:
-        self.ui.check_cancel()
-
-    def reading(self, reading: Reading) -> None:
-        self.ui.send_meter(session_meter(self.ui.server.app.cfg, self.base, self.today_before, reading))
-
-    def call_done(self, reply: Reply, reading: Reading) -> None:
-        pass
+    def call_start(self) -> None:
+        self.ui.forget_settled()
+        super().call_start()
 
     def tool(self, outcome: ToolOutcome) -> None:
         label = html_render.clean(tool_label(outcome.name, outcome.args))
@@ -386,6 +381,10 @@ class WebUI:
     def stream(self, task: str = "") -> Events:
         return TaskEvents(self, task) if task else WebEvents(self)
 
+    def forget_settled(self) -> None:
+        with self._lock:
+            self._settled = None
+
     def live_reading(self, task: str, reading: Reading | None) -> None:
         """The session meter while agents' calls run at once: what's settled, plus each one's estimate."""
         app = self.server.app
@@ -473,6 +472,7 @@ class Server:
         self.orchestrator = self.app.orchestrator = Orchestrator(self.app, self.ui.stopping)  # commit 19b
         self.app.running_changed = self.post_status
         self.chatting = False  # a chat turn beside a running plan
+        self.picking = False  # the picker is looking for files: one request at a time
         self.beside: set[threading.Thread] = set()
         self.busy = False
         self.app.use_actor(cards.Actor(self))
@@ -729,42 +729,59 @@ class Server:
             return self.run_job(run_live, lambda result: self.ui.send(p.ActionDone(aid, name, result is not None,
                                                                                     "")))
 
-        def fn() -> tuple[str, bool]:
+        def fn() -> tuple[str, bool, str]:
             with self.ui.capturing(preset, beside=beside) as cap:
                 commands.dispatch(self.app, line, self.registry)
-            return cap.html, cap.failed
+            return cap.html, cap.failed, self.ui.progress.pop((threading.get_ident(), "context"), {}).get("line", "")
 
         def after(result: Any) -> None:
-            html, failed = result if result else ("", True)
-            self.ui.send(p.ActionDone(aid, name, not failed, html))
+            html, failed, said = result if result else ("", True, "")
+            self.ui.send(p.ActionDone(aid, name, not failed, html, said))
 
         return self.run_beside(fn, after) if beside else self.run_job(fn, after)
 
     def run_picker(self, rid: str, text: str) -> bool:
         """The Context tab's prompt bar (commit 16b): a picker turn, metered like any chat, its progress to the tab and
         never to the chat. A pick it makes is applied through the one registry: ``/context pick <id>``, which applies
-        it at once or, past the soft cap, leaves it for Apply anyway."""
+        it at once or, past the soft cap, leaves it for Apply anyway. It doesn't wait for a running plan."""
+        with self._job_lock:
+            if self.picking or self.closing:
+                return False
+            self.picking = True
 
         def fn() -> None:
+            try:
+                look()
+            finally:
+                self.picking = False
+
+        def look() -> None:
             pk = picker.Picker(self.app, text)
+
+            def left() -> str:
+                return html_render.clean(describe.picker_left_out(list(pk.kept_out)))
+
             ag = Agent(self.app.session, self.app.ds, self.app.cfg, self.app.session_id, meter=self.app.agent.meter,
                        profile="picker", actor=pk)
             try:
                 result = ag.turn(pk.message(), PickerEvents(self.ui, rid))
             except (CapExceeded, DeepSeekError, Interrupted, frontend.Cancelled, KeyboardInterrupt) as e:
                 msg = "stopped." if isinstance(e, (frontend.Cancelled, KeyboardInterrupt)) else str(e)
-                self.ui.send(p.PickerDone(rid, False, msg, pk.pick.id if pk.pick else None))
+                self.ui.send(p.PickerDone(rid, False, msg, pk.pick.id if pk.pick else None, left()))
                 return
             answer = result.answer.strip()
             if pk.pick is None:
-                self.ui.send(p.PickerDone(rid, True, answer or "DeepSeek proposed no change.", None))
+                self.ui.send(p.PickerDone(rid, True, answer or "DeepSeek proposed no change.", None, left()))
                 return
             context.set_pick_reply(pk.pick.id, answer)
-            with self.ui.capturing() as cap:
+            with self.ui.capturing(beside=True) as cap:
                 commands.dispatch(self.app, f"/context pick {pk.pick.id}", self.registry)  # ★ the command layer
-            self.ui.send(p.PickerDone(rid, not cap.failed, answer, pk.pick.id))
+            self.ui.send(p.PickerDone(rid, not cap.failed, answer, pk.pick.id, left()))
 
-        return self.run_job(fn)
+        if self.run_beside(fn):
+            return True
+        self.picking = False
+        return False
 
     def run_card(self, card, line: str, preset: tuple[str, str] | None) -> bool:
         """An action card's Do it, after the Desk's checks: its command through the one registry, its output on the
@@ -1134,6 +1151,10 @@ def create_app(server: Server) -> Any:
                     "obsidian": obsidian.open_uri(Path(n["path"]))}  # ★ the app's own button: by path, never name
         return read(request, show)
 
+    @api.get("/api/seen")  # commit 21b: what Claude sees, for the graph
+    def api_seen(request: Request) -> Response:
+        return read(request, lambda: html_render.clean_data(workspace.seen(server.app.session)))
+
     @api.get("/api/graph")
     def api_graph(request: Request) -> Response:
         def show() -> dict:
@@ -1348,9 +1369,10 @@ class ActionRefused(ValueError):
 _ID = re.compile(r"^[0-9a-z]{4,40}$")
 _SET = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 ACTIONS = ("context_add", "context_rm", "context_use", "context_save", "context_clear", "context_pick",
-           "context_undo", "approve", "reject", "run", "resume", "wt_merge", "discard", "agent_new", "answer", "correct",
+           "context_undo", "context_delete", "approve", "reject", "run", "resume", "wt_merge", "discard", "agent_new", "answer", "correct",
            "ask_claude", "undo", "promote", "checked", "fix")
-BESIDE = ("answer", "correct", "ask_claude", "undo", "promote", "reject", "checked")  # these run while a plan does: an agent may be waiting for one
+BESIDE = ("answer", "correct", "ask_claude", "undo", "promote", "reject", "checked", "context_add", "context_rm", "context_use",
+          "context_save", "context_delete", "context_clear", "context_pick", "context_undo")  # these run while a plan does: an agent may be waiting for one
 BESIDE_CARDS = ("answer_question",)
 LIVE_ACTIONS = ("run", "resume", "fix")  # their output goes to the chat and the live view, as a typed /run's does
 _REF = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,90}$")
@@ -1382,7 +1404,7 @@ def action_line(server: Server, name: str, args: dict) -> tuple[str, tuple[str, 
     if name == "context_rm":
         _keys(args, {"paths"})
         return "/context rm " + shlex.join(_paths(args["paths"])), None
-    if name in ("context_use", "context_save"):
+    if name in ("context_use", "context_save", "context_delete"):
         _keys(args, {"name"})
         if not isinstance(args["name"], str) or not _SET.match(args["name"]):
             raise ActionRefused("name: letters, digits, '-' or '_', at most 64")
