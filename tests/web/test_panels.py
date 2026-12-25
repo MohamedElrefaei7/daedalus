@@ -256,7 +256,7 @@ def test_panel_reads_never_change_anything(gworld, fake) -> None:
     srv = make_server(gworld, fake, registry=reg)
     before = gworld.snapshot()
     with client(srv) as c:
-        for path in ("/api/tree?root=code", "/api/tree?root=vault", "/api/context", "/api/reads", "/api/plans"):
+        for path in ("/api/tree?root=code", "/api/tree?root=vault", "/api/context", "/api/reads", "/api/plan_cards"):
             assert c.get(path, headers=BEARER).status_code == 200, path
         assert c.get("/api/tree?root=code&dir=../../etc", headers=BEARER).status_code == 404
         assert c.get("/api/tree?root=nope", headers=BEARER).status_code == 404

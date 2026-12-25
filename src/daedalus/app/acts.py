@@ -207,7 +207,14 @@ def _bind_worktree(a: dict[str, Any], app: "App") -> Any:
     run = planruns.for_worktree(app.session.active, a["slug"])
     return {"slug": w["slug"], "branch": w["branch"], "head": _git(repo, "rev-parse", w["branch"] or "HEAD"),
             "checkout": _git(repo, "rev-parse", "HEAD"), "ahead": w["ahead"], "dirty": w["dirty"],
-            "run": None if run is None else [run.id, run.status, run.stop_reason, run.merged_sha]}
+            "run": None if run is None else [run.id, run.status, run.stop_reason, run.merged_sha],
+            "copies": [] if run is None else [[c.slug, c.commits, c.files] for c in _copies(app, run)]}
+
+
+def _copies(app: "App", run: Any) -> list[Any]:
+    from daedalus.terminal import closing
+
+    return closing.copies(app.session, run)
 
 
 def _run_state(app: "App", plan_ref: str) -> tuple[Any, list[dict[str, Any]], Any]:
@@ -263,6 +270,11 @@ def room(app: "App") -> tuple[float, float]:
     session_left = app.cfg.session_cap_usd - ledger.spent(session_id=app.session_id)
     day_left = app.cfg.daily_cap_usd - ledger.spent(since_utc=ledger.start_of_day(ledger.utc_now()))
     return max(0.0, session_left), max(0.0, day_left)
+
+
+def run_cost(app: "App", plan_ref: str) -> str:
+    """What running a plan could cost at most, for its page."""
+    return _run_facts({"plan": plan_ref}, app)[0]
 
 
 def worst_case_line(worst: float, app: "App", what: str) -> str:
@@ -382,6 +394,11 @@ def _f_merge(a: dict[str, Any], app: "App") -> list[str]:
                       else "."))
     else:
         out.append("No plan run belongs to it.")
+    if run and not w["task"] and w["ahead"]:
+        from daedalus.terminal import closing
+
+        if closing.main_moved(app.session, planruns.for_worktree(app.session.active, a["slug"])):
+            out.append(describe.MERGE_AGAIN)
     if not w["ahead"]:
         raise ActRefused(f"{w['branch']} has nothing to merge: it's no commits ahead of your checkout")
     return out
@@ -390,6 +407,8 @@ def _f_merge(a: dict[str, Any], app: "App") -> list[str]:
 def _d_drop(a: dict[str, Any], app: "App") -> str:
     w = _worktree(app, a["slug"])
     lost = " Its unmerged work is thrown away." if w["needs_force"] else ""
+    if w["run"] and not w["task"]:
+        return f"Discard the work of plan {w['run']['plan']}: its branch {w['branch']} and every copy its tasks left.{lost}"
     return f"Remove the worktree {w['slug']} ({w['path']}) and delete its branch {w['branch']}.{lost}"
 
 
@@ -397,7 +416,9 @@ def _f_drop(a: dict[str, Any], app: "App") -> list[str]:
     w = _worktree(app, a["slug"])
     return [f"Branch: {w['branch']}", f"Commits not merged into your checkout: {w['ahead']}",
             "Uncommitted changes: " + ("yes" if w["dirty"] else "none"),
-            "Merged: " + ("yes, safe to remove" if not w["needs_force"] else "no")]
+            "Merged: " + ("yes, safe to remove" if not w["needs_force"] else "no"),
+            *([describe.copy_line(c) for c in _copies(app, planruns.for_worktree(app.session.active, a["slug"])) if c.slug != w["slug"]]
+              if w["run"] and not w["task"] else [])]
 
 
 def _c_drop(a: dict[str, Any], app: "App") -> dict[str, Any] | None:

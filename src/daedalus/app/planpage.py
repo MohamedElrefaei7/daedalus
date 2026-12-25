@@ -52,6 +52,10 @@ def _run_of(session: Session, v: Version) -> PlanRun | None:
     return planruns.for_plan(session.active, v.id) if v.id and v.status == "applied" else None
 
 
+def run_of(session: Session, plan_ref: str) -> PlanRun | None:
+    return _run_of(session, find(session, plan_ref)[1])
+
+
 def has_work(session: Session, run: PlanRun) -> bool:
     """The plan's branch is still there."""
     return run.wt_slug in worktree.records(session.active)
@@ -148,10 +152,10 @@ def last_try_at(run: PlanRun) -> datetime | None:
 
 # The page of plans ------------------------------------------------------------------------------------------------
 
-def cards(session: Session, prompts: Any = ()) -> dict[str, Any]:
+def cards(session: Session, prompts: Any = (), live_run: str | None = None) -> dict[str, Any]:
     """Every plan, by status and newest first. A plan is at its latest version; an earlier one is there too only while its
     own work is, so nothing Mohamed could still merge disappears behind a revision."""
-    from daedalus.terminal import planrun
+    from daedalus.terminal import closing, planrun
 
     planrun.reconcile_merged(session)
     waits, by_status = _waits(session, prompts), {s: [] for s in describe.PLAN_STATUSES}
@@ -169,11 +173,12 @@ def cards(session: Session, prompts: Any = ()) -> dict[str, Any]:
             by_status.setdefault(status, []).append({
                 "ref": ref_of(slug, v.version), "title": pv.title, "summary": pv.summary, "status": status, "label": label,
                 "tone": tone, "why": why, "stands": stands["text"], "stands_note": stands["note"] if stands["stale"] else "",
-                "tasks": tasks[:SHOWN_TASKS], "finished": status in describe.PLAN_FINISHED,
+                "tasks": tasks[:SHOWN_TASKS], "finished": status in describe.PLAN_FINISHED, "here": run is not None and run.id == live_run,
                 "newest": queue.get(v.id).created_at if v.id else str(plans._fm_of(_text(session, v)).get("created", ""))})
     out = [c for s in by_status for c in sorted(by_status[s], key=lambda c: (c["newest"], c["ref"]), reverse=True)]
     done = sum(c["finished"] for c in out)
-    return {"project": session.active, "cards": out, "words": {**describe.PLANS_WORDS, "finished": f"Finished ({done})" if done else ""}}
+    left = [describe.leftover_line(c) for c in closing.leftovers(session)]  # ★ named here, never deleted for him
+    return {"project": session.active, "cards": out, "leftovers": [describe.COPIES_KEPT, *left] if left else [], "words": {**describe.PLANS_WORDS, "finished": f"Finished ({done})" if done else ""}}
 
 
 # One plan ---------------------------------------------------------------------------------------------------------
@@ -227,6 +232,14 @@ def file_diff(session: Session, plan_ref: str, path: str) -> dict[str, Any]:
             "cut": describe.DIFF_CUT if got["cut"] else ""}
 
 
+def _log_of(session: Session, row: planruns.PlanTask, i: dict[str, Any]) -> str:
+    """The note that try's log is in, if it's there."""
+    from daedalus.terminal import loop
+
+    rel = f"logs/{loop.load_state(row.run_id)['goal_slug']}-{i['nn']:02d}.md"
+    return f"[[{rel.removesuffix('.md')}]]" if (session.active_vault / rel).is_file() else ""
+
+
 def _joined(i: dict[str, Any]) -> list[dict[str, Any]]:
     """A try that passed its own checks can still be sent back, when its work didn't fit with the others'."""
     return [{"name": "joined", "held": False, "detail": i["join_failed"]}] if i.get("join_failed") else []
@@ -243,7 +256,7 @@ def _task(session: Session, t: plans.TaskView, row: planruns.PlanTask | None, ru
     shown = [{"n": i["n"], "text": describe.try_sentence(i), "guards": describe.guard_checklist([*(i.get("guards") or []), *_joined(i)]),
               # ★ a link only opens that agent's window there
               "window": {"agent": t.agent, "part": f"{run.id}:{t.id}:{i['n']}", "text": describe.open_window(names[t.agent])}
-              if t.agent in names else None} for i in tries]
+              if t.agent in names else None, "log": _log_of(session, row, i)} for i in tries]
     return {"id": t.id, "title": f"{t.id}: {describe.one_line(t.summary, 200)}", "state": state, "tone": tone,
             "facts": describe.task_line(names.get(t.agent, t.agent.capitalize()), row.iterations if row else 0, t.max_iterations,
                                         cost, t.budget_usd, t.after),
@@ -283,11 +296,53 @@ def _versions(session: Session, slug: str, here: int, waits: set[str]) -> list[d
     for v in reversed(chain):
         status, why = status_of(session, v, run := _run_of(session, v), waits, run is None and _old_format(session, v))
         out.append({"ref": ref_of(slug, v.version), "here": v.version == here, "changes": panels.version_changes(session, slug, v.version),
+                    "diff": panels.version_diff(session, slug, v.version) or [],
                     "text": describe.version_line(v.version, v.version == here, status, why)})
     return out
 
 
-def detail(session: Session, plan_ref: str, prompts: Any = ()) -> dict[str, Any]:
+def _run_action(session: Session, ref: str, run: PlanRun | None, waits: set[str], cost: Any) -> dict[str, Any]:
+    """Run or Resume, and why not when it can't be. ★ The same rules the server checks again (``planrun.refusal``)."""
+    from daedalus.terminal import planrun
+
+    resume = run is not None
+    why = planrun.refusal(session, ref, resume=resume)
+    if any(r.status == "running" for r in planruns.runs(session.active)):
+        why = describe.RUN_ONE_AT_A_TIME
+    elif why is None and resume and run.id in waits:
+        stopped = {t.task_id for t in planruns.tasks(run.id) if t.status == "stopped"}
+        asking = {m.task for m in messages.of_plan(session.active, run.id, 1_000) if m.status == messages.WAITING}
+        why = describe.ANSWER_FIRST if stopped and stopped <= asking else None
+    return {"name": "resume" if resume else "run", "label": describe.PLAN_ACTIONS["resume" if resume else "run"], "args": {"plan": ref},
+            "blocked": describe.sentence(why) if why else "", "note": cost(ref) if cost is not None and not why else ""}
+
+
+def _actions(session: Session, v: Version, ref: str, run: PlanRun | None, status: str, waits: set[str], pv: plans.PlanView,
+             live_run: str | None, cost: Any) -> dict[str, Any]:
+    """What Mohamed can do about this plan now. ★ Each is checked again by the server when he clicks."""
+    from daedalus.terminal import closing
+
+    out: dict[str, Any] = {"words": describe.PLAN_ACTIONS, "note": ""}
+    if status == "pending" and v.status == "pending":
+        new = sum(d.is_new for d in pv.decisions)
+        out["approve"] = {"id": v.id, "new": new, "tick": describe.approval_tick(new)}
+    if run is not None and run.status == "running":
+        out["stop"] = run.id == live_run
+        out["note"] = "" if out["stop"] else describe.RUN_ELSEWHERE
+        return out
+    if v.status == "applied" and (run is None or (run.status == "stopped" and run.stop_reason in queue.RESUMABLE and not run.closed)):
+        out["run"] = _run_action(session, ref, run, waits, cost)
+    elif status == "revise":
+        out["note"] = describe.REVISE_HINT
+    if status == "ready":
+        out["merge"] = {"slug": run.wt_slug, "note": describe.MERGE_AGAIN if closing.main_moved(session, run) else ""}
+    if run is not None and (mine := closing.copies(session, run)):
+        lost = [describe.copy_line(c) for c in mine if c.unsaved]
+        out["discard"] = {"plan": ref, "type": ref if lost else "", "note": describe.discard_note(lost, ref)}
+    return out
+
+
+def detail(session: Session, plan_ref: str, prompts: Any = (), live_run: str | None = None, cost: Any = None) -> dict[str, Any]:
     from daedalus.terminal import planrun
 
     planrun.reconcile_merged(session)
@@ -303,6 +358,9 @@ def detail(session: Session, plan_ref: str, prompts: Any = ()) -> dict[str, Any]
     return {
         "project": session.active, "ref": ref_of(slug, v.version), "id": v.id, "title": pv.title, "summary": pv.summary,
         "status": status, "label": label, "tone": tone, "why": why, "words": describe.PLAN_WORDS,
+        "problem": describe.one_line(run.stop_text, 1_200) if status == "revise" and run is not None and run.stop_text else "",
+        "output": run.final_output or "" if status == "revise" and run is not None else "",
+        "actions": _actions(session, v, ref_of(slug, v.version), run, status, waits, pv, live_run, cost),
         "newer": {"ref": ref_of(slug, latest), "text": describe.newer_version(latest)} if latest > v.version else None,
         "stands": _stands(session, pv, run, status),
         "tasks": [_task(session, t, row, run, names) for t, row in _tasks(pv, run)],
@@ -311,7 +369,7 @@ def detail(session: Session, plan_ref: str, prompts: Any = ()) -> dict[str, Any]
         "saved": _saved(run),
         "notes": [{"text": f"{names.get(w.role, w.role)}: {describe.written(w)}", "ref": f"{w.project}:{w.rel_path}"} for w in wrote],
         "files": files, "files_note": "" if files else describe.no_changes(run is not None, change_range(session, run) is not None),
-        "spec": pv.spec, "reads": old["reads_text"], "versions": _versions(session, slug, v.version, waits),
+        "spec": pv.spec, "source": _text(session, v), "reads": old["reads_text"], "versions": _versions(session, slug, v.version, waits),
     }
 
 

@@ -71,8 +71,8 @@ def test_the_page_and_the_server_know_the_same_kinds() -> None:
         used |= set(re.findall(r'ref: \{ kind: "([a-z]+)"', js.read_text()))
         used |= set(re.findall(r'(?:refKind = |kind: )"([a-z]+)", id: `', js.read_text()))
         used |= set(re.findall(r'refKind(?: =|:) "([a-z]+)"', js.read_text()))
-    assert used == set(refs.KINDS), "every kind has its container on the page"
-    assert used <= set(refs.KINDS), used - set(refs.KINDS)
+    # Plans, tasks, runs, tries and worktrees left this page in commit 20b; asking from the Plans page comes later.
+    assert used == {"note", "read", "lint", "message"}, "what this page still shows has its container"
 
 
 def test_split_quote_and_a_quote_without_a_question() -> None:

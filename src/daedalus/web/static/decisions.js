@@ -114,10 +114,12 @@ export function createPlaces(send) {
       for (const p of places) p.view.wait(item);
       send(name, args, item);
     },
-    set({ first, items, without_you }) {
+    // `asks`: prompts open now, each in one place only: the plan's page while he's on it (`onPage`), else the window.
+    set({ first, asks = [], items, without_you }, onPage = false) {
       for (const { view, plan } of places) {
         const ref = plan();
-        view.set(ref === null ? { first, items, without_you } : { items: items.filter((i) => ref && i.plan === ref) });
+        view.set(ref === null ? { first: onPage ? first : [...asks, ...first], items, without_you }
+          : { first: onPage && ref ? asks : [], items: items.filter((i) => ref && i.plan === ref) });
       }
     },
     done: (id, ok, text) => places.map((p) => p.view.done(id, ok, text)).some(Boolean),

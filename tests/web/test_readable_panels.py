@@ -22,7 +22,7 @@ BEARER = {"authorization": f"Bearer {TOKEN}"}
 SRC = Path(__file__).parents[2] / "src" / "daedalus"
 
 
-def test_plans_from_before_16c_get_derived_titles_and_the_panel_still_works(gworld, fake) -> None:
+def test_plans_from_before_16c_get_derived_titles(gworld, fake) -> None:
     """Break 5 target: an approved plan note and a pending plan with no title or summary."""
     plan_world(gworld)
     write_raw(gworld.alpha, "plans/ruff-line-length-v1.md", OLD_PLAN)
@@ -31,22 +31,13 @@ def test_plans_from_before_16c_get_derived_titles_and_the_panel_still_works(gwor
     old = re.sub(r"^(title|summary): .*\n", "", p.content, flags=re.M)
     with queue.connect() as con:
         con.execute("UPDATE proposals SET content = ? WHERE id = ?", (old, p.id))
-    srv = make_server(gworld, fake)
-    with client(srv) as c:
-        listed = c.get("/api/plans", headers=BEARER)
-        assert listed.status_code == 200, listed.text
-        listed = listed.json()
-        (pending,) = listed["pending"]
-        (approved,) = listed["approved"]
-        assert (pending["title"], pending["derived"]) == ("Mathx", True)
-        assert pending["card"]["pills"] == ["pending", "2 tasks · 1 new decision", "derived"]
-        assert approved["card"] == {"title": "Ruff line length",
-                                    "summary": "Ruff's line length goes to 120 so the long test names stop wrapping.",
-                                    "pills": ["approved", "0 tasks", "derived"]}
-        for pid in (p.id, "plans/ruff-line-length-v1.md"):
-            d = c.get(f"/api/plan?id={pid}", headers=BEARER)
-            assert d.status_code == 200, d.text
-            assert d.json()["derived"] is True
+    with client(make_server(gworld, fake)) as c:
+        cards = {x["ref"]: x for x in c.get("/api/plan_cards", headers=BEARER).json()["cards"]}
+        assert cards["mathx-v1"]["title"] == "Mathx" and cards["mathx-v1"]["summary"]
+        assert (cards["ruff-line-length-v1"]["title"], cards["ruff-line-length-v1"]["summary"]) == (
+            "Ruff line length", "Ruff's line length goes to 120 so the long test names stop wrapping.")
+        for ref in cards:
+            assert c.get(f"/api/plan_page?plan={ref}", headers=BEARER).status_code == 200
     assert (gworld.alpha / "plans" / "ruff-line-length-v1.md").read_text() == OLD_PLAN
 
 
@@ -56,14 +47,13 @@ EVIL = '<img src=x onerror="alert(1)">'
 def test_a_title_is_text_everywhere(gworld, fake) -> None:
     """Break 2 target (the server's half; fold.test.mjs holds the page's): a title with markup in it."""
     plan_world(gworld)
-    p = plans.submit(gworld.session, "claude", "mathx", {**good(), "title": EVIL, "summary": f"{EVIL} too"}, BODY,
-                     session_cap_usd=1.0).proposal
+    plans.submit(gworld.session, "claude", "mathx", {**good(), "title": EVIL, "summary": f"{EVIL} too"}, BODY,
+                 session_cap_usd=1.0)
     srv = make_server(gworld, fake)
     with client(srv) as c:
-        row = c.get("/api/plans", headers=BEARER).json()["pending"][0]
-        d = c.get(f"/api/plan?id={p.id}", headers=BEARER).json()
-    assert row["card"]["title"] == EVIL and d["title"] == EVIL, "the raw string: the page sets it with textContent"
-    assert "<img" not in d["body_html"] and "&lt;img" in d["body_html"], d["body_html"]
+        (row,) = c.get("/api/plan_cards", headers=BEARER).json()["cards"]
+        d = c.get("/api/plan_page?plan=mathx-v1", headers=BEARER).json()
+    assert row["title"] == EVIL and d["title"] == EVIL, "the raw string: the page sets it with textContent"
     fold = (SRC / "web" / "static" / "fold.js").read_text()
     assert "innerHTML" not in fold.replace("Nothing in this module sets innerHTML", "")
 
@@ -104,8 +94,6 @@ def test_the_sentences() -> None:
         == "Add a `div` subcommand. Done when: the tests in `tests/test_cli.py` pass"
     assert describe.read_window_heading("Add div command", 4, 0, 2) == \
         "While planning “Add div command”, Claude read 4 files outside your set"
-    run = {"status": "done", "tasks": [{"iterations": 1, "cost_usd": 0.002}]}
-    assert describe.run_line("Add div command", run) == "Add div command: done in 1 iteration, $0.002"
     assert describe.worktree_line({"slug": "plan-ruff-line-length-v1", "ahead": 0, "dirty": False, "state": "ok",
                                    "run": None}) == "plan-ruff-line-length-v1: merged, safe to remove"
     assert describe.worktree_line({"slug": "plan-x-v1", "ahead": 3, "dirty": False, "state": "ok",
@@ -122,10 +110,10 @@ def test_the_sentences() -> None:
 
 
 def test_the_page_builds_no_sentences_for_the_panels() -> None:
-    """The client renders strings: the Plans, Reads, Runs, Worktrees and Lint views take their words from the
+    """The client renders strings: the Reads and Lint views, and the Plans page, take their words from the
     server, so none of the old client-built phrases is left."""
     panels = (SRC / "web" / "static" / "panels.js").read_text()
-    runview = (SRC / "web" / "static" / "runview.js").read_text()
+    plans_page = (SRC / "web" / "static" / "plans.js").read_text()
     for phrase in ("Outside the set:", "In the set:", " NEW`", "Decisions (", "Tasks (", "rejected: ${",
                    "iterations · ${money", "ahead` : null", "revise the plan to go further"):
-        assert phrase not in panels + runview + (SRC / "web" / "static" / "runs.js").read_text(), phrase
+        assert phrase not in panels + plans_page + (SRC / "web" / "static" / "runs.js").read_text(), phrase

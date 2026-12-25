@@ -1011,6 +1011,14 @@ A plan's tasks run at the same time, each agent in its own copy of the plan's br
 - **Found on the way:** a try whose own checks passed but whose work didn't fit with the others' showed eight ✓ and "not done". It now has a ✗ line for that.
 - **One list, two places:** `createPlaces` feeds the window's panel and the plan's page, and holds an item's buttons in both while an answer is on its way.
 
+### 2026-12-24 — Commit 20b: running, merging and discarding from the Plans page
+
+- **The buttons:** Approve, Reject, Run, Resume, Stop all, Merge and Discard are on a plan's page, each through the command layer. The Plans, Runs and Worktrees tabs of `/classic` are gone, with the code only they used (`runview.js`, five endpoints, the live view's events).
+- **The second check:** commit 19 merged with plain `git merge`, so two plans that pass alone could break `main` together. Now `terminal/closing.py` tests a plan with `main` as it is whenever `main` got code since, and `main` moves only if nothing landed on it meanwhile.
+- **Found on the way:** closing a merged plan used to force-remove its tasks' copies, unfinished work included. Now a copy goes only when `main` has everything in it; the rest are named at the bottom of `/plans`.
+- **Rehearsed on a copy of scratch2:** cli-error-paths-v1 merges as it is; power-and-mod-v1 is tested again and merges; pow-cli-subcommand-v1 then conflicts with it in `mathx.py` and `test_power.py`, `main` unchanged. div's and mul's leftover copies are cleaned up at startup.
+- **No home yet, on purpose:** highlight-to-ask on a plan, a run or a try.
+
 ## Key decisions
 
 - ★ **Agents write working notes without a click; what decides, accepts or merges stays Mohamed's** (commit 19c). A free write takes every step an approved one does, is marked unchecked, and can be undone.
@@ -1193,10 +1201,9 @@ A plan's tasks run at the same time, each agent in its own copy of the plan's br
 
 The overhaul (commit 17.0; direction in CLAUDE.md, "Where Daedalus is going"), in this order:
 
-1. **20:** the Plans page, with runs and merging inside it.
-2. **21:** lint fixed by the agents themselves; context chosen from the graph; the old page removed.
-3. **22:** a real project, start to finish.
-4. **Later:** a frontend agent, which needs JavaScript support in the sandbox and in the "done" checks. Also a better graph layout, and possibly agents that move.
+1. **21:** lint fixed by the agents themselves; context chosen from the graph; uploads and highlight-to-ask on the new page; the old page removed.
+2. **22:** a real project, start to finish.
+3. **Later:** a frontend agent, which needs JavaScript support in the sandbox and in the "done" checks. Also a better graph layout, and possibly agents that move.
 
 ### Carried over
 

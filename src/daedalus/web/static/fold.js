@@ -97,15 +97,3 @@ export function sentences(doc, items, cls = "", ref = null) {
   });
   return ul;
 }
-
-// A guard checklist: each item {mark, text, detail, held} from the server, ✓ or ✗ as given.
-export function checklist(doc, items) {
-  const ul = make(doc, "ul", "checklist");
-  for (const g of items) {
-    const li = make(doc, "li", g.held ? "held" : "failed");
-    li.append(make(doc, "span", "mark", g.mark), make(doc, "span", "", ` ${g.text}`));
-    if (g.detail) li.title = g.detail;
-    ul.append(li);
-  }
-  return ul;
-}

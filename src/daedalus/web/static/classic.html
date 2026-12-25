@@ -50,9 +50,6 @@
     <nav id="tabs">
       <button type="button" class="tab active" data-tab="context">Context</button>
       <button type="button" class="tab" data-tab="reads">Reads</button>
-      <button type="button" class="tab" data-tab="plans">Plans <span id="plans-badge" class="badge" hidden></span></button>
-      <button type="button" class="tab" data-tab="runs">Runs <span id="runs-badge" class="badge" hidden>●</span></button>
-      <button type="button" class="tab" data-tab="worktrees">Worktrees</button>
       <button type="button" class="tab" data-tab="lint">Lint</button>
     </nav>
     <section id="tab-context" class="tabpane">
@@ -81,13 +78,6 @@
       </footer>
     </section>
     <section id="tab-reads" class="tabpane" hidden><div id="reads"></div></section>
-    <section id="tab-plans" class="tabpane" hidden>
-      <div id="plans-list"></div>
-    </section>
-    <section id="tab-runs" class="tabpane" hidden>
-      <div id="live" hidden></div>
-      <div id="runs-list"></div>
-    </section>
     <section id="tab-lint" class="tabpane" hidden>
       <div class="toolbar">
         <select id="lint-severity" title="severity"><option value="">all severities</option><option>error</option><option>warning</option><option>info</option></select>
@@ -97,12 +87,6 @@
       </div>
       <div id="lint-summary" class="muted"></div>
       <div id="lint-list"></div>
-    </section>
-    <section id="tab-worktrees" class="tabpane" hidden>
-      <div id="wt-list"></div>
-      <div id="wt-panel"></div>
-      <div id="wt-result" class="action-result"></div>
-      <div id="wt-diff"></div>
     </section>
   </aside>
 </div>

@@ -130,7 +130,7 @@ def event(ev: frontend.Event) -> str:
     if isinstance(ev, frontend.Markdown):
         return f'<div class="md">{markdown(ev.text)}</div>'
     if isinstance(ev, frontend.Progress):
-        return ""  # sent as its own event (run_progress), never as HTML
+        return ""  # facts for a check-in, never HTML
     if isinstance(ev, frontend.Table):
         head = "".join(f"<th>{html.escape(c)}</th>" for c in ev.columns)
         rows = "".join(f'<tr class="{_classes(style)}">' + "".join(f"<td>{html.escape(c)}</td>" for c in cells)

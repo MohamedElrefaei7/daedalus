@@ -427,8 +427,7 @@ def wt(app: App, a: Args) -> None:
     elif sub == "drop" and len(args) in (1, 2) and (len(args) == 1 or args[1] == "--force"):
         if app.coding is not None and app.coding.slug == args[0]:
             raise ValueError(f"you're coding in {args[0]}; /code off first")
-        r = worktree.drop(registry, project, args[0], force=len(args) == 2)
-        app.plain(f"dropped {r.path} and {r.branch}")
+        app.drop_worktree(project, args[0], force=len(args) == 2)
     else:
         raise ValueError("usage: /wt new <slug> | /wt list | /wt diff <slug> | /wt merge <slug> | "
                          "/wt drop <slug> [--force]")

@@ -128,8 +128,6 @@ def test_tokens_stay_out_of_the_chat_and_lines_say_whose_they_are(two) -> None: 
     assert not [m for m in seen if m["type"] in ("token", "message_done")], "two agents' words never mix in the chat"
     assert {(m["task"], m["label"]) for m in seen if m["type"] == "tool_call"} == {
         ("t1", "→ write_code src/a.py"), ("t2", "→ write_code src/b.py")}
-    work = [m["data"] for m in seen if m["type"] == "run_progress" and m["kind"] in ("task", "iteration_start", "iteration")]
-    assert {(d["task"], d["agent"]) for d in work} == {("t1", "backend"), ("t2", "tests")}
     meters = [m for m in seen if m["type"] == "meter"]
     total = ledger.totals(session_id=srv.app.session_id).cost_usd
     reserve = 8000 * float(rates("deepseek-flash", ledger.utc_now())["output"])  # doubled at peak hours

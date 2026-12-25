@@ -20,14 +20,14 @@ from daedalus.core.policy import PolicyError
 from daedalus.core.session import Session
 from daedalus.core.state import set_active
 from daedalus.terminal import loop as goal_loop
-from daedalus.terminal import asking, obsidian, planrun, prompts
+from daedalus.terminal import asking, closing, obsidian, planrun, prompts
 from daedalus.terminal.agent import Agent
 from daedalus.terminal.config import Config
 from daedalus.terminal.deepseek import DeepSeek, DeepSeekError
 from daedalus.terminal.ledger import CapExceeded
 from daedalus.terminal.meter import Interrupted
 
-from . import frontend
+from . import describe, frontend
 from .frontend import Cancelled, Frontend, Markdown, Plain, Say, Table
 
 log = logging.getLogger("daedalus.terminal")
@@ -75,7 +75,7 @@ class App:
         self.carried_proposals: list[str] = []
         self.runner = None  # the goal loop's check runner; None is the real sandbox (tests inject a fake)
         self.plan_runner: planrun.PlanRunner | None = None  # the one running now
-        self.live_run: str | None = None  # the plan run this front end is running now (commit 14c's live view)
+        self.live_run: str | None = None  # the plan run this front end is running now (its page's Stop, and its orchestrator's budget)
         # Action cards settled since DeepSeek's last turn (commit 16a): what Mohamed's click did, or that he
         # cancelled, or that one expired or went stale. DeepSeek gets them at the top of its next message.
         self.card_results: list[str] = []
@@ -290,11 +290,15 @@ class App:
             self.say(f"closed plan run {run.id} ({run.slug} v{run.version}): its branch {run.branch} "
                      f"was merged at {sha[:7]}", "dim")
         try:
-            for run in planruns.runs(self.session.active):
-                if run.closed:
-                    planrun.drop_copies(self.session, run)
+            closing.sweep(self.session)
+            removed, kept = closing.tidy(self.session, None, self._coding_in())
+            self.say_tidied(removed, kept)
+            for c in removed:
+                log.info("startup: removed the leftover copy %s (%s), all of it in main", c.slug, c.plan or "no plan")
+            for c in kept:
+                log.info("startup: kept %s (%s): %d commits, %d files not in main", c.slug, c.plan or "no plan", c.commits, c.files)
         except Exception as e:  # noqa: BLE001 - they can still be dropped by hand
-            log.warning("a merged plan's task worktrees weren't removed: %s", e)
+            log.warning("leftover copies weren't cleaned up: %s", e)
 
     def plans_waiting(self) -> None:
         """/end never approves plans: approving one makes its new decisions binding, so it's /approve's job."""
@@ -386,14 +390,38 @@ class App:
             if answer != "y":
                 self.plain(f"not merged; agent/{slug} and the run are as they were.")
                 return
-        sha = worktree.merge(self.session.registry, project, slug)
-        self.plain(f"merged agent/{slug} into {self.session.active_repo} as {sha[:7]} (--no-ff)")
-        if run is not None:
+        if run is None:
+            sha = worktree.merge(self.session.registry, project, slug)
+        else:
+            sha = closing.merge(self.session, run, self.runner, self.plain)
             planruns.close(run.id, sha)
-            planrun.drop_copies(self.session, run)
-            self.say(f"  plan run {run.id} is closed: /run {run.slug}-v{run.version} now refuses; "
-                     "revise the plan for further work.", "dim")
-        self.say(f"  /wt drop {slug} removes the worktree and its branch.", "dim")
+        self.plain(f"merged agent/{slug} into {self.session.active_repo} as {sha[:7]} (--no-ff)")
+        if run is None:
+            self.say(f"  /wt drop {slug} removes the worktree and its branch.", "dim")
+            return
+        self.say(f"  {run.slug}-v{run.version} is finished. For further work, ask Claude to revise it.", "dim")
+        self.say_tidied(*closing.tidy(self.session, run, self._coding_in()))
+
+    def drop_worktree(self, project: str, slug: str, force: bool) -> None:
+        """/wt drop. ★ For a plan it discards the whole of its work: its branch and every copy its tasks left."""
+        run = planruns.for_worktree(project, slug)
+        if run is None:
+            r = worktree.drop(self.session.registry, project, slug, force=force)
+            self.plain(f"dropped {r.path} and {r.branch}")
+            return
+        gone = closing.discard(self.session, run, force)
+        self.plain(describe.discarded_line(f"{run.slug}-v{run.version}", [c.branch for c in gone]))
+
+    def _coding_in(self) -> str | None:
+        return self.coding.slug if self.coding is not None else None
+
+    def say_tidied(self, removed: list[closing.Copy], kept: list[closing.Copy]) -> None:
+        if removed:
+            self.say(describe.copies_removed([c.slug for c in removed]), "dim")
+        if kept:  # ★ reported, never deleted
+            self.say(describe.COPIES_KEPT, "yellow")
+            for c in kept:
+                self.say(f"  {describe.copy_line(c)}", "yellow")
 
     def enter_coding(self, rec: worktree.Record, role: roles.Role | None = None) -> None:
         role = role or roles.get(self.session, roles.DEFAULT)
@@ -425,11 +453,12 @@ class LoopView:
         self.events.end()
         self.app.say(text, style or "")
 
+    def run_started(self, run_id: str) -> None:
+        self.app.live_run = run_id
+
     def progress(self, kind: str, data: dict) -> None:
-        """The loop's structured progress, for a front end with a live view (the REPL ignores it)."""
+        """The facts behind a question that's about to be asked (the REPL says them as text)."""
         self.events.end()
-        if kind == "run":
-            self.app.live_run = data.get("run_id")
         self.app.progress(kind, data)
 
     def satisfied(self, info: goal_loop.Satisfied) -> tuple[str, str | None]:

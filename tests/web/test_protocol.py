@@ -20,7 +20,6 @@ def test_every_event_the_server_sends_validates(gworld, fake) -> None:
     sys.path.insert(0, str(Path(__file__).parents[1] / "core"))
     from test_plans import BODY, good, plan_world
 
-    from daedalus.app import frontend
     from daedalus.core import planruns, plans
 
     """Every message a test receives is validated (web_helpers.recv); this session makes every kind of event."""
@@ -48,7 +47,6 @@ def test_every_event_the_server_sends_validates(gworld, fake) -> None:
         planruns.create(plan_change_id=plan.id, project="alpha", slug="mathx", version=1,  # 14c's runs_changed
                         branch="agent/plan-mathx-v1", worktree_path=str(gworld.root / "wt"), wt_slug="plan-mathx-v1",
                         task_rows=[("t1", "task t1")])
-        srv.ui.emit(frontend.Progress("iteration_start", {"run_id": "r", "n": 1, "of": 2}))  # 14c's run_progress
         ws.send_json({"v": 1, "type": "action", "id": "a1", "name": "context_add", "args": {"paths": ["tests/test_mathx.py"]}})
         seen.append(until(ws, "action_done", seen=seen))  # and context_changed, after the job
         say(ws, "search for x")

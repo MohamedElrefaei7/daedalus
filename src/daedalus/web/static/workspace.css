@@ -241,3 +241,14 @@ input[type="search"] { font: 16px/1.4 inherit; font-family: inherit; padding: 9p
 .plan .code { max-height: 480px; overflow: auto; font-size: 13px; line-height: 1.5; white-space: pre; }
 .plan .code .hunk { color: var(--dim); }
 .plan .stack .it-head { min-height: 44px; }
+.act-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-bottom: 10px; }
+.act-row .field { flex: 0 1 320px; min-height: 40px; padding: 8px 12px; font: inherit; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); }
+.act-row span { flex: 1 1 260px; font-size: 15px; }
+.tick { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; }
+.tick input { width: 18px; height: 18px; }
+.acted:empty { display: none; }
+.plan .acted { white-space: pre-wrap; }
+.discard > summary { color: var(--dim); }
+.btn:disabled { opacity: 0.5; }
+.leftovers p { margin: 4px 0; }
+.leftovers:not(:empty) { margin-top: 24px; }

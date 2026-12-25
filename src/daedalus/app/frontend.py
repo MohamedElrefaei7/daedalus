@@ -58,9 +58,8 @@ class Table:
 
 @dataclass(frozen=True)
 class Progress:
-    """Structured progress for a front end that shows it as a view (commit 14c: the browser's live run view and
-    check-in panels). ``kind`` names it ("run", "task", "iteration_start", "iteration", "checkin", "satisfied",
-    "merge"); ``data`` is plain JSON-able values. Everything in it is also said as text, so the REPL ignores it."""
+    """The facts behind a question about to be asked, for a front end that shows them with it (commit 14c). ``kind``
+    names it ("checkin", "satisfied", "question", "merge"); ``data`` is plain JSON-able values. Everything in it is also said as text, so the REPL ignores it."""
 
     kind: str
     data: dict = field(default_factory=dict)

@@ -334,7 +334,8 @@ def test_a_tasks_own_copy_never_merges_into_main(two) -> None:
     assert "is t2's own copy" in buf.getvalue()
     drive(repl, f"/wt merge {run.wt_slug}", "y")
     assert head(two.alpha_repo) != main and planruns.get(run.id).closed
-    assert "plan-mathx-v1--t2" not in worktree.records("alpha"), "a closed plan keeps no task copies"
+    assert set(worktree.records("alpha")) == {"plan-mathx-v1--t2"}, "t2's work isn't in main, so its copy is kept and named"
+    assert "plan-mathx-v1--t2: 1 commit, not in main" in buf.getvalue()
 
 
 def test_a_plan_merged_by_hand_names_the_merge_not_a_join(two) -> None:

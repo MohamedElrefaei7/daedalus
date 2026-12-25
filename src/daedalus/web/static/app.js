@@ -6,7 +6,6 @@ import { V, createSession } from "./boot.js";
 import { buildCard, statusLabel } from "./cards.js";
 import { controls } from "./session.js";
 import { initPanels } from "./panels.js";
-import { initRuns } from "./runview.js";
 import { titleWithBadge } from "./runs.js";
 import { initLint } from "./lintview.js";
 import { chipLabel, commonContainer, fillAsk, refOf, sayMessage, stampMessage } from "./ask.js";
@@ -68,23 +67,6 @@ document.addEventListener("visibilitychange", () => {
 });
 const lintTab = initLint({ api, openNote: (ref) => panels.openNote(ref) });
 document.querySelector('#tabs .tab[data-tab="lint"]').addEventListener("click", () => lintTab.load().catch(() => {}));
-for (const b of document.querySelectorAll('#tabs .tab[data-tab="runs"], #tabs .tab[data-tab="worktrees"]')) {
-  b.addEventListener("click", () => runs.refresh());
-}
-const runs = initRuns({
-  api, sendAction, canAct: () => controls({ role, ended, busy }).actions,
-  answer: (id, text) => send({ type: "confirm_response", id, answer: text }),
-  decline: () => send({ type: "cancel" }), // Escape: the prompt's safe answer (14b A2)
-  stop: () => send({ type: "cancel" }), // Stop: like Ctrl-C, metered, resumable
-  onCheckinShown: () => {
-    panels.showTab("runs");
-    if (document.hidden) {
-      unseen = true;
-      retitle();
-    }
-  },
-});
-
 function line(text, cls = "line") {
   const div = document.createElement("div");
   div.className = cls;
@@ -206,7 +188,6 @@ function onHello(m) {
   els.coding.textContent = m.coding ? `coding on ${m.coding}` : "";
   renderProjects(m);
   panels.onHello(m, projectChanged);
-  runs.refresh();
   if (role === "readonly") {
     showBanner("Another tab has this session. This tab is read-only until you take over.");
   } else {
@@ -240,7 +221,10 @@ function setEnabled() {
 }
 
 function onConfirm(m) {
-  if (runs.onConfirm(m)) return; // a check-in, a question, a redirect's guidance, or a merge: a panel, not the modal
+  if (m.panel && m.panel !== "merge") { // an agent's question: answered in the workspace, beside its facts (commit 20b)
+    askedThere(m.id);
+    return;
+  }
   openConfirm = m.id;
   els.prompt.textContent = m.prompt;
   els.choices.replaceChildren();
@@ -259,13 +243,32 @@ function onConfirm(m) {
   if (free) els.text.focus();
 }
 
+const elsewhere = new Map(); // a question's id -> the line that says where to answer it
+function askedThere(id) {
+  if (elsewhere.has(id)) return;
+  const node = line("An agent is waiting for your answer. ", "line warn");
+  const link = document.createElement("a");
+  link.href = "/";
+  link.textContent = "Answer it in the workspace";
+  node.append(link);
+  elsewhere.set(id, node);
+  if (document.hidden) {
+    unseen = true;
+    retitle();
+  }
+}
+
 function answer(text) {
   if (openConfirm === null) return;
   send({ type: "confirm_response", id: openConfirm, answer: text });
 }
 
 function closeConfirm(id) {
-  runs.onConfirmDone(id);
+  for (const [key, node] of [...elsewhere]) {
+    if (id !== null && key !== id) continue;
+    node.remove();
+    elsewhere.delete(key);
+  }
   if (openConfirm === id || id === null) {
     openConfirm = null;
     if (els.dialog.open) els.dialog.close();
@@ -275,22 +278,16 @@ function closeConfirm(id) {
 const handlers = {
   hello: onHello,
   token: onToken,
-  usage: (m) => { onUsage(m); runs.onUsage(m); },
+  usage: onUsage,
   message_done: onDone,
-  tool_call: (m) => { if (!runs.onTool(m)) onTool(m); }, // in a live run: inside its iteration
+  tool_call: onTool,
   meter: (m) => { els.meter.textContent = m.text; },
   confirm_request: onConfirm,
   confirm_done: (m) => closeConfirm(m.id),
-  status: (m) => { busy = m.busy; setEnabled(); runs.onBusy(m.busy); },
-  run_progress: (m) => {
-    if (m.kind === "run") panels.showTab("runs");
-    runs.onProgress(m);
-  },
-  runs_changed: () => runs.refresh(),
+  status: (m) => { busy = m.busy; setEnabled(); },
   context_changed: () => panels.onContextChanged(),
   reads_changed: () => panels.onReadsChanged(),
-  plans_changed: (m) => panels.onPlansChanged(m),
-  action_done: (m) => (["run", "resume", "wt_merge", "wt_drop"].includes(m.name) ? runs.onActionDone(m) : panels.onActionDone(m)),
+  action_done: (m) => panels.onActionDone(m),
   picker_progress: (m) => panels.onPickerProgress(m),
   picker_done: (m) => panels.onPickerDone(m),
   card: onCard,
@@ -545,6 +542,3 @@ for (const zone of [document.querySelector("main"), document.getElementById("pan
     if (e.dataTransfer && e.dataTransfer.files.length) uploadAll([...e.dataTransfer.files]);
   });
 }
-
-// Commit 17b: the workspace's Plans button links here. ★ It opens a view and nothing else (14c A1).
-if (window.location.hash === "#plans") panels.showTab("plans");

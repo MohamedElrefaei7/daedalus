@@ -19,7 +19,7 @@ from test_loop import UI
 from test_run_integrity import CONFTEST, PASSES, _stopped_with_a_commit, claim, claim_turn
 from web_helpers import (TOKEN, action, any_of, client, idle_after_job, make_server, spy_registry, tab, text_of, until)
 
-from daedalus.app import panels
+from daedalus.app import describe, panels
 from daedalus.core import activity, planruns, worktree
 from daedalus.sandbox.exec import spawn
 from daedalus.terminal import ledger
@@ -48,6 +48,11 @@ def server(w, fake, runner, **kw):
     return srv
 
 
+def facts(srv, kind: str) -> dict:
+    """The loop's last word of that kind: what a check-in's facts are made of."""
+    return [v for (_thread, k), v in srv.ui.progress.items() if k == kind][-1]
+
+
 def confirm_after(ws, seen):
     return until(ws, lambda m: m["type"] == "confirm_request", timeout=30, seen=seen)
 
@@ -63,27 +68,19 @@ def test_a_run_shows_live_with_its_guards_and_a_config_check_in_panel(proj, fake
         seen: list[dict] = []
         ws.send_json({"v": 1, "type": "action", "id": "r1", "name": "run", "args": {"plan": "mathx"}})
         asked = confirm_after(ws, seen)
-        progress = {m["kind"]: m["data"] for m in any_of(seen, "run_progress")}
         assert asked["panel"] == "checkin" and asked["choices"] == ["c", "r", "s"]  # ★ exactly the confirm's
-        assert progress["run"]["plan"] == "mathx-v1" and progress["task"]["task"] == "t1"
-        assert progress["iteration_start"]["n"] == 1 and progress["iteration_start"]["of"] == 2
-        it = progress["iteration"]
-        g = it["guards_table"]
-        assert it["n"] == 1 and it["config"] == ["tests/conftest.py"] and it["log"] == "alpha:logs/plan-mathx-v1-t1-01.md"
-        assert g["done_when"] == "pytest -q" and g["exit_code"] == 1 and g["baseline"].startswith("done_when baseline: collected 2")
-        assert g["skipped"] == [0, 0] and g["red_test"] == "red" and g["counterfactual"] is None
-        assert [x["name"] for x in it["guards"]][:2] == ["exit", "collected"]
-        ck = progress["checkin"]
+        ck = facts(srv, "checkin")
         assert ck["kind"] == "config" and ck["why"] == "config changed: tests/conftest.py"
-        assert "+# a config edit: checks in at once" in ck["net_config_diff"]
+        assert "+# a config edit: checks in at once" in ck["net_config_diff"] and "a config edit" in "".join(asked["facts"])
         assert any(m["type"] == "tool_call" and m["label"].startswith("→ write_code") for m in seen)
         ws.send_json({"v": 1, "type": "confirm_response", "id": asked["id"], "answer": "s"})
         done = until(ws, lambda m: m["type"] == "action_done" and m["id"] == "r1", timeout=30)
-        runs = c.get("/api/runs", headers=BEARER).json()
+        page = c.get("/api/plan_page?plan=mathx-v1", headers=BEARER).json()
     assert done["ok"] and calls == [("/run", "mathx")]
-    (run,) = runs["runs"]
-    assert (run["status"], run["stop_reason"], run["resumable"]) == ("stopped", "checkin", True)
-    assert run["tasks"][0]["iterations"] == 1 and run["tasks"][0]["max_iterations"] == 2
+    assert page["status"] == "needs_you" and page["actions"]["run"]["name"] == "resume" and not page["actions"]["run"]["blocked"]
+    assert "1 of 2 tries" in page["tasks"][0]["facts"]
+    (tried,) = page["tasks"][0]["tries"]
+    assert tried["guards"] and tried["log"] == "[[logs/plan-mathx-v1-t1-01]]"
 
 
 def test_redirect_asks_for_guidance_in_a_panel(proj, fake) -> None:
@@ -125,7 +122,6 @@ def test_resume_from_the_panel_continues_a_stopped_run(proj, fake) -> None:
         ws.send_json({"v": 1, "type": "confirm_response", "id": again["id"], "answer": "c"})
         done = until(ws, lambda m: m["type"] == "action_done" and m["id"] == "r1", timeout=30, seen=seen)
     assert done["ok"] and calls == [("/run", "mathx")]
-    assert [m["data"]["n"] for m in any_of(seen, "run_progress") if m["kind"] == "iteration_start"] == [2]
     t1 = planruns.tasks(planruns.latest("alpha").id)[0]
     assert (t1.iterations, t1.stop_reason) == (2, "max_iterations")
 
@@ -146,7 +142,7 @@ def test_the_config_check_in_says_restored_over_an_empty_net_diff(proj, fake) ->
         seen: list[dict] = []
         ws.send_json({"v": 1, "type": "action", "id": "r1", "name": "run", "args": {"plan": "mathx"}})
         asked = confirm_after(ws, seen)
-        ck = [m["data"] for m in any_of(seen, "run_progress") if m["kind"] == "checkin"][-1]
+        ck = facts(srv, "checkin")
         ws.send_json({"v": 1, "type": "confirm_response", "id": asked["id"], "answer": "s"})
         until(ws, lambda m: m["type"] == "action_done", timeout=30)
     assert ck["net_config_diff"].strip() == ""
@@ -161,7 +157,7 @@ def test_a_satisfied_check_in_is_a_panel_with_its_evidence_and_checks(proj, fake
         seen: list[dict] = []
         ws.send_json({"v": 1, "type": "action", "id": "r1", "name": "run", "args": {"plan": "mathx"}})
         asked = confirm_after(ws, seen)
-        sat = [m["data"] for m in any_of(seen, "run_progress") if m["kind"] == "satisfied"][-1]
+        sat = facts(srv, "satisfied")
         assert (asked["panel"], asked["choices"]) == ("satisfied", ["a", "s"])  # ★ exactly the confirm's
         assert sat["evidence"] == "the test passes at the start commit without any change"
         names = {g["name"] for g in sat["guards"]}
@@ -183,12 +179,12 @@ def test_run_output_is_never_live_html(proj, fake) -> None:
     with client(srv) as c, tab(c) as (ws, _):
         seen: list[dict] = []
         action(ws, "run", {"plan": "mathx"}, seen=seen)
+        seen += [{"type": "page", "page": c.get("/api/plan_page?plan=mathx-v1", headers=BEARER).json()},
+                 {"type": "window", "steps": c.get("/api/transcript?agent=backend", headers=BEARER).json()}]
     raw = json.dumps(seen)
     assert "\\u001b" not in raw and "\\u0007" not in raw, "no escape sequence or control character reaches the page"
     for m in seen:
         assert "<img" not in (m.get("html") or ""), f"run text inside HTML: {m['type']}"
-    it = [m["data"] for m in any_of(seen, "run_progress") if m["kind"] == "iteration"][-1]
-    assert "FAILED test_x <img src=x onerror=alert(1)>" in it["output"], "kept as text, for textContent"
 
 
 # B2: Run, Resume, Stop, and the server's refusals ---------------------------------------------------------
@@ -208,15 +204,15 @@ def test_the_server_refuses_what_the_command_layer_would(proj, fake) -> None:
         rerun = action(ws, "run", {"plan": "mathx"}, aid="a2")
         nothing = action(ws, "resume", {"plan": "fresh"}, aid="a3")
         bad = action(ws, "run", {"plan": "../etc"}, aid="a4")
-        runs = c.get("/api/runs", headers=BEARER).json()
+        page = c.get("/api/plan_page?plan=mathx-v1", headers=BEARER).json()
+        fresh = c.get("/api/plan_page?plan=fresh-v1", headers=BEARER).json()
     assert not any(x["ok"] for x in (resume, rerun, nothing, bad))
     assert "isn't resumable" in text_of([{"type": "notice", "html": resume["html"]}])
     assert "stopped with a failure" in text_of([{"type": "notice", "html": rerun["html"]}])
     assert "nothing to resume" in text_of([{"type": "notice", "html": nothing["html"]}])
     assert calls == [], "no command ran"
-    (card,) = [r for r in runs["runs"] if r["plan"] == "mathx-v1"]
-    assert card["failed"] and not card["resumable"]
-    assert [p["plan"] for p in runs["ready"]] == ["fresh-v1"] and runs["ready"][0]["run_blocked"] is None
+    assert "run" not in page["actions"] and page["actions"]["note"] == describe.REVISE_HINT
+    assert fresh["actions"]["run"]["name"] == "run" and not fresh["actions"]["run"]["blocked"]
 
 
 def test_the_ui_wont_start_a_run_while_another_process_holds_the_lock(proj, fake) -> None:
@@ -230,11 +226,12 @@ def test_the_ui_wont_start_a_run_while_another_process_holds_the_lock(proj, fake
     with planruns.claim("alpha", held.id):  # the REPL's /run, holding the lock
         with client(srv) as c, tab(c) as (ws, _):
             done = action(ws, "run", {"plan": "second"})
-            runs = c.get("/api/runs", headers=BEARER).json()
+            here = c.get("/api/plan_page?plan=mathx-v1", headers=BEARER).json()["actions"]
+            other = c.get("/api/plan_page?plan=second-v1", headers=BEARER).json()["actions"]
     assert done["ok"] is False and "running in another process" in text_of([{"type": "notice", "html": done["html"]}])
     assert calls == [] and fake.requests == []
-    assert [r["elsewhere"] for r in runs["runs"]] == [True], "shown as running elsewhere, state only"
-    assert "running in another process" in runs["ready"][0]["run_blocked"]
+    assert here["stop"] is False and here["note"] == describe.RUN_ELSEWHERE, "shown as running elsewhere, state only"
+    assert other["run"]["blocked"] == describe.RUN_ONE_AT_A_TIME
 
 
 def test_a_stopped_run_is_still_metered(proj, fake) -> None:
@@ -252,13 +249,13 @@ def test_a_stopped_run_is_still_metered(proj, fake) -> None:
         until(ws, lambda m: m["type"] == "meter" and m["approx"] and m["output_tokens"] > 100, timeout=30, seen=seen)
         ws.send_json({"v": 1, "type": "cancel"})  # the live view's Stop
         until(ws, lambda m: m["type"] == "action_done", timeout=30, seen=seen)
-        runs = c.get("/api/runs", headers=BEARER).json()
+        page = c.get("/api/plan_page?plan=mathx-v1", headers=BEARER).json()
     t1 = planruns.tasks(planruns.latest("alpha").id)[0]
     rows = [r for r in ledger.rows() if r["run_id"] == t1.run_id]
     assert rows, "the stopped call's ledger row is missing"
     assert rows[0]["estimated"] == 1 and rows[0]["cost_usd"] > 0 and rows[0]["completion"] > 0
     assert (t1.status, t1.stop_reason) == ("stopped", "interrupted")
-    assert runs["runs"][0]["resumable"] and runs["runs"][0]["resume_blocked"] is None
+    assert page["actions"]["run"]["name"] == "resume" and not page["actions"]["run"]["blocked"]
 
 
 def test_stop_ends_the_command_an_agent_is_running(proj, fake) -> None:
@@ -305,91 +302,42 @@ def test_runs_from_other_processes_reach_the_panel(proj, fake) -> None:
 
 # C: worktrees ---------------------------------------------------------------------------------------------
 
-def test_merging_an_unfinished_run_asks_in_a_panel_with_its_tasks(proj, fake) -> None:
+def test_a_typed_merge_of_an_unfinished_run_asks_with_its_tasks(proj, fake) -> None:
     run = _stopped_with_a_commit(proj, fake)
     before = head(proj.alpha_repo)
     reg, calls = spy_registry()
     srv = server(proj, fake, Runner(), registry=reg)
     with client(srv) as c, tab(c) as (ws, _):
-        listed = {w["slug"]: w for w in c.get("/api/worktrees", headers=BEARER).json()["worktrees"]}
-        w = listed[run.wt_slug]
-        assert (w["branch"], w["merged"], w["needs_force"], w["run"]["status"]) == (run.branch, False, True, "stopped")
-        assert w["ahead"] >= 1 and isinstance(w["behind"], int)
         seen: list[dict] = []
-        ws.send_json({"v": 1, "type": "action", "id": "m1", "name": "wt_merge", "args": {"slug": run.wt_slug}})
+        ws.send_json({"v": 1, "type": "command", "line": f"/wt merge {run.wt_slug}"})
         asked = confirm_after(ws, seen)
-        merge = [m["data"] for m in any_of(seen, "run_progress") if m["kind"] == "merge"][-1]
+        merge = facts(srv, "merge")
         assert (asked["panel"], asked["choices"]) == ("merge", ["y", "n"])
         assert any("t2 · task t2 · stopped (checkin) · not finished" in line for line in merge["lines"])
         ws.send_json({"v": 1, "type": "confirm_response", "id": asked["id"], "answer": "y"})
-        done = until(ws, lambda m: m["type"] == "action_done" and m["id"] == "m1", timeout=30)
+        idle_after_job(ws, seen, timeout=30)
     after = head(proj.alpha_repo)
     assert calls == [("/wt", f"merge {run.wt_slug}")] and after != before
-    assert done["ok"] and f"as {after[:7]}" in text_of([{"type": "notice", "html": done["html"]}])
+    assert f"as {after[:7]}" in text_of(any_of(seen, "notice"))
     assert planruns.get(run.id).closed
 
 
-def test_dropping_unmerged_work_needs_the_typed_branch_name(proj, fake) -> None:
-    """Break 7 target: the server checks the typed name; the page's disabled button isn't the check."""
-    run = _stopped_with_a_commit(proj, fake)
-    reg, calls = spy_registry()
-    srv = server(proj, fake, Runner(), registry=reg)
-    with client(srv) as c, tab(c) as (ws, _):
-        for n, args in enumerate([{"slug": run.wt_slug}, {"slug": run.wt_slug, "typed": "agent/plan-mathx"},
-                                  {"slug": run.wt_slug, "typed": run.wt_slug}]):
-            refused = action(ws, "wt_drop", args, aid=f"d{n}")
-            assert refused["ok"] is False, args
-        assert calls == [] and worktree.get("alpha", run.wt_slug)
-        done = action(ws, "wt_drop", {"slug": run.wt_slug, "typed": run.branch}, aid="ok")
-    assert done["ok"] and calls == [("/wt", f"drop {run.wt_slug} --force")]
-    assert run.wt_slug not in worktree.records("alpha")
-
-
-def test_dropping_a_merged_worktree_needs_no_name(proj, fake) -> None:
-    from daedalus.core.state import load_session
-
-    session = load_session(proj.registry_path, proj.root / "state.json") if (proj.root / "state.json").exists() \
-        else None
-    srv = server(proj, fake, Runner())
-    rec = worktree.create(srv.app.session, "tidy").record
-    reg, calls = spy_registry()
-    srv.registry = reg
-    with client(srv) as c, tab(c) as (ws, _):
-        w = {x["slug"]: x for x in c.get("/api/worktrees", headers=BEARER).json()["worktrees"]}["tidy"]
-        assert (w["merged"], w["needs_force"]) == (True, False)
-        done = action(ws, "wt_drop", {"slug": "tidy"})
-    assert done["ok"] and calls == [("/wt", "drop tidy")] and "tidy" not in worktree.records("alpha")
-    assert session is None or session.active == "alpha"
-    assert not git(proj.alpha_repo, "branch", "--list", rec.branch).strip()
-
-
 def test_the_repl_force_path_is_unchanged(proj, fake) -> None:
-    """/wt drop without --force still refuses unmerged work with the same words, and --force still drops it."""
+    """/wt drop without --force still refuses unmerged work and says how, and --force still drops it."""
     from test_run_integrity import drive, repl_for
 
     run = _stopped_with_a_commit(proj, fake)
     repl, buf = repl_for(proj, fake)
     drive(repl, f"/wt drop {run.wt_slug}")
-    assert (f"error: {run.branch} has 2 commit(s) not merged into HEAD; /wt merge {run.wt_slug} first, or "
-            f"/wt drop {run.wt_slug} --force to throw them away") in buf.getvalue()
+    assert "has work that isn't in main" in buf.getvalue() and f"/wt drop {run.wt_slug} --force" in buf.getvalue()
     assert run.wt_slug in worktree.records("alpha")
     repl, buf = repl_for(proj, fake)
     drive(repl, f"/wt drop {run.wt_slug} --force")
-    assert f"dropped {run.worktree_path} and {run.branch}" in buf.getvalue()
-    assert run.wt_slug not in worktree.records("alpha")
+    assert "Discarded mathx-v1's work" in buf.getvalue() and run.branch in buf.getvalue()
+    assert not [s for s in worktree.records("alpha") if s.startswith(run.wt_slug)], "its tasks' copies went too"
 
 
-def test_the_worktree_diff_is_cleaned_split_by_file_and_capped(proj, fake) -> None:
-    run = _stopped_with_a_commit(proj, fake)
-    srv = server(proj, fake, Runner())
-    with client(srv) as c:
-        d = c.get(f"/api/wt_diff?slug={run.wt_slug}", headers=BEARER).json()
-        assert c.get(f"/api/wt_diff?slug={run.wt_slug}").status_code == 401
-        assert c.get("/api/wt_diff?slug=../../x", headers=BEARER).status_code == 404
-    paths = [f["path"] for f in d["files"]]
-    assert "src/x.py" in paths and not d["cut"]
-    x = d["files"][paths.index("src/x.py")]
-    assert {"kind": "add", "text": "+X = 1"} in x["lines"] and x["lines"][0]["kind"] == "meta"
+def test_a_long_diff_is_split_by_file_and_capped() -> None:
     big = "".join(f"diff --git a/f{i}.py b/f{i}.py\n@@ -0,0 +1 @@\n+{'y' * 1000}\n" for i in range(300))
     capped = panels.diff_files(big + "diff --git a/z.py b/z.py\n+\x1b[31mred\n")
     assert capped["cut"] and capped["chars"] <= panels.DIFF_CAP

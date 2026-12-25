@@ -1,4 +1,4 @@
-"""The plans panel and the note drawer (commit 14b): the list, the detail view in its order, the version diff,
+"""Plans in the browser and the note drawer (commit 14b): the details and the version diff,
 approve behind the acceptance tick, reject with a reason, and notes rendered safely."""
 
 from __future__ import annotations
@@ -13,8 +13,8 @@ sys.path.insert(0, str(Path(__file__).parents[1] / "core"))
 
 from test_plans import BODY, good, plan_world  # noqa: E402
 
+from daedalus.app import panels  # noqa: E402
 from daedalus.core import plans, queue  # noqa: E402
-from daedalus.core.apply import reject  # noqa: E402
 from daedalus.web import render  # noqa: E402
 
 BEARER = {"authorization": f"Bearer {TOKEN}"}
@@ -33,21 +33,7 @@ def html_text(html: str) -> str:
     return text_of([{"type": "notice", "html": html}])
 
 
-def test_the_list_mirrors_plans(gworld, fake) -> None:
-    v1 = submitted(gworld)
-    other = plans.submit(gworld.session, "claude", "other", good(), BODY, session_cap_usd=1.0).proposal
-    reject(other.id, "too big")
-    srv = make_server(gworld, fake)
-    with client(srv) as c:
-        listed = c.get("/api/plans", headers=BEARER).json()
-    (row,) = listed["pending"]
-    assert (row["id"], row["slug"], row["version"], row["source"], row["tasks"], row["new"]) == (
-        v1.id, "mathx", 1, "claude", 2, 1)
-    assert row["created"] and listed["approved"] == [] and listed["closed"] == []
-    assert [r["reason"] for r in listed["rejected"]] == ["too big"]
-
-
-def test_the_detail_view_in_order_with_the_version_diff(gworld, fake) -> None:
+def test_the_details_and_the_version_diff(gworld, fake) -> None:
     submitted(gworld)
     fm = good()
     fm["tasks"][0]["max_iterations"] = 5
@@ -55,8 +41,10 @@ def test_the_detail_view_in_order_with_the_version_diff(gworld, fake) -> None:
     v2 = plans.revise(gworld.session, "claude", "mathx", fm, BODY, session_cap_usd=1.0, context_used=USED).proposal
     srv = make_server(gworld, fake)
     with client(srv) as c:
-        d = c.get(f"/api/plan?id={v2.id}", headers=BEARER).json()
-        v1 = c.get(f"/api/plan?id={plans.versions(gworld.session, 'mathx')[0].id}", headers=BEARER).json()
+        page = c.get("/api/plan_page?plan=mathx-v2", headers=BEARER).json()
+    d = panels.plan_detail(gworld.session, v2.id)
+    v1 = panels.plan_detail(gworld.session, plans.versions(gworld.session, "mathx")[0].id)
+    assert next(v for v in page["versions"] if v["here"])["diff"] == d["diff"], "the page shows what changed line by line"
     assert d["slug"] == "mathx" and d["version"] == 2 and d["status"] == "pending"
     cited, new = d["decisions"]
     assert (cited["new"], cited["basis"], cited["consequences"]) == (False, "[[storage-engine]]", None)
@@ -75,7 +63,6 @@ def test_the_detail_view_in_order_with_the_version_diff(gworld, fake) -> None:
     assert v1["diff"] is None and v1["status"] == "superseded"
     assert v1["context_used"]["refused"] == [{"target": "config/.env", "tool": "read_code",
                                               "refusal": "refused by rule 8: secrets", "reason": None}]
-    assert "argparse-free" in d["body_html"]
 
 
 def test_approval_needs_the_acceptance_tick(gworld, fake) -> None:

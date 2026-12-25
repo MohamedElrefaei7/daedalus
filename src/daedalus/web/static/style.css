@@ -295,7 +295,6 @@ dialog::backdrop { background: var(--backdrop); }
 }
 button.quiet, button.small { background: var(--panel); color: var(--text); border: var(--border-width) solid var(--border); }
 button.small { padding: 0 var(--gap-small); font-size: var(--mono-size); margin-left: var(--gap-small); }
-button.danger { background: var(--error); }
 
 #tree { flex: 1; overflow-y: auto; font-size: var(--mono-size); }
 .root { display: flex; align-items: center; gap: var(--gap-small); margin-top: var(--gap-small); font-weight: 600; }
@@ -325,7 +324,7 @@ button.danger { background: var(--error); }
 .action-result.failed { border-left: var(--gap-tiny) solid var(--error); }
 .action-result.ok { border-left: var(--gap-tiny) solid var(--ok); }
 
-#reads h3, #plans-list h3, .plan-section h3 { font-size: var(--mono-size); text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); margin: var(--gap) 0 var(--gap-small); }
+#reads h3 { font-size: var(--mono-size); text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); margin: var(--gap) 0 var(--gap-small); }
 h3.refused { color: var(--error); }
 h3.outside { color: var(--warn); }
 .read { padding: var(--gap-tiny) 0; border-bottom: var(--border-width) solid var(--border); }
@@ -334,20 +333,12 @@ h3.outside { color: var(--warn); }
 .why { color: var(--muted); }
 .muted { color: var(--muted); }
 
-.plan-row { display: block; width: 100%; text-align: left; background: transparent; color: var(--text); border-radius: var(--radius-small); padding: var(--gap-tiny) var(--gap-small); }
-.plan-row:hover, .plan-row.current { background: var(--panel); }
-.plan-row .slug { font-weight: 600; }
-.plan-row .new { color: var(--warn); font-weight: 600; }
-#plan-detail { border-top: var(--border-width) solid var(--border); margin-top: var(--gap); padding-top: var(--gap-small); }
-.plan-head { display: flex; align-items: baseline; gap: var(--gap-small); flex-wrap: wrap; }
-.plan-head h2 { margin: 0; font-size: var(--font-size); }
 .status { font-size: var(--mono-size); padding: 0 var(--gap-small); border-radius: var(--radius-small); background: var(--panel); }
 .decision { padding: var(--gap-small); border: var(--border-width) solid var(--border); border-radius: var(--radius-small); margin-bottom: var(--gap-small); }
 .decision.new { background: var(--new-bg); border-color: var(--warn); }
 .decision .category { font-family: var(--mono); font-size: var(--mono-size); color: var(--muted); }
 .decision .choice { font-weight: 600; }
 .task { margin-bottom: var(--gap-small); }
-.task-title { font-weight: 600; }
 .task dl { display: grid; grid-template-columns: max-content 1fr; gap: 0 var(--gap-small); margin: 0; font-size: var(--mono-size); }
 .task dt { color: var(--muted); }
 .task dd { margin: 0; overflow-wrap: anywhere; }
@@ -357,7 +348,6 @@ pre.diff { background: var(--code-bg); padding: var(--gap-small); border-radius:
 .diff-head { color: var(--muted); }
 .approval { margin-top: var(--gap); padding: var(--gap-small); border: var(--border-width) solid var(--warn); border-radius: var(--radius); }
 .approval .tick { display: block; margin-bottom: var(--gap-small); font-weight: 600; }
-.reject-row { display: flex; gap: var(--gap-small); margin-top: var(--gap-small); }
 
 a.wikilink { color: var(--accent); cursor: pointer; }
 #drawer {
@@ -397,32 +387,12 @@ table.fm th { color: var(--muted); font-weight: normal; }
 /* Runs, check-ins and worktrees (commit 14c) ------------------------------------------------------------ */
 
 #live { border: var(--border-width) solid var(--accent); border-radius: var(--radius); padding: var(--gap-small); margin-bottom: var(--gap); }
-.live-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--gap-small); }
-.live-title { font-weight: 600; flex: 1; }
-.live-task { width: 100%; color: var(--cyan); }
-.live-meter { width: 100%; }
 .iteration { margin-top: var(--gap-small); border-top: var(--border-width) solid var(--border); padding-top: var(--gap-tiny); }
 .iteration > summary { cursor: pointer; font-weight: 600; }
 .tools > summary { cursor: pointer; }
-.tool-list .tool { white-space: pre-wrap; overflow-wrap: anywhere; }
-pre.run-output { background: var(--code-bg); padding: var(--gap-small); border-radius: var(--radius-small); white-space: pre-wrap; overflow-wrap: anywhere; margin: var(--gap-tiny) 0; max-height: var(--dialog-width); overflow-y: auto; }
-.it-summary { font-weight: 600; margin-top: var(--gap-small); }
-.it-verdict.ok, .ok { color: var(--ok); }
-.it-verdict.warn, .warn { color: var(--warn); }
-table.guards { border-collapse: collapse; margin: var(--gap-small) 0; font-size: var(--mono-size); }
-table.guards th, table.guards td { border: var(--border-width) solid var(--border); padding: var(--gap-tiny) var(--gap-small); text-align: left; vertical-align: top; overflow-wrap: anywhere; }
-table.guards th { color: var(--muted); font-weight: normal; white-space: nowrap; }
-table.guards tr.held td:nth-child(2) { color: var(--ok); }
-table.guards tr.failed td:nth-child(2), table.guards tr.failed td:nth-child(3) { color: var(--error); }
-.confirm-panel { margin-top: var(--gap); padding: var(--gap-small); border: var(--border-width) solid var(--magenta); border-radius: var(--radius); background: var(--panel); }
-.confirm-panel:focus { outline: var(--border-width) solid var(--accent); }
-.panel-why { font-weight: 600; color: var(--magenta); }
+.ok { color: var(--ok); }
+.warn { color: var(--warn); }
 .panel-buttons { display: flex; flex-wrap: wrap; gap: var(--gap-small); margin-top: var(--gap-small); }
-.panel-text { flex: 1; min-width: 0; font: inherit; color: var(--text); background: var(--bg); border: var(--border-width) solid var(--border); border-radius: var(--radius-small); padding: var(--gap-tiny) var(--gap-small); }
-.run-card, .wt-card { padding: var(--gap-small) 0; border-bottom: var(--border-width) solid var(--border); }
-.run-card .slug, .wt-card .slug { font-weight: 600; }
-.task-line { font-size: var(--mono-size); overflow-wrap: anywhere; }
-.diff-file > summary { cursor: pointer; font-weight: 600; overflow-wrap: anywhere; }
 
 /* Lint (commit 15) ----------------------------------------------------------------------------------------- */
 
@@ -468,9 +438,6 @@ table.guards tr.failed td:nth-child(2), table.guards tr.failed td:nth-child(3) {
 .view-source pre { background: var(--code-bg); padding: var(--gap-small); border-radius: var(--radius-small); overflow-x: auto; white-space: pre-wrap; }
 .sentences { margin: var(--gap-tiny) 0; padding-left: var(--indent); }
 .sentences.warn li { color: var(--warn); }
-.checklist { list-style: none; margin: var(--gap-tiny) 0; padding: 0; }
-.checklist .held .mark { color: var(--ok); }
-.checklist .failed { color: var(--error); }
 .decision.new { background: var(--new-bg); border-radius: var(--radius-small); padding: var(--gap-tiny) var(--gap-small); }
 
 /* Highlight-to-ask and sidebars (commit 16d) ---------------------------------------------------------------- */

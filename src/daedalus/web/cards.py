@@ -219,7 +219,7 @@ class Desk:
             _rec, _fields, run = acts._run_state(self.server.app, a["plan"])
             return action_line(self.server, "resume" if run is not None else "run", {"plan": a["plan"]})
         if act.panel == "wt_merge":
-            return action_line(self.server, "wt_merge", {"slug": a["slug"]})
+            return act.line(a), None  # an unfinished run asks him once more (App.merge_worktree)
         if act.panel == "wt_drop":
             return action_line(self.server, "wt_drop", {"slug": a["slug"], "typed": msg.typed})
         raise acts.ActRefused(f"card {card.id}: no panel check {act.panel!r}")

@@ -73,13 +73,6 @@ MAX_LESSONS = 3
 Runner = Callable[..., sandbox_runner.RunResult]
 
 
-def progress(ui: Any, kind: str, data: dict) -> None:
-    """Structured progress for a front end that shows a live view (commit 14c); a UI without it is told nothing more."""
-    fn = getattr(ui, "progress", None)
-    if fn is not None:
-        fn(kind, data)
-
-
 class LoopUI(Protocol):
     events: Events
 
@@ -301,41 +294,6 @@ def _tail_lines(text: str, n: int) -> str:
 
 
 # The loop ------------------------------------------------------------------------------------
-
-def iteration_view(state: dict, r: dict, session: Session) -> dict[str, Any]:
-    """One iteration for the browser's live view (commit 14c): what it did, its check, and every guard. The run's
-    output is raw here; the server strips escape sequences and control characters, and the page shows it as text."""
-    b = state.get("baseline") or {}
-    base_counts = b.get("counts") or {}
-    counts = r.get("counts") or {}
-    guards = {g["name"]: g for g in r.get("guards") or []}
-    slug = f"{state['goal_slug']}-{r['nn']:02d}"
-    return {
-        "run_id": state["run_id"], "task": state.get("task_id") or state["goal_slug"], "n": r["n"], "nn": r["nn"],
-        "plan": r.get("plan") or "", "summary": r.get("summary") or "", "next": r.get("next") or "",
-        "edits": list(r.get("edits") or []), "config": list(r.get("config") or []), "commit": r.get("commit"),
-        "claim": r.get("claim"), "done": bool(r.get("done")),
-        "verdict": r.get("verdict") or "", "output": r.get("output_tail") or "",
-        "log": f"{session.active}:logs/{slug}.md",
-        "guards_table": {
-            "done_when": " ".join(state.get("argv") or []),
-            "exit_code": r.get("exit_code"), "timed_out": bool(r.get("timed_out")),
-            "baseline": baseline_text(b) if b else "",
-            "baseline_empty": bool(b.get("empty")),
-            "suite": (guards.get("suite") or {}).get("detail"),
-            "missing_node_ids": list(r.get("missing_node_ids") or []),
-            "skipped": [counts.get("skipped"), base_counts.get("skipped")],
-            "xfailed": [counts.get("xfailed"), base_counts.get("xfailed")],
-            "collected": [Counts(**counts).collected if counts else None,
-                          Counts(**base_counts).collected if base_counts else None],
-            "protected_changed": list(r.get("protected_changed") or []),
-            "protected": list(state.get("protected") or []),
-            "red_test": b.get("red_test"),
-            "counterfactual": (guards.get("counterfactual") or {}).get("detail"),
-        },
-        "guards": [{"name": g["name"], "held": bool(g["held"]), "detail": g["detail"]} for g in r.get("guards") or []],
-    }
-
 
 RED_ITERATION = """\
 You are writing a test that fails, in iteration {n} of at most {max}. Each iteration starts with a fresh conversation: \
@@ -803,9 +761,6 @@ class Loop:
         spent = ledger.spent(run_id=state["run_id"])
         self.ui.say(f"\n── iteration {n} of {state['limit_iterations']} · ${spent:.4f} "
                     f"of ${state['limit_budget']:.2f} ── {state['run_id']}", "bold cyan")
-        progress(self.ui, "iteration_start", {"run_id": state["run_id"], "n": n, "of": state["limit_iterations"],
-                                               "spent": spent, "budget": state["limit_budget"],
-                                               "task": state.get("task_id") or state["goal_slug"]})
         place = messages.Place(s.active, role.slug, state["run_id"], n, state.get("plan_run"), state.get("task_id"),
                                origin_link(state))
         agent = Agent(self.agent_session(state, role), self.ds, self.cfg, self.session_id, meter=self.meter,
@@ -889,7 +844,6 @@ class Loop:
         if self.after_iteration is not None:
             self.after_iteration(state)
         self._say_iteration(record)
-        progress(self.ui, "iteration", iteration_view(state, record, self.run_session(state)))
         if capped is not None:
             self.ui.say(str(capped), "bold red")
             return self._finish_capped(state, capped)

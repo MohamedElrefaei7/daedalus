@@ -129,16 +129,6 @@ def reconcile_merged(session: Session) -> list[tuple[PlanRun, str]]:
     return closed
 
 
-def drop_copies(session: Session, run: PlanRun) -> list[str]:
-    """The task worktrees a closed plan still has: failed or unfinished work, kept until now (commit 18c)."""
-    dropped = []
-    for slug in worktree.records(run.project):
-        if slug.startswith(f"{run.wt_slug}--"):
-            worktree.drop(session.registry, run.project, slug, force=True)
-            dropped.append(slug)
-    return dropped
-
-
 def _said(e: BaseException) -> str:
     return "stopped" if isinstance(e, KeyboardInterrupt) else f"{type(e).__name__}: {e}" if str(e) else type(e).__name__
 
@@ -320,7 +310,8 @@ class PlanRunner:
         with planruns.claim(self.session.active, run.id):
             worktree.sweep_temporary(self.session.active_repo, run.project,
                                      (worktree.JOIN_PREFIX, COUNTERFACTUAL_PREFIX))
-            goal_loop.progress(self.ui, "run", {"run_id": run.id, "plan": f"{slug}-v{n}", "branch": run.branch})
+            if (started := getattr(self.ui, "run_started", None)) is not None:
+                started(run.id)
             if self.orchestrator is not None:
                 self.orchestrator.spent.discard(run.id)
             self._wake(run, describe.PLAN_STARTED if fresh else describe.PLAN_RESUMED)
@@ -519,10 +510,6 @@ class PlanRunner:
         """The same numbers the loop shows: iterations used of the task's total, and spend of its total budget."""
         ui.say(f"{t.task_id} · {t.summary} · {t.iterations} of {goal.max_iterations} iterations used · "
                     f"${t.cost_usd:.4f} of ${goal.budget_usd:.2f}", "bold cyan")
-        goal_loop.progress(ui, "task", {"run_id": run.id, "plan": f"{run.slug}-v{run.version}",
-                                             "task": t.task_id, "summary": t.summary, "used": t.iterations,
-                                             "max_iterations": goal.max_iterations, "cost": t.cost_usd,
-                                             "budget": goal.budget_usd})
 
     def _record_progress(self, state: dict) -> None:
         """★ After every iteration (and an interrupted one committed on resume): the task's totals, from every

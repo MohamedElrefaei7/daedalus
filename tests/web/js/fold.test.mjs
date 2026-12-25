@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { card, checklist, collapsedParts, section, viewSource } from "../../../src/daedalus/web/static/fold.js";
+import { card, collapsedParts, section, viewSource } from "../../../src/daedalus/web/static/fold.js";
 
 function fakeDoc() {
   const all = [];
@@ -61,7 +61,7 @@ test("a title is text: markup in it stays characters", () => {
   assert.deepEqual(visibleText(c.box), collapsedParts(evil));
 });
 
-test("sections carry a count and open as asked; the checklist marks only what the server says", () => {
+test("sections carry a count and open as asked", () => {
   const doc = fakeDoc();
   const s = section(doc, { title: "Pending", count: 2, open: true });
   const r = section(doc, { title: "Rejected (not revised)", count: 0 });
@@ -70,8 +70,4 @@ test("sections carry a count and open as asked; the checklist marks only what th
   assert.deepEqual(visibleText(r.box), ["Rejected (not revised)", "0"]);
   r.head.listeners.click();
   assert.equal(r.body.hidden, false);
-  const list = checklist(doc, [{ mark: "✓", held: true, text: "No existing tests were removed.", detail: "" },
-    { mark: "✗", held: false, text: "Your protected files were changed.", detail: "a.py" }]);
-  assert.deepEqual(list.children.map((li) => li.textContent),
-    ["✓ No existing tests were removed.", "✗ Your protected files were changed."]);
 });

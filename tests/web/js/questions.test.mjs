@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { createQuestions } from "../../../src/daedalus/web/static/questions.js";
-import { choiceButtons, safeAnswer } from "../../../src/daedalus/web/static/runs.js";
+import { choiceButtons } from "../../../src/daedalus/web/static/runs.js";
 
 function fakeDoc() {
   const all = [];
@@ -50,10 +50,4 @@ test("a question's options, and an answer in his own words", () => {
   assert.deepEqual(sent, [{ type: "confirm_response", id: "f", answer: "use SQLite" }]);
   q.setEnabled(false);
   assert.ok(box.children.at(-1).children.every((c) => c.disabled));
-});
-
-test("Escape says no to one question, never to the other agents", () => {
-  assert.equal(safeAnswer(["c", "r", "s"]), "s");
-  assert.equal(safeAnswer(["y", "n"]), "n");
-  assert.equal(safeAnswer(["1", "2", "own"]), null);
 });

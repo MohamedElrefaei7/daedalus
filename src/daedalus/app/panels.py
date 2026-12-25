@@ -301,29 +301,6 @@ def _note_content(session: Session, rel_path: str) -> str:
         return ""
 
 
-def plans_view(session: Session) -> dict[str, Any]:
-    """The list /plans shows: pending, then approved (with run status), then rejected and not yet revised, then
-    closed (approved plans whose run branch was merged)."""
-    listed = plans.list_plans(session)
-    out: dict[str, Any] = {"project": session.active, "pending": [], "approved": [], "rejected": [], "closed": []}
-    for e in listed["pending"]:
-        p = queue.get(e["id"])
-        out["pending"].append({**_row(p, p.content, p.rel_path, "pending"),
-                               "earlier": [{"version": v["version"], "status": v["status"], "reason": v["reason"]}
-                                           for v in e["chain"][:-1]]})
-    for e in listed["rejected"]:
-        p = queue.get(e["id"])
-        out["rejected"].append({**_row(p, p.content, p.rel_path, "rejected"), "reason": e["rejection_reason"]})
-    for e in listed["approved"]:
-        p = queue.get(e["id"]) if e["id"] else None
-        closed = bool(e.get("run") and e["run"].get("merged_sha"))
-        status = "closed" if closed else "approved"
-        row = {**_row(p, _note_content(session, e["rel_path"]), e["rel_path"], status, e.get("run")),
-               "run": e.get("run")}
-        out[status].append(row)
-    return out
-
-
 def _resolve_plan(session: Session, plan_id: str) -> tuple[queue.Proposal | None, str, str]:
     """(the proposal, its text, its rel_path) for a proposal id, or for an approved plan's rel_path."""
     try:
@@ -474,68 +451,6 @@ def plan_detail(session: Session, plan_id: str) -> dict[str, Any]:
     }
 
 
-# Runs (commit 14c) --------------------------------------------------------------------------------------
-
-def _plan_title(change_id: str | None, slug: str) -> str:
-    try:
-        p = queue.get(change_id) if change_id else None
-    except (queue.ProposalError, KeyError):
-        p = None
-    return plans.view(p.content, p.rel_path).title if p is not None else plans.derived_title(slug)
-
-
-def runs_view(session: Session, live_run: str | None = None) -> dict[str, Any]:
-    """What /runs and read_runs show, for every plan run in the project (newest first), plus approved plans that
-    haven't run. ``live_run`` is the run this front end is running now; another running run is in another process.
-    Run and Resume are offered by ``planrun.refusal``, the same rules the server checks."""
-    from daedalus.terminal import planrun  # the terminal side: tasks' loop state and the launch rules
-
-    planrun.reconcile_merged(session)
-    out: dict[str, Any] = {"project": session.active, "runs": [], "ready": [],
-                           "ready_title": "Approved, not run yet", "runs_title": "Runs"}
-    for run in sorted(planruns.runs(session.active), key=lambda r: (r.started_at, r.id), reverse=True):
-        limits: dict[str, dict[str, Any]] = {}
-        try:
-            for f in planrun._task_fields(session, queue.get(run.plan_change_id)):
-                limits[str(f.get("id"))] = {"max_iterations": f.get("max_iterations"), "budget_usd": f.get("budget_usd")}
-        except (queue.ProposalError, OSError):
-            pass
-        ref = f"{run.slug}-v{run.version}"
-        resumable = run.status == "stopped" and run.stop_reason in queue.RESUMABLE and not run.closed
-        why_not = planrun.refusal(session, ref, resume=True) if resumable else None
-        tasks = []
-        for t in planruns.tasks(run.id):
-            s = planrun.task_summary(session, t, limits.get(t.task_id))
-            row = {k: s.get(k) for k in ("id", "summary", "status", "stop_reason", "iterations",
-                                          "max_iterations", "cost_usd", "budget_usd", "resumed",
-                                          "satisfied_at_base", "checkin", "question", "note", "log")}
-            # commit 16c: the task, its iterations and its guards as sentences (app/describe.py)
-            row["sentence"] = describe.task_run_sentence(row)
-            row["iteration_sentences"] = [describe.iteration_sentence(i) for i in s.get("iteration_summaries") or []]
-            row["guards"] = describe.guard_checklist(s.get("guards") or [])
-            tasks.append(row)
-        out["runs"].append({
-            "id": run.id, "plan": ref, "slug": run.slug, "version": run.version, "branch": run.branch,
-            "wt_slug": run.wt_slug, "status": run.status, "stop_reason": run.stop_reason, "stop_text": run.stop_text,
-            "merged_sha": run.merged_sha, "closed": run.closed, "started_at": run.started_at,
-            "ended_at": run.ended_at, "here": run.id == live_run,
-            "elsewhere": run.status == "running" and run.id != live_run,
-            "resumable": resumable, "failed": run.status == "failed",
-            "resume_blocked": why_not, "tasks": tasks})
-        r = out["runs"][-1]
-        r["title"] = _plan_title(run.plan_change_id, run.slug)
-        r["line"] = describe.run_line(r["title"], r)
-        r["note"] = describe.run_note(r)
-    for e in plans.list_plans(session)["approved"]:
-        if e.get("run") is None and e.get("id"):
-            ref = f"{e['slug']}-v{e['version']}" if e.get("version") else e["slug"]
-            title = _plan_title(e["id"], e["slug"])
-            out["ready"].append({"id": e["id"], "plan": ref, "slug": e["slug"], "version": e.get("version"),
-                                 "run_blocked": planrun.refusal(session, ref, resume=False), "title": title,
-                                 "line": f"{title}: approved, not run yet"})
-    return out
-
-
 SEVERITY_RANK = {"error": 0, "warning": 1, "info": 2}
 
 
@@ -565,6 +480,7 @@ def worktrees_view(session: Session) -> dict[str, Any]:
     """What /wt list shows: each worktree's branch, how far it is ahead of and behind your checkout's HEAD, whether
     it's merged, whether it has uncommitted changes, and the plan run it belongs to."""
     from daedalus.core import worktree
+    from daedalus.terminal import closing
 
     repo = session.active_repo
     rows = []
@@ -581,7 +497,8 @@ def worktrees_view(session: Session) -> dict[str, Any]:
             run, own = found  # commit 18c: a task's own copy, which joins its plan by itself and never merges here
         rows.append({"slug": w.slug, "branch": w.branch, "path": w.path, "ahead": w.ahead, "behind": behind,
                      "merged": merged, "dirty": w.dirty, "state": w.state, "task": own,
-                     "needs_force": bool((w.ahead or 0) > 0 or w.dirty),
+                     "needs_force": bool((w.ahead or 0) > 0 or w.dirty or (
+                         run is not None and own is None and any(c.unsaved for c in closing.copies(session, run)))),
                      "run": None if run is None else {"id": run.id, "plan": f"{run.slug}-v{run.version}",
                                                       "status": run.status, "stop_reason": run.stop_reason,
                                                       "closed": run.closed}})
@@ -630,15 +547,6 @@ def diff_files(text: str, cap: int = DIFF_CAP) -> dict[str, Any]:
     return {"files": shown, "left_out": left_out, "cut": cut, "chars": used, "cap": cap}
 
 
-def worktree_diff(session: Session, slug: str) -> dict[str, Any]:
-    from daedalus.core import worktree
-
-    worktree.check_slug(slug)
-    return {"slug": slug, **diff_files(worktree.diff(session.registry, session.active, slug))}
-
-
-# A note, for the drawer ----------------------------------------------------------------------------------
-
 def link_target(link: str) -> str:
     """A wikilink's target, without brackets, alias, or heading."""
     s = link.strip()
@@ -668,5 +576,5 @@ def note(session: Session, ref: str) -> dict[str, Any]:
             "frontmatter": fm if isinstance(fm, dict) else {}, "body": body}
 
 
-__all__ = ["ROOTS", "PanelError", "runs_view", "worktrees_view", "worktree_diff", "diff_files", "tree", "context_view", "reads_view", "plans_view", "plan_detail", "note",
+__all__ = ["ROOTS", "PanelError", "worktrees_view", "diff_files", "tree", "context_view", "reads_view", "plan_detail", "note",
            "approval_question", "canonical", "version_diff", "checkout_files"]

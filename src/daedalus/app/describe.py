@@ -33,6 +33,11 @@ PRECEDENT_BADGE = "precedent"
 TITLE_MAX = 40
 
 
+def sentence(text: Any) -> str:
+    s = one_line(text, 600)
+    return s[:1].upper() + s[1:] + ("" if s.endswith((".", "!", "?")) else ".")
+
+
 def short_title(title: str, limit: int = TITLE_MAX) -> str:
     """A note's title cut at a word boundary, with an ellipsis: "CLI parses each operand as int…"."""
     s = " ".join(str(title or "").split()).rstrip("…").rstrip()
@@ -305,50 +310,6 @@ def run_status_phrase(run: dict[str, Any]) -> str:
     return str(status or "not run")
 
 
-def run_line(title: str, run: dict[str, Any]) -> str:
-    """"Add div command: done in 1 iteration, $0.002"."""
-    tasks = run.get("tasks") or []
-    its = sum(int(t.get("iterations") or 0) for t in tasks)
-    cost = sum(float(t.get("cost_usd") or 0) for t in tasks)
-    phrase = run_status_phrase(run)
-    return f"{title}: {phrase}" + (f" in {plural(its, 'iteration')}" if its else "") + f", {money(cost)}"
-
-
-def run_note(run: dict[str, Any]) -> str | None:
-    """The one line under a run that says what Mohamed can do with it, if anything."""
-    if run.get("closed"):
-        return f"Merged at {str(run.get('merged_sha') or '')[:7]}; closed."
-    if run.get("failed"):
-        return f"It failed ({run_status_phrase(run).removeprefix('failed: ')}): revise the plan to go further."
-    if run.get("elsewhere"):
-        return "Running in another process: this page only shows its state."
-    if run.get("resumable") and run.get("stop_reason") == "checkin":
-        return "Held at a check-in: Resume asks it again."
-    return None
-
-
-def task_run_sentence(t: dict[str, Any]) -> str:
-    st = t.get("status")
-    what = one_line(t.get("summary"), 200).rstrip(".")
-    its = int(t.get("iterations") or 0)
-    if st == "done":
-        how = f"done in {plural(its, 'iteration')}"
-    elif st == "satisfied_at_base":
-        how = "already true at the start"
-    elif st == "running":
-        how = f"running, {plural(its, 'iteration')} so far"
-    elif st == "pending":
-        how = "not started"
-    else:
-        how = STOP_PHRASES.get(t.get("stop_reason"), st or "stopped") + (f" after {plural(its, 'iteration')}" if its else "")
-    return f"{t.get('id')}: {what}. {how[:1].upper() + how[1:]}, {money(t.get('cost_usd'))}."
-
-
-def iteration_sentence(i: dict[str, Any]) -> str:
-    verdict = f" {one_line(i['verdict'], 200)}" if i.get("verdict") else ""
-    return f"Iteration {i.get('n')}: {one_line(i.get('summary'), 200) or 'no summary'}.{verdict}".replace("..", ".")
-
-
 # The Plans page (commit 20a) ------------------------------------------------------------------------------------
 
 # ★ Every status a plan can have, in the page's order: what it's called, and its tone.
@@ -367,7 +328,7 @@ PLAN_WORDS = {"back": "All plans", "stands": "Where it stands", "tasks": "What w
               "decisions": "Decisions", "no_decisions": "It made none.",
               "answered": "Answered without you", "saved": "Saved for Claude", "notes": "Notes written during the plan",
               "files": "What changed", "reads": "What Claude read while planning", "versions": "Versions", "whole": "Read the whole plan",
-              "spec": "Read what it was asked for", "no_tries": "No tries yet.", "open_note": "Open the note",
+              "spec": "Read what it was asked for", "log": "Read its log", "diff": "Line by line", "source": "The plan's raw text", "output": "What the tests said", "no_tries": "No tries yet.", "open_note": "Open the note",
               "asked": "What it was given"}
 STANDS_MADE = "Made from the records. The orchestrator hasn't summed this plan up."
 NO_SUCH_PLAN = "There's no plan called {ref} in this project."
@@ -446,6 +407,62 @@ def no_changes(ran: bool, readable: bool) -> str:
 def version_line(n: int, here: bool, status: str, why: str) -> str:
     label = PLAN_STATUSES.get(status, (PLAN_REPLACED,))[0]
     return f"Version {n}{' (this one)' if here else ''}: {why if status == 'rejected' else label}"
+
+
+PLAN_ACTIONS = {"approve": "Approve", "reject": "Reject", "why_not": "Why not?", "run": "Run", "resume": "Resume", "stop": "Stop all",
+                "merge": "Merge", "discard": "Discard this plan's work", "working": "Working on it…"}
+REVISE_HINT = "Ask Claude to read this run and revise the plan."
+RUN_ELSEWHERE = "It's running from another window or a terminal, so stop it there."
+RUN_ONE_AT_A_TIME = "Another plan is running. Only one runs at a time."
+ANSWER_FIRST = "Answer what's waiting for you first."
+MERGE_BUSY = "Another merge is being tested. Wait for it, then merge this one."
+MERGE_TESTING = "main has changed since this was tested, so the full test suite runs on the two together first."
+MERGE_AGAIN = "main has changed since this was tested. It will be tested again before merging."
+MERGE_TIMED_OUT = "The tests didn't finish in time, so nothing was merged. The plan is as it was: merge it again."
+DISCARD_RUNNING = "Agents are working on this plan. Stop it first, then discard it."
+DISCARDED = "Mohamed discarded its work"
+COPIES_KEPT = "These copies belong to no plan that's still open. None of them was deleted:"
+
+
+def merge_conflicts(files: list[str]) -> str:
+    return f"It wasn't merged, and main is unchanged. This plan and main both changed the same lines in {', '.join(files)}."
+
+
+def merge_breaks(failed: list[str], exit_code: int) -> str:
+    """Why a plan that passed alone wasn't merged: what fails once it's together with main."""
+    more = f" and {len(failed) - 10} more" if len(failed) > 10 else ""
+    what = (f"{plural(len(failed), 'test fails', 'tests fail')} with main as it is now: {', '.join(failed[:10])}{more}" if failed
+            else f"the full test suite fails with main as it is now (exit {exit_code})")
+    return f"It wasn't merged, and main is unchanged: {what}."
+
+
+def copy_line(c: Any) -> str:
+    what = [plural(c.commits, "commit")] if c.commits else []
+    what += [plural(c.files, "file") + " changed and not committed"] if c.files else []
+    return f"{c.slug}: {' and '.join(what) + ', not in main' if what else 'nothing in it that main lacks'}"
+
+
+def discard_note(lost: list[str], ref: str) -> str:
+    """What discarding would throw away, and what to type."""
+    return (f"This throws away {'; '.join(lost)}. Type {ref} to discard it." if lost else
+            "Everything in it is already in main, so nothing is lost.")
+
+
+def leftover_line(c: Any) -> str:
+    where = "Discard it on its plan's page" if c.plan else "Ask the orchestrator to show it or remove it"
+    return f"{copy_line(c)}. {where}."
+
+
+def copies_removed(slugs: list[str]) -> str:
+    return f"Cleaned up {plural(len(slugs), 'leftover copy', 'leftover copies')}, with nothing in them that main lacks: {', '.join(slugs)}"
+
+
+def discard_refused(ref: str, lost: list[str], slug: str) -> str:
+    return f"{ref} has work that isn't in main: {'; '.join(lost)}. Nothing was discarded. /wt drop {slug} --force throws it away."
+
+
+def discarded_line(ref: str, branches: list[str]) -> str:
+    return f"Discarded {ref}'s work: {', '.join(branches) or 'nothing was left of it'}"
 
 
 def newer_version(n: int) -> str:

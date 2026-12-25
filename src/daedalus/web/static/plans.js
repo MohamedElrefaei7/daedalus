@@ -14,7 +14,7 @@ export function matching(cards, typed) {
 // show, in which order.
 export const settled = (shown, next, over) => (over && shown.length ? shown : next);
 
-export function createPlans({ doc, box, api, go, openNote, openPlan, openWindow, waiting }) {
+export function createPlans({ doc, box, api, act, stop, go, openNote, openPlan, openWindow, waiting }) {
   let at = { view: "work" };
   let asked = 0; // only the newest answer is shown
   const a = (cls, ref, ...kids) => {
@@ -44,7 +44,8 @@ export function createPlans({ doc, box, api, go, openNote, openPlan, openWindow,
   let order = [];
   search.type = "search";
   finished.append(finishedTitle, old);
-  list.append(heading, search, none, grid, finished);
+  const left = el(doc, "div", "leftovers dim"); // copies that belong to no open plan
+  list.append(heading, search, none, grid, finished, left);
   search.addEventListener("input", () => {
     over = false; // he asked for it to change
     showList();
@@ -93,6 +94,7 @@ export function createPlans({ doc, box, api, go, openNote, openPlan, openWindow,
     if (search.value && !finished.hidden) finished.open = true;
     none.textContent = got.cards.length ? words.none_found : words.empty;
     none.hidden = cards.length > 0;
+    left.replaceChildren(...(got.leftovers || []).map((t) => el(doc, "p", "", t)));
   }
 
   // One plan ------------------------------------------------------------------------------------------------------
@@ -142,6 +144,7 @@ export function createPlans({ doc, box, api, go, openNote, openPlan, openWindow,
         }), "checks");
         const one = el(doc, "div", "try");
         one.append(el(doc, "p", "", x.text), li);
+        if (x.log) one.append(button(doc, d.words.log, "linkish", () => openNote(x.log)), " ");
         if (x.window) one.append(button(doc, x.window.text, "linkish", () => openWindow(x.window.agent, x.window.part)));
         return one;
       }) : [el(doc, "p", "dim", d.words.no_tries)]),
@@ -163,16 +166,98 @@ export function createPlans({ doc, box, api, go, openNote, openPlan, openWindow,
   const reads = (r) => [el(doc, "p", "", r.heading), ...(r.refused.length ? [lines(r.refused)] : []),
     ...(r.outside.length ? [lines(r.outside)] : []), ...(r.inside_text ? [el(doc, "p", "", r.inside_text), lines(r.inside)] : [])];
 
+  // What he can do about this plan. ★ Every button is an action the server checks again and runs as a command.
+  let can = { live: false, actions: false };
+  let controls = []; // [element, () => whether it may be used now]
+  let working = null; // the action he's waiting for, on this plan
+  const said = el(doc, "p", "acted"); // how the last one went
+  const allow = () => { for (const [node, ok, always] of controls) node.disabled = (working !== null && !always) || !ok(); };
+  const press = (label, cls, ok, name, args) => {
+    const b = button(doc, label, cls, () => {
+      if (b.disabled) return;
+      working = name;
+      said.className = "acted dim";
+      said.textContent = shown.actions.words.working;
+      allow();
+      act(name, args());
+    });
+    controls.push([b, ok]);
+    return b;
+  };
+  const typedText = new Map(); // what he has typed, kept when something else on the page changes
+  const field = (hint) => {
+    const i = el(doc, "input", "field");
+    i.type = "text";
+    i.value = typedText.get(hint) || "";
+    i.addEventListener("input", () => { typedText.set(hint, i.value); allow(); });
+    i.placeholder = hint;
+    i.setAttribute("aria-label", hint);
+    controls.push([i, () => can.live]);
+    return i;
+  };
+  const row = (...kids) => {
+    const r = el(doc, "div", "act-row");
+    r.append(...kids);
+    return r;
+  };
+
+  function actions(d) {
+    const { words, approve, run, merge, discard, stop: stops, note } = d.actions;
+    const out = [];
+    controls = [];
+    if (stops !== undefined && ["run", "resume"].includes(working)) { // it began: the page now follows it
+      working = null;
+      said.textContent = "";
+    }
+    if (approve) {
+      const label = el(doc, "label", "tick");
+      const tick = el(doc, "input");
+      tick.type = "checkbox";
+      label.append(tick, ` ${approve.tick}`);
+      controls.push([tick, () => can.live]);
+      const why = field(words.why_not);
+      out.push(row(label, press(words.approve, "btn go", () => can.actions && tick.checked, "approve",
+        () => ({ plan: approve.id, accept: tick.checked, new_decisions: approve.new }))),
+      row(why, press(words.reject, "btn", () => can.live && !!why.value.trim(), "reject", () => ({ plan: approve.id, reason: why.value.trim() }))));
+      tick.addEventListener("input", allow);
+    }
+    if (stops) {
+      const b = button(doc, words.stop, "btn", () => stop());
+      controls.push([b, () => can.live, true]); // ★ Stop works whatever else is on its way
+      out.push(row(b));
+    }
+    if (run) {
+      out.push(row(press(run.label, "btn go", () => can.actions && !run.blocked, run.name, () => run.args), el(doc, "span", run.blocked ? "warn" : "dim", run.blocked || run.note)));
+    }
+    if (merge) out.push(row(press(words.merge, "btn go", () => can.actions, "wt_merge", () => ({ slug: merge.slug })), el(doc, "span", "dim", merge.note)));
+    if (note) out.push(el(doc, "p", "dim", note));
+    if (discard) {
+      out.push(fold("discard", "discard", [words.discard], () => {
+        const typed = discard.type ? field(discard.type) : null;
+        const b = press(words.discard, "btn", () => can.actions && (!typed || typed.value.trim() === discard.type), "discard",
+          () => ({ plan: discard.plan, ...(typed ? { typed: typed.value.trim() } : {}) }));
+        allow();
+        return [el(doc, "p", "", discard.note), row(...(typed ? [typed] : []), b)];
+      }));
+    }
+    out.push(said);
+    allow();
+    return out;
+  }
+
   // [section, what it shows, how]. ★ Nothing here is worked out on the page.
   const SECTIONS = [
-    ["top", (d) => [d.title, d.label, d.tone, d.why, d.summary, d.newer, d.words], (d) => {
+    ["top", (d) => [d.title, d.label, d.tone, d.why, d.problem, d.output, d.summary, d.newer, d.words], (d) => {
       const back = button(doc, d.words.back, "btn", () => go("/plans"));
       const more = el(doc, "p", "plan-links");
       more.append(button(doc, d.words.whole, "linkish", () => openPlan(d.ref)));
       if (d.spec) more.append(button(doc, d.words.spec, "linkish", () => openNote(d.spec)));
       return [back, el(doc, "h1", "", d.title), el(doc, "p", `status ${d.tone}`, d.label), ...(d.why ? [el(doc, "p", "dim", d.why)] : []),
+        ...(d.problem ? [el(doc, "p", "", d.problem)] : []),
+        ...(d.output ? [fold("output", "", [d.words.output], () => [el(doc, "div", "code mono", d.output)])] : []),
         ...(d.newer ? [a("linkish", d.newer.ref, d.newer.text)] : []), el(doc, "p", "", d.summary), more];
     }],
+    ["actions", (d) => d.actions, actions],
     ["stands", (d) => d.stands, (d) => [el(doc, "h2", "", d.words.stands), el(doc, "p", "said", d.stands.text),
       el(doc, "p", d.stands.stale ? "warn" : "dim", d.stands.note)]],
     ["tasks", (d) => d.tasks, (d) => [el(doc, "h2", "", d.words.tasks), ...d.tasks.map((t) => task(t, d))]],
@@ -195,7 +280,13 @@ export function createPlans({ doc, box, api, go, openNote, openPlan, openWindow,
       ...(d.files_note ? [el(doc, "p", "dim", d.files_note)] : [])]],
     ["reads", (d) => d.reads, (d) => [fold("reads", "part", [d.words.reads], () => reads(d.reads))]],
     ["versions", (d) => d.versions, (d) => (d.versions.length ? [el(doc, "h2", "", d.words.versions), ...d.versions.flatMap((v) =>
-      [v.here ? el(doc, "p", "", v.text) : a("linkish", v.ref, v.text), ...(v.changes.length ? [lines(v.changes)] : [])])] : [])],
+      [v.here ? el(doc, "p", "", v.text) : a("linkish", v.ref, v.text), ...(v.changes.length ? [lines(v.changes)] : []),
+      ...(v.diff.length ? [fold(`diff ${v.ref}`, "part", [d.words.diff], () => {
+        const code = el(doc, "div", "code mono");
+        code.append(...v.diff.map((l) => el(doc, "div", l.kind, l.text)));
+        return [code];
+      })] : [])])] : [])],
+    ["source", (d) => d.source, (d) => [fold("source", "part", [d.words.source], () => [el(doc, "div", "code mono", d.source)])]],
   ];
   const waitingTitle = el(doc, "h2");
   const answeredTitle = el(doc, "h2");
@@ -203,12 +294,19 @@ export function createPlans({ doc, box, api, go, openNote, openPlan, openWindow,
   own.waiting.append(waitingTitle, mine.box);
   own.answered.append(answeredTitle, mine.answered);
 
+  // Once the page itself says why it went wrong, saying it twice helps nobody.
+  const settle = (d) => { if (d && d.problem && said.textContent.includes(d.problem)) said.textContent = ""; };
+
   function showPlan(d) {
     if (!shown || shown.ref !== d.ref) {
       parts.clear();
       opened.clear();
+      working = null;
+      said.textContent = "";
+      typedText.clear();
     }
     shown = d;
+    settle(d);
     waitingTitle.textContent = d.words.waiting;
     answeredTitle.textContent = d.words.answered;
     const nodes = SECTIONS.map(([key, what, make]) => {
@@ -265,6 +363,19 @@ export function createPlans({ doc, box, api, go, openNote, openPlan, openWindow,
       box.scrollTop = 0;
       return mine.openFirst();
     },
-    title: () => (at.view === "plan" && shown ? shown.title : ""),
+    done(name, ok, text) { // how what he pressed here went
+      if (working !== name) return false;
+      working = null;
+      said.className = `acted ${ok ? "" : "warn"}`;
+      said.textContent = text;
+      settle(shown);
+      allow();
+      return true;
+    },
+    setEnabled(c) {
+      can = c;
+      if (!c.live) working = null; // its answer went to another tab
+      allow();
+    },
   };
 }

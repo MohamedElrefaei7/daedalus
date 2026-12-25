@@ -302,17 +302,22 @@ def head_of(repo: Path, branch: str) -> str:
     return _out(repo, "rev-parse", "--verify", f"refs/heads/{branch}").strip()
 
 
+def checkout_head(repo: Path) -> str:
+    """The commit your checkout is at."""
+    return _out(repo, "rev-parse", "--verify", "HEAD").strip()
+
+
 def contains(repo: Path, branch_head: str, sha: str) -> bool:
     return _git(repo, "merge-base", "--is-ancestor", sha, branch_head, check=False).returncode == 0
 
 
 @contextmanager
-def trial_merge(repo: Path, project: str, head: str, task: str, slug: str) -> Iterator[Trial]:
+def trial_merge(repo: Path, project: str, head: str, task: str, slug: str, prefix: str = JOIN_PREFIX) -> Iterator[Trial]:
     """``task`` merged onto ``head`` in a temporary copy, gone afterwards. No branch moves. A conflict raises
     MergeConflict."""
     root = Path(os.path.realpath(WORKTREE_ROOT)) / project
     root.mkdir(parents=True, exist_ok=True)
-    tmp = root / f"{JOIN_PREFIX}{secrets.token_hex(4)}"
+    tmp = root / f"{prefix}{secrets.token_hex(4)}"
     try:
         with write_lock():
             _git(repo, "worktree", "add", "-q", "--detach", str(tmp), head)
@@ -368,26 +373,46 @@ def catch_up(task_wt: Path | str, slug: str, head: str) -> None:
 
 # merge, drop --------------------------------------------------------------------------------
 
-def merge(registry: Registry, project: str, slug: str) -> str:
-    """Your action: merge agent/<slug> into your checkout with --no-ff; returns the merge commit's sha.
+def code_commits(repo: Path, old: str, new: str) -> int:
+    """How many commits ``new`` has that ``old`` doesn't and that change code. ★ One that only touches vault/ isn't code."""
+    return int(_out(repo, "rev-list", "--count", "--full-history", f"{old}..{new}", "--", ".",
+                    f":(exclude,icase){VAULT}").strip())
 
-    Refused if the checkout has uncommitted changes, if the branch has nothing
-    to merge, or if it touches vault/. A conflict aborts the merge, leaving the
-    checkout exactly as it was, and names the conflicting files.
-    """
+
+def unmerged(repo: Path, rec: Record) -> tuple[int, int]:
+    """What a copy holds that your checkout's HEAD doesn't: ``(commits, uncommitted files)``."""
+    return (_ahead(repo, rec.branch) if _branch_exists(repo, rec.branch) else 0,
+            len(_dirty(rec.path)) if Path(rec.path).is_dir() else 0)
+
+
+def check_merge(registry: Registry, project: str, slug: str) -> tuple[Path, Record]:
+    """What has to hold before agent/<slug> can merge: a clean checkout, something to merge, and none of it in vault/."""
     rec = get(project, slug)
     repo = _repo(registry, project)
+    dirty = _dirty(repo)
+    if dirty:
+        raise WorktreeError(f"{repo} has uncommitted changes ({len(dirty)} paths, e.g. {dirty[0][3:]}); commit "
+                            "or stash them first, so a merge can't mix with them")
+    if _ahead(repo, rec.branch) == 0:
+        raise WorktreeError(f"{rec.branch} has no commits that aren't already in HEAD")
+    touched = [p for p in _out(repo, "diff", "--name-only", "-z", "--no-renames", f"HEAD...{rec.branch}").split("\0") if p]
+    if any(_under_vault(p) for p in touched):
+        raise WorktreeError(f"{rec.branch} changes {VAULT}/ paths, which agents never write; not merged")
+    return repo, rec
+
+
+def merge(registry: Registry, project: str, slug: str, since: str | None = None, head: str | None = None) -> str:
+    """Your action: merge agent/<slug> into your checkout with --no-ff; returns the merge commit's sha.
+
+    Refused as ``check_merge`` says. A conflict aborts the merge, leaving the checkout exactly as it was, and names the
+    conflicting files. ★ ``since`` and ``head``: the commits of main and of the branch that were tested together. If
+    either has moved on, nothing merges (a commit that only touches vault/ doesn't count as main moving).
+    """
     with write_lock():
-        dirty = _dirty(repo)
-        if dirty:
-            raise WorktreeError(f"{repo} has uncommitted changes ({len(dirty)} paths, e.g. {dirty[0][3:]}); commit "
-                                "or stash them first, so a merge can't mix with them")
-        if _ahead(repo, rec.branch) == 0:
-            raise WorktreeError(f"{rec.branch} has no commits that aren't already in HEAD")
-        touched = [p for p in _out(repo, "diff", "--name-only", "-z", "--no-renames", f"HEAD...{rec.branch}").split("\0")
-                   if p]
-        if any(_under_vault(p) for p in touched):
-            raise WorktreeError(f"{rec.branch} changes {VAULT}/ paths, which agents never write; not merged")
+        repo, rec = check_merge(registry, project, slug)
+        if (since is not None and code_commits(repo, since, "HEAD")) or (head is not None and head_of(repo, rec.branch) != head):
+            raise WorktreeError("main changed while this was being tested, so nothing was merged. Merge it again to test it "
+                                "with main as it is now")
         before = _out(repo, "rev-parse", "HEAD").strip()
         proc = _git(repo, "merge", "--no-ff", "--no-edit", "-m", f"merge: {rec.branch}", "-m", f"{TRAILER}: {slug}",
                     rec.branch, check=False)

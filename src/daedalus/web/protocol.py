@@ -141,6 +141,7 @@ class Agents(Message):
     items: list[dict] = field(default_factory=list)
     without_you: list[dict] = field(default_factory=list)
     brief: str = ""
+    plans_waiting: int = 0  # commit 20b: how many plans wait for his approval, on the Plans link
 
 
 @dataclass(frozen=True)
@@ -236,16 +237,6 @@ class ActionDone(Message):
     name: str
     ok: bool
     html: str
-
-
-@dataclass(frozen=True)
-class RunProgress(Message):
-    """A plan run's structured progress for the live view and the check-in panels (commit 14c). ``data`` is plain
-    values; every string in it was cleaned on the server, and the page shows it as text."""
-
-    TYPE: ClassVar[str] = "run_progress"
-    kind: str  # "run", "task", "iteration_start", "iteration", "checkin", "satisfied", "merge"
-    data: dict
 
 
 @dataclass(frozen=True)
@@ -400,7 +391,7 @@ class PickerAsk(Message):
 SERVER: dict[str, type[Message]] = {c.TYPE: c for c in (Hello, Token, Usage, MessageDone, ToolCall, Meter,
                                                          ConfirmRequest, ConfirmDone, Status, Error, Notice,
                                                          ContextChanged, ReadsChanged, PlansChanged, ActionDone,
-                                                         RunProgress, RunsChanged, Card, CardDone, PickerProgress,
+                                                         RunsChanged, Card, CardDone, PickerProgress,
                                                          PickerDone, Said, DraftsWaiting, Activity,
                                                          Agents)}
 CLIENT: dict[str, type[Message]] = {c.TYPE: c for c in (Auth, Say, Command, ConfirmResponse, Cancel, Action,

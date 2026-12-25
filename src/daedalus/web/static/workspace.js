@@ -254,6 +254,7 @@ function showAgents(m) {
     c.state.className = a.tone;
   }
   waits = m;
+  $("nav-plans").textContent = m.plans_waiting ? `Plans (${m.plans_waiting})` : "Plans";
   showDecisions();
   plansMoved();
   log.keepingPlace(() => {
@@ -271,7 +272,7 @@ initSplit({ doc: document, win: window, box: $("split"), grip: $("grip") });
 
 // The Plans page ----------------------------------------------------------------------------------------------
 const plans = createPlans({
-  doc: document, box: $("plans"), api, go,
+  doc: document, box: $("plans"), api, go, act, stop: () => send({ type: "cancel" }),
   openNote: (ref) => showNote(ref),
   openPlan: (ref) => showNote(ref, `/api/plan_text?plan=${encodeURIComponent(ref)}`),
   openWindow: (slug, part) => openWindow(slug, part),
@@ -322,8 +323,8 @@ function plansMoved() { // something in the records changed: at most a few times
 }
 
 function showDecisions() { // everything that waits for him: the session's questions and cards, then the list
-  places.set({ first: [...questions.list(),
-    ...[...cards].map(([id, v]) => ({ id: `c-${id}`, small: v.small, title: v.title, body: v.box }))], items: waits.items, without_you: waits.without_you });
+  places.set({ asks: questions.list(), first: [
+    ...[...cards].map(([id, v]) => ({ id: `c-${id}`, small: v.small, title: v.title, body: v.box }))], items: waits.items, without_you: waits.without_you }, planRef !== "" && !win.open);
   const title = decisions.count() ? `Decisions (${decisions.count()})` : "Decisions";
   $("decisions-title").textContent = title;
   $("tab-decisions").textContent = title;
@@ -357,6 +358,7 @@ async function openWindow(slug, part = "") {
   pickTab(false);
   if (!win.open) win.showModal();
   const loading = log.open(slug, part);
+  showDecisions();
   setEnabled();
   decisions.openFirst();
   if (two && !decisions.count()) $("input").focus();
@@ -367,6 +369,7 @@ win.addEventListener("close", () => {
   log.close();
   streaming = null;
   $("drawer").hidden = true;
+  showDecisions(); // a question that's open now goes where he is
 });
 win.addEventListener("click", (e) => { if (e.target === win) win.close(); }); // the backdrop
 
@@ -405,6 +408,7 @@ function setEnabled() {
     }
   }
   questions.setEnabled(c.live);
+  plans.setEnabled(c);
   places.setEnabled(c.live); // an agent may be waiting, so these don't wait for the plan
 }
 
@@ -545,7 +549,8 @@ const handlers = {
       const item = asked.get(m.id);
       asked.delete(m.id);
       if (!places.done(item, m.ok, textOf(m.html)) && !m.ok) aside(textOf(m.html));
-    } else if (!m.ok) aside(textOf(m.html));
+    } else if (plans.done(m.name, m.ok, textOf(m.html))) plansMoved();
+    else if (!m.ok) aside(textOf(m.html));
     adding = null;
   },
   notice: (m) => {

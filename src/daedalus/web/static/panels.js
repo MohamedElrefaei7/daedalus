@@ -1,11 +1,10 @@
-// The panels (commit 14b): the context tree and set, Claude's reads, and the plans. ★ They change nothing
+// The panels (commit 14b): the context tree and set, and Claude's reads. ★ They change nothing
 // themselves: every checkbox and button sends an `action` that the server runs as a slash command through the one
-// registry. Everything shown is text (textContent), except the HTML the server rendered (a plan's body, a note,
-// an action's output).
+// registry. Everything shown is text (textContent), except the HTML the server rendered (a note, an action's output).
 import { approx, expand, nodeState, toggle, visible } from "./tree.js";
 import { changeLine, pickButton, pickMarks, pickTotals } from "./pick.js";
 import { initDrawer } from "./drawer.js";
-import { card, section, sentences, viewSource } from "./fold.js";
+import { card, section, sentences } from "./fold.js";
 
 const $ = (id) => document.getElementById(id);
 const ROOTS = [
@@ -21,21 +20,13 @@ function el(tag, cls, text) {
   return e;
 }
 
-function noteLink(target, label) {
-  // A link the page opens in the drawer. Built with the DOM, so the target is never parsed as HTML.
-  const a = el("a", "wikilink", label ?? target);
-  a.href = "#";
-  a.dataset.link = target.replace(/^\[\[|\]\]$/g, "");
-  return a;
-}
-
 export function initPanels({ api, sendAction, canAct, askPicker }) {
   const els = {
-    tabs: document.querySelectorAll("#tabs .tab"), badge: $("plans-badge"),
+    tabs: document.querySelectorAll("#tabs .tab"),
     tree: $("tree"), filter: $("tree-filter"), refresh: $("tree-refresh"),
     sets: $("sets"), setUse: $("set-use"), setName: $("set-name"), setSave: $("set-save"),
     total: $("ctx-total"), meter: $("ctx-meter"), warn: $("ctx-warn"), ctxResult: $("ctx-result"),
-    reads: $("reads"), plansList: $("plans-list"),
+    reads: $("reads"),
     picker: $("picker"), pickerInput: $("picker-input"), pickerAsk: $("picker-ask"), pickerLive: $("picker-live"),
     pickerHistory: $("picker-history"),
   };
@@ -46,8 +37,6 @@ export function initPanels({ api, sendAction, canAct, askPicker }) {
   let pendingSet = null; // what the set will be once the server answers (shown meanwhile)
   const cache = new Map(); // "root:dir" -> children
   const open = new Set(); // "root:dir" of the opened folders, roots included
-  let plansSeen = new Set(JSON.parse(sessionStorage.getItem("daedalus-plans-seen") || "[]"));
-  let pendingIds = [];
   let tab = "context";
   let lastCan = null;
 
@@ -56,22 +45,9 @@ export function initPanels({ api, sendAction, canAct, askPicker }) {
     tab = name;
     for (const b of els.tabs) b.classList.toggle("active", b.dataset.tab === name);
     for (const pane of document.querySelectorAll(".tabpane")) pane.hidden = pane.id !== `tab-${name}`;
-    if (name === "plans") {
-      for (const id of pendingIds) plansSeen.add(id);
-      sessionStorage.setItem("daedalus-plans-seen", JSON.stringify([...plansSeen]));
-      badge();
-      loadPlans();
-    } else if (name === "reads") {
-      loadReads();
-    }
+    if (name === "reads") loadReads();
   }
   for (const b of els.tabs) b.addEventListener("click", () => showTab(b.dataset.tab));
-
-  function badge() {
-    const fresh = pendingIds.filter((id) => !plansSeen.has(id)).length;
-    els.badge.hidden = fresh === 0;
-    els.badge.textContent = fresh ? String(fresh) : "";
-  }
 
   // The tree ---------------------------------------------------------------------------------------
   async function children(root, dir) {
@@ -347,115 +323,6 @@ export function initPanels({ api, sendAction, canAct, askPicker }) {
     }
   }
 
-  // Plans (commit 16c): sections with counts; cards with a title, a summary and pills; the rest on ▾ ---------
-  const PLAN_SECTIONS = [["pending", "Pending", true], ["approved", "Approved", false],
-    ["rejected", "Rejected (not revised)", false], ["closed", "Closed", false]];
-  const openPlans = new Set(); // plan ids whose cards are open: kept across reloads
-  const openSections = new Set(["pending"]);
-  let planResult = null; // where the last Approve or Reject shows its result
-
-  async function loadPlans() {
-    const all = await api("/api/plans");
-    pendingIds = all.pending.map((p) => p.id);
-    badge();
-    els.plansList.replaceChildren();
-    for (const [key, title] of PLAN_SECTIONS) {
-      const s = section(document, { title, count: all[key].length, open: openSections.has(key), key });
-      s.head.addEventListener("click", () => {
-        if (s.body.hidden) openSections.delete(key);
-        else openSections.add(key);
-      });
-      for (const p of all[key]) {
-        const id = p.id || p.rel_path;
-        const c = card(document, { ...p.card, ref: { kind: "plan", id },
-          cls: p.status === "pending" && !plansSeen.has(p.id) ? "fresh" : "" }, (body) => fillPlan(body, id));
-        c.box.querySelector?.(".chev")?.addEventListener("click", () => {
-          if (openPlans.has(id)) openPlans.delete(id);
-          else openPlans.add(id);
-        });
-        s.body.appendChild(c.box);
-        if (openPlans.has(id)) c.toggle();
-      }
-      els.plansList.appendChild(s.box);
-    }
-  }
-
-  async function fillPlan(body, id) {
-    const d = await api(`/api/plan?id=${encodeURIComponent(id)}`);
-    const block = (title, count, open, fill) => {
-      const s = section(document, { title, count, open });
-      fill(s.body);
-      body.appendChild(s.box);
-    };
-    if (d.reason) body.appendChild(el("div", "why", d.reason_text));
-    const spec = el("div", "spec", d.spec_text);
-    spec.append(" ", noteLink(d.spec));
-    if (d.supersedes) spec.append(` · ${d.supersedes_text} `, noteLink(d.supersedes));
-    body.appendChild(spec);
-    block("Decisions", d.decision_sentences.length, true, (b) => {
-      for (const x of d.decision_sentences) b.appendChild(el("div", `decision${x.new ? " new" : ""}`, x.text));
-    });
-    block("Tasks", d.task_sentences.length, true, (b) => {
-      for (const t of d.task_sentences) {
-        const c = card(document, { title: t.text, summary: "", pills: [t.id], ref: { kind: "task", id: `${id}/${t.id}` } },
-          (tb) => tb.append(sentences(document, t.facts)));
-        b.appendChild(c.box);
-      }
-    });
-    block("What Claude read", d.reads_text.outside.length + d.reads_text.refused.length, false, (b) => {
-      b.appendChild(el("div", "", d.reads_text.heading));
-      if (d.reads_text.refused.length) b.append(sentences(document, d.reads_text.refused, "warn"));
-      b.append(sentences(document, d.reads_text.outside));
-      if (d.reads_text.inside.length) b.append(el("div", "muted", d.reads_text.inside_text));
-    });
-    if (d.changes.length) block("Changes from the previous version", d.changes.length, false, (b) => {
-      b.append(sentences(document, d.changes));
-      if (d.diff) b.append(viewSource(document, d.diff.map((l) => l.text).join("\n"), "View the diff"));
-    });
-    if (d.body_html) block("Context", "", false, (b) => {
-      const md = el("div", "md");
-      md.innerHTML = d.body_html; // server-rendered: HTML off, links http/https/mailto, wikilinks for the drawer
-      b.appendChild(md);
-    });
-    body.appendChild(viewSource(document, d.source));
-    if (d.status === "pending" && d.id) {
-      const box = el("div", "approval");
-      const label = el("label", "tick");
-      const tick = document.createElement("input");
-      tick.type = "checkbox";
-      label.append(tick, ` ${d.question_text}`);
-      const approve = el("button", "", "Approve");
-      approve.type = "button";
-      approve.dataset.action = "";
-      const sync = () => { approve.disabled = !tick.checked || !canAct(); };
-      tick.addEventListener("change", sync);
-      sync();
-      const result = el("div", "action-result");
-      approve.addEventListener("click", () => {
-        if (!tick.checked) return;
-        planResult = result;
-        sendAction("approve", { plan: d.id, accept: true, new_decisions: d.new });
-      });
-      const reason = document.createElement("input");
-      reason.type = "text";
-      reason.placeholder = "reason for rejecting";
-      reason.className = "reason";
-      const reject = el("button", "danger", "Reject");
-      reject.type = "button";
-      reject.dataset.action = "";
-      reject.disabled = !canAct();
-      reject.addEventListener("click", () => {
-        if (!reason.value.trim()) return;
-        planResult = result;
-        sendAction("reject", { plan: d.id, reason: reason.value.trim() });
-      });
-      const row = el("div", "reject-row");
-      row.append(reason, reject);
-      box.append(label, approve, row, result);
-      body.appendChild(box);
-    }
-  }
-
   // The drawer: a note, read-only ---------------------------------------------------------------------
   const openNote = initDrawer({ doc: document, win: window, api });
 
@@ -471,9 +338,8 @@ export function initPanels({ api, sendAction, canAct, askPicker }) {
       if (projectChanged) {
         cache.clear();
         open.clear();
-        openPlans.clear();
       }
-      for (const r of await Promise.allSettled([loadContext(), loadPlans(), loadPicks()])) {
+      for (const r of await Promise.allSettled([loadContext(), loadPicks()])) {
         if (r.status === "rejected") console.error("daedalus panel:", r.reason);
       }
       if (tab === "reads") loadReads();
@@ -497,21 +363,11 @@ export function initPanels({ api, sendAction, canAct, askPicker }) {
       await loadContext();
       await loadPicks();
     },
-    onPlansChanged(m) {
-      pendingIds = m.pending;
-      badge();
-      if (tab === "plans") loadPlans();
-    },
     onActionDone(m) {
-      if (m.name === "approve" || m.name === "reject") {
-        resultInto(planResult, m);
-        loadPlans();
-      } else {
-        resultInto(els.ctxResult, m);
-        if (!m.ok) { pendingSet = null; renderTree(); }
-        if (m.name === "context_pick" || m.name === "context_undo") loadPicks();
-        if (tab === "reads") loadReads();
-      }
+      resultInto(els.ctxResult, m);
+      if (!m.ok) { pendingSet = null; renderTree(); }
+      if (m.name === "context_pick" || m.name === "context_undo") loadPicks();
+      if (tab === "reads") loadReads();
     },
     setEnabled() {
       // Every control is rebuilt from canAct(), so a tab that loses the session can't act from a stale button.
@@ -519,7 +375,6 @@ export function initPanels({ api, sendAction, canAct, askPicker }) {
       if (can === lastCan) return;
       lastCan = can;
       renderTree();
-      if (tab === "plans") loadPlans().catch(() => {});
       if (tab === "reads") loadReads().catch(() => {});
       els.setUse.disabled = els.setSave.disabled = !canAct();
       els.pickerAsk.disabled = !canAct() || pickerBusy;

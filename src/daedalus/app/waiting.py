@@ -104,8 +104,11 @@ def _merge(session: Session, i: Item, names: dict[str, str]) -> dict[str, Any]:
     run = planruns.get(i.ref)
     written = [w.rel_path for w in freenotes.in_plan(run.id) if not w.undone_at]
     answered = len(messages.without_mohamed(session.active, plan_run=run.id))
+    from daedalus.terminal import closing
+
+    again = [describe.MERGE_AGAIN] if closing.main_moved(session, run) else []
     return {"heading": describe.merge_title(plan_title(session, run)), "source": f"Plan {run.slug}-v{run.version}", "options": [], "field": False,
-            "facts": describe.merge_facts(planruns.tasks(run.id), run.stop_text,
+            "facts": again + describe.merge_facts(planruns.tasks(run.id), run.stop_text,
                                           _stat(session.active_repo, run.branch, run.updated_at),
                                           list(dict.fromkeys(written)), answered),
             "buttons": [_button("Merge", "wt_merge", slug=run.wt_slug)]}

@@ -62,12 +62,12 @@ from daedalus import secrets
 from daedalus.app import acts, commands, describe, frontend, panels, picker, planpage, refs, startup, waiting, workspace
 from daedalus.app.orchestrator import Orchestrator
 from daedalus.app.state import App
-from daedalus.core import activity, context, items, lint, playbook, queue, roles, worktree
+from daedalus.core import activity, context, items, lint, planruns, playbook, plans, queue, roles, worktree
 from daedalus.core.ingest import MAX_INPUT_BYTES
 from daedalus.core.registry import SHARED_NAME, RegistryError, load_registry
 from daedalus.core.state import StateError, load_session, set_active
 from daedalus.sandbox.exec import stopping
-from daedalus.terminal import ledger, obsidian, planrun
+from daedalus.terminal import closing, ledger, obsidian, planrun
 from daedalus.terminal.agent import Agent, Events, ToolOutcome, tool_label
 from daedalus.terminal.deepseek import DeepSeekError
 from daedalus.terminal.ledger import CapExceeded
@@ -327,10 +327,9 @@ class WebUI:
 
     # emit, confirm, stream
     def emit(self, event: frontend.Event) -> None:
-        if isinstance(event, frontend.Progress):  # the live view's own event, never captured, never HTML
+        if isinstance(event, frontend.Progress):  # a check-in's facts, read when it asks
             data = html_render.clean_data(dict(event.data))
             self.progress[(threading.get_ident(), event.kind)] = data
-            self.send(p.RunProgress(event.kind, data))
             return
         rendered = html_render.event(event)
         with self._lock:
@@ -902,7 +901,8 @@ class Server:
                                  lint=found_here, spent=self.orchestrator.out_of_budget())
         return p.Agents(found["project"], found["agents"], found["count"], found["waiting"], found["waiting_text"],
                         describe.BEHIND if activity.behind() is not None else "", shown["items"], shown["without_you"],
-                        shown["brief"]).to_json()
+                        shown["brief"], sum(p.status == "pending" and plans._parse_rel(p.rel_path) is not None
+                                            for p in queue.select(vault=self.app.session.active))).to_json()
 
     def agent_name(self, slug: str | None) -> str:
         if slug == "claude":
@@ -1101,26 +1101,15 @@ def create_app(server: Server) -> Any:
     def api_reads(request: Request) -> Response:
         return read(request, lambda: panels.reads_view(server.app.session))
 
-    @api.get("/api/plans")
-    def api_plans(request: Request) -> Response:
-        return read(request, lambda: panels.plans_view(server.app.session))
-
-    @api.get("/api/plan")
-    def api_plan(request: Request, id: str) -> Response:  # noqa: A002
-        def detail() -> dict:
-            d = panels.plan_detail(server.app.session, id)
-            d["body_html"] = html_render.note_markdown(d.pop("body"))
-            return d
-        return read(request, detail)
-
     # ★ The Plans page (commit 20a): reads only, and everything in them is text, cleaned here
     @api.get("/api/plan_cards")
     def api_plan_cards(request: Request) -> Response:
-        return read(request, lambda: html_render.clean_data(planpage.cards(server.app.session, server.ui.listed())))
+        return read(request, lambda: html_render.clean_data(planpage.cards(server.app.session, server.ui.listed(), server.app.live_run)))
 
     @api.get("/api/plan_page")
     def api_plan_page(request: Request, plan: str) -> Response:
-        return read(request, lambda: html_render.clean_data(planpage.detail(server.app.session, plan, server.ui.listed())))
+        return read(request, lambda: html_render.clean_data(planpage.detail(server.app.session, plan, server.ui.listed(), server.app.live_run,
+                                                                               lambda ref: acts.run_cost(server.app, ref))))
 
     @api.get("/api/plan_file")
     def api_plan_file(request: Request, plan: str, path: str) -> Response:
@@ -1142,19 +1131,6 @@ def create_app(server: Server) -> Any:
                     "html": html_render.frontmatter(n["frontmatter"]) + html_render.note_markdown(n["body"]),
                     "obsidian": obsidian.open_uri(Path(n["path"]))}  # ★ the app's own button: by path, never name
         return read(request, show)
-
-    @api.get("/api/runs")
-    def api_runs(request: Request) -> Response:
-        return read(request, lambda: html_render.clean_data(panels.runs_view(server.app.session, server.app.live_run)))
-
-    @api.get("/api/worktrees")
-    def api_worktrees(request: Request) -> Response:
-        return read(request, lambda: panels.worktrees_view(server.app.session))
-
-    @api.get("/api/wt_diff")
-    def api_wt_diff(request: Request, slug: str) -> Response:
-        # ★ a diff is untrusted text: cleaned here, shown as text by the page
-        return read(request, lambda: html_render.clean_data(panels.worktree_diff(server.app.session, slug)))
 
     @api.get("/api/graph")
     def api_graph(request: Request) -> Response:
@@ -1370,7 +1346,7 @@ class ActionRefused(ValueError):
 _ID = re.compile(r"^[0-9a-z]{4,40}$")
 _SET = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 ACTIONS = ("context_add", "context_rm", "context_use", "context_save", "context_clear", "context_pick",
-           "context_undo", "approve", "reject", "run", "resume", "wt_merge", "wt_drop", "agent_new", "answer", "correct",
+           "context_undo", "approve", "reject", "run", "resume", "wt_merge", "discard", "agent_new", "answer", "correct",
            "ask_claude", "undo", "promote")
 BESIDE = ("answer", "correct", "ask_claude", "undo", "promote", "reject")  # these run while a plan does: an agent may be waiting for one
 BESIDE_CARDS = ("answer_question",)
@@ -1462,7 +1438,10 @@ def action_line(server: Server, name: str, args: dict) -> tuple[str, tuple[str, 
         slug = args["slug"]
         if not isinstance(slug, str) or not _REF.match(slug):
             raise ActionRefused("slug: a worktree slug")
-        if name == "wt_merge":
+        if name == "wt_merge":  # ★ the page and the list merge only a finished plan
+            run = planruns.for_worktree(server.app.session.active, slug)
+            if run is None or run.closed or run.status != "done":
+                raise ActionRefused("That plan isn't finished and waiting to be merged. Nothing was merged.")
             return f"/wt merge {slug}", None
         rows = {w["slug"]: w for w in panels.worktrees_view(server.app.session)["worktrees"] if w["slug"]}
         w = rows.get(slug)
@@ -1476,6 +1455,20 @@ def action_line(server: Server, name: str, args: dict) -> tuple[str, tuple[str, 
             raise ActionRefused(f"{w['branch']} has work that isn't merged: type the branch name exactly to drop it. "
                                 "Nothing was dropped.")
         return f"/wt drop {slug} --force", None
+    if name == "discard":  # commit 20b: a plan's work, thrown away
+        _keys(args, {"plan"}, {"typed"})
+        try:
+            run = planpage.run_of(server.app.session, args["plan"]) if isinstance(args["plan"], str) else None
+        except panels.PanelError as e:
+            raise ActionRefused(str(e)) from None
+        if run is None:
+            raise ActionRefused("plan: one that has run")
+        # ★ work that isn't in main goes only when the plan's name was typed; checked here, not only on the page
+        unsaved = any(c.unsaved for c in closing.copies(server.app.session, run))
+        if unsaved and str(args.get("typed", "")).strip() != args["plan"]:
+            raise ActionRefused(f"{args['plan']} has work that isn't in main: type its name exactly to discard it. "
+                                "Nothing was discarded.")
+        return f"/wt drop {run.wt_slug}" + (" --force" if unsaved else ""), None
     if name == "agent_new":  # commit 18b: Mohamed adds an agent; the command makes the note and opens it in Obsidian
         _keys(args, {"name"})
         called = args["name"]
