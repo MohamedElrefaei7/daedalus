@@ -352,11 +352,6 @@ def test_everything_the_old_tabs_could_do_has_a_home() -> None:
 
 
 def test_the_old_tabs_are_gone_with_what_only_they_used() -> None:
-    html = (srv_mod.STATIC / "classic.html").read_text()
-    for gone in ('data-tab="plans"', 'data-tab="runs"', 'data-tab="worktrees"'):
-        assert gone not in html
-    assert 'data-tab="context"' in html and 'data-tab="reads"' in html and 'data-tab="lint"' in html
-    assert not (srv_mod.STATIC / "runview.js").exists()
     js = "".join(f.read_text() for f in srv_mod.STATIC.glob("*.js"))
     for path in ("/api/plans", "/api/runs", "/api/worktrees", "/api/wt_diff"):
         assert f'"{path}' not in js and f"`{path}" not in js, path

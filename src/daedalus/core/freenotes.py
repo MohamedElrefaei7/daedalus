@@ -209,6 +209,12 @@ def unchecked(project: str, rel_path: str) -> Written | None:
     return None if row is None else Written(*row)
 
 
+def undoable(project: str, rel_path: str, data: bytes) -> Written | None:
+    """An agent's write to this note that Undo can take back now: the last one, with the note as it left it."""
+    found = _rows("w.project = ? AND p.rel_path = ? AND w.undone_at IS NULL", (project, rel_path))
+    return found[-1] if found and found[-1].after_sha256 == _sha(data) else None
+
+
 def check(session: Session, ref: str, seen: str | None = None) -> str:
     """★ Mohamed's own action: this note, as it is now, is checked. ``seen``: the start of the SHA-256 of the text he was
     shown; if the note isn't that any more, nothing is marked. A later write by an agent makes it unchecked again."""
@@ -237,4 +243,4 @@ def mark(vault: str | None, rel_path: str) -> str | None:
 
 
 __all__ = ["DraftInvalid", "MAX_CHARS", "MAX_WRITES", "NoteChanged", "Written", "by_agent", "check", "checked_upto", "edit_note", "in_plan", "mark",
-           "unchecked", "undo", "write_note", "writer"]
+           "unchecked", "undo", "undoable", "write_note", "writer"]

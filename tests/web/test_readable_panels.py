@@ -45,7 +45,7 @@ EVIL = '<img src=x onerror="alert(1)">'
 
 
 def test_a_title_is_text_everywhere(gworld, fake) -> None:
-    """Break 2 target (the server's half; fold.test.mjs holds the page's): a title with markup in it."""
+    """Break 2 target (the server's half; plans.test.mjs holds the page's): a title with markup in it."""
     plan_world(gworld)
     plans.submit(gworld.session, "claude", "mathx", {**good(), "title": EVIL, "summary": f"{EVIL} too"}, BODY,
                  session_cap_usd=1.0)
@@ -54,8 +54,6 @@ def test_a_title_is_text_everywhere(gworld, fake) -> None:
         (row,) = c.get("/api/plan_cards", headers=BEARER).json()["cards"]
         d = c.get("/api/plan_page?plan=mathx-v1", headers=BEARER).json()
     assert row["title"] == EVIL and d["title"] == EVIL, "the raw string: the page sets it with textContent"
-    fold = (SRC / "web" / "static" / "fold.js").read_text()
-    assert "innerHTML" not in fold.replace("Nothing in this module sets innerHTML", "")
 
 
 def guard_names_in_the_code() -> set[str]:
@@ -92,28 +90,16 @@ def test_the_sentences() -> None:
         "New decision: the CLI parses each operand as an int, so non-numbers fail with a clear error"
     assert describe.task_sentence({"summary": "Add a `div` subcommand", "done_when": "uv run pytest tests/test_cli.py"}) \
         == "Add a `div` subcommand. Done when: the tests in `tests/test_cli.py` pass"
-    assert describe.read_window_heading("Add div command", 4, 0, 2) == \
-        "While planning “Add div command”, Claude read 4 files outside your set"
     assert describe.worktree_line({"slug": "plan-ruff-line-length-v1", "ahead": 0, "dirty": False, "state": "ok",
                                    "run": None}) == "plan-ruff-line-length-v1: merged, safe to remove"
     assert describe.worktree_line({"slug": "plan-x-v1", "ahead": 3, "dirty": False, "state": "ok",
                                    "run": {"status": "stopped", "stop_reason": "checkin"}}) == \
         "plan-x-v1: 3 commits not merged; its run is stopped at a check-in"
-    assert describe.lint_group_line("components/storage-layer.md", [{"check": "link-dangling"},
-                                                                     {"check": "code-dangling"}]) == \
-        "storage-layer.md: 1 broken link, 1 code path that doesn't exist yet"
-    from daedalus.core import lint
-
-    checks = set(re.findall(r'_f\("([a-z-]+)"', (SRC / "core" / "lint.py").read_text()))
-    assert checks and checks <= set(describe.LINT_NOUNS), checks - set(describe.LINT_NOUNS)
-    assert lint  # the module the checks come from
 
 
 def test_the_page_builds_no_sentences_for_the_panels() -> None:
-    """The client renders strings: the Reads and Lint views, and the Plans page, take their words from the
-    server, so none of the old client-built phrases is left."""
-    panels = (SRC / "web" / "static" / "panels.js").read_text()
+    """The client renders strings: the Plans page takes its words from the server, so none of the old client-built phrases is left."""
     plans_page = (SRC / "web" / "static" / "plans.js").read_text()
     for phrase in ("Outside the set:", "In the set:", " NEW`", "Decisions (", "Tasks (", "rejected: ${",
                    "iterations · ${money", "ahead` : null", "revise the plan to go further"):
-        assert phrase not in panels + plans_page + (SRC / "web" / "static" / "runs.js").read_text(), phrase
+        assert phrase not in plans_page + (SRC / "web" / "static" / "runs.js").read_text(), phrase

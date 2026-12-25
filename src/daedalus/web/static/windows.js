@@ -1,6 +1,7 @@
 // An agent's window (commit 17b; its layout is 20.0's): what was said, as reading text, and what was done, in groups of
 // steps. ★ Every action is in the window, in its real order: a group only folds what's next to each other. ★ Everything
 // came from a model, a note or a run, so every string is set with textContent and never parsed as HTML.
+import { mark } from "./ask.js";
 import { arrange, button, el } from "./dom.js";
 
 const KINDS = { write: "write", ask: "ask", answer: "ask" };
@@ -66,9 +67,9 @@ export function stepNode(doc, e, { onUndo, onNote } = {}) {
   return box;
 }
 
-function sayNode(doc, e) {
+function sayNode(doc, e, about) { // what he said and its answer are one entry, so each line is its own reference
   const box = el(doc, "div", "say");
-  for (const l of e.lines) box.append(el(doc, "div", l.cls === "you" ? "u" : l.cls, l.text));
+  e.lines.forEach((l, i) => box.append(about(el(doc, "div", l.cls === "you" ? "u" : l.cls, l.text), e, i)));
   return box;
 }
 
@@ -104,6 +105,9 @@ export function createLog({ doc, log, fetchEntries, onUndo, onNote, folded = () 
     }
   }
 
+  // What he can ask about: this entry, by the server's own id for it. The page never counts.
+  const about = (node, e, i = 0) => mark(node, "message", `${agent}/${e.span}${i ? `#${i}` : ""}`, e.lines[i]?.text || `${e.verb} ${e.rest}`);
+
   function group(b) {
     const v = made.get(b.key)?.summary ? made.get(b.key) : { node: el(doc, "details", "steps"), summary: el(doc, "summary"), box: el(doc, "div"), steps: new Map() };
     if (!v.node.children.length) {
@@ -113,7 +117,7 @@ export function createLog({ doc, log, fetchEntries, onUndo, onNote, folded = () 
     const steps = new Map(b.steps.map((e) => {
       const sig = JSON.stringify(e);
       const was = v.steps.get(e.span);
-      return [e.span, was && was.sig === sig ? was : { sig, node: stepNode(doc, e, { onUndo, onNote }) }];
+      return [e.span, was && was.sig === sig ? was : { sig, node: about(stepNode(doc, e, { onUndo, onNote }), e) }];
     }));
     v.steps = steps;
     v.bad = b.steps.filter(isBad).length;
@@ -146,7 +150,7 @@ export function createLog({ doc, log, fetchEntries, onUndo, onNote, folded = () 
         const sig = JSON.stringify(b.entry);
         const was = made.get(b.key);
         const text = b.entry.lines.map((l) => l.text).join("\n");
-        next.set(b.key, was && was.sig === sig ? was : { sig, node: b.kind === "say" ? sayNode(doc, b.entry) :
+        next.set(b.key, was && was.sig === sig ? was : { sig, node: b.kind === "say" ? about(sayNode(doc, b.entry, about), b.entry) :
           el(doc, "div", b.kind === "line" ? "aside" : text.includes("\n") ? "aside mono" : "aside", text) });
       }
     }
@@ -217,6 +221,11 @@ export function createLog({ doc, log, fetchEntries, onUndo, onNote, folded = () 
       asides += 1;
       entries.push({ span: `aside-${asides}`, at: new Date().toISOString(), show: "aside", turn: "", lines: [{ cls: "aside", text }] });
       keepingPlace(render);
+      const entry = entries[entries.length - 1];
+      return (now) => { // the same line, said again
+        entry.lines = [{ cls: "aside", text: now }];
+        keepingPlace(render);
+      };
     },
     output(text) { // a running plan's own messages: the agents' windows and the list say the same, readably
       if (!output) {

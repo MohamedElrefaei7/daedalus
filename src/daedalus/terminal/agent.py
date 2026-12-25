@@ -154,7 +154,7 @@ for _schema in PARAMETERS.values():
 
 # The browser chat (commit 16a): the chat tools plus act, which the front end's actor runs (``Actor``): free acts
 # at once, card acts as an action card that ends the turn. The REPL keeps the chat profile and its slash commands.
-# The Context tab's picker (commit 16b): no toolset tools at all; every tool it has is its actor's (app.picker).
+# The picker (commit 16b): no toolset tools at all; every tool it has is its actor's (app.picker).
 PROFILES: dict[str, tuple[str, ...]] = {"chat": toolset.AGENT_NAMES, "coder": toolset.CODER_NAMES, "answer": toolset.ANSWER_NAMES,
                                         "ui": toolset.AGENT_NAMES + ("act",) + toolset.ORCHESTRATOR_NAMES, "picker": (),
                                         "event": toolset.READ_NAMES + ("act",) + toolset.ORCHESTRATOR_NAMES}

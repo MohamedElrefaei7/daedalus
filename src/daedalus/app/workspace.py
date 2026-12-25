@@ -17,6 +17,7 @@ from daedalus.core.session import Session
 from . import describe, errors, layout, panels
 
 COLLAPSE_AT = 400  # a folder with more files is one shape with a count
+LOOK_BACK = 5000  # how many of an agent's actions a reference is looked for in
 CLAUDE_MINUTES = 10  # Claude is here while its last read is this recent
 ORCHESTRATOR, MOHAMED = messages.ORCHESTRATOR, messages.MOHAMED
 
@@ -276,11 +277,27 @@ def _in_folder(session: Session, folder: str) -> list[str]:
 
 # The windows ----------------------------------------------------------------------------------------
 
+def about_entry(session: Session, ref: str) -> str | None:
+    """What an entry of a window is, for the orchestrator (commit 21c), from the records: ``<agent>/<the entry's id>``, and ``#<n>``
+    for a line after its first. None: there's no such entry."""
+    agent, _, rest = ref.partition("/")
+    span, _, n = rest.partition("#")
+    line = int(n) if n.isdigit() else 0
+    names = {"claude": "Claude", **{r.slug: r.name for r in roles.load(session)}}
+    if agent not in names or not span:
+        return None
+    got = transcript(session, agent, limit=LOOK_BACK)
+    e = next((e for e in [*got["entries"], *got["messages"]] if e["span"] == span), None)
+    if e is None or (n and line >= len(e["lines"])):
+        return None
+    return describe.about_entry(e, names[agent], agent == ORCHESTRATOR, line)
+
+
 def transcript(session: Session, agent: str, event: int = 0, row: int = 0,
-               back_to: tuple[str, str, int] | None = None) -> dict[str, Any]:
+               back_to: tuple[str, str, int] | None = None, limit: int = 500) -> dict[str, Any]:
     """An agent's actions in their real order, whole: the latest ones, or those with anything new since a cursor.
     ★ From the feed's file, not from what the graph had time to show."""
-    got = activity.transcript(session.active, agent, event, row, back_to=back_to)
+    got = activity.transcript(session.active, agent, event, row, limit, back_to=back_to)
     names = {r.slug: r.name for r in roles.load(session)}
     # A message is stored once and shown in both its windows, so the calls that sent it show nothing of their own.
     ours = [t for t in got["actions"] if not (t[0]["kind"] in ("ask", "answer") and t[0]["target_kind"] == "agent"

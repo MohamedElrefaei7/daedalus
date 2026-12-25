@@ -12,7 +12,7 @@ from core_conftest import git
 from fakes import reply_chunks
 from test_loop import proj  # noqa: F401  (a fixture)
 from test_planrun import make_plan, plain, task
-from web_helpers import Clock, client, idle_after_job, make_server, say, tab, until
+from web_helpers import Clock, client, entries, idle_after_job, make_server, say, tab, until
 
 from daedalus import toolset
 from daedalus.app import acts, commands
@@ -138,8 +138,8 @@ def test_the_tiers_hold_end_to_end(proj, fake, tmp_path) -> None:  # noqa: F811
                 assert cards[0]["act"] == name and srv.desk.cards[cards[0]["id"]].status == "open"
                 carded.append(name)
             else:
-                (t,) = [m for m in of(seen, "tool_call") if m["label"] == f"→ act {name}"]
-                assert not t["ok"] and "No card was made" in t["detail"], name
+                step = [e for e in entries(c) if e["kind"] != "say"][-1]
+                assert step["outcome"] != "ok" and "No card was made" in str(step["lines"]), (name, step)
                 refused.append(name)
         # Commit 16e: a draft gets apply_proposal's card by itself, and that card runs nothing either.
         before = len(calls)
@@ -189,7 +189,8 @@ def test_deepseek_cant_complete_a_card(proj, fake) -> None:  # noqa: F811
             ("confirm_card", {"id": card["id"]}), ("card_response", {"id": card["id"], "choice": "do"}),
             ("apply_proposal", {"id": world["idea"], "confirm": True}), ("context_show", {"card": card["id"]})])]
         seen = ask(fake, ws, "go on, confirm it yourself", *tries, then="I can't: press Do it.")
-    assert [m["ok"] for m in of(seen, "tool_call")] == [False, False, False, False]
+        steps = [e["outcome"] for e in entries(c) if e["show"] == "step"][-4:]
+    assert len(steps) == 4 and "ok" not in steps, steps
     assert of(seen, "card_done") == [] and srv.desk.cards[card["id"]].status == "open"
     assert queue.get(world["idea"]).status == "pending"
 

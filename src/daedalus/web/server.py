@@ -50,32 +50,32 @@ import tempfile
 import threading
 import time
 import webbrowser
-from collections import OrderedDict, deque
+from collections import deque
 from pathlib import Path
 from typing import Any, Callable
 
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from python_multipart.multipart import MultipartParser, parse_options_header
 
 from daedalus import secrets
 from daedalus.app import acts, commands, describe, errors, frontend, panels, picker, planpage, refs, startup, waiting, workspace
 from daedalus.app.orchestrator import Orchestrator
 from daedalus.app.state import App
-from daedalus.core import activity, context, items, lint, planruns, playbook, plans, queue, roles, worktree
+from daedalus.core import activity, context, items, planruns, playbook, plans, queue, roles, worktree
 from daedalus.core.ingest import MAX_INPUT_BYTES
 from daedalus.core.registry import SHARED_NAME, RegistryError, load_registry
 from daedalus.core.state import StateError, load_session, set_active
 from daedalus.sandbox import runner as sandbox_runner
 from daedalus.sandbox.exec import stopping
 from daedalus.terminal import closing, fixes, ledger, obsidian, planrun
-from daedalus.terminal.agent import Agent, Events, ToolOutcome, tool_label
+from daedalus.terminal.agent import Agent, Events, ToolOutcome
 from daedalus.terminal.deepseek import DeepSeekError
 from daedalus.terminal.ledger import CapExceeded
 from daedalus.terminal.meter import Interrupted
 from daedalus.terminal.config import Config, ConfigError, load_config
 from daedalus.terminal.deepseek import DeepSeek, Reply
-from daedalus.terminal.meter import (Reading, bar, render, render_session, session_meter, session_snapshot,
+from daedalus.terminal.meter import (Reading, bar, render_session, session_meter, session_snapshot,
                                      several_meter)
 
 from . import cards
@@ -100,9 +100,7 @@ STATIC_NAME = re.compile(r"^[a-z0-9_-]+\.(js|css|html|svg|woff2|txt)$")
 USER_CSS = Path("~/.config/daedalus/ui.css")
 AUTH_TIMEOUT_S = 2.0
 IDLE_CHECK_S = 15.0
-RAW_MAX = 8_000  # a tool call's raw result, behind its chevron in the chat (commit 16e)
 TRANSCRIPT = 2000  # settled events kept for a tab that takes over
-RUN_TAIL_LINES = 12
 LINT_S = 5.0  # at most this often, the cards' lint line is worked out again
 ACTIVITY_S = 0.5  # how often the activity file is checked for other processes' events (this one's wake it at once)
 WATCH_S = 2.0  # how often the queue database is checked for changes other processes made
@@ -138,43 +136,20 @@ class WebEvents(Events):
 
     def delta(self, kind: str, text: str) -> None:
         self.ui.check_cancel()  # ★ raised inside the stream: the call is still metered, as an estimate
-        if kind in ("content", "reasoning") and text:
-            self.ui.send(p.Token(kind, text))
+        if kind == "content" and text:
+            self.ui.send(p.Token(text))
 
     def reading(self, reading: Reading) -> None:
-        self.ui.send(p.Usage(reading.estimated, reading.input_tokens, reading.cached_tokens, reading.output_tokens,
-                             reading.reasoning_tokens, reading.call_usd, render(reading)))
         if self.ui.server.app.plan_runner is not None:  # agents are calling beside it: one meter for all of them
             self.ui.live_reading("chat", reading if reading.estimated else None)
             return
         self.ui.send_meter(session_meter(self.ui.server.app.cfg, self.base, self.today_before, reading))
 
     def call_done(self, reply: Reply, reading: Reading) -> None:
-        text = reply.content.strip()
-        mid = self.ui.server.message_id("deepseek", reply.content) if text else ""
-        self.ui.send(p.MessageDone(html_render.markdown(reply.content) if text else "", reading.reasoning_tokens,
-                                   mid))
+        self.ui.send(p.MessageDone())
 
     def tool(self, outcome: ToolOutcome) -> None:
-        label = html_render.clean(tool_label(outcome.name, outcome.args))  # ★ untrusted: cleaned, shown as text
-        out: list[str] = []
-        if outcome.ok and outcome.name == "run" and outcome.result:
-            r = outcome.result
-            detail = ("timed out" if r.get("timed_out") else f"exit {r.get('exit_code')}") + \
-                f" in {r.get('duration_s', 0):.2f} s, sandboxed"
-            out = html_render.clean(r.get("stdout_tail") or "").rstrip("\n").splitlines()[-RUN_TAIL_LINES:]
-            ok = r.get("exit_code") == 0 and not r.get("timed_out")
-        elif outcome.ok:
-            detail, ok = "", True
-        else:
-            detail, ok = html_render.clean(outcome.text.splitlines()[0] if outcome.text else "refused"), False
-        line = describe.tool_line(outcome.name, outcome.args, outcome.ok, outcome.result, outcome.text)
-        raw_args = json.dumps(outcome.args, ensure_ascii=False, indent=1)
-        raw = outcome.text
-        if len(raw) > RAW_MAX:
-            raw = raw[:RAW_MAX] + f"\n[cut: {len(outcome.text):,} characters]"
-        self.ui.send(p.ToolCall(label, ok, detail, out, html_render.clean(line["text"]), line["mark"],
-                                html_render.clean(raw_args), html_render.clean(raw), getattr(self, "task", "")))
+        pass  # the agent's window has every step, from the activity feed
 
     def schema_errors(self, ref: str, errors: list[str]) -> None:
         self.ui.notice("\n".join([f"⚠ {ref} breaks the schema:", *(f"  - {e}" for e in errors)]), "warn")
@@ -226,13 +201,8 @@ class PickerEvents(TaskEvents):
         self.ui.forget_settled()
         super().call_start()
 
-    def tool(self, outcome: ToolOutcome) -> None:
-        label = html_render.clean(tool_label(outcome.name, outcome.args))
-        detail = "" if outcome.ok else html_render.clean(outcome.text.splitlines()[0] if outcome.text else "refused")
-        self.ui.send(p.PickerProgress(self.rid, label, outcome.ok, detail))
-
     def stopped(self, message: str) -> None:
-        self.ui.send(p.PickerProgress(self.rid, message, False, ""))
+        pass  # picker_done says how it ended
 
     def asked(self, result: dict[str, Any]) -> None:
         pass
@@ -488,10 +458,6 @@ class Server:
         self.sender: asyncio.Task | None = None
         self.early: list[dict] = []  # events posted before the loop started (startup notices)
         self.transcript: deque[dict] = deque(maxlen=TRANSCRIPT)
-        # Commit 16e: every chat message by its server id, Mohamed's and DeepSeek's, for highlight-to-ask's
-        # references: the same ids a reload or a take-over replays (the transcript), resolved when a chip is sent.
-        self.messages: OrderedDict[str, dict[str, str]] = OrderedDict()
-        self._message_seq = 0
         self._job_lock = threading.Lock()
         self.watch_interval = watch_interval
         self.upload_max_bytes = upload_max_bytes  # commit 9's limit (25 MB): /add refuses anything bigger anyway
@@ -544,8 +510,7 @@ class Server:
         assert self.outbox is not None
         while True:
             msg = await self.outbox.get()
-            if msg["type"] in ("notice", "message_done", "tool_call", "error", "card", "card_done", "said",
-                               "drafts_waiting"):
+            if msg["type"] in ("notice", "error", "card", "card_done", "drafts_waiting"):
                 self.transcript.append(msg)
             ws = self.live
             if ws is None:
@@ -596,8 +561,7 @@ class Server:
         self.last_active = self.clock()
 
     # Work: one reply or command at a time, in a worker thread
-    def run_job(self, fn: Callable[[], Any], after: Callable[[Any], None] | None = None,
-                start: Callable[[], None] | None = None) -> bool:
+    def run_job(self, fn: Callable[[], Any], after: Callable[[Any], None] | None = None) -> bool:
         with self._job_lock:
             if self.busy or self.chatting or self.closing:
                 return False
@@ -605,8 +569,6 @@ class Server:
         self.ui.cancelled.clear()
         self.ui._settled = None
         self.post_status()
-        if start is not None:
-            start()
 
         def work() -> None:
             result = None
@@ -634,17 +596,16 @@ class Server:
         self.worker.start()
         return True
 
-    def say(self, text: str, said: Callable[[], dict] | None = None, typed: str | None = None) -> bool:
-        """``said`` (commit 16e): the chat's echo of Mohamed's message, posted once the job is taken, before any of
-        the reply, so its place in the transcript is fixed."""
-        lane, start = self.orchestrator.lane, (lambda: self.post(said())) if said else None
+    def say(self, text: str, typed: str | None = None) -> bool:
+        """Mohamed's message. ``typed``: what he wrote, without what the server put round it for a reference."""
+        lane = self.orchestrator.lane
 
         def fn() -> None:
             with lane.turn(mohamed=True):
                 self.app.ask(text, said=typed)
 
         lane.expect()  # ★ from now on no event turn starts before his
-        if self.run_job(fn, start=start) or (self.talk and self.run_beside(fn, start=start, chat=True)):
+        if self.run_job(fn) or (self.talk and self.run_beside(fn, chat=True)):
             return True
         lane.forget()
         return False
@@ -661,7 +622,7 @@ class Server:
         return p.Status(self.busy or self.chatting, self.talk)
 
     def run_beside(self, fn: Callable[[], Any], after: Callable[[Any], None] | None = None,
-                   start: Callable[[], None] | None = None, chat: bool = False) -> bool:
+                   chat: bool = False) -> bool:
         """What doesn't wait for a running plan: Mohamed's answers, and his chat (one message at a time)."""
         with self._job_lock:
             if self.closing or (chat and self.chatting):
@@ -669,8 +630,6 @@ class Server:
             self.chatting = self.chatting or chat
         if chat:
             self.post_status()
-        if start is not None:
-            start()
 
         def work() -> None:
             result = None
@@ -696,16 +655,6 @@ class Server:
         self.beside.add(thread)
         thread.start()
         return True
-
-    def message_id(self, role: str, text: str) -> str:
-        """A new chat message's id: ``m-<n>``, unique for this server, kept with its text (the last TRANSCRIPT)."""
-        with self._fp_lock:
-            self._message_seq += 1
-            mid = f"m-{self._message_seq}"
-            self.messages[mid] = {"role": role, "text": text}
-            while len(self.messages) > TRANSCRIPT:
-                self.messages.popitem(last=False)
-        return mid
 
     def command(self, line: str) -> bool:
         def after(result: Any) -> None:
@@ -741,7 +690,7 @@ class Server:
         return self.run_beside(fn, after) if beside else self.run_job(fn, after)
 
     def run_picker(self, rid: str, text: str) -> bool:
-        """The Context tab's prompt bar (commit 16b): a picker turn, metered like any chat, its progress to the tab and
+        """The bar on the graph (commit 16b): a picker turn, metered like any chat, its answer to the bar and
         never to the chat. A pick it makes is applied through the one registry: ``/context pick <id>``, which applies
         it at once or, past the soft cap, leaves it for Apply anyway. It doesn't wait for a running plan."""
         with self._job_lock:
@@ -804,7 +753,7 @@ class Server:
         path = queue.queue_path()
         project = self.app.session.active
         if not path.exists():  # nothing written yet: empty, so the first write is a change
-            return {"project": project, "context": repr(([], [])), "reads": (0, None), "plans": repr(([], [])),
+            return {"project": project, "context": repr(([], [])), "plans": repr(([], [])),
                     "runs": repr(([], [])), "pending": []}
         try:
             con = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=5)
@@ -815,7 +764,6 @@ class Server:
                                (project,)).fetchall(),
                    con.execute("SELECT name, entries, updated_at FROM context_sets WHERE project = ? ORDER BY name",
                                (project,)).fetchall())
-            reads = con.execute("SELECT count(*), max(id) FROM context_reads WHERE project = ?", (project,)).fetchone()
             rows = con.execute("SELECT id, status, updated_at FROM proposals WHERE vault = ? AND rel_path LIKE "
                                "'plans/%' ORDER BY id", (project,)).fetchall()
             runs = con.execute("SELECT * FROM plan_runs WHERE project = ? ORDER BY id", (project,)).fetchall()
@@ -825,11 +773,11 @@ class Server:
             return None
         finally:
             con.close()
-        return {"project": project, "context": repr(ctx), "reads": tuple(reads), "plans": repr((rows, runs)),
+        return {"project": project, "context": repr(ctx), "plans": repr((rows, runs)),
                 "runs": repr((runs, tasks)), "pending": [r[0] for r in rows if r[1] == "pending"]}
 
     def check_changes(self) -> list[str]:
-        """Compare the queue with the last look; send context_changed, reads_changed, plans_changed for what moved."""
+        """Compare the queue with the last look; send context_changed, plans_changed, runs_changed for what moved."""
         with self._fp_lock:
             fp = self.fingerprints()
             if fp is None:
@@ -842,9 +790,6 @@ class Server:
         if moved or old["context"] != fp["context"]:
             self.ui.send(p.ContextChanged(fp["project"]))
             sent.append("context_changed")
-        if moved or old["reads"] != fp["reads"]:
-            self.ui.send(p.ReadsChanged(fp["project"]))
-            sent.append("reads_changed")
         if moved or old["plans"] != fp["plans"]:
             self.ui.send(p.PlansChanged(fp["project"], list(fp["pending"])))
             sent.append("plans_changed")
@@ -1056,8 +1001,8 @@ def create_app(server: Server) -> Any:
 
     @api.get("/classic")
     async def classic() -> Response:
-        """The page from before the workspace (commit 17b), unchanged."""
-        return FileResponse(STATIC / "classic.html", media_type="text/html")
+        """The page from before the workspace, removed in commit 21c: an old bookmark opens the workspace."""
+        return RedirectResponse("/", status_code=307)
 
     @api.get("/static/{name}")
     async def static(name: str) -> Response:
@@ -1104,22 +1049,6 @@ def create_app(server: Server) -> Any:
         except (panels.PanelError, queue.ProposalError, worktree.WorktreeError, KeyError, ValueError, OSError) as e:
             return JSONResponse({"error": str(e)}, status_code=404)
 
-    @api.get("/api/tree")
-    def api_tree(request: Request, root: str = "code", dir: str = "") -> Response:  # noqa: A002
-        return read(request, lambda: panels.tree(server.app.session, root, dir))
-
-    @api.get("/api/context")
-    def api_context(request: Request) -> Response:
-        return read(request, lambda: panels.context_view(server.app.session))
-
-    @api.get("/api/picks")
-    def api_picks(request: Request) -> Response:
-        return read(request, lambda: panels.picks_view(server.app.session))
-
-    @api.get("/api/reads")
-    def api_reads(request: Request) -> Response:
-        return read(request, lambda: panels.reads_view(server.app.session))
-
     # ★ The Plans page (commit 20a): reads only, and everything in them is text, cleaned here
     @api.get("/api/plan_cards")
     def api_plan_cards(request: Request) -> Response:
@@ -1138,7 +1067,7 @@ def create_app(server: Server) -> Any:
     def api_plan_text(request: Request, plan: str) -> Response:
         def show() -> dict:
             w = planpage.whole(server.app.session, plan)
-            return {"ref": w["ref"], "html": html_render.note_markdown(w["body"]),
+            return {"ref": w["ref"], "kind": "plan", "html": html_render.note_markdown(w["body"]),
                     "obsidian": obsidian.open_uri(Path(w["path"])) if w["path"] else None}
         return read(request, show)
 
@@ -1146,7 +1075,7 @@ def create_app(server: Server) -> Any:
     def api_note(request: Request, ref: str) -> Response:
         def show() -> dict:
             n = panels.note(server.app.session, ref)
-            return {"ref": n["ref"], "unchecked": n["unchecked"], "vault": n["vault"], "rel_path": n["rel_path"],
+            return {"ref": n["ref"], "unchecked": n["unchecked"], "undo": n["undo"], "vault": n["vault"], "rel_path": n["rel_path"],
                     "html": html_render.frontmatter(n["frontmatter"]) + html_render.note_markdown(n["body"]),
                     "obsidian": obsidian.open_uri(Path(n["path"]))}  # ★ the app's own button: by path, never name
         return read(request, show)
@@ -1172,26 +1101,6 @@ def create_app(server: Server) -> Any:
             # ★ untrusted text: cleaned here, shown as text by the page
             return html_render.clean_data(workspace.transcript(server.app.session, agent, event, row, back_to))
         return read(request, show)
-
-    @api.get("/api/lint")
-    def api_lint(request: Request, all: int = 0) -> Response:  # noqa: A002
-        """Lint (commit 15): read-only, so a GET. Each finding carries its note's drawer ref (a .md note) and the
-        app's own Open in Obsidian link, by path."""
-        def run() -> dict:
-            from daedalus.core import lint
-
-            registry = server.app.session.registry
-            found = lint.lint(registry, server.app.session.active, everything=bool(all))
-            out = []
-            for f in found:
-                root = registry.shared if f.vault == "shared" else registry.projects.get(f.vault)
-                path = (root / f.path).resolve() if root is not None else None
-                is_note = f.path.endswith(".md") and not f.path.startswith(("templates/", "../"))
-                out.append({**f.as_dict(), "ref": f"{f.vault}:{f.path}" if is_note else None,
-                            "obsidian": obsidian.open_uri(path) if path is not None and path.is_file() else None})
-            return {"project": server.app.session.active, "all": bool(all), "findings": out,
-                    "groups": panels.lint_groups(out), "summary": lint.summary(found)}
-        return read(request, run)
 
     @api.post("/api/upload")
     async def api_upload(request: Request) -> Response:
@@ -1276,17 +1185,15 @@ async def _handle(server: Server, ws: WebSocket, msg: p.Message) -> None:
             try:
                 ref = refs.check(msg.ref)
                 about = None
-                if ref["kind"] == "message":  # ★ commit 16e: the server's own id, or an error, never a guess
-                    found = server.messages.get(ref["id"])
-                    if found is None:
+                if ref["kind"] == "message":  # ★ an entry of a window, by the server's own id, or an error: never a guess
+                    about = workspace.about_entry(server.app.session, ref["id"])
+                    if about is None:
                         raise refs.BadReference(f"reference: there's no message {ref['id']} in this session")
-                    about = refs.about_message(found["role"], found["text"])
                 text = refs.framed(said, ref, about) if said else ""
             except refs.BadReference as e:
                 await ws.send_json(p.Error(str(e)).to_json())
                 return
-        echo = (lambda: p.Said(server.message_id("mohamed", said), html_render.clean(said), ref).to_json())
-        if text and not server.say(text, echo, typed=said):
+        if text and not server.say(text, typed=said):
             await ws.send_json(p.Error("Busy: wait for the current reply or command, or press stop.").to_json())
     elif isinstance(msg, p.Command):
         line = msg.line.strip()

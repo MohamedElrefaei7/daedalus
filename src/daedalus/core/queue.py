@@ -63,7 +63,7 @@ RUN_STOP_REASONS = STOP_REASONS + ("final_suite", "needs_revision")
 CONTEXT_KINDS = ("note", "code")
 CONTEXT_READ_TOOLS = ("read_note", "read_code", "read_context")
 CONTEXT_WINDOW_OPENERS = ("server_start", "read_context")
-# v11 (commit 16b): the Context tab's picker. A pick is DeepSeek's proposed change to the set; it applies at once,
+# v11 (commit 16b): the picker. A pick is DeepSeek's proposed change to the set; it applies at once,
 # or waits for Apply anyway when it would pass the soft cap, and Undo restores the set from before it exactly.
 PICK_STATUSES = ("proposed", "over_cap", "applied", "undone")
 # v13 (commit 19): what agents say to each other (core.messages).

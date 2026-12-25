@@ -1,5 +1,4 @@
-"""The panels (commit 14b): the context tree and set, Claude's reads, and the watcher that brings in what other
-processes change. ★ Every panel action is a slash command through the one registry: a spy on the registry sees each
+"""Claude's set from the page (commit 14b), and the watcher that brings in what other processes change. ★ Every action is a slash command through the one registry: a spy on the registry sees each
 one, and the change happens only through it."""
 
 from __future__ import annotations
@@ -15,9 +14,7 @@ from web_helpers import (TOKEN, action, client, idle_after_job, make_server, spy
 sys.path.insert(0, str(Path(__file__).parents[1] / "core"))
 sys.path.insert(0, str(Path(__file__).parents[1] / "terminal"))
 
-from daedalus.app import panels  # noqa: E402
 from daedalus.core import context  # noqa: E402
-from daedalus.core.session import Session  # noqa: E402
 
 BEARER = {"authorization": f"Bearer {TOKEN}"}
 
@@ -39,47 +36,6 @@ def code_world(w):
     write_raw(repo, "src/scratch2/new.py", "NEW = 1\n")  # untracked, not ignored
     write_raw(repo, "debug.log", "noise\n")  # ignored
     return w
-
-
-def by_path(listing: dict) -> dict[str, dict]:
-    return {c["path"]: c for c in listing["children"]}
-
-
-# B1: the tree ---------------------------------------------------------------------------------------------
-
-def test_the_tree_lists_the_vault_the_checkout_and_the_shared_vault(gworld, fake) -> None:
-    code_world(gworld)
-    srv = make_server(gworld, fake)
-    with client(srv) as c:
-        top = by_path(c.get("/api/tree?root=code", headers=BEARER).json())
-        pkg = by_path(c.get("/api/tree?root=code&dir=src/scratch2", headers=BEARER).json())
-        vault = by_path(c.get("/api/tree?root=vault&dir=concepts", headers=BEARER).json())
-        shared = by_path(c.get("/api/tree?root=shared&dir=practices", headers=BEARER).json())
-        assert c.get("/api/tree?root=code").status_code == 401, "the tree needs the token"
-    assert "src/" in top and "config/" in top and "debug.log" not in top, "ignored files aren't listed"
-    assert not {p.rstrip("/") for p in top} & {"vault", ".git", ".obsidian"}, f"never .git, .obsidian or vault/: {sorted(top)}"
-    assert pkg["src/scratch2/mathx.py"]["tracked"] and not pkg["src/scratch2/new.py"]["tracked"]
-    assert pkg["src/scratch2/util/"]["kind"] == "dir" and pkg["src/scratch2/util/"]["files"] == 2
-    mathx = pkg["src/scratch2/mathx.py"]
-    assert mathx["tokens"] == round(mathx["chars"] / 4) and mathx["checkable"]
-    spec = vault["alpha:concepts/mathx-cli-spec.md"]
-    assert spec["kind"] == "note" and spec["code"] == [{"path": "src/scratch2/mathx.py", "exists": True}]
-    practice = shared["shared:practices/red-test-first.md"]
-    assert not practice["checkable"] and "always in scope" in practice["why"], "the shared vault is read-only"
-
-
-def test_secrets_are_visible_but_cant_be_checked(gworld, fake) -> None:
-    """Break 2 target: the tree shows .env greyed with the reason; the server refuses it anyway."""
-    code_world(gworld)
-    srv = make_server(gworld, fake)
-    with client(srv) as c, tab(c) as (ws, _):
-        listing = by_path(c.get("/api/tree?root=code&dir=config", headers=BEARER).json())
-        env = listing["config/.env"]
-        assert env["checkable"] is False and "secrets deny list" in env["why"]
-        assert listing["config/settings.py"]["checkable"] is True
-        done = action(ws, "context_add", {"paths": ["config/.env"]})
-    assert done["ok"] is False and "refused by rule 8" in text_of([{"type": "notice", "html": done["html"]}])
-    assert context.active("alpha").entries == ()
 
 
 # Every action through the registry ------------------------------------------------------------------------
@@ -167,60 +123,13 @@ def test_unchecking_one_file_of_a_checked_folder_keeps_every_sibling(gworld, fak
     assert [e.path for e in changed.active.entries] == ["src/top.py"]
 
 
-def test_the_set_and_its_footer(gworld, fake) -> None:
-    code_world(gworld)
-    (gworld.alpha_repo / "daedalus.toml").write_text("[context]\ncontext_soft_cap = 40\n")
-    context.add(gworld.session, ["src/scratch2/mathx.py", "concepts/mathx-cli-spec"])
-    context.save("alpha", "cli")
-    srv = make_server(gworld, fake)
-    with client(srv) as c:
-        view = c.get("/api/context", headers=BEARER).json()
-    assert [e["path"] for e in view["entries"]] == ["alpha:concepts/mathx-cli-spec.md", "src/scratch2/mathx.py"]
-    assert view["total_tokens"] == round(view["total_chars"] / 4) and view["soft_cap"] == 40 and view["over"]
-    assert view["name"] == "cli" and view["saved"] == [{"name": "cli", "entries": 2, "updated": view["saved"][0]["updated"],
-                                                         "active": True}]
-
-
-# B3: the Reads tab ------------------------------------------------------------------------------------------
-
-def claude_read(w, reads):
-    reader = context.Reader()
-    s = Session(w.registry, "alpha", ("beta",))
-    for kind, target, inside, reason, chars in reads:
-        reader.record(s, kind, target, "read_note" if kind == "note" else "read_code", inside, reason, chars)
-    return reader
-
-
-def test_the_reads_tab_shows_the_log_groups_and_adopts(gworld, fake) -> None:
-    code_world(gworld)
-    context.add(gworld.session, ["src/top.py"])
-    reader = claude_read(gworld, [("code", "src/top.py", True, None, 8),
-                                  ("code", "src/scratch2/mathx.py", False, "the spec's code: link", 30)])
-    context.log_refused("alpha", reader.window("alpha"), "code", "config/.env", "read_code", False,
-                        "want the token", "refused by rule 8: secrets")
-    srv = make_server(gworld, fake)
-    with client(srv) as c, tab(c) as (ws, _):
-        r = c.get("/api/reads", headers=BEARER).json()
-        assert [x["target"] for x in r["refused"]] == ["config/.env"] and r["refused"][0]["reason"] == "want the token"
-        (outside,) = r["outside"]
-        assert outside["target"] == "src/scratch2/mathx.py" and outside["reasons"] == ["the spec's code: link"]
-        assert outside["in_set_now"] is False and [g["target"] for g in r["inside"]] == ["src/top.py"]
-        done = action(ws, "context_add", {"paths": ["src/scratch2/mathx.py"]})  # the Adopt button
-        assert done["ok"]
-        assert c.get("/api/reads", headers=BEARER).json()["outside"][0]["in_set_now"] is True
-
-
 # B4: changes from other processes ---------------------------------------------------------------------------
 
-def test_reads_from_other_processes_reach_the_panel(gworld, fake) -> None:
-    """Break 10 target: daedalus-mcp writes context_reads from another process; the watcher notices."""
+def test_a_set_changed_in_another_process_reaches_the_page(gworld, fake) -> None:
     code_world(gworld)
     srv = make_server(gworld, fake, watch_interval=0.05)
     with client(srv) as c, tab(c) as (ws, _):
         time.sleep(0.3)  # the watcher's first look
-        claude_read(gworld, [("code", "src/top.py", False, "looking around", 8)])  # its own connection
-        changed = until(ws, "reads_changed", timeout=5)
-        assert changed["project"] == "alpha"
         context.add(gworld.session, ["src/top.py"])  # what the REPL would do
         assert until(ws, "context_changed", timeout=5)["project"] == "alpha"
 
@@ -250,16 +159,15 @@ def test_a_command_from_the_chat_updates_the_panel_at_once(gworld, fake) -> None
         assert any(m["type"] == "context_changed" for m in seen) or until(ws, "context_changed", timeout=5)
 
 
-def test_panel_reads_never_change_anything(gworld, fake) -> None:
+def test_what_the_page_reads_never_changes_anything(gworld, fake) -> None:
     code_world(gworld)
     reg, calls = spy_registry()
     srv = make_server(gworld, fake, registry=reg)
     before = gworld.snapshot()
     with client(srv) as c:
-        for path in ("/api/tree?root=code", "/api/tree?root=vault", "/api/context", "/api/reads", "/api/plan_cards"):
+        for path in ("/api/graph", "/api/seen", "/api/note?ref=concepts/mathx-cli-spec", "/api/plan_cards",
+                     "/api/transcript?agent=claude"):
             assert c.get(path, headers=BEARER).status_code == 200, path
-        assert c.get("/api/tree?root=code&dir=../../etc", headers=BEARER).status_code == 404
-        assert c.get("/api/tree?root=nope", headers=BEARER).status_code == 404
+            assert c.get(path).status_code == 401, path
     after = gworld.snapshot()
     assert calls == [] and after["digests"] == before["digests"] and after["heads"] == before["heads"]
-    assert panels.ROOTS == ("vault", "code", "shared")

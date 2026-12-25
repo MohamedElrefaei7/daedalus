@@ -1,11 +1,9 @@
-"""Lint in the REPL and the browser (commit 15): /lint through the registry, and the Lint tab's read."""
+"""Lint in the REPL and the browser (commit 15): /lint through the registry."""
 
 from __future__ import annotations
 
 from core_conftest import tree_hash, write_note
-from web_helpers import TOKEN, client, idle_after_job, make_server, spy_registry, tab, text_of
-
-BEARER = {"authorization": f"Bearer {TOKEN}"}
+from web_helpers import client, idle_after_job, make_server, spy_registry, tab, text_of
 
 
 def test_lint_runs_through_the_registry_and_writes_nothing(gworld, fake) -> None:
@@ -16,14 +14,9 @@ def test_lint_runs_through_the_registry_and_writes_nothing(gworld, fake) -> None
     with client(srv) as c, tab(c) as (ws, _):
         ws.send_json({"v": 1, "type": "command", "line": "/lint"})
         out = text_of(idle_after_job(ws))
-        r = c.get("/api/lint", headers=BEARER)
-        assert c.get("/api/lint").status_code == 401
     assert calls == [("/lint", "")]
     assert "alpha:concepts/extra.md" in out and "[[nowhere]] in the body resolves to no note in its scope" in out
     assert "lint only reads: nothing was written" in out
-    found = r.json()["findings"]
-    (f,) = [x for x in found if x["path"] == "concepts/extra.md"]
-    assert f["ref"] == "alpha:concepts/extra.md" and f["obsidian"].startswith("obsidian://open?path=%2F")
     assert (tree_hash(gworld.alpha_repo), tree_hash(gworld.registry.shared)) == before
 
 

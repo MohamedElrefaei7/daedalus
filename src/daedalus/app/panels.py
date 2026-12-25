@@ -1,6 +1,6 @@
-"""What the browser's panels show (commit 14b): the context tree and set, Claude's reads, the plans and a plan in
-detail, and a note for the drawer. Read-only: every change a panel makes is a slash command, dispatched through the
-one registry (``commands.REGISTRY``), so the panels add no new way to change anything.
+"""What more than one part of the page shows (commit 14b): Claude's set, what Claude read, a plan in detail, the
+worktrees, and a note for the drawer. Read-only: every change the page makes is a slash command, dispatched through
+the one registry (``commands.REGISTRY``), so nothing here is a new way to change anything.
 
 The REPL's ``/context``, ``/context log`` and the plans' version diff use the same functions, so both front ends
 show the same numbers.
@@ -10,21 +10,16 @@ from __future__ import annotations
 
 import difflib
 import hashlib
-import os
 from dataclasses import replace
 from typing import Any
 
 import yaml
 
-from daedalus.core import context, freenotes, index, notes, plans, planruns, queue, roles, tools
-from daedalus.core.policy import Op, PolicyError, authorize, secret_match
-from daedalus.core.registry import SHARED_NAME
+from daedalus.core import context, freenotes, notes, plans, planruns, queue, roles, tools
+from daedalus.core.policy import Op, PolicyError, authorize
 from daedalus.core.session import Session
 
 from . import describe
-
-ROOTS = ("vault", "code", "shared")
-SHARED_WHY = "the shared vault is always in scope: a context set holds the project's own notes and code"
 
 
 class PanelError(ValueError):
@@ -35,18 +30,11 @@ def _claude(session: Session) -> Session:
     return session if session.deny_secrets else replace(session, deny_secrets=True)
 
 
-def _secret_why(rel: str) -> str | None:
-    hit = secret_match(rel)
-    if hit is None:
-        return None
-    return f"'{hit[0]}' matches the secrets deny list ({hit[1]}): Claude can't read it, so it can't be in a set"
-
-
-# The tree ----------------------------------------------------------------------------------------------
+# The checkout -------------------------------------------------------------------------------------------
 
 def checkout_files(session: Session) -> dict[str, bool]:
-    """Every file in the checkout a tree may show, mapped to whether git tracks it: tracked files plus untracked
-    ones that aren't ignored. Never .git, .obsidian, or the checkout's vault/."""
+    """Every file in the checkout the graph and the picker may show, mapped to whether git tracks it: tracked files
+    plus untracked ones that aren't ignored. Never .git, .obsidian, or the checkout's vault/."""
     repo = session.active_repo
     tracked = {p for p in tools.git(repo, "ls-files", "-z", "--cached").split("\0") if p}
     others = {p for p in tools.git(repo, "ls-files", "-z", "--others", "--exclude-standard").split("\0") if p}
@@ -57,103 +45,6 @@ def checkout_files(session: Session) -> dict[str, bool]:
             continue
         out[rel] = rel in tracked
     return out
-
-
-def _size(path) -> int:
-    try:
-        return os.stat(path).st_size
-    except OSError:
-        return 0
-
-
-def _clean_dir(rel_dir: str) -> str:
-    rel_dir = (rel_dir or "").strip().strip("/")
-    if rel_dir and (rel_dir.startswith(".") and rel_dir.split("/")[0] in (".", "..") or ".." in rel_dir.split("/")):
-        raise PanelError(f"{rel_dir!r} isn't a folder in the tree")
-    return f"{rel_dir}/" if rel_dir else ""
-
-
-def code_children(session: Session, rel_dir: str) -> list[dict[str, Any]]:
-    """One folder of the checkout: its folders, then its files, each with its size and whether it can be checked."""
-    prefix = _clean_dir(rel_dir)
-    files = checkout_files(session)
-    dirs: dict[str, dict[str, Any]] = {}
-    leaves: list[dict[str, Any]] = []
-    repo = session.active_repo
-    for rel, tracked in sorted(files.items()):
-        if not rel.startswith(prefix):
-            continue
-        head, slash, _ = rel[len(prefix):].partition("/")
-        if slash:
-            d = dirs.setdefault(head, {"name": head, "path": f"{prefix}{head}/", "kind": "dir", "chars": 0,
-                                       "files": 0, "untracked": 0})
-            d["chars"] += _size(repo / rel)
-            d["files"] += 1
-            d["untracked"] += 0 if tracked else 1
-            continue
-        why = _secret_why(rel)
-        chars = _size(repo / rel)
-        leaves.append({"name": head, "path": rel, "kind": "file", "chars": chars, "tokens": context.tokens(chars),
-                       "tracked": tracked, "checkable": why is None, "why": why})
-    out = []
-    for d in sorted(dirs.values(), key=lambda d: d["name"]):
-        why = _secret_why(d["path"].rstrip("/"))
-        if why is None:
-            if not context.dir_files(session, d["path"])[0]:
-                why = "no tracked file in it that Claude may read: a folder entry stands for tracked files only"
-        d.update(tokens=context.tokens(d["chars"]), checkable=why is None, why=why, tracked=d["untracked"] == 0)
-        out.append(d)
-    return out + leaves
-
-
-def note_children(session: Session, vault: str, rel_dir: str, checkable: bool = True) -> list[dict[str, Any]]:
-    """One folder of a vault: its folders, then its notes, each note with its size and its ``code:`` links."""
-    prefix = _clean_dir(rel_dir)
-    root = session.vault_root(vault)
-    dirs: dict[str, dict[str, Any]] = {}
-    leaves: list[dict[str, Any]] = []
-    for rel, _ in index.walk_markdown(root):
-        if not rel.startswith(prefix):
-            continue
-        head, slash, _ = rel[len(prefix):].partition("/")
-        if slash:
-            d = dirs.setdefault(head, {"name": head, "path": f"{vault}:{prefix}{head}/", "kind": "dir", "chars": 0,
-                                       "files": 0})
-            d["chars"] += _size(root / rel)
-            d["files"] += 1
-            continue
-        why = _secret_why(rel)
-        try:
-            text = (root / rel).read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError):
-            text = ""
-        links = tools.code_links(text) if why is None else []
-        leaves.append({"name": head, "path": f"{vault}:{rel}", "kind": "note", "chars": len(text),
-                       "tokens": context.tokens(len(text)), "checkable": checkable and why is None,
-                       "why": why if why else (None if checkable else SHARED_WHY),
-                       "code": [{"path": p, "exists": (session.active_repo / p).exists()} for p in links]})
-    out = []
-    for d in sorted(dirs.values(), key=lambda d: d["name"]):
-        why = _secret_why(d["path"].partition(":")[2].rstrip("/"))
-        # A set holds notes, never a note folder: a vault folder isn't checkable itself.
-        d.update(tokens=context.tokens(d["chars"]), checkable=False,
-                 why=why or ("a set holds notes, not note folders: check the notes in it" if checkable
-                             else SHARED_WHY))
-        out.append(d)
-    return out + leaves
-
-
-def tree(session: Session, root: str, rel_dir: str = "") -> dict[str, Any]:
-    """One folder of one root: ``vault`` (the active project's notes), ``code`` (the checkout), or ``shared``."""
-    if root == "code":
-        children = code_children(session, rel_dir)
-    elif root == "vault":
-        children = note_children(session, session.active, rel_dir)
-    elif root == "shared":
-        children = note_children(session, SHARED_NAME, rel_dir, checkable=False)
-    else:
-        raise PanelError(f"no tree root {root!r}: one of {', '.join(ROOTS)}")
-    return {"root": root, "dir": _clean_dir(rel_dir), "project": session.active, "children": children}
 
 
 # The set ---------------------------------------------------------------------------------------------
@@ -178,14 +69,6 @@ def context_view(session: Session) -> dict[str, Any]:
                       for n, e, u in saved]}
 
 
-def picks_view(session: Session) -> dict[str, Any]:
-    """The Context tab's picker history (commit 16b), newest first: each request, DeepSeek's reply, its changes with
-    their reasons, its status, and the ≈ token totals before and after against the soft cap."""
-    cap = context.soft_cap(session)
-    return {"project": session.active, "soft_cap": cap, "soft_cap_tokens": context.tokens(cap),
-            "picks": [pk.as_dict() for pk in context.picks(session.active)]}
-
-
 # Claude's reads ----------------------------------------------------------------------------------------
 
 def reads_view(session: Session) -> dict[str, Any]:
@@ -195,8 +78,7 @@ def reads_view(session: Session) -> dict[str, Any]:
     w = context.latest_window(project)
     if w is None:
         return {"project": project, "window": None, "refused": [], "outside": [], "inside": [],
-                "budget": context._budget(session), "windows": [], "empty_text": describe.reads_empty(project),
-                "inside_title": describe.INSIDE_TITLE}
+                "budget": context._budget(session)}
     rows = context.reads(project, w.id)
     refused = context.reads(project, w.id, refused=True)
     current = context.active(project).entries
@@ -219,64 +101,11 @@ def reads_view(session: Session) -> dict[str, Any]:
             g["in_set_now"] = context.in_set(current, g["kind"], g["target"])
         groups[inside] = ordered
     return {"project": project,
-            "windows": read_windows(session),  # commit 16c: every recent window, in sentences
-            "empty_text": describe.reads_empty(project), "inside_title": describe.INSIDE_TITLE,
             "window": {"id": w.id, "opened_by": w.opened_by, "opened_at": w.opened_at, "pid": w.pid,
                        "reads": len(rows), "refused": len(refused)},
             "refused": [{"tool": r.tool, "kind": r.kind, "target": r.target, "refusal": r.refusal,
                          "reason": r.reason} for r in refused],
             "outside": groups[False], "inside": groups[True], "budget": context._budget(session)}
-
-
-WINDOWS_SHOWN = 8
-
-
-def _plan_in_window(project: str, start: str, end: str | None) -> str | None:
-    """The title of the plan Claude built from this window's reads: of the plans submitted while it was open, the
-    latest that recorded its reads (``context_used``), else the latest; None if there's none."""
-    found: list[queue.Proposal] = []
-    for p in queue.select(vault=project):
-        if plans._parse_rel(p.rel_path) is None or p.source != "claude":
-            continue
-        if p.created_at >= start and (end is None or p.created_at < end):
-            found.append(p)
-    if not found:
-        return None
-    built = [p for p in found if plans.view(p.content, p.rel_path).context_used]
-    best = max(built or found, key=lambda p: p.created_at)
-    return plans.view(best.content, best.rel_path).title
-
-
-def read_windows(session: Session) -> list[dict[str, Any]]:
-    """Claude's reads grouped by read window, newest first (commit 16c): a heading sentence ("While planning
-    “Add div command”, Claude read 4 files outside your set"), the refused reads first, then each outside read
-    with its reasons, then what it read from the set."""
-    project = session.active
-    wins = context.windows(project, WINDOWS_SHOWN)
-    current = context.active(project).entries
-    out = []
-    for i, w in enumerate(wins):
-        end = wins[i - 1].opened_at if i > 0 else None
-        rows = context.reads(project, w.id)
-        refused = context.reads(project, w.id, refused=True)
-        groups: dict[bool, dict[tuple[str, str], dict[str, Any]]] = {False: {}, True: {}}
-        for r in rows:
-            g = groups[r.in_set].setdefault((r.kind, r.target), {"target": r.target, "n": 0, "reasons": []})
-            g["n"] += 1
-            if r.reason and r.reason not in g["reasons"]:
-                g["reasons"].append(r.reason)
-        title = _plan_in_window(project, w.opened_at, end)
-        out.append({
-            "id": w.id, "opened_at": w.opened_at,
-            "heading": describe.read_window_heading(title, len(groups[False]), len(refused), len(groups[True])),
-            "refused": [describe.refused_sentence({"target": r.target, "refusal": r.refusal, "reason": r.reason})
-                        for r in refused],
-            "outside": [{"text": describe.read_group_sentence(g), "target": g["target"],
-                         "in_set_now": context.in_set(current, kind, g["target"])}
-                        for (kind, _t), g in groups[False].items()],
-            "inside": [describe.read_group_sentence(g) for g in groups[True].values()],
-            "count": len(groups[False]) + len(refused)})
-    return out
 
 
 # Plans -----------------------------------------------------------------------------------------------
@@ -401,7 +230,6 @@ def plan_detail(session: Session, plan_id: str) -> dict[str, Any]:
     return {
         "id": p.id if p else None, "slug": pv.slug, "version": pv.version, "rel_path": rel_path, "status": status,
         "reason": p.status_reason if p and p.status == "rejected" else None,
-        "source": p.source if p else str(plans._fm_of(text).get("source", "")),
         "created": p.created_at if p else None, "spec": pv.spec, "supersedes": pv.supersedes, "run": run,
         "decisions": [{"category": d.category, "choice": d.choice, "basis": d.basis, "new": d.is_new,
                        "consequences": d.consequences} for d in pv.decisions],
@@ -450,26 +278,6 @@ def plan_detail(session: Session, plan_id: str) -> dict[str, Any]:
         "changes": version_changes(session, pv.slug, pv.version),
         "source": text,
     }
-
-
-SEVERITY_RANK = {"error": 0, "warning": 1, "info": 2}
-
-
-def lint_groups(findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Lint's findings grouped by note, not by check (commit 16c): one line per note ("storage-layer.md: 1 broken
-    link, 1 code path that doesn't exist yet"), each finding a sentence with its fix. Worst notes first."""
-    groups: dict[str, dict[str, Any]] = {}
-    for f in findings:
-        where = f"{f['vault']}:{f['path']}"
-        g = groups.setdefault(where, {"where": where, "ref": f.get("ref"), "obsidian": f.get("obsidian"),
-                                      "findings": [], "worst": "info"})
-        g["findings"].append({**f, "sentence": describe.lint_finding_sentence(f)})
-        if SEVERITY_RANK.get(f["severity"], 2) < SEVERITY_RANK[g["worst"]]:
-            g["worst"] = f["severity"]
-    out = sorted(groups.values(), key=lambda g: (SEVERITY_RANK[g["worst"]], g["where"]))
-    for g in out:
-        g["line"] = describe.lint_group_line(g["where"].split(":", 1)[1], g["findings"])
-    return out
 
 
 # Worktrees (commit 14c) ---------------------------------------------------------------------------------
@@ -574,12 +382,14 @@ def note(session: Session, ref: str) -> dict[str, Any]:
     raw, body = notes.split_frontmatter(data.decode("utf-8"))
     fm = notes.load_frontmatter(raw)[0] if raw is not None else {}
     w = freenotes.unchecked(m.vault, m.rel_path) if m.vault == session.active else None
+    last = freenotes.undoable(m.vault, m.rel_path, data) if m.vault == session.active else None
     names = {r.slug: r.name for r in roles.load(session)}
-    return {"ref": f"{m.vault}:{m.rel_path}", "unchecked": None if w is None else {  # what Mark as checked is about
+    return {"ref": f"{m.vault}:{m.rel_path}", "undo": None if last is None else {  # commit 21c: Undo in the drawer too
+                "id": last.change_id, "text": describe.agent_wrote(names.get(last.role, last.role)), "button": describe.UNDO}, "unchecked": None if w is None else {  # what Mark as checked is about
                 "text": describe.unchecked(names.get(w.role, w.role)), "button": describe.MARK_CHECKED,
                 "seen": hashlib.sha256(data).hexdigest()[:12]}, "vault": m.vault, "rel_path": m.rel_path, "path": str(auth.path),
             "frontmatter": fm if isinstance(fm, dict) else {}, "body": body}
 
 
-__all__ = ["ROOTS", "PanelError", "worktrees_view", "diff_files", "tree", "context_view", "reads_view", "plan_detail", "note",
+__all__ = ["PanelError", "worktrees_view", "diff_files", "context_view", "reads_view", "plan_detail", "note",
            "approval_question", "canonical", "version_diff", "checkout_files"]

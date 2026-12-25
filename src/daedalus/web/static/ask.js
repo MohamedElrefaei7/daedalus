@@ -6,7 +6,7 @@
 // removed; Mohamed types his question and sends it himself. The quote is untrusted text (the server says so to
 // DeepSeek), and everything here is set as text.
 
-export const KINDS = ["plan", "task", "run", "iteration", "read", "worktree", "lint", "note", "message"];
+export const KINDS = ["plan", "task", "iteration", "note", "message", "agent", "item"];
 export const MAX_QUOTE = 2000;
 
 const parent = (n) => n && (n.parentElement || n.parentNode || null);
@@ -59,13 +59,42 @@ export function sayMessage(text, ref) {
   return ref ? { type: "say", text, ref: { kind: ref.kind, id: ref.id, title: ref.title } } : { type: "say", text };
 }
 
-// A chat message as a reference container (commit 16e): its id is the server's, from the message itself, so a
-// reload or a take-over (which replays the same messages) gives every message the same reference. ★ Never a
-// counter on the page: the server resolves the id when the chip is sent, and refuses one it doesn't know.
-export function stampMessage(box, m, title) {
-  if (!m || !m.id) return box;
-  box.dataset.refKind = "message";
-  box.dataset.refId = String(m.id);
-  box.dataset.refTitle = String(title).slice(0, 200);
-  return box;
+// Marks an element as something he can ask about (commit 21c).
+export function mark(node, kind, id, title) {
+  Object.assign(node.dataset, { refKind: kind, refId: String(id), refTitle: String(title).slice(0, 200) });
+  return node;
+}
+
+// The floating Ask button (commit 21c): beside a selection inside one container, wherever on the page it is. ★ It opens the
+// orchestrator's window with the quote and its source in the message box, and stops there: he sends it himself.
+// host(): what the button belongs in, since an open window is above the page. place(x, y): where, in numbers (the CSP).
+export function createAsk({ doc, win, button, composer, can, open, host, place }) {
+  let now = null; // {text, ref} while the button shows
+  const hide = () => {
+    now = null;
+    button.hidden = true;
+  };
+  function look() {
+    const sel = doc.getSelection();
+    const text = sel && !sel.isCollapsed ? sel.toString().trim() : "";
+    const box = text && can() ? commonContainer(sel.anchorNode, sel.focusNode) : null;
+    if (!box || !sel.rangeCount) return hide();
+    const r = sel.getRangeAt(sel.rangeCount - 1).getBoundingClientRect();
+    place(Math.round(Math.min(win.innerWidth - 72, Math.max(0, r.right + 4))), Math.round(Math.min(win.innerHeight - 52, Math.max(0, r.bottom + 4))));
+    now = { text, ref: refOf(box) };
+    host().append(button);
+    button.hidden = false;
+    return undefined;
+  }
+  doc.addEventListener("selectionchange", look);
+  button.addEventListener("mousedown", (e) => e.preventDefault()); // keep the selection
+  button.addEventListener("click", async () => {
+    if (!now) return;
+    const { text, ref } = now;
+    doc.getSelection()?.removeAllRanges();
+    hide();
+    await open();
+    fillAsk(composer, text, ref);
+  });
+  return { hide };
 }

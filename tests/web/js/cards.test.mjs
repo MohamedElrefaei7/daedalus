@@ -80,7 +80,7 @@ test("only a real click sends, and it sends a card_response with the control's v
 });
 
 test("the input box completes and suggests no slash command", () => {
-  for (const [script, page] of [["app.js", "classic.html"], ["workspace.js", "index.html"]]) {
+  for (const [script, page] of [["workspace.js", "index.html"]]) {
     const app = readFileSync(new URL(`../../../src/daedalus/web/static/${script}`, import.meta.url), "utf8");
     const html = readFileSync(new URL(`../../../src/daedalus/web/static/${page}`, import.meta.url), "utf8");
     assert.equal(/complete\.js|els\.suggest|\$\("suggest"\)|key === "Tab"/.test(app), false);

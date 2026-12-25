@@ -1,7 +1,8 @@
 // The drawer: a note, read-only (commit 14b; its own file since 17b, for both pages). ★ Its HTML is the server's:
 // rendered with the same settings as model output, no raw HTML, safe links only.
 // ``mark(ref, seen)`` (commit 21): his Mark as checked, for a note an agent wrote or changed; ``seen`` says which text he was shown.
-export function initDrawer({ doc, win, api, mark = null }) {
+// ``undo(id)`` (commit 21c): takes back an agent's last write to the note.
+export function initDrawer({ doc, win, api, mark = null, undo = null }) {
   const $ = (id) => doc.getElementById(id);
   const els = { drawer: $("drawer"), title: $("drawer-title"), body: $("drawer-body"), obsidian: $("drawer-obsidian"), close: $("drawer-close") };
   let obsidianUrl = null;
@@ -17,18 +18,21 @@ export function initDrawer({ doc, win, api, mark = null }) {
     const box = $("drawer-unchecked");
     if (!box) return;
     box.replaceChildren();
-    box.hidden = !n || !n.unchecked;
+    box.hidden = !n || !(n.unchecked || n.undo);
     if (box.hidden) return;
     const said = doc.createElement("p");
-    said.textContent = n.unchecked.text;
+    said.textContent = n.unchecked ? n.unchecked.text : n.undo.text;
     box.append(said);
-    if (!mark) return;
-    const b = doc.createElement("button");
-    b.type = "button";
-    b.className = "btn";
-    b.textContent = n.unchecked.button;
-    b.addEventListener("click", (e) => { if (e.isTrusted && mark(n.ref, n.unchecked.seen)) b.disabled = true; });
-    box.append(b);
+    const press = (label, run) => {
+      const b = doc.createElement("button");
+      b.type = "button";
+      b.className = "btn";
+      b.textContent = label;
+      b.addEventListener("click", (e) => { if (e.isTrusted && run()) b.disabled = true; });
+      box.append(b);
+    };
+    if (mark && n.unchecked) press(n.unchecked.button, () => mark(n.ref, n.unchecked.seen));
+    if (undo && n.undo) press(n.undo.button, () => undo(n.undo.id));
   }
 
   async function openNote(ref, url = `/api/note?ref=${encodeURIComponent(ref)}`) {
@@ -42,7 +46,7 @@ export function initDrawer({ doc, win, api, mark = null }) {
       const n = await api(url);
       els.title.textContent = n.ref;
       // Commit 16d: the open note is a reference container; DeepSeek fetches it with read_note.
-      Object.assign(els.body.dataset, { refKind: "note", refId: n.ref, refTitle: n.ref });
+      Object.assign(els.body.dataset, { refKind: n.kind || "note", refId: n.ref, refTitle: n.title || n.ref });
       els.body.innerHTML = n.html; // server-rendered, like model output: no raw HTML, safe links only
       obsidianUrl = n.obsidian;
       unchecked(n);
@@ -62,6 +66,15 @@ export function initDrawer({ doc, win, api, mark = null }) {
     e.preventDefault();
     openNote(a.dataset.link);
   });
-  openNote.again = () => { return shown && !els.drawer.hidden ? openNote(...shown) : null; }; // as it is now
+  openNote.told = (text) => { // how what he pressed here went, when it didn't work
+    const box = $("drawer-unchecked");
+    if (els.drawer.hidden || !box) return;
+    const p = doc.createElement("p");
+    p.className = "warn";
+    p.textContent = text;
+    box.hidden = false;
+    box.replaceChildren(p);
+  };
+  openNote.again = () => { return shown && !els.drawer.hidden ? openNote(...shown) : null; }; // as it is now, or why it isn't there
   return openNote;
 }

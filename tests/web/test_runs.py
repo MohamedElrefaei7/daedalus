@@ -17,7 +17,7 @@ from test_loop import Runner, proj, pytest_out, turn  # noqa: F401  (proj is a f
 from test_planrun import RED, make_plan, runner_for, task
 from test_loop import UI
 from test_run_integrity import CONFTEST, PASSES, _stopped_with_a_commit, claim, claim_turn
-from web_helpers import (TOKEN, action, any_of, client, idle_after_job, make_server, spy_registry, tab, text_of, until)
+from web_helpers import (TOKEN, action, any_of, client, entries, idle_after_job, make_server, spy_registry, tab, text_of, until)
 
 from daedalus.app import describe, panels
 from daedalus.core import activity, planruns, worktree
@@ -72,7 +72,7 @@ def test_a_run_shows_live_with_its_guards_and_a_config_check_in_panel(proj, fake
         ck = facts(srv, "checkin")
         assert ck["kind"] == "config" and ck["why"] == "config changed: tests/conftest.py"
         assert "+# a config edit: checks in at once" in ck["net_config_diff"] and "a config edit" in "".join(asked["facts"])
-        assert any(m["type"] == "tool_call" and m["label"].startswith("→ write_code") for m in seen)
+        assert any(e["kind"] == "write" for e in entries(c, "backend")), "each step shows in the agent's window"
         ws.send_json({"v": 1, "type": "confirm_response", "id": asked["id"], "answer": "s"})
         done = until(ws, lambda m: m["type"] == "action_done" and m["id"] == "r1", timeout=30)
         page = c.get("/api/plan_page?plan=mathx-v1", headers=BEARER).json()

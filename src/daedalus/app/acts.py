@@ -624,16 +624,16 @@ _act(Act("goal_list", ("/goal",), "free", "Goal runs and their state.", _obj(), 
 # The context set: reversible (Mohamed gets an Undo in the chat), and it only shapes what Claude reads first.
 _act(Act("context_show", ("/context",), "free", "Claude's context set: each entry, its size, ≈ tokens, the total.",
          _obj(), lambda a: "/context", _plain("Show {project}'s context set.")))
-_act(Act("context_add", ("/context",), "free", "Add notes or code paths to Claude's context set (Mohamed sees it in the Context tab).",
+_act(Act("context_add", ("/context",), "free", "Add notes or code paths to Claude's context set (Mohamed sees it on the graph).",
          _obj({"entries": _ENTRIES, "with_code": {"type": "boolean"}}, ("entries",)),
          lambda a: "/context add " + shlex.join(a["entries"]) + (" --with-code" if a.get("with_code") else ""),
          lambda a, app: f"Add {', '.join(a['entries'])} to {app.session.active}'s context set."))
-_act(Act("context_rm", ("/context",), "free", "Take entries out of Claude's context set (Mohamed sees it in the Context tab).",
+_act(Act("context_rm", ("/context",), "free", "Take entries out of Claude's context set (Mohamed sees it on the graph).",
          _obj({"entries": _ENTRIES}, ("entries",)), lambda a: "/context rm " + shlex.join(a["entries"]),
          lambda a, app: f"Take {', '.join(a['entries'])} out of {app.session.active}'s context set."))
-_act(Act("context_clear", ("/context",), "free", "Empty Claude's context set (Mohamed sees it in the Context tab).", _obj(),
+_act(Act("context_clear", ("/context",), "free", "Empty Claude's context set (Mohamed sees it on the graph).", _obj(),
          lambda a: "/context clear", _plain("Empty {project}'s context set.")))
-_act(Act("context_use", ("/context",), "free", "Make a saved set the active one (Mohamed sees it in the Context tab).",
+_act(Act("context_use", ("/context",), "free", "Make a saved set the active one (Mohamed sees it on the graph).",
          _obj({"name": _NAME}, ("name",)), lambda a: f"/context use {a['name']}",
          _plain("Load the saved set {name} as {project}'s context set.")))
 _act(Act("context_save", ("/context",), "free", "Save the active set under a new name (never replaces one).",
@@ -968,7 +968,7 @@ def _act_for(command: str, sub: str | None) -> tuple[str, bool]:
         return f"act {stem}_{sub}", True
     names = [a.name for a in ACTS.values() if command in a.commands]
     if sub and sub in _subcommands().get(command, ()):
-        return f"Mohamed's {stem} {sub} (not yours)", True  # a subcommand with no act, e.g. the Context tab's Undo
+        return f"Mohamed's {stem} {sub} (not yours)", True  # a subcommand with no act, e.g. the Undo of a pick
     if not names:
         return f"Mohamed's {stem} command (not yours)", False
     if len(names) > 3:

@@ -1,4 +1,4 @@
-"""The Context tab's prompt bar (commit 16b): "What should Claude see?"
+"""The bar on the graph (commit 16b): "What should Claude see?"
 
 Mohamed asks in plain language; DeepSeek, in the ``picker`` profile, looks with read tools only and answers with one
 action, ``propose_context(changes)``. Every tool here is the picker's own (``Picker.specs``), served through the

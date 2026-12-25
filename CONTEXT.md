@@ -1047,6 +1047,15 @@ A plan's tasks run at the same time, each agent in its own copy of the plan's br
 - The context actions and the picker run beside a plan. A lock in `core.context` keeps two quick presses from losing one of them.
 - Clicking past the soft cap only says so; the picker asks first, as in 16b.
 
+### 2026-12-25 — Commit 21c: one page
+
+- **`/classic` is gone**, and its address opens the workspace. The table of what it could do (36 things) is `tests/web/test_one_page.py`. Thirty had a home; Mohamed let the other six go: the model's reasoning, a step's raw arguments and result, what each reply cost, coder mode's branch, what Claude read in earlier sittings that led to no plan, and the picker's earlier requests. The records behind the third and fifth are kept.
+- **Uploads:** drop a file anywhere, or Add a file beside the message box. The server's checks are the ones from 14b, untouched.
+- **Ask** works on any window, note, plan, task, try or item. What it points at is the server's own record (a span in the feed's file), so a reference still works after a restart. It never sends.
+- **The drawer** has Undo and Mark as checked on what an agent wrote; Undo only while the note is as the agent left it.
+- **Deleted:** `classic.html`, `style.css`, `app.js`, `panels.js`, `tree.js`, `lintview.js`, `pick.js`, `fold.js`, `layout.js`, `chatlines.js`; `/api/tree`, `/api/context`, `/api/picks`, `/api/reads`, `/api/lint`; the messages `usage`, `tool_call`, `said`, `reads_changed` and `picker_progress`; and the tests only they had. A reply isn't sent as HTML any more.
+- **Tried on throwaway projects, nothing fixed yet:** the list is in Up Next, 22.
+
 ## Key decisions
 
 - ★ **Agents write working notes without a click; what decides, accepts or merges stays Mohamed's** (commit 19c). A free write takes every step an approved one does, is marked unchecked, and can be undone.
@@ -1229,9 +1238,15 @@ A plan's tasks run at the same time, each agent in its own copy of the plan's br
 
 The overhaul (commit 17.0; direction in CLAUDE.md, "Where Daedalus is going"), in this order:
 
-1. **21c:** uploads and highlight-to-ask on the new page; the old page removed.
-2. **22:** a real project, start to finish.
-3. **Later:** a frontend agent, which needs JavaScript support in the sandbox and in the "done" checks. Also a better graph layout, and possibly agents that move.
+1. **22:** a real project, start to finish. What the trials of commit 21 found, to fix first:
+   - `pytest -q` with no `testpaths` always fails, because pytest walks into `vault/`, which the sandbox denies. So no plan can finish in such a project.
+   - A project with no `uv.lock` is told only when a run starts, and its approved plan then needs a revision it doesn't deserve.
+   - `/new` leaves `.gitignore` changed and staged when it's refused because `.gitignore` ignores `vault/`.
+   - The package's role notes assume `src/` and `tests/`; another layout needs `owns` edited first, and nothing says so before a plan is refused.
+   - A slow suite is run in full several times per task, one run after another.
+   - With 2,000 files the names on the graph overlap, and choosing a file takes seconds.
+   - A project that isn't Python can't run plans at all.
+2. **Later:** a frontend agent, which needs JavaScript support in the sandbox and in the "done" checks. Also a better graph layout, and possibly agents that move.
 
 ### Carried over
 
@@ -1257,13 +1272,13 @@ When accepted practices exceed the 12,000-char cap, filter by project tags (regi
 
 `ask_user` writes `context_refs` into `related` and links `find_precedent`'s hits from the body, so a question citing a shared practice can't be applied since 16.0: put shared refs in `shared_refs` and name them in plain text.
 
-Undo for the chat's own context acts (16a's free `context_add`, `context_rm` and friends through `act`): today only the Context tab's picks (16b) can be undone.
+Undo for the chat's own context acts (16a's free `context_add`, `context_rm` and friends through `act`): today only the picker's (16b) can be undone.
 
 Touch ID on card actions (optional): Do it on a card that writes, merges or spends would also ask for Touch ID.
 
 A real project: use Daedalus on real work, past the mathx test worlds and scratch2.
 
-A proposals view in the browser (the drafts card opens its drafts as cards in the chat; the REPL's `/pending` is the only list today).
+A proposals view in the browser (the drafts card opens its drafts as cards in Decisions; the REPL's `/pending` is the only list today).
 
 Claude's daedalus-mcp texts still say Mohamed approves "in the terminal": true in the REPL, half-true now that the browser approves too.
 

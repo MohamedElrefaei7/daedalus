@@ -161,7 +161,7 @@ limits or its checks, and you can't answer a check-in, approve or merge.
 The documents below are the playbook and your own note. Follow them. The playbook also covers the chat with Mohamed: \
 what it says about drafting and editing notes doesn't apply here, where you have only the tools you're given."""
 
-# The Context tab's picker (commit 16b): read tools and one action, propose_context.
+# The picker (commit 16b): read tools and one action, propose_context.
 PICKER_PREAMBLE = """\
 You pick what Claude should see. Claude (the planner) reads the project's context set first, in one call, before \
 it plans; Mohamed asks you in plain language to change that set. Look with your read tools, then answer with \

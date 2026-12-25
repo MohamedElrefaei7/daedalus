@@ -2,6 +2,7 @@
 // server sends, and builds no sentence. ★ Everything here is text (textContent). A link only opens a view, and "Waiting
 // for you" is the very component the orchestrator's window uses.
 import { arrange, button, el } from "./dom.js";
+import { mark } from "./ask.js";
 import { planPath } from "./route.js";
 
 // The cards whose title or summary has every word he typed. Pure.
@@ -73,7 +74,7 @@ export function createPlans({ doc, box, api, act, stop, go, openNote, openPlan, 
     for (const c of got.cards) {
       const sig = JSON.stringify(c);
       const v = sheets.get(c.ref);
-      if (!v) sheets.set(c.ref, { sig, node: a("doc", c.ref, ...sheet(c, words)) });
+      if (!v) sheets.set(c.ref, { sig, node: mark(a("doc", c.ref, ...sheet(c, words)), "plan", c.ref, c.title) });
       else if (v.sig !== sig) {
         v.sig = sig;
         v.node.replaceChildren(...sheet(c, words));
@@ -134,7 +135,7 @@ export function createPlans({ doc, box, api, act, stop, go, openNote, openPlan, 
 
   function task(t, d) {
     const head = [el(doc, "b", "", t.title), el(doc, "span", t.tone, t.state), el(doc, "small", "dim", t.facts)];
-    return fold(`task ${t.id}`, "task", head, () => [
+    return mark(fold(`task ${t.id}`, "task", head, () => [
       ...(t.note ? [el(doc, "p", "", t.note)] : []),
       ...(t.tries.length ? t.tries.map((x) => {
         const li = lines(x.guards.map((g) => {
@@ -142,14 +143,14 @@ export function createPlans({ doc, box, api, act, stop, go, openNote, openPlan, 
           if (!g.held && g.detail) row.append(el(doc, "small", "dim", g.detail));
           return row;
         }), "checks");
-        const one = el(doc, "div", "try");
+        const one = mark(el(doc, "div", "try"), "iteration", `${d.ref}/${t.id}`, x.text);
         one.append(el(doc, "p", "", x.text), li);
         if (x.log) one.append(button(doc, d.words.log, "linkish", () => openNote(x.log)), " ");
         if (x.window) one.append(button(doc, x.window.text, "linkish", () => openWindow(x.window.agent, x.window.part)));
         return one;
       }) : [el(doc, "p", "dim", d.words.no_tries)]),
       fold(`asked ${t.id}`, "", [d.words.asked], () => [lines(t.plan)]),
-    ]);
+    ]), "task", `${d.ref}/${t.id}`, t.title);
   }
 
   function file(f, d) {
@@ -306,6 +307,7 @@ export function createPlans({ doc, box, api, act, stop, go, openNote, openPlan, 
       typedText.clear();
     }
     shown = d;
+    mark(page, "plan", d.ref, d.title);
     settle(d);
     waitingTitle.textContent = d.words.waiting;
     answeredTitle.textContent = d.words.answered;

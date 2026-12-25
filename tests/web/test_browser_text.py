@@ -19,7 +19,7 @@ from pathlib import Path
 from fakes import reply_chunks
 from test_cards import act_call, ask, of
 from test_loop import proj  # noqa: F401  (a fixture)
-from web_helpers import client, command, idle_after_job, make_server, say, tab, text_of, until
+from web_helpers import client, command, entries, idle_after_job, make_server, say, tab, text_of, until
 
 from daedalus.app import acts
 from daedalus.terminal import prompts
@@ -136,7 +136,7 @@ def test_the_switch_message_names_every_source_of_the_prompt(proj, fake) -> None
 
 
 def test_bad_news_isnt_failure(proj, fake) -> None:  # noqa: F811
-    """Break 7 target: lint that finds errors ran fine (•); a refused call is ✗; a read is a sentence with ✓."""
+    """Break 7 target: lint that finds errors ran fine; a refused call says it was refused; a read is a sentence."""
     from core_conftest import write_raw
 
     write_raw(proj.alpha, "concepts/broken.md", "---\ntype: concept\nstatus: draft\n---\n# Broken\n\n[[nowhere]]\n")
@@ -145,47 +145,15 @@ def test_bad_news_isnt_failure(proj, fake) -> None:  # noqa: F811
         seen = ask(fake, ws, "lint and read", act_call("lint", {}, cid="l"),
                    call("read_note", {"ref": "red-test-first"}, "r"), call("read_note", {"ref": "nowhere"}, "n"),
                    then="Lint found errors.")
-    assert of(seen, "error") == []
-    lint, read, missing = of(seen, "tool_call")
-    assert re.fullmatch(r"Ran lint: \d+ errors?(, \d+ warnings?)?", lint["text"]), lint["text"]
-    assert lint["mark"] == "•", "lint finding errors isn't a failed tool call"
-    result = json.loads(lint["result"])
-    assert result["ok"] is True, "and DeepSeek is told it ran"
-    assert (read["text"], read["mark"]) == ("Read red-test-first", "✓")
-    assert missing["mark"] == "✗" and missing["detail"], missing
-    assert json.loads(read["args"]) == {"ref": "red-test-first"}
-
-
-def test_a_reference_survives_a_reload_and_a_take_over(proj, fake) -> None:  # noqa: F811
-    """Break 9 target (the server's half; the page's is ask.test.mjs): the ids the chat replays are the server's,
-    the same after a reload, and a chip resolves to the message it was made on."""
-    srv = make_server(proj, fake)
-    with client(srv) as c:
-        with tab(c) as (ws, _):
-            fake.responses += [reply_chunks("SQLite keeps it simple."), reply_chunks("Files are easier to diff.")]
-            say(ws, "why sqlite?")
-            first = idle_after_job(ws)
-            say(ws, "and files?")
-            second = idle_after_job(ws)
-        ids = [m["id"] for m in of(first + second, "said") + of(first + second, "message_done") if m["id"]]
-        assert len(set(ids)) == 4
-        with tab(c, take_over=True) as (ws, _):
-            seen: list[dict] = []
-            until(ws, lambda m: m["type"] == "status", 10, seen)
-            replayed = [m["id"] for m in seen if m["type"] in ("said", "message_done") and m["id"]]
-            assert sorted(replayed) == sorted(ids), "a reload or a take-over replays the same ids"
-            reply_one = of(first, "message_done")[-1]["id"]
-            fake.responses.append(reply_chunks("That was about SQLite."))
-            ws.send_json({"v": 1, "type": "say", "text": "> simple\n\nsimple how?",
-                          "ref": {"kind": "message", "id": reply_one, "title": "DeepSeek's reply"}})
-            idle_after_job(ws)
-            ws.send_json({"v": 1, "type": "say", "text": "> x\n\nand this?",
-                          "ref": {"kind": "message", "id": "m3", "title": "DeepSeek's reply"}})
-            error = until(ws, "error")
-    sent = fake.bodies()[-1]["messages"][-1]["content"]
-    assert "It's your reply that starts “SQLite keeps it simple.”, earlier in this conversation" in sent
-    assert error["message"] == "reference: there's no message m3 in this session", "never a quote pointing nowhere"
-    assert len(fake.bodies()) == 3
+        assert of(seen, "error") == []
+        steps = [e for e in entries(c) if e["show"] == "step"]
+    lint, _the_command, read, missing = steps  # act, and the lint it ran
+    assert lint["outcome"] == "ok", "lint finding errors isn't a failed step"
+    assert re.search(r"\d+ errors?", " ".join(x["text"] for x in lint["lines"])), lint["lines"]
+    told = [m for m in fake.bodies()[-1]["messages"] if m["role"] == "tool"]
+    assert json.loads(told[0]["content"])["ok"] is True, "and DeepSeek is told it ran"
+    assert (read["label"], read["outcome"]) == ("Reading the red test first practice", "ok"), read
+    assert missing["outcome"] in ("refused", "failed") and missing["lines"], missing
 
 
 def test_a_refusals_line_says_why() -> None:
@@ -211,10 +179,10 @@ def test_search_works_on_every_turn(proj, fake) -> None:  # noqa: F811
     # sqlite compares ids, so without this the turns could share one id and the test would prove nothing.
     tools.search(srv.app.session, "practice", 5)
     with client(srv) as c, tab(c) as (ws, _):
-        marks = []
         for n in range(3):
             seen = ask(fake, ws, f"search {n}", call("search", {"query": "practice"}, f"s{n}"),
                        call("find_precedent", {"topic": "practice"}, f"p{n}"), then="ok")
-            marks += [(m["text"], m["mark"], m["detail"]) for m in of(seen, "tool_call")]
-    assert all(mark == "✓" for _, mark, _ in marks), marks
+            assert of(seen, "error") == []
+        marks = [(e["label"], e["outcome"], e["lines"]) for e in entries(c) if e["show"] == "step"]
+    assert all(outcome == "ok" for _, outcome, _ in marks), marks
     assert len(marks) == 6

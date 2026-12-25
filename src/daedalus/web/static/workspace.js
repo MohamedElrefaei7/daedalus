@@ -13,6 +13,8 @@ import { createChooser } from "./choose.js";
 import { createFeed } from "./feed.js";
 import { createGraph, symbol } from "./graph.js";
 import { createLog } from "./windows.js";
+import { chipLabel, createAsk, mark, sayMessage } from "./ask.js";
+import { createUploads, postFile } from "./uploads.js";
 import { createDecisions, createPlaces } from "./decisions.js";
 import { createPlans } from "./plans.js";
 import { planPath, route } from "./route.js";
@@ -78,7 +80,8 @@ async function api(path) {
 const still = window.matchMedia("(prefers-reduced-motion: reduce)");
 const feed = createFeed(() => performance.now());
 const openNote = initDrawer({ doc: document, win: window, api,
-  mark: (ref, seen) => can().live && send({ type: "action", id: "checked", name: "checked", args: { ref, seen } }) });
+  mark: (ref, seen) => can().live && send({ type: "action", id: "checked", name: "checked", args: { ref, seen } }),
+  undo: (id) => can().live && send({ type: "action", id: `undo-${id}`, name: "undo", args: { id } }) });
 function showNote(ref, url) { // over the window it was opened from, which is modal
   (win.open ? win : document.body).append($("drawer"));
   openNote(ref, url);
@@ -191,9 +194,6 @@ function renderProjects(projects) {
     });
     return b;
   });
-  const classic = el("a", "", "The classic page");
-  classic.href = "/classic";
-  classic.append(el("small", "", "Context, reads, plans, runs, worktrees and lint"));
   const add = el("button", "", "Add an agent");
   add.type = "button";
   add.append(el("small", "", "Makes its note and opens it in Obsidian"));
@@ -219,7 +219,7 @@ function renderProjects(projects) {
     send({ type: "action", id: adding.id, name: "agent_new", args: { name: name.value.trim() } });
     name.value = "";
   });
-  $("project-menu").replaceChildren(...items, add, form, classic);
+  $("project-menu").replaceChildren(...items, add, form);
 }
 
 $("project").addEventListener("click", (e) => {
@@ -382,6 +382,7 @@ function showFrom() { // what the window's agent is working from; for Claude, wh
 async function openWindow(slug, part = "") {
   const a = agents.find((x) => x.slug === slug);
   if (!a) return;
+  mark($("activity"), "agent", slug, `${a.name}'s window`);
   $("window-name").textContent = a.name;
   $("window-about").textContent = a.about;
   const two = slug === ORCHESTRATOR;
@@ -432,6 +433,7 @@ function setEnabled() {
   const c = can();
   $("input").disabled = !c.input;
   $("send").disabled = !c.send;
+  uploads.setEnabled(c.actions);
   $("stop").hidden = !c.stop || log.agent() !== ORCHESTRATOR; // the others are view only
   for (const b of $("project-menu").querySelectorAll("button")) b.disabled = b.dataset.active === "true" || !c.actions;
   for (const v of cards.values()) {
@@ -502,7 +504,8 @@ $("composer").addEventListener("submit", (e) => {
   if (!text || !can().send) return;
   $("input").value = "";
   if (text.startsWith("/")) send({ type: "command", line: text });
-  else send({ type: "say", text, to: log.agent() });
+  else send({ ...sayMessage(text, composer.ref), to: log.agent() });
+  composer.setRef(null);
 });
 $("input").addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !e.shiftKey) {
@@ -511,6 +514,36 @@ $("input").addEventListener("keydown", (e) => {
   }
 });
 $("stop").addEventListener("click", () => send({ type: "cancel" }));
+
+// Highlight-to-ask (16d's rules, on this page since commit 21c). ★ It fills the message box and never sends.
+const composer = {
+  input: $("input"),
+  ref: null,
+  setRef(ref) {
+    this.ref = ref;
+    $("chip").hidden = !ref;
+    $("chip-text").textContent = ref ? chipLabel(ref) : "";
+    this.input.rows = ref ? Math.min(8, this.input.value.split("\n").length + 1) : 1;
+  },
+};
+$("chip-remove").addEventListener("click", () => composer.setRef(null));
+async function toMessageBox() { // the orchestrator's window, at its message box
+  $("drawer").hidden = true;
+  if (!win.open || log.agent() !== ORCHESTRATOR) await openWindow(ORCHESTRATOR);
+  pickTab(true);
+}
+const asksAt = new CSSStyleSheet(); // the button's place: numbers only, in a constructed sheet (the CSP)
+document.adoptedStyleSheets = [...document.adoptedStyleSheets, asksAt];
+createAsk({
+  doc: document, win: window, button: $("ask"), composer, can: () => can().live, open: toMessageBox,
+  host: () => (win.open ? win : document.body), place: (x, y) => asksAt.replaceSync(`#ask { left: ${x}px; top: ${y}px; }`),
+});
+
+// Adding files (14b's rules, on this page since commit 21c): the result shows in the orchestrator's Activity.
+const uploads = createUploads({
+  doc: document, hint: $("drop-hint"), button: $("attach"), input: $("files"), can, ready: toMessageBox,
+  say: (text) => log.aside(text), send: postFile(() => new XMLHttpRequest(), () => new FormData(), () => session.token()),
+});
 
 // The session ------------------------------------------------------------------------------------------------
 function showBanner(text, canTakeOver = true) {
@@ -528,6 +561,7 @@ function onHello(m) {
     missed = new Set();
     graphText = "";
     if (win.open) win.close();
+    composer.setRef(null); // what it's about is in the other project
     chooser.reset();
     waits = { items: [], without_you: [] };
     showDecisions();
@@ -588,11 +622,14 @@ const handlers = {
       if (!m.ok) agentCards.get(fixing.get(m.id))?.say(textOf(m.html));
       fixing.delete(m.id);
     } else if (m.id === "checked") {
-      if (!m.ok) aside(textOf(m.html));
-      openNote.again();
+      if (m.ok) openNote.again();
+      else openNote.told(textOf(m.html));
       log.refresh();
     } else if (m.id.startsWith("undo-")) {
-      log.aside(textOf(m.html)); // in the window it was pressed in, with the diff if it couldn't
+      const text = textOf(m.html);
+      if (log.agent()) log.aside(text); // in the window it was pressed in, with the diff if it couldn't
+      if (!m.ok) openNote.told(text);
+      else openNote.again();
       log.refresh();
     } else if (asked.has(m.id)) {
       const item = asked.get(m.id);

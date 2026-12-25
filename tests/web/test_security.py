@@ -128,7 +128,7 @@ def test_every_response_has_the_csp_and_no_cors_headers(gworld, fake) -> None:
     """Break 6 target."""
     srv = make_server(gworld, fake)
     with client(srv) as c:
-        responses = [c.get("/"), c.get("/classic"), c.get("/static/michroma.woff2"), c.get("/static/app.js"), c.get("/static/style.css"), c.get("/user.css"),
+        responses = [c.get("/"), c.get("/static/michroma.woff2"), c.get("/static/workspace.js"), c.get("/static/workspace.css"), c.get("/classic"), c.get("/user.css"),
                      c.get("/api/hello"), c.get("/api/hello", headers=BEARER), c.get("/nope"),
                      c.get("/static/../server.py"), c.get("/", headers={"host": "evil.example"}),
                      c.post("/api/shutdown", headers={"origin": "https://evil.example"}),
@@ -144,32 +144,30 @@ def test_every_response_has_the_csp_and_no_cors_headers(gworld, fake) -> None:
 def test_the_page_has_no_inline_script_or_style(gworld, fake) -> None:
     import re
 
-    for name in ("index.html", "classic.html"):
-        page = (srv_mod.STATIC / name).read_text()
+    for f in srv_mod.STATIC.glob("*.html"):
+        page = f.read_text()
         assert not re.search(r"<script(?![^>]*\bsrc=)", page), "every script is a file"
         assert "<style" not in page and " style=" not in page and "javascript:" not in page
         assert not re.search(r"\bon[a-z]+=", page), "no inline event handlers"
     for js in srv_mod.STATIC.glob("*.js"):
         text = js.read_text()
         assert "eval(" not in text and "new Function" not in text and ".style." not in text, js.name
-    app = (srv_mod.STATIC / "app.js").read_text()
-    assert [line.strip() for line in app.splitlines() if "innerHTML =" in line] == [
-        "div.innerHTML = html;", "c.content.innerHTML = m.html; // server-rendered: escaped, links limited to http, "
-        "https, mailto"], "the page inserts HTML only from the server's renderer"
 
 
 ATTACK = 'Look: <img src=x onerror=alert(1)> and [click me](javascript:alert(1)) <script>alert(2)</script>'
 
 
 def test_model_output_is_never_live_html(gworld, fake) -> None:
-    """Break 5 target: the reply's HTML is rendered on the server, escaped, with only http/https/mailto links."""
+    """Break 5 target: a reply reaches the page as text, and nothing the server sends holds HTML made from it. What the
+    drawer shows is rendered here, escaped, with only http/https/mailto links."""
     fake.responses.append(reply_chunks(ATTACK + " [ok](https://example.com)"))
     srv = make_server(gworld, fake)
     with client(srv) as c, tab(c) as (ws, _):
         say(ws, "hi")
         msgs = idle_after_job(ws)
-    (done,) = [m for m in msgs if m["type"] == "message_done"]
-    out = done["html"]
+    assert not [m for m in msgs if "onerror" in str(m.get("html", ""))], "a reply is never sent as HTML"
+    assert "".join(m["text"] for m in msgs if m["type"] == "token").startswith("Look: <img"), "text, set as text"
+    out = render.markdown(ATTACK + " [ok](https://example.com)")
     assert "<img" not in out and "<script" not in out and "javascript:" not in out.replace(
         "[click me](javascript:alert(1))", "")
     assert "&lt;img src=x onerror=alert(1)&gt;" in out and "&lt;script&gt;" in out

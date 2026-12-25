@@ -112,6 +112,8 @@ def test_every_answer_given_without_him_is_listed(two) -> None:  # noqa: F811
         run_it(ws)
         seen: list[dict] = []
         finish(ws, seen)
+        if not any(m["type"] == "agents" and "merge" in [i["kind"] for i in m["items"]] for m in seen):
+            until(ws, lambda m: m["type"] == "agents" and "merge" in [i["kind"] for i in m["items"]], timeout=10)
     listed = waiting.without_you(srv.app.session)
     assert [r["question"] for r in listed] == ["Backend (t1) asks: Which database?"], "the answer isn't listed"
     assert any(m["type"] == "agents" and m["without_you"] == listed for m in seen), "and the page is told"
@@ -275,8 +277,9 @@ def test_mohamed_can_talk_to_it_while_a_plan_runs(two) -> None:  # noqa: F811
         assert started.wait(20)
         until(ws, lambda m: m["type"] == "status" and m["busy"] and m["talk"], timeout=10)
         ws.send_json({"v": 1, "type": "say", "text": "How is it going?", "to": "orchestrator"})
-        done = until(ws, "message_done", timeout=20)
-        assert "Well." in done["html"]
+        seen: list[dict] = []
+        until(ws, "message_done", timeout=20, seen=seen)
+        assert "".join(m["text"] for m in seen if m["type"] == "token") == "Well."
         answered.set()
         finish(ws)
     assert planruns.latest("alpha").status == "done"

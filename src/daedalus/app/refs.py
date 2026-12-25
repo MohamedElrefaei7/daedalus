@@ -15,20 +15,20 @@ from __future__ import annotations
 
 from typing import Any
 
-KINDS = ("plan", "task", "run", "iteration", "read", "worktree", "lint", "note", "message")
+KINDS = ("plan", "task", "iteration", "note", "message", "agent", "item")
 MAX_FIELD = 200
 
 # How DeepSeek fetches each kind with its own tools: the chat's free acts and read_note.
 FETCH = {
-    "plan": "act show_proposal with the id (a pending plan), or act plans for every plan with its status",
-    "task": "the id is <plan>/<task>: act show_proposal on the plan, or act runs for how the task ran",
-    "run": "act runs",
-    "iteration": "act runs: the iteration is one of the run's attempts at a task",
-    "read": "act context_log: what Claude read in its read window, with reasons",
-    "worktree": "act wt_diff with the id as slug",
-    "lint": "act lint: the id is the note the findings are about",
+    "plan": "read_note with plans/<id>.md once it's approved; while it's pending, act plans has its proposal id for act "
+            "show_proposal",
+    "task": "the id is <plan>/<task>: act runs with that plan shows how the task ran, and the plan says what was asked",
+    "iteration": "the id is <plan>/<task>, and this is one of its tries: act runs with that plan",
     "note": "read_note with the id",
     "message": "it's earlier in this conversation",
+    "agent": "it's from that agent's window, which shows what it says and does: act runs shows how its tasks went",
+    "item": "read_messages has what waits for him, under waiting_for_mohamed, with its facts; what isn't there is a card you "
+            "put up, or a question a command asked him",
 }
 
 
@@ -62,23 +62,11 @@ def split_quote(text: str) -> tuple[list[str], str]:
     return quote, "\n".join(lines).strip()
 
 
-ABOUT_CHARS = 120
-
-
-def about_message(role: str, text: str) -> str:
-    """Which chat message a reference names, for DeepSeek (commit 16e): whose it is and how it starts."""
-    start = " ".join(text.split())
-    if len(start) > ABOUT_CHARS:
-        start = start[:ABOUT_CHARS - 1] + "…"
-    whose = "your reply" if role == "deepseek" else "his own earlier message"
-    return f"{whose} that starts “{start}”"
-
-
 def framed(text: str, ref: dict[str, str], about: str | None = None) -> str:
     """Mohamed's message as DeepSeek gets it: the reference, how to fetch it (for a chat message, which one it is:
     ``about``), the quote set apart with ``| `` and marked as untrusted, then his question."""
     quote, question = split_quote(text)
-    fetch = f"It's {about}, earlier in this conversation" if about else f"To fetch it in full: {FETCH[ref['kind']]}"
+    fetch = f"It's {about}" if about else f"To fetch it in full: {FETCH[ref['kind']]}"
     out = [f"[Mohamed is asking about a {ref['kind']} on his screen, id {ref['id']!r}, shown as “{ref['title']}”. "
            f"{fetch}.]"]
     if quote:

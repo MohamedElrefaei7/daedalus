@@ -270,7 +270,7 @@ class Desk:
         """After the command ran: the card shows what it did, and DeepSeek gets it next turn."""
         act = acts.ACTS[card.act]
         if act.live:
-            html = html_render.text(("Failed" if failed else "Done") + ": its output is in the chat above.",
+            html = html_render.text(("Failed" if failed else "Done") + ": its output is in Activity.",
                                     "red" if failed else "")
         done = "rejected" if card.rejects and card.status == "rejecting" else "done"
         self.settle(card, "failed" if failed else done,

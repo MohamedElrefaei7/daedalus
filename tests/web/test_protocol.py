@@ -84,11 +84,11 @@ def test_every_event_the_server_sends_validates(gworld, fake) -> None:
 
 
 def test_a_malformed_server_event_is_never_sent() -> None:
-    with pytest.raises(p.ProtocolError, match="usage: output_tokens has the wrong type"):
-        p.Usage(True, 1, None, "12", 0, 0.0, "line").to_json()  # type: ignore[arg-type]
+    with pytest.raises(p.ProtocolError, match="status: busy has the wrong type"):
+        p.Status("yes", False).to_json()  # type: ignore[arg-type]
     with pytest.raises(p.ProtocolError, match="status: busy has the wrong type"):
         p.Status(1).to_json()  # type: ignore[arg-type]
-    assert p.Token("content", "x").to_json() == {"v": 1, "type": "token", "kind": "content", "text": "x"}
+    assert p.Token("x").to_json() == {"v": 1, "type": "token", "text": "x"}
 
 
 def test_another_protocol_version_is_refused(gworld, fake) -> None:

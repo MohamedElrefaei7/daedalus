@@ -165,11 +165,6 @@ def inside_reads(n: int) -> str:
     return f"It also read {plural(n, 'entry', 'entries')} from your set." if n else ""
 
 
-def reads_empty(project: str) -> str:
-    return f"Claude hasn't read anything in {project} through daedalus-mcp yet."
-
-
-INSIDE_TITLE = "From your set"
 SPEC_LABEL = "Written to the spec"
 SUPERSEDES_LABEL = "replaces"
 
@@ -224,19 +219,6 @@ def version_changes(prev: dict[str, Any] | None, cur: dict[str, Any]) -> list[st
 
 
 # Reads ---------------------------------------------------------------------------------------------------------
-
-def read_window_heading(plan_title: str | None, outside: int, refused: int, inside: int) -> str:
-    """"While planning *Add div command*, Claude read 4 files outside your set"."""
-    lead = f"While planning “{plan_title}”, Claude" if plan_title else "Claude"
-    if outside:
-        s = f"{lead} read {plural(outside, 'file')} outside your set"
-    elif inside:
-        s = f"{lead} read only what's in your set"
-    else:
-        s = f"{lead} read nothing yet"
-    if refused:
-        s += f", and {plural(refused, 'read was', 'reads were')} refused"
-    return s
 
 
 def read_group_sentence(g: dict[str, Any]) -> str:
@@ -496,49 +478,6 @@ def worktree_line(w: dict[str, Any]) -> str:
         head += (f"; {w['task']}'s own copy, which joins {run.get('plan')} when it's done" if w.get("task") else
                  f"; its run is {run_status_phrase(run)}")
     return f"{name}: {head}"
-
-
-# Lint ----------------------------------------------------------------------------------------------------------
-
-# What one finding of each check is, as a noun phrase: "1 broken link", "2 code paths that don't exist yet".
-LINT_NOUNS: dict[str, tuple[str, str]] = {
-    "link-dangling": ("broken link", "broken links"),
-    "link-ambiguous": ("ambiguous link", "ambiguous links"),
-    "link-root": ("link to a root file", "links to root files"),
-    "code-dangling": ("code path that doesn't exist yet", "code paths that don't exist yet"),
-    "code-forbidden": ("code path outside the checkout", "code paths outside the checkout"),
-    "fm-required": ("missing property", "missing properties"),
-    "fm-list": ("property that should be a list", "properties that should be lists"),
-    "fm-value": ("property with a wrong value", "properties with wrong values"),
-    "name-plan": ("misnamed plan", "misnamed plans"),
-    "name-question": ("misnamed question", "misnamed questions"),
-    "note-stray": ("note outside the typed folders", "notes outside the typed folders"),
-    "precedent": ("decision without precedent", "decisions without precedent"),
-    "role": ("agent note that needs fixing", "agent notes that need fixing"),
-    "section-empty": ("empty section", "empty sections"),
-    "template-drift": ("template that drifted", "templates that drifted"),
-    "types-json": ("Obsidian property-type problem", "Obsidian property-type problems"),
-    "vault-shape": ("vault-layout problem", "vault-layout problems"),
-}
-
-
-def lint_group_line(path: str, findings: list[dict[str, Any]]) -> str:
-    """"storage-layer.md: 1 broken link, 1 code path that doesn't exist yet"."""
-    counts: dict[str, int] = {}
-    for f in findings:
-        counts[f["check"]] = counts.get(f["check"], 0) + 1
-    parts = []
-    for check, n in counts.items():
-        one, many = LINT_NOUNS.get(check, (f"{check} finding", f"{check} findings"))
-        parts.append(f"{n} {one if n == 1 else many}")
-    return f"{path.rsplit('/', 1)[-1]}: " + ", ".join(parts)
-
-
-def lint_finding_sentence(f: dict[str, Any]) -> str:
-    where = f" (line {f['line']})" if f.get("line") else ""
-    msg = one_line(f.get("message"), 400).rstrip(".")
-    fix = one_line(f.get("fix"), 400).rstrip(".")
-    return f"{msg[:1].upper() + msg[1:]}{where}. Fix: {fix}."
 
 
 # Tool calls in the browser chat (commit 16e) -----------------------------------------------------------------
@@ -940,6 +879,23 @@ def written(w: Any) -> str:
 
 
 MARK_CHECKED = "Mark as checked"
+UNDO = "Undo"
+
+
+def agent_wrote(who: str) -> str:
+    return f"{who} made the last change to this note. Undo takes back only that change."
+
+
+def about_entry(e: dict[str, Any], name: str, own: bool, line: int = 0) -> str:
+    """What an entry of an agent's window is, for the orchestrator (commit 21c). ``own``: the window is its own."""
+    text = " ".join(e["lines"][line]["text"].split()) if e["lines"] else ""
+    start = one_line(text or f"{e['verb']} {e['rest']}", 120)
+    if e["show"] == "say" and own:
+        whose = "his own message" if e["lines"][line]["cls"] == "you" else "your reply"
+        return f"{whose} that starts “{start}”. If it isn't in this conversation any more, the quote is what he sees of it"
+    where = "your own window" if own else f"{name}'s window"
+    did = one_line(f"{e['verb']} {e['rest']}".strip(), 120)
+    return f"in {where}: {did}: “{start}”. act runs shows how a plan's tasks went"
 
 
 def unchecked(who: str) -> str:

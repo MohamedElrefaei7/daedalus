@@ -75,7 +75,7 @@ HELP = """\
 /context list          saved sets
 /context log           what Claude read in its latest read window: refused reads, then outside the set, with reasons
 /context adopt         offer each path Claude read outside the set for adding to it, one at a time (y/n)
-/context pick <id>     apply a pick from the browser's Context tab (--anyway: past the soft cap)
+/context pick <id>     apply a pick from the bar on the browser's graph (--anyway: past the soft cap)
 /context undo <id>     put the set back exactly as it was before that pick
 /end                   propose a CONTEXT.md log entry for this session, review proposals, exit
 /cost                  calls, tokens, and dollars for this session and today, plus the DeepSeek balance
@@ -615,7 +615,7 @@ def context_(app: App, a: Args) -> None:
         context_log(app)
     elif sub == "adopt":
         context_adopt(app)
-    elif sub == "pick":  # commit 16b: the Context tab's picker, applied (or Apply anyway) through the registry
+    elif sub == "pick":  # commit 16b: the picker, applied (or Apply anyway) through the registry
         ids = [x for x in args if x != "--anyway"]
         if len(ids) != 1:
             raise ValueError("usage: /context pick <id> [--anyway]")
@@ -679,7 +679,7 @@ def show_context(app: App) -> None:
 
 
 def context_log(app: App) -> None:
-    view = panels.reads_view(app.session)  # the panel's Reads tab shows the same groups
+    view = panels.reads_view(app.session)  # Claude's window shows the same groups
     project, w = view["project"], view["window"]
     if w is None:
         app.plain(f"Claude hasn't read anything in {project} through daedalus-mcp yet.")

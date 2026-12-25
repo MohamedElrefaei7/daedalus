@@ -56,7 +56,10 @@
       <details id="brief" hidden><summary>Where the plan stands</summary><p id="brief-text"></p></details>
       <details id="from" hidden><summary></summary><ul></ul></details>
       <div id="log" tabindex="0"></div>
+      <div id="chip" hidden><span id="chip-text"></span><button id="chip-remove" type="button" aria-label="Take the source out">×</button></div>
       <form id="composer" autocomplete="off">
+        <button id="attach" type="button" class="btn" title="Add a file to the project's sources">Add a file</button>
+        <input id="files" type="file" multiple hidden>
         <textarea id="input" rows="1" aria-label="Message the orchestrator" placeholder="Message the orchestrator"></textarea>
         <button id="send" type="submit" class="btn go">Send</button>
       </form>
@@ -72,5 +75,7 @@
   <div id="drawer-unchecked" hidden></div>
   <div id="drawer-body" class="md"></div>
 </aside>
+<div id="drop-hint" hidden>Drop it to add it to the project's sources</div>
+<button id="ask" type="button" class="btn go" hidden>Ask</button>
 </body>
 </html>

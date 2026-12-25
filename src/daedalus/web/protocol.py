@@ -4,13 +4,7 @@ Every event is a dataclass here, and every message, in either direction, is chec
 version, a known type, exactly its fields, each of the right type. A message with another version is refused, and
 the socket is closed.
 
-Server → client: ``hello`` (who's active, the projects, the commands, whether this tab is live or read-only),
-``token``, ``usage``, ``message_done``, ``tool_call``, ``meter``, ``confirm_request``, ``confirm_done``, ``status``,
-``error``, ``notice``, and since commit 14b ``context_changed``, ``reads_changed``, ``plans_changed`` and
-``action_done``, since 16a ``card`` and ``card_done``. Client → server: ``auth``, ``say``, ``command``,
-``confirm_response``, ``cancel``, ``action`` (a panel's button, run as a slash command), since 16a
-``card_response`` (Mohamed's click on an action card), and since 16b ``picker_ask`` (the Context tab's prompt bar,
-answered with ``picker_progress`` and ``picker_done``).
+``SERVER`` and ``CLIENT``, at the end, list every event of each direction; each class says what it's for.
 """
 
 from __future__ import annotations
@@ -55,59 +49,14 @@ class Hello(Message):
 @dataclass(frozen=True)
 class Token(Message):
     TYPE: ClassVar[str] = "token"
-    kind: str  # "content" or "reasoning"
     text: str
-
-
-@dataclass(frozen=True)
-class Usage(Message):
-    """One call's meter, from the same Reading the REPL renders: ``line`` is exactly the REPL's meter line."""
-
-    TYPE: ClassVar[str] = "usage"
-    estimated: bool
-    input_tokens: int
-    cached_tokens: int | None
-    output_tokens: int
-    reasoning_tokens: int
-    call_usd: float
-    line: str
 
 
 @dataclass(frozen=True)
 class MessageDone(Message):
-    """A model reply settled: its HTML, rendered on the server (model text is never live HTML)."""
+    """A model reply settled: the window's own entry has it now, so the streamed copy goes."""
 
     TYPE: ClassVar[str] = "message_done"
-    html: str
-    reasoning_tokens: int
-    id: str = ""  # commit 16e: the server's id for a reply with text, stable across reloads (highlight-to-ask)
-
-
-@dataclass(frozen=True)
-class Said(Message):
-    """What Mohamed said, as the server took it (commit 16e): the chat shows it from here, so a reload or a take-over
-    replays it with the same id. ``text`` is his, shown as text; ``ref`` is the reference chip it carried."""
-
-    TYPE: ClassVar[str] = "said"
-    id: str
-    text: str
-    ref: dict | None = None
-
-
-@dataclass(frozen=True)
-class ToolCall(Message):
-    TYPE: ClassVar[str] = "tool_call"
-    label: str
-    ok: bool
-    detail: str  # the refusal's first line, or a run's state; plain text
-    output: list[str]  # a run's last output lines; plain text
-    # Commit 16e: the chat's line, from app.describe.tool_line: a sentence and its mark (✓ ran, ✗ failed, • ran with
-    # bad news), and the raw arguments and result behind its chevron, collapsed. All plain text, never HTML.
-    text: str = ""
-    mark: str = ""
-    args: str = ""
-    result: str = ""
-    task: str = ""  # commit 18c: the plan task whose agent called it, when several run at once
 
 
 @dataclass(frozen=True)
@@ -204,23 +153,15 @@ class Notice(Message):
 
 @dataclass(frozen=True)
 class ContextChanged(Message):
-    """The project's active set or its saved sets changed (here, in the REPL, or anywhere): refetch /api/context."""
+    """The project's active set or its saved sets changed (here, in the REPL, or anywhere): refetch /api/seen."""
 
     TYPE: ClassVar[str] = "context_changed"
     project: str
 
 
 @dataclass(frozen=True)
-class ReadsChanged(Message):
-    """Claude's read log changed (daedalus-mcp is another process): refetch /api/reads."""
-
-    TYPE: ClassVar[str] = "reads_changed"
-    project: str
-
-
-@dataclass(frozen=True)
 class PlansChanged(Message):
-    """A plan was submitted, revised, approved, rejected or run: refetch /api/plans. ``pending`` is the pending
+    """A plan was submitted, revised, approved, rejected or run: refetch the plans. ``pending`` is the pending
     plans' ids, so the page can badge the ones it hasn't seen."""
 
     TYPE: ClassVar[str] = "plans_changed"
@@ -242,7 +183,7 @@ class ActionDone(Message):
 
 @dataclass(frozen=True)
 class RunsChanged(Message):
-    """A plan run or one of its tasks changed (here, in the REPL, or another terminal): refetch /api/runs."""
+    """A plan run or one of its tasks changed (here, in the REPL, or another terminal): refetch the plans."""
 
     TYPE: ClassVar[str] = "runs_changed"
     project: str
@@ -291,20 +232,9 @@ class CardDone(Message):
 
 
 @dataclass(frozen=True)
-class PickerProgress(Message):
-    """The Context tab's picker at work (commit 16b): one tool call, for the tab's own history, never the chat."""
-
-    TYPE: ClassVar[str] = "picker_progress"
-    id: str
-    label: str
-    ok: bool
-    detail: str
-
-
-@dataclass(frozen=True)
 class PickerDone(Message):
     """A picker request finished: what DeepSeek said (plain text), the pick it made if any, or why it failed. The
-    page refetches /api/picks and /api/context."""
+    page refetches /api/seen."""
 
     TYPE: ClassVar[str] = "picker_done"
     id: str
@@ -383,18 +313,18 @@ class CardResponse(Message):
 
 @dataclass(frozen=True)
 class PickerAsk(Message):
-    """The Context tab's prompt bar: "What should Claude see?" (commit 16b)."""
+    """The bar on the graph: "What should Claude see?" (commit 16b)."""
 
     TYPE: ClassVar[str] = "picker_ask"
     id: str
     text: str
 
 
-SERVER: dict[str, type[Message]] = {c.TYPE: c for c in (Hello, Token, Usage, MessageDone, ToolCall, Meter,
+SERVER: dict[str, type[Message]] = {c.TYPE: c for c in (Hello, Token, MessageDone, Meter,
                                                          ConfirmRequest, ConfirmDone, Status, Error, Notice,
-                                                         ContextChanged, ReadsChanged, PlansChanged, ActionDone,
-                                                         RunsChanged, Card, CardDone, PickerProgress,
-                                                         PickerDone, Said, DraftsWaiting, Activity,
+                                                         ContextChanged, PlansChanged, ActionDone,
+                                                         RunsChanged, Card, CardDone,
+                                                         PickerDone, DraftsWaiting, Activity,
                                                          Agents)}
 CLIENT: dict[str, type[Message]] = {c.TYPE: c for c in (Auth, Say, Command, ConfirmResponse, Cancel, Action,
                                                          CardResponse, PickerAsk, ShowDrafts)}

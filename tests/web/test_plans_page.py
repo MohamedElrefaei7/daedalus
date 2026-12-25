@@ -167,7 +167,7 @@ def test_the_page_reads_only_the_path_of_its_address() -> None:
     from daedalus.web.server import STATIC
 
     for f in (*STATIC.glob("*.js"),):
-        if f.name in ("token.js", "boot.js", "app.js"):  # app.js: /classic's #plans, which opens a tab
+        if f.name in ("token.js", "boot.js"):
             continue
         text = f.read_text()
         for word in ("location.search", "location.hash", "URLSearchParams", "searchParams"):

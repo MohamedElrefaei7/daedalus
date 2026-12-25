@@ -1,6 +1,7 @@
 // The Decisions panel (commit 20.0): everything that waits for Mohamed, one card each, one card open at a time. The
 // orchestrator's window and the plans page show the same component.
 // ★ A card arriving, changing or moving never closes, moves or clears the open one. ★ Everything here is text.
+import { mark } from "./ask.js";
 import { arrange, el } from "./dom.js";
 import { createAnswered, createItems } from "./items.js";
 
@@ -58,6 +59,7 @@ export function createStack({ doc, box, empty, scroller = box }) {
         const c = cards.get(e.id);
         if (c.small.textContent !== e.small) c.small.textContent = e.small;
         if (c.title.textContent !== e.title) c.title.textContent = e.title;
+        mark(c.node, "item", e.id, e.title);
         if (c.holder.firstChild !== e.body) c.holder.replaceChildren(e.body);
       }
       order = entries.filter((e) => !e.last).map((e) => e.id);

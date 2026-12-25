@@ -39,7 +39,7 @@ def ask(ws, text, rid="r1"):
 
 
 def picks(c):
-    return c.get("/api/picks", headers=BEARER).json()
+    return {"picks": [pk.as_dict() for pk in context.picks("alpha")], "soft_cap_tokens": 10}
 
 
 def seeded(w):
@@ -65,22 +65,21 @@ def test_a_pick_applies_at_once_with_its_reasons_and_undo_restores_the_exact_set
     srv = make_server(gworld, fake)
     with client(srv) as c, tab(c) as (ws, _):
         done, seen = ask(ws, "Claude is planning the mathx CLI")
-        view = c.get("/api/context", headers=BEARER).json()
+        why = {e.path: r for e, r in context.reasons("alpha").items()}
+        chosen = {e.path for e in context.active("alpha").entries}
         r = picks(c)
         assert done["ok"] and done["pick"] == r["picks"][0]["id"] and done["text"] == "Done: the CLI and its spec."
         pk = r["picks"][0]
         assert pk["status"] == "applied" and pk["request"] == "Claude is planning the mathx CLI"
         assert [(x["op"], x["path"]) for x in pk["changes"]] == [
             ("add", "src/scratch2/mathx.py"), ("add", "alpha:concepts/mathx-cli-spec.md"), ("remove", "src/top.py")]
-        why = {e["path"]: e["reason"] for e in view["entries"]}
         assert why["src/scratch2/mathx.py"] == "the CLI's code" and why["src/scratch2/__init__.py"] == "the package's init"
-        assert "src/top.py" not in why and why["src/scratch2/util/"] is None
+        assert "src/top.py" not in chosen and "src/scratch2/util/" in chosen and "src/scratch2/util/" not in why
         undone = action(ws, "context_undo", {"id": pk["id"]})
         assert undone["ok"], undone["html"]
     assert context.snapshot("alpha") == before, "Undo restores the exact previous set"
     assert context.get_pick(pk["id"]).status == "undone"
-    assert not [m for m in seen if m["type"] in ("token", "message_done", "tool_call", "card")], "nothing in the chat"
-    assert [m["label"] for m in seen if m["type"] == "picker_progress"] == ["→ where_is", "→ propose_context"]
+    assert not [m for m in seen if m["type"] in ("token", "message_done", "card")], "nothing in the chat"
 
 
 def test_undo_refuses_when_the_set_changed_after_the_pick(gworld, fake) -> None:
@@ -105,8 +104,6 @@ def test_the_picker_cant_add_a_secrets_file(gworld, fake) -> None:
     srv = make_server(gworld, fake)
     with client(srv) as c, tab(c) as (ws, _):
         done, seen = ask(ws, "Claude needs the config")
-    first = [m for m in seen if m["type"] == "picker_progress"][0]
-    assert first["label"] == "→ propose_context" and not first["ok"] and "Nothing was proposed" in first["detail"]
     told = fake.bodies()[1]["messages"][-1]["content"]
     assert "changes[0] (config/.env): " in told and "secrets deny list" in told
     assert "changes[1]" not in told, "only the bad entry is an error"

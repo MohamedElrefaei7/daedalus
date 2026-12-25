@@ -144,6 +144,12 @@ def auth_headers(**extra) -> dict:
     return {"authorization": f"Bearer {TOKEN}", "origin": ORIGIN, **extra}
 
 
+def entries(c, agent: str = "orchestrator") -> list[dict]:
+    """What an agent's window shows: its actions, oldest first, from the server's records."""
+    r = c.get("/api/transcript", params={"agent": agent}, headers={"authorization": f"Bearer {TOKEN}"})
+    return r.json()["entries"]
+
+
 def any_of(msgs: list[dict], kind: str) -> list[dict]:
     return [m for m in msgs if m["type"] == kind]
 

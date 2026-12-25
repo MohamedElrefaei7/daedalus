@@ -23,7 +23,7 @@ from daedalus.terminal.pricing import Usage
 from daedalus.terminal.repl import Repl
 
 
-def test_a_reply_streams_its_tokens_then_settles_as_server_rendered_html(gworld, fake) -> None:
+def test_a_reply_streams_its_words_then_settles(gworld, fake) -> None:
     fake.responses.append(reply_chunks("Hello **there**.", reasoning="Short answer.",
                                        use=usage(prompt_hit=0, prompt_miss=900, completion=40, reasoning=6)))
     srv = make_server(gworld, fake)
@@ -32,55 +32,50 @@ def test_a_reply_streams_its_tokens_then_settles_as_server_rendered_html(gworld,
         say(ws, "hi")
         msgs = idle_after_job(ws)
     tokens = any_of(msgs, "token")
-    assert "".join(t["text"] for t in tokens if t["kind"] == "content") == "Hello **there**."
-    assert "".join(t["text"] for t in tokens if t["kind"] == "reasoning") == "Short answer."
-    (done,) = any_of(msgs, "message_done")
-    assert done["html"] == "<p>Hello <strong>there</strong>.</p>\n"
-    usages = any_of(msgs, "usage")
-    assert usages[0]["estimated"] and not usages[-1]["estimated"] and usages[-1]["output_tokens"] == 40
+    assert "".join(t["text"] for t in tokens) == "Hello **there**.", "the reply as it's written, never its reasoning"
+    assert len(any_of(msgs, "message_done")) == 1
+    meters = any_of(msgs, "meter")
+    assert meters[0]["approx"] and not meters[-1]["approx"] and meters[-1]["output_tokens"] == 40
 
 
-def repl_meter_line(gworld, fake, reply) -> str:
-    """The REPL's meter line for one call, as it prints it."""
+def repl_totals(gworld, fake, reply) -> tuple[int, int, float]:
+    """The REPL's session totals after one call."""
     fake.responses.append(reply)
-    buf = io.StringIO()
     state = gworld.root / "state.json"
     state.write_text(json.dumps({"active": "alpha", "pulled": ["beta"]}))
     r = Repl(load_session(gworld.registry_path, state), Config(), fake.client(),
-             Console(file=buf, width=300, force_terminal=False, color_system=None),
+             Console(file=io.StringIO(), width=300, force_terminal=False, color_system=None),
              registry_path=gworld.registry_path, state_path=state)
     r.ask("hi")
-    return next(line for line in buf.getvalue().splitlines() if "this call" in line)
+    snap = session_snapshot(Config(), r.session_id)
+    return snap.input_tokens, snap.output_tokens, snap.session_usd
 
 
 def test_one_meter_for_both_front_ends(gworld, fake) -> None:
-    """Break 8 target. The browser shows the REPL's own meter: each call's line is exactly the REPL's, and the header
-    is the ledger plus the live call's Reading (meter.session_meter), never a count of its own."""
+    """Break 8 target. The top bar is the ledger plus the live call's Reading (meter.session_meter), the same as the
+    REPL's, never a count of its own."""
     use = usage(prompt_hit=9100, prompt_miss=3380, completion=312, reasoning=180)
-    reply = reply_chunks("The meter is shared.", reasoning="Count nothing twice." * 20, use=use, pieces=6)
-    repl_line = repl_meter_line(gworld, fake, reply)
-    fake.responses.append(reply_chunks("The meter is shared.", reasoning="Count nothing twice." * 20, use=use,
-                                       pieces=6))
+    reply = lambda: reply_chunks("The meter is shared.", reasoning="Count nothing twice." * 20, use=use, pieces=6)  # noqa: E731
+    in_the_repl = repl_totals(gworld, fake, reply())
+    fake.responses.append(reply())
     srv = make_server(gworld, fake)
     with client(srv) as c, tab(c) as (ws, hello):
         assert hello["meter"]["input_tokens"] == 0 and hello["meter"]["output_tokens"] == 0
         say(ws, "hi")
         msgs = idle_after_job(ws)
-    usages, meters = any_of(msgs, "usage"), any_of(msgs, "meter")
-    strip = lambda line: line.split(" this call")[0]  # noqa: E731  (today's total differs: two sessions spent)
-    assert strip(usages[-1]["line"]) == strip(repl_line) == "↑ 12,480 (9,100 cached)   ↓ 312 (reasoning 180)   $0.0" \
-        + repl_line.split("↓ 312 (reasoning 180)   $0.0")[1].split(" this call")[0]
+    meters = any_of(msgs, "meter")
     streaming = [m for m in meters if m["approx"]]
     assert len(streaming) >= 3, "the output counts up while it streams"
-    paired = [(u, m) for u, m in zip(usages, meters) if u["estimated"]]
-    for u, m in paired:
-        assert m["approx"] and m["output_tokens"] == u["output_tokens"] and m["input_tokens"] == 0
-        assert m["text"].startswith(f"↑ 0   ↓ ≈{u['output_tokens']:,}   ")
+    counts = [m["output_tokens"] for m in streaming]
+    assert counts == sorted(counts) and counts[-1] > counts[0]
+    for m in streaming:
+        assert m["input_tokens"] == 0 and m["text"].startswith(f"↑ 0   ↓ ≈{m['output_tokens']:,}   ")
     final = meters[-1]
     snap = session_snapshot(Config(), srv.app.session_id)
     assert not final["approx"] and "≈" not in final["text"]
     assert (final["input_tokens"], final["output_tokens"]) == (snap.input_tokens, snap.output_tokens) == (12480, 312)
     assert final["session_usd"] == snap.session_usd == ledger.totals(session_id=srv.app.session_id).cost_usd
+    assert (final["input_tokens"], final["output_tokens"], final["session_usd"]) == in_the_repl
 
 
 def test_the_cap_is_checked_before_sending_on_the_web_path_too(gworld, fake) -> None:
@@ -128,7 +123,7 @@ def test_a_cancelled_reply_is_still_metered(gworld, fake) -> None:
     with client(srv) as c, tab(c) as (ws, _):
         say(ws, "a long one, please")
         seen: list[dict] = []
-        until(ws, lambda m: m["type"] == "token" and m["kind"] == "content", seen=seen)
+        until(ws, lambda m: m["type"] == "token", seen=seen)
         ws.send_json({"v": 1, "type": "cancel"})
         msgs = idle_after_job(ws, seen)
         say(ws, "again")
@@ -350,21 +345,12 @@ def test_the_user_stylesheet_is_served_after_the_built_in_one(gworld, fake) -> N
     css = gworld.root / "ui.css"
     srv = make_server(gworld, fake, user_css=css)
     with client(srv) as c:
-        page = c.get("/classic").text
-        assert page.index('href="/static/style.css"') < page.index('href="/user.css"')
         page = c.get("/").text  # commit 17b: the workspace, with its colours in one file
         assert page.index('href="/static/colors.css"') < page.index('href="/user.css"')
         assert c.get("/user.css").text == ""
         css.write_text(":root { --accent: #c2410c; }\n")
         r = c.get("/user.css")
         assert r.text == ":root { --accent: #c2410c; }\n" and r.headers["content-type"].startswith("text/css")
-    import re
-
-    builtin = (srv_static := __import__("daedalus.web.server", fromlist=["STATIC"]).STATIC / "style.css").read_text()
-    rules = re.sub(r":root\s*\{[^}]*\}", "", builtin)
-    literal = re.findall(r"#[0-9a-fA-F]{3,8}\b|\brgba?\(|\b\d+px\b|font-family:(?!\s*var\()", rules)
-    assert not literal, f"every colour, font and spacing value in {srv_static.name} is a variable: {literal}"
-    assert "prefers-color-scheme: dark" in builtin and "--mono" in builtin
 
 
 __all__ = ["ORIGIN", "WED_OFF", "render"]

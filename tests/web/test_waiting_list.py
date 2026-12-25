@@ -252,6 +252,9 @@ def test_a_note_is_undone_from_its_agents_window(two) -> None:  # noqa: F811
         assert not refused["ok"] and "has changed since" in refused["html"] and "+His line." in refused["html"]
     (entry,) = window()
     assert entry["undo"] is None and entry["lines"][0]["text"] == "You undid this"
+    from daedalus.app import panels
+
+    assert panels.note(plain(two), "alpha:concepts/cols.md")["undo"] is None, "he changed it since, so Undo can't take it back"
     assert not (two.alpha / "concepts/rows.md").exists() and "His line." in path.read_text()
 
 
@@ -263,6 +266,7 @@ def test_a_note_is_marked_as_checked_from_the_drawer(two) -> None:  # noqa: F811
     with client(make_server(two, FakeDeepSeek(), registry=registry)) as c, tab(c) as (ws, _):
         note = lambda: c.get("/api/note?ref=alpha:concepts/rows.md", headers=BEARER).json()  # noqa: E731
         shown = note()["unchecked"]
+        assert note()["undo"]["text"].startswith("Backend made the last change")
         assert shown["text"] == "Backend wrote or changed this note. You haven't checked it."
         for args in ({"ref": "alpha:concepts/rows.md"}, {"ref": "alpha:concepts/rows.md", "seen": "yes"},
                      {"ref": "--x", "seen": shown["seen"]}):

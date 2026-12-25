@@ -355,11 +355,10 @@ def test_the_page_never_parses_html() -> None:
                           "links only"] if name == "drawer.js" else []), name
 
 
-def test_the_workspace_is_the_front_page_and_the_old_one_is_at_classic(gworld, fake) -> None:
+def test_the_workspace_is_the_front_page(gworld, fake) -> None:
     srv = make_server(gworld, fake)
     with client(srv) as c:
         assert "/static/workspace.js" in c.get("/").text and 'href="/plans"' in c.get("/").text
-        assert "/static/app.js" in c.get("/classic").text
         font = c.get("/static/michroma.woff2")
         assert font.headers["content-type"] == "font/woff2" and font.content[:4] == b"wOF2"
         assert "SIL OPEN FONT LICENSE" in c.get("/static/michroma-ofl.txt").text
@@ -381,7 +380,8 @@ def test_what_the_page_does_goes_through_the_command_layer(gworld, fake) -> None
     assert calls == [("/wt", "new tidy"), ("/vault", "beta")]
     sent = set(re.findall(r'send\(\{ type: "(\w+)"', "".join(
         (srv_mod.STATIC / name).read_text() for name in ("workspace.js", "questions.js"))))
-    assert sent == {"command", "say", "cancel", "confirm_response", "show_drafts", "action",
+    assert (srv_mod.STATIC / "workspace.js").read_text().count("send({ ...sayMessage(text, composer.ref), to: log.agent() })") == 1
+    assert sent == {"command", "cancel", "confirm_response", "show_drafts", "action",
                     "picker_ask"}, "a new way to act needs a test here"  # 16b's bar: test_seen, test_picker
 
 

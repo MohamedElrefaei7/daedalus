@@ -1187,7 +1187,7 @@ def completions(session: Session) -> list[str]:
     return sorted(out)
 
 
-# Picks (commit 16b): DeepSeek's proposed change to the set, from the Context tab's prompt bar -----------------
+# Picks (commit 16b): DeepSeek's proposed change to the set, from the bar on the graph -----------------
 
 MAX_REASON = 300
 MAX_CHANGES = 100
