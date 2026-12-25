@@ -53,6 +53,20 @@ def collected(wt: Path, argv=("pytest", "--collect-only", "-q")) -> RunResult:
     return RunResult(0 if ids else 5, "\n".join(ids) + f"\n\n{len(ids)} tests collected in 0.01s\n", "", 0.2, False)
 
 
+def fake_ruff(wt: Path, argv: list[str], runner) -> RunResult:
+    """What ruff would say, from the files as they are: `import os` is F401 unless the line, or ruff.toml, says otherwise."""
+    files = argv[argv.index("--output-format=concise") + 1:]
+    runner.lint_calls.append((files, wt))
+    if (wt / "ruff.toml").is_file() and "broken" in (wt / "ruff.toml").read_text():
+        return RunResult(2, "", "ruff failed\n  Cause: Failed to parse ruff.toml\n", 0.1, False)
+    off = (wt / "ruff.toml").is_file() and "F401" in (wt / "ruff.toml").read_text()
+    out = [f"{f}:{n}:8: F401 [*] `os` imported but unused" for f in files if (wt / f).is_file()
+           for n, line in enumerate((wt / f).read_text().splitlines(), 1)
+           if line.startswith("import os") and "noqa" not in line and not off]
+    return RunResult(1 if out else 0, "\n".join([*out, f"Found {len(out)} errors." if out else "All checks passed!"]) + "\n", "",
+                     0.1, False)
+
+
 class Runner:
     """Answers each sandboxed check with the next scripted result; records what was run, and where.
 
@@ -63,7 +77,7 @@ class Runner:
 
     def __init__(self, *results: RunResult, collects: list[RunResult] | None = None, cf=None,
                  failing: tuple[str, ...] = ("tests/test_x.py::test_x", "tests/test_new.py::test_new")) -> None:
-        self.failing = failing
+        self.failing, self.lint_calls = failing, []
         self.results, self.calls = list(results), []
         self.collects, self.collect_calls = list(collects or []), []
         self.cf, self.cf_calls = cf, []  # /run's counterfactual runs (a cf-* worktree); red unless scripted
@@ -72,6 +86,8 @@ class Runner:
         if Path(wt).name.startswith("cf-"):
             self.cf_calls.append((list(argv), Path(wt)))
             return self.cf(Path(wt)) if self.cf else RunResult(1, "F\n1 failed in 0.01s\n", "", 0.1, False)
+        if argv[0] == "ruff" and argv[:2] == ["ruff", "check"] and "--output-format=concise" in argv:
+            return fake_ruff(Path(wt), argv, self)
         if "--collect-only" in argv:
             self.collect_calls.append(list(argv))
             return self.collects.pop(0) if self.collects else collected(Path(wt), argv)

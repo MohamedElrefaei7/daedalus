@@ -100,7 +100,37 @@ def plan_title(session: Session, run: planruns.PlanRun) -> str:
         return f"{run.slug}-v{run.version}"  # its note is gone; the run isn't
 
 
+def _fix(session: Session, state: dict[str, Any], names: dict[str, str]) -> dict[str, Any]:
+    """An agent's finished fix (commit 21a)."""
+    from daedalus.terminal import closing, fixes
+
+    again = [describe.MERGE_AGAIN] if closing.main_moved(session, fixes.as_merge(state)) else []
+    code = [g for g in state["given"] if not g["vault"]]
+    return {"heading": describe.fix_title(names.get(state["agent"], state["agent"]), len(code)), "source": state["wt_slug"], "options": [],
+            "field": False, "facts": again + fixes.facts(session, state), "buttons": [_button("Merge", "wt_merge", slug=state["wt_slug"])]}
+
+
+found_lint: dict[str, Any] = {}  # app.errors.Sorted by project: the last look, which the workspace keeps fresh
+
+
+def _lint(session: Session, i: Item, names: dict[str, str]) -> dict[str, Any]:
+    """★ What only he may change, each with the fix lint suggests. No button: the fix is his, in Obsidian."""
+    mine = found_lint[session.active].mohamed
+    return {"heading": describe.lint_item_heading(len(mine)), "source": describe.LINT_ITEM_SOURCE, "options": [], "field": False,
+            "facts": [e.text for e in mine], "buttons": []}
+
+
+def lint_found(session: Session, found: Any) -> None:
+    """A new look at the lint errors: his item is there exactly while something only he can fix is wrong."""
+    found_lint[session.active] = found
+    items.standing(session.active, items.LINT, bool(found.mohamed))
+
+
 def _merge(session: Session, i: Item, names: dict[str, str]) -> dict[str, Any]:
+    from daedalus.terminal import fixes
+
+    if (state := fixes.of_item(i.ref)) is not None:
+        return _fix(session, state, names)
     run = planruns.get(i.ref)
     written = [w.rel_path for w in freenotes.in_plan(run.id) if not w.undone_at]
     answered = len(messages.without_mohamed(session.active, plan_run=run.id))
@@ -114,7 +144,7 @@ def _merge(session: Session, i: Item, names: dict[str, str]) -> dict[str, Any]:
             "buttons": [_button("Merge", "wt_merge", slug=run.wt_slug)]}
 
 
-VIEWS = {items.DECISION: _decision, items.PRACTICE: _practice, items.MERGE: _merge}
+VIEWS = {items.DECISION: _decision, items.PRACTICE: _practice, items.MERGE: _merge, items.LINT: _lint}
 
 
 def _checkin(i: Item, prompts: dict[str, Any]) -> dict[str, Any]:
@@ -131,8 +161,16 @@ def sync(session: Session) -> None:
     for r in runs.values():
         if mergeable(r):
             items.add(session.active, items.MERGE, r.id, r.id)
+    from daedalus.terminal import fixes
+
+    for state in fixes.all_open(session.active):
+        if fixes.mergeable(session, state):
+            items.add(session.active, items.MERGE, state["run_id"])
     for i in items.waiting(session.active):
-        if i.kind == items.MERGE and not ((r := runs.get(i.ref)) and mergeable(r)):
+        if i.kind == items.MERGE and (state := fixes.of_item(i.ref)) is not None:
+            if not fixes.mergeable(session, state):
+                items.settle(i.id)
+        elif i.kind == items.MERGE and not ((r := runs.get(i.ref)) and mergeable(r)):
             items.settle(i.id, "done" if r is not None and r.closed else "gone")
         elif i.kind == items.PRACTICE:
             p = queue.get(i.ref)
@@ -157,7 +195,7 @@ def view(session: Session, i: Item, names: dict[str, str], prompts: dict[str, An
     v = _checkin(i, prompts) if i.kind == items.CHECKIN else VIEWS[i.kind](session, i, names)
     short, more = describe.short_facts(v["facts"], v.pop("whole", 0))
     return {"id": i.id, "kind": i.kind, "plan": _plan_ref(i.plan_run), "plan_text": describe.OPEN_PLAN, "label": describe.KIND_LABELS[i.kind], "summary": i.summary or "",
-            "summary_note": "" if i.summary else describe.SUMMARY_NONE if late else describe.SUMMARY_WRITING,
+            "summary_note": "" if i.summary or i.kind == items.LINT else describe.SUMMARY_NONE if late else describe.SUMMARY_WRITING,
             **v, "short": short, "more": more}
 
 
@@ -170,7 +208,7 @@ def listed(session: Session, prompts: dict[str, Any] | None = None) -> list[dict
     sync(session)
     names, prompts = _names(session), prompts or {}
     return [view(session, i, names, prompts) for i in items.waiting(session.active)
-            if i.kind != items.CHECKIN or i.ref in prompts]
+            if (i.kind != items.CHECKIN or i.ref in prompts) and (i.kind != items.LINT or session.active in found_lint)]
 
 
 def _basis_ref(session: Session, basis: str, kind: str | None) -> str | None:

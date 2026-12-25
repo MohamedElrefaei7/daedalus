@@ -158,6 +158,8 @@ def authorize(path: str | os.PathLike[str], op: Op, session: Session) -> Authori
         may = ", ".join(session.writes) or "none"
         raise PolicyError(6, real, f"{rel} isn't yours to change here; the files you may change: {may}")
 
+    if op is Op.WRITE_NOTE and session.notes is not None and rel not in session.notes:
+        raise PolicyError(5, real, f"a fix changes only the notes with the errors it was given: {', '.join(session.notes) or 'none'}")
     if op is Op.WRITE_NOTE and session.deny_secrets:  # ★ Claude proposes; it never writes
         raise PolicyError(5, real, "Claude writes no notes: draft it with propose_note, and Mohamed approves it")
     if op is Op.READ and session.deny_secrets:

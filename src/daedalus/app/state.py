@@ -19,11 +19,12 @@ from daedalus.core.apply import apply, diff, is_plan_proposal, reject
 from daedalus.core.policy import PolicyError
 from daedalus.core.session import Session
 from daedalus.core.state import set_active
+from daedalus.sandbox import runner as sandbox_runner
 from daedalus.sandbox import venv as venvs
 from daedalus.sandbox.errors import SandboxError
-from daedalus.sandbox.exec import spawn
+from daedalus.sandbox.exec import spawn, stop_asked
 from daedalus.terminal import loop as goal_loop
-from daedalus.terminal import asking, closing, obsidian, planrun, prompts
+from daedalus.terminal import asking, closing, fixes, linting, obsidian, planrun, prompts
 from daedalus.terminal.agent import Agent
 from daedalus.terminal.config import Config
 from daedalus.terminal.deepseek import DeepSeek, DeepSeekError
@@ -368,6 +369,8 @@ class App:
             return
         for line in roles.missing(self.session):
             self.say(f"⚠ {line}, so agents work without it.", "yellow")
+        if why := linting.missing(self.session):
+            self.say(f"⚠ {why}, so the plan can't run until it is.", "yellow")
 
     def run_plan(self, plan_ref: str) -> None:
         if self.coding is not None:
@@ -384,6 +387,23 @@ class App:
             self.carried_proposals += runner.proposals
         self.coded.append(f"Plan run {done.id} ({done.slug} v{done.version}, {done.branch}): {done.status}"
                           + (f" ({done.stop_reason})" if done.stop_reason else "") + ".")
+
+    def run_fix(self, who: str) -> None:
+        """/fix <agent>: its own lint errors, as they are now."""
+        from . import errors
+
+        if self.coding is not None:
+            raise ValueError("leave coder mode (/code off) before starting a fix")
+        found = errors.look(self.session, self.runner or sandbox_runner.run)
+        lo = goal_loop.Loop(self.session, self.ds, self.cfg, self.session_id, LoopView(self), meter=self.agent.meter, runner=self.runner)
+        if self.orchestrator is not None:
+            lo.orchestrate = lambda m: self.orchestrator.settle(m, stop_asked)
+        try:
+            done = fixes.run(lo, self.session, who, found.of(who))
+        finally:
+            self.carried_proposals += lo.proposals
+        self.say(describe.fix_said(done["status"], done["done"], done.get("stop_reason"),
+                                   fixes.mergeable(self.session, done)), "bold")
 
     def others_working(self) -> bool:
         """Whether a plan's task is running now, beside any that waits for an answer (commit 18c)."""
@@ -409,6 +429,14 @@ class App:
             if answer != "y":
                 self.plain(f"not merged; agent/{slug} and the run are as they were.")
                 return
+        fix = fixes.state_of(project, slug) if run is None else None
+        if fix is not None:
+            if not fixes.mergeable(self.session, fix):
+                raise worktree.WorktreeError(f"{slug} isn't a finished fix; /wt diff {slug} shows what's in it")
+            sha = closing.merge(self.session, fixes.as_merge(fix), self.runner, self.plain)
+            self.plain(f"merged agent/{slug} into {self.session.active_repo} as {sha[:7]} (--no-ff)")
+            worktree.drop(self.session.registry, project, slug)  # all of it is in main now
+            return
         if run is None:
             sha = worktree.merge(self.session.registry, project, slug)
         else:
@@ -449,7 +477,10 @@ class App:
         self.agent = Agent(self.session, self.ds, self.cfg, self.session_id, meter=self.agent.meter, profile="coder",
                            role=role, place=messages.Place(self.session.active, role.slug,
                                                            f"code-{rec.slug}-{self.session_id}", 0,
-                                                           origin=f"[[agents/{role.slug}]]"))
+                                                           origin=f"[[agents/{role.slug}]]"),
+                           lint=lambda: linting.said(linting.check(
+                               self.session, Path(rec.path), rec.base, self.runner or sandbox_runner.run, files=role.owns,
+                               run_id=f"code-{rec.slug}-{self.session_id}").as_dict()))
         self.attached = None
         self.coding = rec
 

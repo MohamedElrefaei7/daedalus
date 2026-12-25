@@ -198,16 +198,6 @@ def run(ctx: Context, only: set[str] | None = None) -> list[Finding]:
     return sorted(out, key=lambda f: (SEVERITIES.index(f.severity), f.vault, f.path, f.line or 0, f.check))
 
 
-def about_code(registry: Registry, project: str) -> list[tuple[str, tuple[str, ...]]]:
-    """Each finding in ``project`` as (severity, the checkout paths it's about): the path a ``code:`` finding names,
-    or every path its note's ``code:`` lists. A finding in a note that describes no code is about none."""
-    ctx = context(registry, [project])
-    paths: dict[tuple[str, str], list[str]] = {}
-    for d, _v, _raw, parts in _code_links(ctx):
-        paths.setdefault((d.vault, d.rel), []).append("/".join(parts))
-    return [(f.severity, (f.code,) if f.code else tuple(paths.get((f.vault, f.path), ()))) for f in run(ctx)]
-
-
 def lint(registry: Registry, project: str | None, *, everything: bool = False) -> list[Finding]:
     """The findings for ``project`` (its vault, the shared vault, its checkout), or with ``everything`` for every
     registered project and the shared vault."""

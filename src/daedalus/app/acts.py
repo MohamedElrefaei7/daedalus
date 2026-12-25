@@ -516,6 +516,37 @@ def _f_goal(a: dict[str, Any], app: "App") -> list[str]:
     return [worst_case_line(budget, app, "the goal's budget_usd, spent in full")]
 
 
+def _fix_errors(a: dict[str, Any], app: "App") -> list[Any]:
+    from daedalus.sandbox import runner
+    from daedalus.terminal import fixes
+
+    from . import errors
+
+    try:
+        found = errors.look(app.session, app.runner or runner.run).of(a["agent"])
+        fixes.check_can_start(app.session, a["agent"], found)
+    except fixes.FixError as e:
+        raise ActRefused(str(e)) from None
+    return found
+
+
+def _d_fix(a: dict[str, Any], app: "App") -> str:
+    return describe.fix_heading(a["agent"], len(_fix_errors(a, app)))
+
+
+def _f_fix(a: dict[str, Any], app: "App") -> list[str]:
+    from daedalus.terminal import fixes
+
+    given = fixes.choose(_fix_errors(a, app))
+    return [e.text for e in given] + [worst_case_line(fixes.BUDGET_USD, app, "a fix's whole budget")]
+
+
+def _bind_fix(a: dict[str, Any], app: "App") -> Any:
+    from . import errors
+
+    return errors.digest(_fix_errors(a, app))
+
+
 def _d_goal_resume(a: dict[str, Any], app: "App") -> str:
     g = f" with the guidance \"{a['guidance']}\"" if a.get("guidance") else ""
     return f"Resume the latest paused or stopped goal run{g}, spending real money."
@@ -668,6 +699,8 @@ _act(Act("goal_run", ("/goal",), "card", "Have an agent (backend, if you don't s
          _obj({"note": _NOTE, "agent": _SLUG}, ("note",)),
          lambda a: f"/goal {a['note']}" + (f" {a['agent']}" if a.get("agent") else ""), _d_goal, _f_goal, _bind_note("note"),
          live=True))
+_act(Act("fix", ("/fix",), "card", "Have an agent fix the lint errors in the files it owns and the notes it wrote. Spends at most "
+         "$0.05.", _obj({"agent": _SLUG}, ("agent",)), lambda a: f"/fix {a['agent']}", _d_fix, _f_fix, _bind_fix, live=True))
 _act(Act("goal_resume", ("/goal",), "card", "Resume the latest paused or stopped goal run. Spends money.",
          _obj({"guidance": _LINE}), lambda a: "/goal resume" + (f" {a['guidance']}" if a.get("guidance") else ""),
          _d_goal_resume, _f_goal_resume,

@@ -65,6 +65,7 @@ class Goal:
     red: bool = False  # a plan's red task: done when its test fails, for the right reason
     files: tuple[str, ...] | None = None  # the only files it may write; None: whatever its role owns
     after: tuple[str, ...] = ()  # the tasks it waits for
+    asks: str = ""  # a plan task's own words, the only place it can ask for a lint suppression by name
 
     @property
     def is_pytest(self) -> bool:
@@ -556,7 +557,8 @@ def load_plan_task(session: Session, change_id: str, task_id: str) -> Goal:
         raise GoalError(f"{ref}: done_when is empty")
     return Goal(ref, f"plan-{slug}-v{n}-{task_id}", note, task_text(slug, n, fm, t, note.body), argv,
                 int(t["max_iterations"]), float(t["budget_usd"]), PLAN_CHECKIN_EVERY, protected,
-                t["agent"], red, tuple(t["files"]), tuple(t["after"]))
+                t["agent"], red, tuple(t["files"]), tuple(t["after"]),
+                "\n".join(str(t[k]) for k in ("summary", "red_test_note") if t.get(k)))
 
 
 def task_text(slug: str, n: int, fm: dict, t: dict, body: str) -> str:

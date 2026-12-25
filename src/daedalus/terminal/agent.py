@@ -138,6 +138,7 @@ PARAMETERS: dict[str, dict[str, Any]] = {
         "argv": {"type": "array", "items": _STR, "minItems": 1,
                  "description": "the command as a list, e.g. [\"pytest\", \"-q\"]"},
     }, "required": ["argv"]},
+    "lint": {"type": "object", "properties": {}},
     "report_already_satisfied": {"type": "object", "properties": {
         "evidence": {**_STR, "description": "what you read and ran that shows the goal already holds, one paragraph"},
     }, "required": ["evidence"]},
@@ -202,12 +203,15 @@ class Actor(Protocol):
 
 def call_tool(session: Session, name: str, args: dict[str, Any],
               edit_log: tools.EditLog | None = None, claims: bool = False, profile: str = "chat",
-              place: messages.Place | None = None) -> dict[str, Any]:
+              place: messages.Place | None = None, lint: Callable[[], str] | None = None) -> dict[str, Any]:
     """Run one tool. source is fixed here; the model can't pass it (the schemas refuse extras). The browser's
     profile (``ui``) gets the browser's wording for where Mohamed approves (``toolset.QUEUED``)."""
     client = "browser" if profile in ("ui", "event") else "terminal"
     if name == "report_already_satisfied":
         return toolset.report_already_satisfied(session, args["evidence"], allowed=claims)
+    if name == "lint":  # what the loop runs after the try, on the same files
+        with activity.action(session, "lint"):
+            return {"lint": lint() if lint is not None else "There's nothing to lint here."}
     if name in ("ask", "tell", "write_note", "edit_note"):
         return getattr(toolset, name)(session, place, **args)
     if name == "reply":
@@ -250,7 +254,7 @@ class ToolOutcome:
 
 def run_tool(session: Session, name: str, raw_args: str, profile: str = "chat",
              edit_log: tools.EditLog | None = None, claims: bool = False,
-             place: messages.Place | None = None) -> ToolOutcome:
+             place: messages.Place | None = None, lint: Callable[[], str] | None = None) -> ToolOutcome:
     """Execute one model tool call; every failure becomes a tool result, never an exception."""
     names = PROFILES[profile]
     if name not in names:
@@ -273,7 +277,7 @@ def run_tool(session: Session, name: str, raw_args: str, profile: str = "chat",
             parts.append(f"missing {', '.join(missing)}")
         return ToolOutcome(name, args, False, f"{name}: {'; '.join(parts)}. Allowed: {', '.join(sorted(allowed))}.")
     try:
-        result = call_tool(session, name, args, edit_log, claims, profile, place)
+        result = call_tool(session, name, args, edit_log, claims, profile, place, lint)
     except Exception as e:
         text = toolset.error_text(e)
         if text is None:
@@ -335,7 +339,8 @@ class Agent:
     def __init__(self, session: Session, ds: DeepSeek, cfg: Config, session_id: str,
                  meter: Meter | None = None, profile: str = "chat", run_id: str | None = None,
                  run_cap: float | None = None, claims: bool = False, actor: Actor | None = None,
-                 role: roles.Role | None = None, place: messages.Place | None = None) -> None:
+                 role: roles.Role | None = None, place: messages.Place | None = None,
+                 lint: Callable[[], str] | None = None) -> None:
         if profile not in PROFILES:
             raise ValueError(f"unknown agent profile {profile!r}")
         if (profile in ACTOR_PROFILES) != (actor is not None):
@@ -349,6 +354,7 @@ class Agent:
         self.meter = meter or Meter()
         self.profile = profile
         self.run_id, self.run_cap = run_id, run_cap  # a goal run's tag and budget, checked before every call
+        self.lint = lint  # what the lint tool runs: this work's changes, against its start
         self.claims = claims  # report_already_satisfied works only in a plan task's run
         self.actor = actor
         self.tools = TOOLSETS[profile] + (actor.specs() if actor is not None else [])
@@ -425,7 +431,7 @@ class Agent:
                             outcome = self.actor.run(call.name, call.arguments)
                         else:
                             outcome = run_tool(self.session, call.name, call.arguments, self.profile, self.edit_log,
-                                               self.claims, self.place)
+                                               self.claims, self.place, self.lint)
                     for_model = getattr(self.actor, "for_model", None)
                     if for_model is not None:
                         outcome.text = for_model(outcome.text)

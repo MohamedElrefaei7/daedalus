@@ -1031,6 +1031,13 @@ A plan's tasks run at the same time, each agent in its own copy of the plan's br
 - **What the orchestrator really cost** (the ledger, commit 19's live run `1man8hk9f0ghes`, the only one there is): the orchestrator 7 calls, 55,293 tokens in and 1,341 out, $0.0024; the one worker, tests, 6 calls, 73,503 in and 1,565 out, $0.0040; answering calls, none. Nothing has run on commit 20.
 - **"Answered without you" is empty.** In the live runs one question was asked, tests' about an empty list, and the orchestrator brought it to Mohamed. So nothing there shows yet whether it answers what it shouldn't.
 
+### 2026-12-25 — Commit 21a: agents fix their own lint
+
+- **During a task:** lint runs on what a try changed, and a new error means not done. A project names its linter in `daedalus.toml` (`lint = "ruff check"`). Agents get a `lint` tool (nineteen tools now) that uses up no try. Silencing the linter, or changing its settings, is a new error itself.
+- **Fix:** an idle agent's card lists the errors in its own files, with Fix. A fix gets 2 tries and $0.05, in its own copy. Code comes back as a merge item; notes are fixed in place. What only Mohamed may change is one item in Decisions, and what nobody owns is on the orchestrator's card (`app/errors.py`, `terminal/fixes.py`; queue schema v15).
+- **Tried for real:** ruff 0.17 in the real sandbox, on a throwaway project: an unused import found, given to backend, fixed (a scripted model), every guard held. The live sandbox tests don't cover it, because scratch2's environment has no ruff.
+- **Decided here:** only ruff, flake8, pylint and mypy can be named, since their output has to be read (pyright downloads its own runtime, so it can't run in the sandbox; its comments and settings are guarded all the same). Any settings change counts, looser or not, so nobody has to judge which. A file with uncommitted changes isn't looked at for Fix, because a fix starts from what's committed.
+
 ## Key decisions
 
 - ★ **Agents write working notes without a click; what decides, accepts or merges stays Mohamed's** (commit 19c). A free write takes every step an approved one does, is marked unchecked, and can be undone.
@@ -1213,13 +1220,11 @@ A plan's tasks run at the same time, each agent in its own copy of the plan's br
 
 The overhaul (commit 17.0; direction in CLAUDE.md, "Where Daedalus is going"), in this order:
 
-1. **21:** lint fixed by the agents themselves; context chosen from the graph; uploads and highlight-to-ask on the new page; the old page removed.
+1. **21:** context chosen from the graph; uploads and highlight-to-ask on the new page; the old page removed.
 2. **22:** a real project, start to finish.
 3. **Later:** a frontend agent, which needs JavaScript support in the sandbox and in the "done" checks. Also a better graph layout, and possibly agents that move.
 
 ### Carried over
-
-Lint fix proposals, with a source of their own (lint finds; today Mohamed fixes by hand in Obsidian).
 
 Use the active context set in DeepSeek chat (commit 13 left the DeepSeek prompt alone: a set block would move the cache boundary).
 

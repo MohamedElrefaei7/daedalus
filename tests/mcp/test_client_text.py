@@ -30,7 +30,7 @@ from daedalus.terminal.repl import COMMANDS  # noqa: E402
 
 AGENT_ONLY = set().union(*agent.PROFILES.values())  # chat, coder, and the browser's ui (act)
 ALL_TOOLS = set(toolset.MCP_NAMES) | AGENT_ONLY
-WORDY = {"run", "ask", "tell", "reply", "answer", "escalate", "brief"}  # tool names that are also words
+WORDY = {"run", "ask", "tell", "reply", "answer", "escalate", "brief", "lint"}  # tool names that are also words
 
 
 def named_tools(text: str) -> set[str]:

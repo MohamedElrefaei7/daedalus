@@ -43,7 +43,7 @@ from .errors import (  # re-exported: callers import these from daedalus.core.qu
 
 STATE_ROOT = Path("~/.local/state/daedalus").expanduser()
 MAX_CONTENT_BYTES = 256 * 1024
-SCHEMA_VERSION = 14
+SCHEMA_VERSION = 15
 
 KINDS = ("create", "edit")
 STATUSES = ("pending", "applying", "applied", "rejected", "stale", "failed", "superseded")
@@ -70,7 +70,7 @@ PICK_STATUSES = ("proposed", "over_cap", "applied", "undone")
 MESSAGE_KINDS = ("ask", "tell")
 MESSAGE_STATUSES = ("open", "passed", "waiting", "answered", "closed", "sent")
 BASIS_KINDS = ("plan", "decision", "practice", "fact")
-ITEM_KINDS = ("decision", "practice", "merge", "checkin")  # what waits for Mohamed (core.items)
+ITEM_KINDS = ("decision", "practice", "merge", "checkin", "lint")  # what waits for Mohamed (core.items)
 ITEM_STATUSES = ("open", "done", "gone")
 
 

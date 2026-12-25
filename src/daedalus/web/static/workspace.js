@@ -8,6 +8,7 @@ import { controls } from "./session.js";
 import { titleWithBadge } from "./runs.js";
 import { createQuestions } from "./questions.js";
 import { initDrawer } from "./drawer.js";
+import { createAgentCard } from "./agentcard.js";
 import { createFeed } from "./feed.js";
 import { createGraph, symbol } from "./graph.js";
 import { createLog } from "./windows.js";
@@ -41,10 +42,12 @@ let adding = null; // the agent being added: {id, said}
 const cards = new Map(); // unanswered action cards, by id
 const asked = new Map(); // an action's id -> the item it was for, so what the server says about it goes on that card
 let acts = 0;
+const fixing = new Map(); // a Fix's action id -> its agent, so what came of it goes on that card
 function act(name, args, item) {
   if (!can().live) return;
   const id = `w${acts += 1}-${Date.now()}`;
   if (item) asked.set(id, item);
+  if (name === "fix") fixing.set(id, args.agent);
   send({ type: "action", id, name, args });
 }
 const confirm = (id, answer) => { if (can().live) send({ type: "confirm_response", id, answer }); };
@@ -241,21 +244,13 @@ function showAgents(m) {
   if (was !== agents.map((a) => a.slug).join()) {
     agentCards.clear();
     $("cards").replaceChildren(...agents.map((a) => {
-      const box = el("button", "agent");
-      box.type = "button";
-      const parts = { name: el("b"), specialty: el("span", "dim"), doing: el("span", "doing"), state: el("span"), lint: el("span", "dim") };
-      box.append(...Object.values(parts));
-      box.addEventListener("click", () => openWindow(a.slug));
-      agentCards.set(a.slug, parts);
-      return box;
+      const card = createAgentCard(document, { open: () => openWindow(a.slug), fix: () => can().actions && act("fix", { agent: a.slug }) });
+      card.setEnabled(can().actions);
+      agentCards.set(a.slug, card);
+      return card.box;
     }));
   }
-  for (const a of agents) {
-    const c = agentCards.get(a.slug);
-    for (const k of ["name", "specialty", "doing", "state", "lint"]) c[k].textContent = a[k];
-    c.doing.title = a.doing;
-    c.state.className = a.tone;
-  }
+  for (const a of agents) agentCards.get(a.slug).update(a);
   waits = m;
   $("nav-plans").textContent = m.plans_waiting ? `Plans (${m.plans_waiting})` : "Plans";
   showDecisions();
@@ -411,6 +406,7 @@ function setEnabled() {
     }
   }
   questions.setEnabled(c.live);
+  for (const a of agentCards.values()) a.setEnabled(c.actions);
   plans.setEnabled(c);
   places.setEnabled(c.live); // an agent may be waiting, so these don't wait for the plan
 }
@@ -545,7 +541,10 @@ const handlers = {
   },
   action_done: (m) => {
     if (adding && adding.id === m.id) adding.said.textContent = textOf(m.html);
-    else if (m.id === "checked") {
+    else if (fixing.has(m.id)) {
+      if (!m.ok) agentCards.get(fixing.get(m.id))?.say(textOf(m.html));
+      fixing.delete(m.id);
+    } else if (m.id === "checked") {
       if (!m.ok) aside(textOf(m.html));
       openNote.again();
       log.refresh();

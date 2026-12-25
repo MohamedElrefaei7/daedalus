@@ -1,0 +1,67 @@
+// An agent's card (commit 17b), with its lint errors and Fix (commit 21a). ★ Everything on it is text, and Fix is a real
+// click: nothing else starts one.
+export function createAgentCard(doc, { open, fix }) {
+  const el = (tag, cls = "", text = "") => {
+    const e = doc.createElement(tag);
+    e.className = cls;
+    e.textContent = text;
+    return e;
+  };
+  const box = el("div", "agent");
+  const main = el("button", "agent-open");
+  main.type = "button";
+  const parts = { name: el("b"), specialty: el("span", "dim"), doing: el("span", "doing"), state: el("span") };
+  main.append(...Object.values(parts));
+  main.addEventListener("click", () => open());
+  const row = el("div", "lint");
+  const count = el("button", "dim lint-count");
+  count.type = "button";
+  const press = el("button", "btn");
+  press.type = "button";
+  const list = el("ul", "lint-list");
+  const said = el("div", "dim lint-said");
+  row.append(count, press);
+  box.append(main, row, list, said);
+  let shown = false; // his choice: a new look never opens or closes it
+  let lines = "";
+  let live = true;
+  const show = () => {
+    list.hidden = !shown || !lines;
+    count.setAttribute("aria-expanded", String(!list.hidden));
+  };
+  count.addEventListener("click", () => {
+    shown = !shown;
+    show();
+  });
+  press.addEventListener("click", (e) => {
+    if (!e.isTrusted || press.disabled) return;
+    said.textContent = "";
+    fix();
+  });
+  const allow = () => { press.disabled = !live; };
+  return {
+    box,
+    update(a) {
+      for (const k of Object.keys(parts)) parts[k].textContent = a[k];
+      parts.doing.title = a.doing;
+      parts.state.className = a.tone;
+      count.textContent = a.lint.text;
+      count.disabled = !a.lint.lines.length;
+      row.hidden = !a.lint.text;
+      press.textContent = a.lint.fix;
+      press.hidden = !a.lint.fix;
+      const now = a.lint.lines.join("\n");
+      if (now !== lines) {
+        lines = now;
+        list.replaceChildren(...a.lint.lines.map((l) => el("li", "", l)));
+      }
+      show();
+      allow();
+    },
+    say(text) { said.textContent = text; },
+    setEnabled(yes) {
+      live = yes;
+      allow();
+    },
+  };
+}

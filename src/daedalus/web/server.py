@@ -59,15 +59,16 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from python_multipart.multipart import MultipartParser, parse_options_header
 
 from daedalus import secrets
-from daedalus.app import acts, commands, describe, frontend, panels, picker, planpage, refs, startup, waiting, workspace
+from daedalus.app import acts, commands, describe, errors, frontend, panels, picker, planpage, refs, startup, waiting, workspace
 from daedalus.app.orchestrator import Orchestrator
 from daedalus.app.state import App
 from daedalus.core import activity, context, items, lint, planruns, playbook, plans, queue, roles, worktree
 from daedalus.core.ingest import MAX_INPUT_BYTES
 from daedalus.core.registry import SHARED_NAME, RegistryError, load_registry
 from daedalus.core.state import StateError, load_session, set_active
+from daedalus.sandbox import runner as sandbox_runner
 from daedalus.sandbox.exec import stopping
-from daedalus.terminal import closing, ledger, obsidian, planrun
+from daedalus.terminal import closing, fixes, ledger, obsidian, planrun
 from daedalus.terminal.agent import Agent, Events, ToolOutcome, tool_label
 from daedalus.terminal.deepseek import DeepSeekError
 from daedalus.terminal.ledger import CapExceeded
@@ -503,7 +504,7 @@ class Server:
         # Commit 17b: the workspace's cards, sent to every tab when they change, once a workspace page has opened
         self.workspace = False
         self.cards_sent: dict[WebSocket, dict] = {}
-        self.lint_found: list[tuple[str, tuple[str, ...]]] | None = None  # lint.about_code; None: not looked yet
+        self.lint_found: errors.Sorted | None = None  # None: not looked yet
         self.lint_project: str | None = None
         self.lint_due = False
         self.lint_at = 0.0
@@ -920,12 +921,13 @@ class Server:
                     await ws.send_json(msg)
 
     def lint_now(self) -> None:
-        """The cards' lint line: each agent's own findings, looked at again after something was written."""
-        project = self.app.session.active
+        """Whose lint errors are whose, looked at again after something was written (commit 21a). ★ It only looks."""
+        session = self.app.session
         try:
             with activity.mohamed():  # the card asked, not an agent
-                self.lint_found = lint.about_code(self.app.session.registry, project)
-            self.lint_project = project
+                found = errors.look(session, self.app.runner or sandbox_runner.run)
+                waiting.lint_found(session, found)
+            self.lint_found, self.lint_project = found, session.active
         except Exception:  # noqa: BLE001 - a vault being written under it: the next look has it
             log.exception("lint for the cards failed")
         finally:
@@ -1347,10 +1349,10 @@ _ID = re.compile(r"^[0-9a-z]{4,40}$")
 _SET = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 ACTIONS = ("context_add", "context_rm", "context_use", "context_save", "context_clear", "context_pick",
            "context_undo", "approve", "reject", "run", "resume", "wt_merge", "discard", "agent_new", "answer", "correct",
-           "ask_claude", "undo", "promote", "checked")
+           "ask_claude", "undo", "promote", "checked", "fix")
 BESIDE = ("answer", "correct", "ask_claude", "undo", "promote", "reject", "checked")  # these run while a plan does: an agent may be waiting for one
 BESIDE_CARDS = ("answer_question",)
-LIVE_ACTIONS = ("run", "resume")  # their output goes to the chat and the live view, as a typed /run's does
+LIVE_ACTIONS = ("run", "resume", "fix")  # their output goes to the chat and the live view, as a typed /run's does
 _REF = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,90}$")
 
 
@@ -1440,6 +1442,8 @@ def action_line(server: Server, name: str, args: dict) -> tuple[str, tuple[str, 
             raise ActionRefused("slug: a worktree slug")
         if name == "wt_merge":  # ★ the page and the list merge only a finished plan
             run = planruns.for_worktree(server.app.session.active, slug)
+            if run is None and fixes.mergeable(server.app.session, fixes.state_of(server.app.session.active, slug)):
+                return f"/wt merge {slug}", None
             if run is None or run.closed or run.status != "done":
                 raise ActionRefused("That plan isn't finished and waiting to be merged. Nothing was merged.")
             return f"/wt merge {slug}", None
@@ -1469,6 +1473,16 @@ def action_line(server: Server, name: str, args: dict) -> tuple[str, tuple[str, 
             raise ActionRefused(f"{args['plan']} has work that isn't in main: type its name exactly to discard it. "
                                 "Nothing was discarded.")
         return f"/wt drop {run.wt_slug}" + (" --force" if unsaved else ""), None
+    if name == "fix":  # commit 21a: his click, on an idle agent's card
+        _keys(args, {"agent"})
+        who = args["agent"]
+        if not isinstance(who, str) or who not in {r.slug for r in roles.load(server.app.session)}:
+            raise ActionRefused("agent: one of this project's")
+        try:  # ★ the command's own checks, here too, so why not is said on the card
+            fixes.check_can_start(server.app.session, who)
+        except fixes.FixError as e:
+            raise ActionRefused(f"{str(e)[:1].upper()}{str(e)[1:]}. Nothing was started.") from None
+        return f"/fix {who}", None
     if name == "agent_new":  # commit 18b: Mohamed adds an agent; the command makes the note and opens it in Obsidian
         _keys(args, {"name"})
         called = args["name"]

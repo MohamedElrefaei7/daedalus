@@ -9,11 +9,11 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from daedalus.core import activity, freenotes, index, lint as linting, messages, planruns, queue, roles
-from daedalus.core.policy import path_matches, secret_match
+from daedalus.core.policy import secret_match
 from daedalus.core.registry import SHARED_NAME
 from daedalus.core.session import Session
 
-from . import describe, layout, panels
+from . import describe, errors, layout, panels
 
 COLLAPSE_AT = 400  # a folder with more files is one shape with a count
 CLAUDE_MINUTES = 10  # Claude is here while its last read is this recent
@@ -124,20 +124,6 @@ def _working_on(session: Session) -> tuple[planruns.PlanRun | None, dict[str, Mi
     return run, out
 
 
-def lint_line(found: list[tuple[str, tuple[str, ...]]] | None, patterns: tuple[str, ...]) -> str:
-    """★ An agent's lint line covers its own files and nobody else's (commit 18c): findings in the notes whose
-    ``code:`` names one of ``patterns``, a folder counting for the files in it. ``found``: ``lint.about_code``."""
-    if found is None:
-        return "Lint: checking"
-
-    def mine(path: str) -> bool:
-        return path_matches(path, patterns) or path_matches(f"{path}/x", patterns) or any(
-            q.startswith(f"{path}/") for q in patterns)
-
-    own = [severity for severity, paths in found if any(mine(p) for p in paths)]
-    return describe.lint_state(own.count("error"), own.count("warning"))
-
-
 def _worker_state(run: planruns.PlanRun | None, mine: Mine | None, waiting: str | None,
                   working: bool) -> tuple[str, str]:
     if waiting:
@@ -165,10 +151,10 @@ def _claude_age(project: str) -> timedelta | None:
 
 
 def agents(session: Session, *, cards: int = 0, questions: tuple[str | None, ...] = (), items: int = 0,
-           lint: list[tuple[str, tuple[str, ...]]] | None = None, spent: bool = False) -> dict[str, Any]:
+           lint: errors.Sorted | None = None, spent: bool = False) -> dict[str, Any]:
     """Who is here, and what each is doing. ★ The roles are read from their notes every time, so a new one appears
     without a restart, and one that's wrong says why. ``cards``: action cards nobody has answered. ``questions``: who
-    asked each open question (None: not an agent's). ``lint``: ``lint.about_code``'s findings, None until looked at.
+    asked each open question (None: not an agent's). ``lint``: whose errors are whose, None until looked at.
     ★ An agent waiting for an answer isn't working."""
     project = session.active
     spans = activity.open_spans(project)
@@ -184,6 +170,7 @@ def agents(session: Session, *, cards: int = 0, questions: tuple[str | None, ...
         mine = [e for e in spans if e["agent"] == slug]
         return [] if slug in questions else [e for e in mine if e["kind"] != "say"] or mine
 
+    free = run is None or run.status != "running"  # a fix waits for a plan
     out = []
     for r in team_now:
         acts = doing(r.slug)
@@ -205,12 +192,10 @@ def agents(session: Session, *, cards: int = 0, questions: tuple[str | None, ...
             state, tone = describe.PAUSED, "dim"
         else:
             state, tone = _worker_state(run, tasks.get(r.slug), held, bool(acts))
-        on = tasks.get(r.slug)
-        files = on[2] if on is not None and on[0].status == "running" else r.owns
         # ★ The orchestrator counts only while its chat is answering: a plan's own checks are recorded as its work too.
         busy = any(e["plan_run"] is None for e in acts) if r.slug == ORCHESTRATOR else bool(acts) and not held
         out.append({"slug": r.slug, "name": r.name, "specialty": r.specialty, "working": busy, "asking": asking,
-                    "doing": now, "state": state, "tone": tone, "lint": "" if r.slug == ORCHESTRATOR else lint_line(lint, files),
+                    "doing": now, "state": state, "tone": tone, "lint": errors.card(lint, r.slug, free and not acts and r.active and not r.problems),
                     "about": describe.about(r.slug, r.specialty), "at": at[r.slug]})
     count = describe.chipping(sum(a["working"] for a in out), len(out))
     if age is not None:
@@ -218,7 +203,7 @@ def agents(session: Session, *, cards: int = 0, questions: tuple[str | None, ...
         acts = doing("claude")
         out.append({"slug": "claude", "name": name, "specialty": specialty, "working": bool(acts), "asking": False,
                     "doing": acts[-1]["label"] if acts else describe.NOTHING, "state": describe.ago(age.total_seconds()),
-                    "tone": "good" if acts else "dim", "lint": "", "about": describe.about("claude", specialty),
+                    "tone": "good" if acts else "dim", "lint": {"text": "", "lines": [], "fix": ""}, "about": describe.about("claude", specialty),
                     "at": at["claude"]})
     return {"project": project, "agents": out, "waiting": waiting, "waiting_text": describe.waiting_for_you(waiting),
             "count": count}

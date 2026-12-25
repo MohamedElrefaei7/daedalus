@@ -261,6 +261,7 @@ GUARDS: dict[str, tuple[str, str]] = {
     "test_files": ("No test files were removed.", "Test files that existed at the start are gone."),
     "suite": ("Every test in the whole suite is still there.",
               "Tests in the whole suite are gone, or no longer collect."),
+    "lint": ("Lint finds nothing it added.", "It adds lint errors, or silences the linter."),
     "protected": ("Your protected files weren't touched.", "Your protected files were changed."),
     "counterfactual": ("The new test fails without the change.", "The new test doesn't fail without the change."),
     "red_test_exists": ("The red test exists.", "The red test doesn't exist."),
@@ -270,6 +271,9 @@ GUARDS: dict[str, tuple[str, str]] = {
     "red_only_tests": ("Only test files changed.", "The task changed more than its test files."),
     "still_passing": ("Every test that passed still passes.", "Tests that used to pass don't any more."),
     "joined": ("Its work fits with the others'.", "Its work doesn't fit with the others' finished work."),
+    "fixed": ("The errors it was given are gone.", "Some of the errors it was given are still there."),
+    "only_its_files": ("Only the files with errors changed.", "It changed files it wasn't given."),
+    "tests_kept": ("No test checks less than it did.", "A test checks less than it did, or can be skipped."),
     "only_tests_changed": ("Only the red test's files changed.", "Files besides the red test's changed too."),
 }
 
@@ -582,7 +586,7 @@ CARD_VERBS = {  # what a card would do, in a few words: "Put up a card to …"
     "apply_proposal": "apply a change", "reject_proposal": "reject a change", "wt_merge": "merge a worktree",
     "wt_drop": "remove a worktree", "wt_new": "make a worktree", "answer_question": "answer a question",
     "promote_draft": "accept a draft", "add_source": "add a document", "new_project": "make a project",
-    "goal_run": "run a goal", "goal_resume": "resume a goal", "end_session": "end the session", "quit": "quit",
+    "goal_run": "run a goal", "goal_resume": "resume a goal", "fix": "have an agent fix its lint errors", "end_session": "end the session", "quit": "quit",
     "code_start": "start coding in a worktree", "code_off": "stop coding", "review_lessons": "review the lessons",
     "approve_plan": "approve a plan", "reject_plan": "reject a plan", "run_plan": "run a plan",
 }
@@ -649,6 +653,7 @@ def _done_line(name: str, args: dict[str, Any], result: dict[str, Any] | None) -
         "edit_code": lambda: f"Edited {_name(args.get('rel_path'))}",
         "write_code": lambda: f"Wrote {_name(args.get('rel_path'))}",
         "delete_code": lambda: f"Deleted {_name(args.get('rel_path'))}",
+        "lint": lambda: "Ran lint on its changes",
         "report_already_satisfied": lambda: "Said the task is already done",
         "ask": lambda: f"Asked {args.get('to')}: {_quoted(args.get('question'), 100)}",
         "write_note": lambda: f"Wrote {_name(args.get('rel_path'))}",
@@ -858,7 +863,7 @@ ORCHESTRATOR_SILENT = "The orchestrator didn't settle it, so this comes straight
 ORCHESTRATOR_OUT = "Out of its budget for this plan: questions come straight to you"
 SUMMARY_WRITING = "The orchestrator is writing a summary"
 SUMMARY_NONE = "No summary"
-KIND_LABELS = {"decision": "Decision", "practice": "Shared practice", "merge": "Merge", "checkin": "Check-in"}
+KIND_LABELS = {"decision": "Decision", "practice": "Shared practice", "merge": "Merge", "checkin": "Check-in", "lint": "Lint"}
 
 
 # What an answer given without Mohamed rests on. "fact": a file shows it, and nothing was chosen.
@@ -1015,6 +1020,67 @@ def stopped_run(title: str, reason: str | None) -> str:
 def ago(seconds: float) -> str:
     m = int(seconds // 60)
     return "Active just now" if m < 1 else f"Active {plural(m, 'minute')} ago"
+
+
+LINT_LOOKING, LINT_CANT, FIX = "Lint: checking", "Lint can't run", "Fix"
+
+
+def errors_nobodys(n: int) -> str:
+    return f"{plural(n, 'lint error')} no agent owns" if n else ""
+
+
+def more_errors(n: int) -> str:
+    return f"and {n:,} more"
+
+
+def error_line(vault: str, path: str, line: int | None, message: str, fix: str) -> str:
+    """A note's error, with what would fix it. ★ Only said: nothing changes the note but whoever it belongs to."""
+    return f"{f'shared:{path}' if vault == 'shared' else path or 'the vault'}{f', line {line}' if line else ''}: " \
+           f"{one_line(message, 300).rstrip('.')}. Fix: {one_line(fix, 300).rstrip('.')}."
+
+
+def fix_heading(agent: str, n: int) -> str:
+    return f"Have {agent} fix {plural(n, 'lint error')} in its own files"
+
+
+def fix_task(errors: list[str]) -> str:
+    return "Fix these lint errors:\n\n" + "\n".join(f"- {e}" for e in errors)
+
+
+def fix_said(status: str, done: bool, why: str | None, to_merge: bool) -> str:
+    if status == "paused":
+        return "The fix is stopped. Fix goes on with it."
+    if done:
+        return "Fixed. It waits in Decisions to be merged." if to_merge else "Fixed."
+    return f"Not fixed: {why}."
+
+
+def fix_unfinished(slug: str) -> str:
+    return f"What it changed is kept in {slug}, and nothing was merged."
+
+
+def fix_title(agent: str, n: int) -> str:
+    return f"Merge {agent}'s fix of {plural(n, 'lint error')} into main"
+
+
+def fix_facts(given: list[dict[str, Any]], stat: str, tests: list[str], notes: list[str], tries: int, cost: float,
+              guards: list[str], problem: str | None) -> list[str]:
+    """What a finished fix holds, from its records alone."""
+    out = [f"The last merge didn't go through: {problem}"] if problem else []
+    out += [f"{plural(len(given), 'error')} fixed in {plural(tries, 'try', 'tries')}, for ${cost:.4f}"]
+    if tests:
+        out.append(f"It changed existing tests: {', '.join(tests)}")
+    if notes:
+        out.append(f"Notes it changed: {', '.join(notes)}")
+    out += [g[:1].upper() + g[1:] for g in guards] + [f"Fixed: {g['text']}" for g in given]
+    return out + ([f"Each file:\n{stat}"] if stat else [])
+
+
+def lint_item_heading(n: int) -> str:
+    return f"{plural(n, 'lint error')} only you can fix"
+
+
+LINT_ITEM_SOURCE = "In decisions, plans, roles, goals or shared notes"
 
 
 def not_installed(programs: tuple[str, ...], project: str) -> str:

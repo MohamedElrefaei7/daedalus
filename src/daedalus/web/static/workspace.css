@@ -94,6 +94,12 @@ progress::-moz-progress-bar { background: var(--ring); }
 #cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; padding: 12px 16px; border-top: 1px solid var(--line); }
 .agent { display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
 .agent:hover { border-color: var(--dim); }
+.agent-open { display: flex; flex-direction: column; min-width: 0; text-align: left; }
+.lint { display: flex; align-items: center; gap: 10px; margin-top: 4px; }
+.lint-count { min-height: 38px; text-align: left; }
+.lint-count:enabled:hover { text-decoration: underline; }
+.lint-list { max-height: 220px; overflow: auto; margin: 6px 0 0; padding-left: 18px; font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
+.lint-said:empty { display: none; }
 .agent b { font-size: 16px; }
 .agent .doing { margin: 6px 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 

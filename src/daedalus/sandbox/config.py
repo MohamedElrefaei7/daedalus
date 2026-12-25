@@ -4,6 +4,7 @@
     allow = ["pytest", "ruff"]   # programs agents may run
     timeout_s = 300
     allow_localhost = false      # true only if tests need to bind local sockets
+    lint = "ruff check"          # optional (commit 21): the project's linter; daedalus says which files
 
     [context]                    # optional (commit 13): context sets for Claude
     context_soft_cap = 60000     # /context warns above this many characters
@@ -17,9 +18,12 @@ can't run commands. Unknown keys are errors, like config.toml's.
 from __future__ import annotations
 
 import os
+import shlex
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
+
+from daedalus.core import codelint
 
 from .errors import SandboxConfigError
 
@@ -33,6 +37,7 @@ class ProjectConfig:
     allow: tuple[str, ...]
     timeout_s: int = 300
     allow_localhost: bool = False
+    lint: tuple[str, ...] = ()  # the project's code linter; (): only notes are checked
 
 
 def load_config(repo: str | os.PathLike[str]) -> ProjectConfig:
@@ -148,10 +153,10 @@ def parse(data: dict, where: object = FILENAME) -> ProjectConfig:
     sb = data.get("sandbox")
     if not isinstance(sb, dict):
         raise SandboxConfigError(f"{where}: needs a [sandbox] table")
-    extra = sorted(set(sb) - {"allow", "timeout_s", "allow_localhost"})
+    extra = sorted(set(sb) - {"allow", "timeout_s", "allow_localhost", "lint"})
     if extra:
         raise SandboxConfigError(f"{where}: unknown key {', '.join(extra)} in [sandbox] "
-                                 "(the keys are allow, timeout_s, allow_localhost)")
+                                 "(the keys are allow, timeout_s, allow_localhost, lint)")
     allow = sb.get("allow")
     if not isinstance(allow, list) or not all(isinstance(a, str) for a in allow):
         raise SandboxConfigError(f"{where}: sandbox.allow must be a list of program names")
@@ -165,4 +170,18 @@ def parse(data: dict, where: object = FILENAME) -> ProjectConfig:
     localhost = sb.get("allow_localhost", False)
     if not isinstance(localhost, bool):
         raise SandboxConfigError(f"{where}: sandbox.allow_localhost must be true or false")
-    return ProjectConfig(tuple(dict.fromkeys(allow)), timeout, localhost)
+    return ProjectConfig(tuple(dict.fromkeys(allow)), timeout, localhost, _lint(sb.get("lint"), allow, where))
+
+
+def _lint(value: object, allow: list[str], where: object) -> tuple[str, ...]:
+    if value is None:
+        return ()
+    try:
+        argv = shlex.split(value) if isinstance(value, str) else []
+    except ValueError:
+        argv = []
+    if (why := codelint.check_command(argv)) is not None:
+        raise SandboxConfigError(f"{where}: sandbox.lint {why}, e.g. lint = \"ruff check\"")
+    if argv[0] not in allow:
+        raise SandboxConfigError(f"{where}: sandbox.lint runs {argv[0]}, which sandbox.allow doesn't list")
+    return tuple(argv)

@@ -48,7 +48,7 @@ daedalus/
 │   ├── mcp_server.py         # daedalus-mcp: the stdio MCP server for the Claude desktop app
 │   ├── activity_cli.py       # `daedalus activity [project] [--follow]` (commit 17a): the feed as sentences; read-only
 │   ├── lint_cli.py           # `daedalus lint [project] [--all] [--json]` (commit 15): read-only; exit 1 on errors
-│   ├── toolset.py            # the agent tools: daedalus-mcp (eighteen), the terminal agent (twelve; plus act and the orchestrator's ten in the browser; eighteen for an agent with a worktree)
+│   ├── toolset.py            # the agent tools: daedalus-mcp (eighteen), the terminal agent (twelve; plus act and the orchestrator's ten in the browser; nineteen for an agent with a worktree)
 │   ├── secrets.py            # API keys in the macOS Keychain (`python -m daedalus.secrets set|status`)
 │   ├── queue_cli.py          # debug CLI for the queue (list/diff/apply/reject); the REPL replaces it
 │   ├── state.py              # `python -m daedalus.state` entry point (logic in core/state.py)
@@ -70,6 +70,7 @@ daedalus/
 │   │   ├── refs.py           # commit 16d: a highlight-to-ask reference, checked, and framed for DeepSeek
 │   │   ├── orchestrator.py   # commit 19b: when the orchestrator runs, its ten tools, and the basis an answer needs
 │   │   ├── waiting.py        # commit 19b: the list that waits for Mohamed and "Answered without you", from the records; read-only
+│   │   ├── errors.py         # commit 21a: whose lint errors are whose, each in exactly one place; read-only
 │   │   ├── workspace.py      # commit 17b: the workspace's graph, agent cards and windows; read-only
 │   │   ├── layout.py         # commit 17b: every position in the graph, and the only code that decides one
 │   │   ├── planpage.py       # commit 20a: the Plans page, every plan and one plan, from the records, with what he can do about it (20b); read-only
@@ -80,7 +81,7 @@ daedalus/
 │   │   ├── protocol.py       # the WebSocket events (v1) as dataclasses, and their validator
 │   │   ├── cards.py          # commit 16a: the Actor that runs act, and the Desk of action cards only Mohamed's click completes
 │   │   ├── render.py         # server-side HTML: markdown-it-py with HTML off, links http/https/mailto only
-│   │   └── static/           # 17b workspace: index.html, colors.css, workspace.css, workspace.js, graph.js, turn.js, slots.js, feed.js, targets.js, windows.js, decisions.js, items.js, questions.js, split.js and dom.js (20.0), route.js and plans.js (20a), drawer.js, michroma.woff2; the page before it: classic.html, style.css (all variables), app.js, boot.js, panels.js, tree.js, runs.js, lintview.js, session.js, token.js, cards.js, pick.js (16b), fold.js (16c), ask.js and layout.js (16d), chatlines.js (16e); no build
+│   │   └── static/           # 17b workspace: index.html, colors.css, workspace.css, workspace.js, graph.js, turn.js, slots.js, feed.js, targets.js, windows.js, agentcard.js, decisions.js, items.js, questions.js, split.js and dom.js (20.0), route.js and plans.js (20a), drawer.js, michroma.woff2; the page before it: classic.html, style.css (all variables), app.js, boot.js, panels.js, tree.js, runs.js, lintview.js, session.js, token.js, cards.js, pick.js (16b), fold.js (16c), ask.js and layout.js (16d), chatlines.js (16e); no build
 │   ├── terminal/             # `daedalus`: the REPL (commit 5), now one front end over app/ (commit 14a)
 │   │   ├── repl.py           # Repl: the front-end interface with rich and prompt_toolkit; main() is the script
 │   │   ├── agent.py          # tool specs, the 12-round tool loop, reasoning_content kept in history
@@ -94,6 +95,8 @@ daedalus/
 │   │   ├── loop.py           # the coding loop: /goal, iterations, check-ins, run state, report, lessons
 │   │   ├── planrun.py        # /run: an approved plan's tasks as loop runs, joining one branch; preflight; read_runs
 │   │   ├── closing.py        # commit 20b: a plan's work in the end: merged (tested again if main moved), discarded, its copies cleaned up
+│   │   ├── linting.py        # commit 21a: what a try's changes add: the project's linter (sandboxed), suppressions, settings, its notes
+│   │   ├── fixes.py          # commit 21a: Fix: an idle agent fixes the errors in its own files, on his click
 │   │   ├── schedule.py       # commit 18c: which of a plan's tasks runs when; it knows only names and states
 │   │   └── config.py         # ~/.config/daedalus/config.toml: model, effort, max_tokens, caps
 │   └── core/                 # the safety core
@@ -125,6 +128,7 @@ daedalus/
 │       ├── context.py        # context sets (commit 13): entries, the store, read_context, where_is, the read log, read windows
 │       ├── alive.py          # commit 18a: which daedalus processes are still running
 │       ├── activity.py       # the activity feed (commit 17a): who does what, recorded at the core; its own SQLite file
+│       ├── codelint.py       # commit 21a: reading linters' output, and the one table of what silences or loosens each
 │       ├── lint.py           # lint (commit 15): every check, read-only; Finding(check, severity, path, line, message, fix)
 │       └── tools.py          # note read tools; list_files/read_code; propose_*; write_log; edit/write/delete_code
 ├── templates/
@@ -230,7 +234,7 @@ Agents write a vault only through the queue: a proposal waits for Mohamed, and a
 
 The commit message is `agent(<source>): <summary>`, a blank line, then the trailer `Daedalus-Change: <id>`. `write_log` creates `logs/<run_id>.md` with an exclusive create (`open(..., "x")`) and commits it at once as `log(<source>): <run_id>`; no approval is needed. Every vault write, whether apply, reject, or `write_log`, holds one write lock. It's an OS lock (`fcntl.flock`) on `~/.local/state/daedalus/write.lock`: the kernel releases it when the holder exits, crashes included, and the file's existence means nothing. It's re-entrant within one thread, never across two (commit 18c: agents are threads; plan approval holds it from its checks to its commit, around `apply_changes`).
 
-**Queue statuses** (schema v14; v9 only adds the context-set tables, v10 two columns for refused reads, below, v11 the picker's tables, v12 two stop reasons, v13 `messages`, and v14 `note_checks`): `pending`, `applying`, `applied`, `rejected`, `stale`, `failed`, and `superseded` (a plan version replaced by its revision while still pending). ★ **Statuses are rows, not CHECKs** (v8). Every status and stop-reason column (`proposals.status`, `changesets.status`, `plan_runs.status` and `stop_reason`, `plan_tasks.status` and `stop_reason`) is a foreign key to a one-column reference table (`proposal_statuses`, `changeset_statuses`, `run_statuses`, `task_statuses`, `run_stop_reasons`, `task_stop_reasons`), filled from the tuples in `queue.reference_values()`, and `PRAGMA foreign_keys = ON` is set on every connection. Adding a status means adding it to its tuple and bumping `SCHEMA_VERSION`: every migration `INSERT OR IGNORE`s the reference rows, and no table is rebuilt (`test_a_migration_adding_a_status_changes_no_tables_ddl`). The older history is v3→v4, v5→v6 and v6→v7, each of which rebuilt a table only to change a CHECK. v8 is the last rebuild: one pass from any older version into the current definitions, rows kept, with `foreign_keys` off during the swap and `foreign_key_check` before COMMIT. `kind` and `source` keep their CHECKs, since they aren't statuses. Migration tests start from frozen old DDL (`tests/core/queue_fixtures.py`, v3 to v13), never from the current code, and check every column of every row, `foreign_key_check`, `integrity_check`, and that a failure partway leaves the old version intact.
+**Queue statuses** (schema v15; v9 only adds the context-set tables, v10 two columns for refused reads, below, v11 the picker's tables, v12 two stop reasons, v13 `messages`, v14 `note_checks`, and v15 the `lint` item kind): `pending`, `applying`, `applied`, `rejected`, `stale`, `failed`, and `superseded` (a plan version replaced by its revision while still pending). ★ **Statuses are rows, not CHECKs** (v8). Every status and stop-reason column (`proposals.status`, `changesets.status`, `plan_runs.status` and `stop_reason`, `plan_tasks.status` and `stop_reason`) is a foreign key to a one-column reference table (`proposal_statuses`, `changeset_statuses`, `run_statuses`, `task_statuses`, `run_stop_reasons`, `task_stop_reasons`), filled from the tuples in `queue.reference_values()`, and `PRAGMA foreign_keys = ON` is set on every connection. Adding a status means adding it to its tuple and bumping `SCHEMA_VERSION`: every migration `INSERT OR IGNORE`s the reference rows, and no table is rebuilt (`test_a_migration_adding_a_status_changes_no_tables_ddl`). The older history is v3→v4, v5→v6 and v6→v7, each of which rebuilt a table only to change a CHECK. v8 is the last rebuild: one pass from any older version into the current definitions, rows kept, with `foreign_keys` off during the swap and `foreign_key_check` before COMMIT. `kind` and `source` keep their CHECKs, since they aren't statuses. Migration tests start from frozen old DDL (`tests/core/queue_fixtures.py`, v3 to v13), never from the current code, and check every column of every row, `foreign_key_check`, `integrity_check`, and that a failure partway leaves the old version intact.
 
 **Crash recovery.** Every queue open reconciles `applying` records whose apply isn't running; "not running" means the write lock is free. If a commit with the proposal's `Daedalus-Change` trailer exists, the record is marked `applied` with that sha. Otherwise the old content is restored (or a create removed), the path unstaged, and the record marked `failed` with reason `interrupted`. A file changed after the crash is left alone.
 
@@ -270,7 +274,7 @@ The desktop app's entry, merged into `~/Library/Application Support/Claude/claud
 - `/answer <question-id> <option-number | "free text">`, `/promote <inbox-note> [folder]`;
 - `/wt new <slug>`, `/wt list`, `/wt diff <slug>`, `/wt merge <slug>`, `/wt drop <slug> [--force]`, `/code <slug> [agent]`, `/code off`;
 - `/agent new <name>` (commit 18b); `/correct <id> <answer>` (commit 19b); `/claude <item>`, `/undo <id>` (commit 19c); `/checked <note>` (commit 21);
-- `/goal <note> [agent]`, `/goal resume [guidance]`, `/goal list`, `/review lessons`;
+- `/fix <agent>` (commit 21a); `/goal <note> [agent]`, `/goal resume [guidance]`, `/goal list`, `/review lessons`;
 - `/context`, `/context add <entry>… [--with-code]`, `/context rm <entry>…`, `/context clear`, `/context save <name>`, `/context use <name>`, `/context list`, `/context log`, `/context adopt` (commit 13; below);
 - `/cost`, `/pending`, `/plans`, `/diff <id>`, `/approve <id>`, `/reject <id> <reason>`, `/run <plan>`, `/runs [plan]`, `/lint [project] [--all]`, `/help`, `/quit`.
 
@@ -300,7 +304,7 @@ Any failure rolls back in reverse. Each undo is armed before its step and tolera
 
 **The API key lives in the macOS Keychain,** through `keyring`: service `daedalus`, account `deepseek`, never in a file. `python -m daedalus.secrets set deepseek` stores it (via `getpass`), and `status` says whether one is present without printing it. `DEEPSEEK_API_KEY` overrides the Keychain, for tests and CI. With no key, `daedalus` exits saying how to set one, before any client exists.
 
-**Agent tools.** Exactly `get_scope`, `list_notes`, `read_note`, `search`, `backlinks`, `list_files`, `read_code`, `propose_note`, `find_precedent`, plus `propose_edit` and `propose_lesson` for `/end`, and `ask_user`: twelve. daedalus-mcp shares the first nine and adds the two context tools, the five plan tools and the two for saved questions; the agent never has those, since plans and context sets are Claude's. Coder mode has its own eighteen (below). The policy limits `propose_edit` to `CONTEXT.md`, `inbox/`, `questions/`, and existing notes in `decisions/`, `concepts/` and `components/` within the edit scope (rule 5), and `propose_lesson` to the shared `inbox/`. The schemas refuse extra arguments, and none has `source`: the agent code calls `propose_note` with `source="deepseek"`. Tool results are capped at 60,000 characters, with a truncation note. There are at most 12 tool rounds per user turn. Refusals go back to the model as the tool result, naming the rule. Schema errors that `read_note` reports are also shown in the terminal.
+**Agent tools.** Exactly `get_scope`, `list_notes`, `read_note`, `search`, `backlinks`, `list_files`, `read_code`, `propose_note`, `find_precedent`, plus `propose_edit` and `propose_lesson` for `/end`, and `ask_user`: twelve. daedalus-mcp shares the first nine and adds the two context tools, the five plan tools and the two for saved questions; the agent never has those, since plans and context sets are Claude's. Coder mode has its own nineteen (below). The policy limits `propose_edit` to `CONTEXT.md`, `inbox/`, `questions/`, and existing notes in `decisions/`, `concepts/` and `components/` within the edit scope (rule 5), and `propose_lesson` to the shared `inbox/`. The schemas refuse extra arguments, and none has `source`: the agent code calls `propose_note` with `source="deepseek"`. Tool results are capped at 60,000 characters, with a truncation note. There are at most 12 tool rounds per user turn. Refusals go back to the model as the tool result, naming the rule. Schema errors that `read_note` reports are also shown in the terminal.
 
 **Pricing** (`terminal/pricing.py`, one table with `checked: 2026-11-25`). USD per 1M tokens, off-peak; peak is double.
 
@@ -542,7 +546,7 @@ Each check is a generator registered with `@check(id, severity)` over one parsed
   - **Activity** (`static/windows.js`; every agent's window): what's said is reading text; consecutive steps are one line that opens (`show`, `turn` and `part` on each entry say which, from `describe.py`). ★ Every step is there, in order, and one that failed or was refused keeps its group open and is named on its line. An event turn is one line, written from the records (`describe.turn_line`), with its steps behind it. What a running plan prints is one closed line too.
 - ★ **Window contents are untrusted text**, set with `textContent`. The drawer (`static/drawer.js`, shared with `/classic`) is the only place that inserts HTML, and only the server's rendering of a note.
 - ★ **Every colour is a variable in `static/colors.css`**, and a test scans the workspace's CSS and JS for any other. `ui.css` still overrides them. The colours are placeholders.
-- ★ **A card's lint line covers only that agent's files** (commit 18c): its task's `files` while it works, else what it `owns`. A finding is about the code its note's `code:` names (`lint.about_code`).
+- **A card's lint line** is what "Fix" below says: the errors that are that agent's to fix.
 - **The label font** is Michroma (SIL OFL), vendored with its license.
 
 ## The Plans page (commit 20a)
@@ -560,6 +564,22 @@ Each check is a generator registered with `@check(id, severity)` over one parsed
 - A prompt that follows something he did on a plan's page shows there; with the window open, it shows in the window.
 - The bottom of `/plans` names every copy that belongs to no open plan and wasn't cleaned up.
 - A try's record has `at`, when it finished. A try whose own checks passed but whose work didn't fit with the others' shows that as a ✗ line.
+
+## Fix: errors nobody is working on (commit 21a)
+
+`app/errors.py` puts every lint error, in the notes and in the checkout's tracked code as committed, in exactly one place:
+
+| Where the error is | Where it shows |
+|---|---|
+| A file a role `owns`, or a note in `concepts/` or `components/` that role wrote last | That agent's card, with **Fix** while it's idle and no plan runs |
+| Decisions, plans, roles, goals, shared notes, and anything else only Mohamed changes | One `lint` item in Decisions, each error with its suggested fix. No button: he fixes it in Obsidian. It's there exactly while an error is |
+| Anything else | The orchestrator's card |
+
+The look runs in the background after something is written. It never builds a project's environment, so code is looked at once a plan was approved there. A file with uncommitted changes is left out.
+
+★ **Nothing starts by itself.** `/fix <agent>` runs on his click, or on the card the orchestrator's `act fix` puts up. `terminal/fixes.py` is the coding loop with a narrower rule: 2 tries, $0.05, its own copy (`fix-<agent>`), at most 20 errors, whole files at a time. It writes only the files with the errors, and with no click only the notes it was given (`Session.notes`). Done means: those errors are gone and none was added or silenced; nothing else changed; every test is still there and still passes; and no test checks less (`fixes.weakened` counts each test's checks and skips).
+- Code comes back as a merge item, and Merge tests it with main first, as for a plan. A note is fixed in place, with Undo in the agent's window.
+- An unfinished fix keeps its copy, and `/plans` names it. One that was stopped goes on when Fix is pressed again; `/goal resume` never takes it.
 
 ## The Obsidian bridge: `/open`, `/here`
 
@@ -767,6 +787,7 @@ Once a program runs, the path policy no longer applies: it can do anything your 
 allow = ["pytest", "ruff"]   # programs agents may run: bare names, looked up only in the venv's bin/
 timeout_s = 300              # 1 to 3600; also the CPU-seconds limit
 allow_localhost = false      # true only if tests need to bind local sockets
+lint = "ruff check"          # commit 21a: the project's code linter: ruff, flake8, pylint or mypy, and one of `allow`
 ```
 
 An optional `[context]` table (commit 13) takes `context_soft_cap` (default 60,000 characters: `/context` warns above it) and `exploration_budget` (default 40,000: past it in a read window, outside reads warn). Both are positive integers, and other keys are errors. No file means the project can't run commands, and the refusal shows how to add one; the `[context]` defaults still apply. An optional `[agents]` table takes `max_agents` (commit 18c) and `orchestrator_budget` (commit 19b). Unknown tables or keys are errors, and so are an `allow` entry with a `/`, a non-integer timeout, and a non-boolean `allow_localhost`.
@@ -794,7 +815,7 @@ An optional `[context]` table (commit 13) takes `context_soft_cap` (default 60,0
 - Each authorizes `Op.WRITE_CODE` (rules 1, 4, 6; an absolute path is left to the policy, so one into your checkout is rule 6 by name), writes atomically through an `O_NOFOLLOW` directory fd, and re-checks the realpath afterwards, restoring the file if it moved, as apply does. Binary (a NUL byte) and non-UTF-8 content is refused, and an edit keeps the file's mode. Every edit lands in the conversation's in-memory `EditLog`, for 10c's summaries.
 - **`run(argv)`** is 10a's sandboxed runner in the session's worktree. It returns the exit code, duration, timed-out flag, and the last 20,000 characters of stdout and 8,000 of stderr. `repl.log` gets metadata only: the program, the argument count, exit, duration, and output sizes; never the arguments' text or the output.
 
-**The coder profile.** Exactly `get_scope`, `list_notes`, `read_note`, `search`, `backlinks`, `list_files`, `read_code`, `propose_note`, `edit_code`, `write_code`, `delete_code`, `run`, `find_precedent`, `ask`, `tell`, `write_note`, `edit_note`, `report_already_satisfied`: eighteen, with its own preamble (block 1 of the system prompt) and its own wording for `read_code` and `list_files`. The chat profile's twelve and daedalus-mcp's eighteen each have an exact-set test.
+**The coder profile.** Exactly `get_scope`, `list_notes`, `read_note`, `search`, `backlinks`, `list_files`, `read_code`, `propose_note`, `edit_code`, `write_code`, `delete_code`, `run`, `find_precedent`, `ask`, `tell`, `write_note`, `edit_note`, `lint`, `report_already_satisfied`: nineteen, with its own preamble (block 1 of the system prompt) and its own wording for `read_code` and `list_files`. The chat profile's twelve and daedalus-mcp's eighteen each have an exact-set test.
 
 **Coder mode in the REPL.**
 - `/code <slug> [agent]` (`backend` if you don't say) sets `Session.worktree`, `writes` and `can_run` from the role, switches to the coder profile, starts a fresh conversation, and shows `[coding <project> · agent/<slug>] › ` as the prompt. Each `run` prints its exit code, its time, and the last 12 lines of its output.
@@ -836,6 +857,12 @@ An optional `[context]` table (commit 13) takes `context_soft_cap` (default 60,0
 **Run state** lives in `~/.local/state/daedalus/runs/<run_id>.json` (`<goal-slug>-<UTC timestamp>`), written atomically after every step, so a resume works after quitting the REPL. `/goal list` shows the runs.
 
 **The report**, when a run ends: the stop reason, iterations and spend (this batch against `budget_usd`, and the total across every resume), each guard of the last check, any config files changed, any existing tests modified with their diff, and the branch's full `git diff --stat`. It ends with `/wt diff <slug>`, then `/wt merge <slug>`, or `/goal resume <guidance>`.
+
+★ **Lint is part of done** (commit 21a, `terminal/linting.py`). At the end of every try, lint runs on what the work changed since its start: the project's linter (`lint` in `daedalus.toml`, sandboxed) on the changed Python files, and Daedalus's own checks on the notes this run wrote. **A new error means not done**, and the agent reads it in its next try like a failing test. An error that was there at the start never blocks; a warning (a linter's own, or pylint's C, R, W and I) is said and never blocks.
+- The agent has a read-only `lint` tool that says the same about its changes so far. It uses up no try.
+- ★ **Silencing lint is a new error.** `core/codelint.py` has the one table, by linter: comments (`# noqa`, `# type: ignore`, `# pylint: disable`, …), and the settings of each linter in its own file or a shared one. One that was there may move with its line. It's allowed only when the plan's task (its `summary` or `red_test_note`) names that exact one, and for settings also lists the file.
+- With no `lint` line, only notes are checked. A linter that isn't installed refuses the plan or goal before it starts. One that couldn't run at the start either doesn't block, and it's said.
+- What an agent can't fix within its task goes to the orchestrator through `ask`.
 
 **Lessons.** If something failed in the run and a later check fixed it, one more DeepSeek call, with no tools and no history, reads the run's logs and returns at most 3 lessons, which the loop proposes into the shared `inbox/` with `propose_lesson`: what broke, why, and the fix, with `applies_to` tags and a link to the run's last log. `/review lessons` walks pending lessons: approve (it lands in `shared:inbox/` as a draft, and the REPL prints the `/promote` that would accept it; approval never promotes), reject with a reason, or skip.
 
@@ -938,13 +965,14 @@ An agent at work has two tools for the others (`core.messages`, `terminal.asking
 
 While a plan runs, Mohamed can talk to the orchestrator, answer and correct (`status.talk`); the project can't change until it stops. The terminal has no event turns: there, and in `/code`, a question for the orchestrator goes straight to him.
 
-**One list** (commit 19c). Everything that waits for him is an item, of four kinds, each made by the server when its record appears (`waiting.sync` follows the records):
+**One list** (commit 19c). Everything that waits for him is an item, of five kinds, each made by the server when its record appears (`waiting.sync` follows the records):
 
 | Kind | Its facts | His buttons |
 |---|---|---|
 | decision | who asked, each exact question, what's held up | the options, his own answer, Ask Claude |
 | shared practice | the run and log it comes from, the whole text to be saved | Keep it (`/promote <proposal>`: applies and accepts it), Don't keep it |
-| merge | tasks done, the final suite's own numbers, files changed, notes written, answers given without him | Merge (`/wt merge`) |
+| lint (commit 21a) | each error in what only he changes, with its suggested fix | none: he fixes it in Obsidian |
+| merge | tasks done, the final suite's own numbers, files changed, notes written, answers given without him | Merge (`/wt merge`). A finished Fix has one too, with its own facts |
 | check-in | as the check-in's panel | exactly its choices, answered by its id |
 
 - ★ **An item is there at once, with its facts.** The orchestrator's summary (at most 400 characters) comes later or not at all; after 60 seconds the item says "No summary".

@@ -15,7 +15,7 @@ from test_planrun import RED, make_plan, task
 from test_run_integrity import CONFTEST
 from web_helpers import TOKEN, client, idle_after_job, make_server, say, spy_registry, tab, until
 
-from daedalus.app import describe, layout, workspace
+from daedalus.app import describe, errors, layout, workspace
 from daedalus.core import activity
 from daedalus.web import server as srv_mod
 
@@ -111,11 +111,11 @@ def test_two_thousand_files_are_one_shape_with_a_count(gworld) -> None:
 # The cards ------------------------------------------------------------------------------------------
 
 def test_who_is_here_and_what_each_is_doing(gworld) -> None:
-    idle = workspace.agents(gworld.session, lint=[])
+    idle = workspace.agents(gworld.session, lint=errors.Sorted("alpha"))
     assert [a["slug"] for a in idle["agents"]] == ["orchestrator", "backend", "tests"]
     assert idle["count"] == "0 of 3 agents chipping away"
     assert {a["doing"] for a in idle["agents"]} == {"Nothing to do right now"}
-    assert [a["lint"] for a in idle["agents"]] == ["", "Lint: clean", "Lint: clean"]
+    assert [a["lint"]["text"] for a in idle["agents"]] == ["", "Lint: clean", "Lint: clean"]
     act("claude", "read_code", "file", "src/a.py")
     who, doing = did("backend", "edit_code", "file", "src/a.py")
     with who, doing:
@@ -253,7 +253,8 @@ def test_the_cards_come_over_the_socket_with_lint_and_the_meter_in_pieces(gworld
     srv = make_server(gworld, fake)
     with client(srv) as c, tab(c) as (ws, hello):
         c.get("/api/graph", headers=BEARER)
-        m = until(ws, lambda m: m["type"] == "agents" and "error" in m["agents"][1]["lint"])
+        m = until(ws, lambda m: m["type"] == "agents" and "error" in m["agents"][0]["lint"]["text"])
+    assert m["agents"][0]["lint"]["text"] == "1 lint error no agent owns" and "concepts/bad.md" in m["agents"][0]["lint"]["lines"][0]
     assert m["count"] == "0 of 3 agents chipping away" and m["behind"] == ""
     bar = hello["meter"]["bar"]
     assert bar["session"] == "$0.0000 of $1.00" and bar["share"] == 0 and bar["up"] == "↑ 0"

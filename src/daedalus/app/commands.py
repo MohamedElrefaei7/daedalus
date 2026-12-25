@@ -64,6 +64,7 @@ HELP = """\
 /goal <note> [agent]   an agent (backend, if you don't say) works on a goal note you wrote, in a fresh worktree
 /goal resume [text]    continue a paused or stopped run; text is guidance for the next iteration
 /goal list             goal runs and their state
+/fix <agent>           the agent fixes the lint errors in the files it owns and the notes it wrote (at most $0.05)
 /agent new <name>      add an agent: its note in agents/, from the template, opened in Obsidian for you to fill in
 /review lessons        walk pending lessons in the shared inbox: approve, reject, or skip
 /context               Claude's context set for this project: each entry, its size, ≈ tokens, and the total
@@ -491,6 +492,12 @@ def goal(app: App, a: Args) -> None:
     if state["status"] == "stopped":
         app.coded.append(f"Goal run {state['run_id']} ({state['goal_ref']}, {state['branch']}): "
                          f"{state['stop_reason']} after {len(state['iterations'])} iteration(s).")
+
+
+@command("/fix")
+def fix(app: App, a: Args) -> None:
+    """★ An agent fixes its own lint errors (commit 21a). Nothing starts it but Mohamed: here, his Fix, or a card he clicked."""
+    app.run_fix(_id(a.rest, "/fix <agent>"))
 
 
 @command("/agent")

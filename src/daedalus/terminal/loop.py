@@ -58,7 +58,7 @@ from daedalus.core.policy import PolicyError
 
 from daedalus.app import describe
 
-from . import asking, ledger
+from . import asking, ledger, linting
 from .agent import Agent, Events
 from .config import Config
 from .deepseek import DeepSeek, DeepSeekError
@@ -189,7 +189,7 @@ def all_runs(project: str | None = None) -> list[dict]:
 
 def resumable(project: str) -> list[dict]:
     """Goal runs /goal resume may continue. A plan task's run is /run's to resume, never /goal's."""
-    return [s for s in all_runs(project) if not s.get("plan_run")
+    return [s for s in all_runs(project) if not s.get("plan_run") and s.get("goal") != "fix"
             and (s["status"] == "paused" or (s["status"] == "stopped" and not s.get("done")))]
 
 
@@ -217,7 +217,8 @@ Then make the change with the edit tools. You may run `{check}` yourself; either
 your turn.
 
 The goal counts as done only honestly: the check must exit 0{counts}{protected}. Deleting, skipping, or \
-xfailing tests, or changing how tests are found, never counts, and a change to a config file \
+xfailing tests, or changing how tests are found, never counts. Lint runs on what you changed: a new error means it isn't done, \
+and silencing the linter is one. A change to a config file \
 (pyproject.toml, conftest.py, ...) is shown to Mohamed at once.{already}
 
 End your reply with exactly these three lines:
@@ -312,6 +313,20 @@ DONE: <one line, at most 60 characters: what you changed>
 NEXT: <what the next iteration should try, or "nothing" if the test is right>"""
 
 
+FIX_ITERATION = """\
+You are fixing lint errors in your own files, in try {n} of at most {max}. Each try starts with a fresh conversation: what \
+earlier tries did is in their logs below, and the worktree holds their committed work.
+
+Fix the errors listed below and nothing else: change only the files and notes they're in. Run lint to see what's left. It's done \
+when they're gone, you've added none and silenced none, every test still exists and passes, and no test checks less than it did. \
+Don't change what the code does.
+
+End your reply with exactly these three lines:
+PLAN: <what you planned this try>
+DONE: <one line, at most 60 characters: what you changed>
+NEXT: <what the next try should do, or "nothing" if they're gone>"""
+
+
 def _as_agent(fn: Callable) -> Callable:
     """A Loop method whose first argument is the run's state (or, for ``start``, a goal): the run's agent does it, in
     the state's plan run and task, and while it iterates, in that iteration (``core.activity``)."""
@@ -376,6 +391,8 @@ class Loop:
         goals.check_argv_only(goal, config)  # no venv needed: refuse a program outside allow before any build
         venv = venvs.ensure_venv(self.session.active, self.session.active_repo, sandbox_runner.spawn)
         goals.authorize_check(goal, config, venv)
+        if why := linting.missing(self.session):
+            raise GoalError(f"{why}. Add it to the project's dependencies, or take lint out of daedalus.toml")
         return goal, venv
 
     def new_state(self, goal: Goal, rec: worktree.Record, base: str | None = None) -> dict[str, Any]:
@@ -387,6 +404,7 @@ class Loop:
         return {
             "run_id": run_id, "project": self.session.active, "goal_ref": goal.ref, "goal_slug": goal.slug,
             "wt_slug": rec.slug, "wt_path": rec.path, "branch": rec.branch, "base": base or rec.base,
+            "asks": goal.asks or goal.text,
             "agent": goal.agent, "goal": "red" if goal.red else "green",
             "files": None if goal.files is None else list(goal.files),
             "argv": list(goal.argv), "protected": list(goal.protected), "max_iterations": goal.max_iterations,
@@ -466,6 +484,7 @@ class Loop:
         """Record the baseline, say it, and run the iterations."""
         state["baseline"] = baseline
         state["last_output"] = output[-MESSAGE_TAIL_CHARS:]
+        state["note_errors"] = [list(f.key) for f in linting.note_errors(self.session)]
         save(state)
         self.ui.say(f"  baseline: {baseline_text(baseline)}", "dim")
         return self.go(state)
@@ -495,7 +514,8 @@ class Loop:
         runs only what its role may."""
         files = state.get("files")
         return replace(self.run_session(state), writes=role.owns if files is None else tuple(files),
-                       can_run=role.can_run)
+                       can_run=role.can_run, notes=tuple(sorted({g["path"] for g in state["given"] if g["vault"]}))
+                       if state.get("goal") == "fix" else None)
 
     # Resume -----------------------------------------------------------------------------
 
@@ -713,7 +733,7 @@ class Loop:
                    "goal, with tests that cover it." if base["exit_code"] == 0 else "")
         head = RED_ITERATION.format(n=n, max=state["limit_iterations"], check=" ".join(state["argv"]), protected=(
             f" (never {', '.join(state['protected'])})" if state["protected"] else "")) if state.get("goal") == "red" \
-            else ITERATION.format(n=n, max=state["limit_iterations"], check=" ".join(state["argv"]), counts=counts,
+            else FIX_ITERATION.format(n=n, max=state["limit_iterations"]) if state.get("goal") == "fix" else ITERATION.format(n=n, max=state["limit_iterations"], check=" ".join(state["argv"]), counts=counts,
                                 protected=protected, already=already)
         goal_text = state.get("goal_text") or tools.authorize(
             self.session.active_vault / state["goal_ref"].split(":", 1)[1], tools.Op.READ,
@@ -733,6 +753,8 @@ class Loop:
             parts.append(_section("What you asked in this try, and the answers", "\n\n".join(map(answer_text, answered))))
         if inbox:
             parts.append(_section("From the other agents since your last turn", inbox_text(inbox)))
+        if state.get("lint") and (state["lint"]["errors"] or state["lint"]["warnings"] or state["lint"]["problem"]):
+            parts.append(_section("Lint, on what you've changed (your last try)", linting.said(state["lint"])))
         if state.get("join_failed"):
             parts.append(_section("Your last try passed on its own, but not together with the others' work", (
                 f"{state['join_failed']}. The other agents' finished work is now merged into your worktree: make the "
@@ -766,7 +788,8 @@ class Loop:
         agent = Agent(self.agent_session(state, role), self.ds, self.cfg, self.session_id, meter=self.meter,
                       profile="coder", role=role, run_id=state["run_id"], run_cap=state["limit_budget"],
                       claims=self.verify_satisfied is not None and bool(state.get("red"))
-                      and state.get("goal") != "red", place=place)
+                      and state.get("goal") != "red", place=place,
+                      lint=lambda: linting.said(self.lint(state).as_dict()))
         carried = list(state.get("carried") or [])  # what this try changed before it was stopped with a question open
         join_failed = state.get("join_failed")
         capped: CapExceeded | None = None
@@ -896,6 +919,8 @@ class Loop:
         """★ A red task (commit 18b): done when its test fails against the code before it, and nothing else changed. A
         test that passes there isn't done and isn't a failure: Mohamed is asked."""
         guards, passed, result = self.check_red(state)
+        if (linted := self._lint_guard(state)) is not None:
+            guards = [*guards, linted]
         out = "" if result is None else result.stdout_tail + (
             ("\n" + result.stderr_tail) if result.stderr_tail.strip() else "")
         state["last_output"] = out[-MESSAGE_TAIL_CHARS:]
@@ -906,14 +931,28 @@ class Loop:
         counts = goals.parse_pytest(out)
         record.update(exit_code=None if result is None else result.exit_code, counts=counts.__dict__ if counts else None,
                       guards=[g.__dict__ for g in guards], done=not failed,
-                      verdict="the test fails, for the right reason" if not failed else "; and ".join(failed),
+                      verdict=("the errors are gone" if state["goal"] == "fix" else "the test fails, for the right reason") if not failed else "; and ".join(failed),
                       timed_out=bool(result and result.timed_out), output_tail=_tail_lines(out, LOG_TAIL_LINES),
                       missing_node_ids=None,
                       protected_changed=goals.protected_changes(state["wt_path"], state["base"],
                                                                 tuple(state["protected"])))
 
+    def lint(self, state: dict) -> linting.Result:
+        """★ What this task's changes add, against its start: never what was there before (commit 21a)."""
+        return linting.check(self.session, Path(state["wt_path"]), state["base"], self.runner, asks=state.get("asks") or "",
+                             files=state.get("files"), run_id=state["run_id"], notes_before=state.get("note_errors"))
+
+    def _lint_guard(self, state: dict) -> goals.Guard | None:
+        with activity.tool_call() as calls:
+            result = self.lint(state)
+        state["lint"] = result.as_dict()
+        guard = result.guard()
+        if guard is not None:
+            activity.result(calls, self.session, "lint", ("✓ " if guard.held else "• ") + guard.detail, True)
+        return guard
+
     def _check(self, state: dict, record: dict, claim: bool = False) -> None:
-        if state.get("goal") == "red":
+        if state.get("goal") in ("red", "fix"):  # neither is judged by its done_when
             return self._check_red(state, record)
         s = self.run_session(state)
         result = self.runner(s, list(state["argv"]), Path(state["wt_path"]))
@@ -934,6 +973,8 @@ class Loop:
             suite_errors_now = tuple(suite["suite_collection_errors"])
         verdict = goals.judge(goal_like, result.exit_code, result.stdout_tail, baseline, changed, now_ids,
                               state["wt_path"], suite_now, suite_errors_now)
+        if (linted := self._lint_guard(state)) is not None:
+            verdict = goals.Verdict(verdict.done and linted.held, (*verdict.guards, linted))
         if claim:
             # ★ satisfied_at_base: the four checks are the claim's, and the counterfactual is replaced by its
             # opposite (the red test must PASS at the start commit). A claim is never "done": Mohamed accepts it.
@@ -1080,7 +1121,8 @@ class Loop:
         state["report"] = self.report(state)
         save(state)
         self.ui.say(state["report"], "bold" if state["done"] else None)
-        self.lessons(state)
+        if state.get("goal") != "fix":
+            self.lessons(state)
         return state
 
     def report(self, state: dict) -> str:
@@ -1109,6 +1151,8 @@ class Loop:
         if state.get("plan_run"):
             lines.append("  Next: " + ("the plan goes on." if state["done"] else
                                        f"{_resume(state)} (/runs shows the plan's run)."))
+            return "\n".join(lines)
+        if state.get("goal") == "fix":
             return "\n".join(lines)
         lines.append(f"  Next: /wt diff {slug}, then /wt merge {slug}" if state["done"] else
                      f"  Next: /wt diff {slug} to look; /goal resume <guidance> to go on (another "

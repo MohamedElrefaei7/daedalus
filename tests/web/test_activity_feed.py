@@ -89,6 +89,7 @@ CODER = {
     "run": ({"argv": ["pytest", "-q"]}, ("run", "command", "pytest -q")),
     "ask": ({"to": "tests", "question": "What is it called?"}, ("ask", "agent", "tests")),
     "tell": ({"to": "tests", "text": "It's add()."}, ("ask", "agent", "tests")),
+    "lint": ({}, ("lint", None, None)),
     "report_already_satisfied": ({"evidence": "it passes"}, ("state", None, None)),
 }
 ASKED = "00000000000000000000aq"  # the question the orchestrator's tools are about

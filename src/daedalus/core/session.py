@@ -65,6 +65,8 @@ class Session:
     # ★ What the agent at work may write in the worktree (commit 18b), as policy.path_matches reads patterns: rule 6
     # refuses anything else. None: nobody's work in particular, so the whole worktree.
     writes: tuple[str, ...] | None = None
+    # ★ The only notes it may change with no click (commit 21a): a fix's own. None: any that WRITE_NOTE allows.
+    notes: tuple[str, ...] | None = None
     # The programs its role may run, a subset of daedalus.toml's (rule 7). None: whatever daedalus.toml allows, as for
     # daedalus's own checks.
     can_run: tuple[str, ...] | None = None

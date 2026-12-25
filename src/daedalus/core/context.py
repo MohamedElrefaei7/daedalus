@@ -933,14 +933,16 @@ def allowed_commands(session: Session) -> dict[str, Any]:
     from daedalus.sandbox.errors import SandboxConfigError
 
     try:
-        allow = list(load_config(session.active_repo).allow)
-        why = None
+        config = load_config(session.active_repo)
+        allow, lint, why = list(config.allow), " ".join(config.lint), None
     except SandboxConfigError as e:
-        allow, why = [], str(e).splitlines()[0]
+        allow, lint, why = [], "", str(e).splitlines()[0]
     out: dict[str, Any] = {"programs": allow,
                            "note": ("Only these programs run, from the project's own venv, sandboxed. A command in a "
                                     "plan (done_when, a red_test_note, the body's verification steps) must start with "
                                     "one of them, or the sandbox refuses it.")}
+    if lint:
+        out["lint"] = lint
     if why:
         out["problem"] = why
     return out

@@ -25,6 +25,7 @@ import pytest
 import yaml
 
 from daedalus.core import activity, index, lifecycle, queue
+from daedalus.core.lifecycle import obsidian_types_json
 from daedalus.core.registry import Registry, load_registry
 from daedalus.core.schema import SCHEMA
 from daedalus.core.session import Session
@@ -440,6 +441,8 @@ def build_world(tmp_path: Path, real_git: bool) -> World:
     gamma = make_project(root, "gamma", real_git)
     # A vault that Obsidian has opened, as every live vault will be.
     write_raw(alpha, ".obsidian/app.json", "{}\n")
+    for v in (alpha, shared):
+        write_raw(v, ".obsidian/types.json", obsidian_types_json().decode())
 
     worktree = root / "alpha-wt"
     write_raw(worktree, "src/main.py", "print('hi')\n")

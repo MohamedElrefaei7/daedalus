@@ -47,7 +47,7 @@ AGENT_NAMES = NAMES + ("propose_edit", "propose_lesson", "ask_user")
 # find_precedent, and what it can say to the others (commit 19a). ★ No ask_user: only the orchestrator talks to Mohamed.
 # Claude never writes code, so daedalus-mcp has none of these.
 CODER_NAMES = NAMES[:8] + ("edit_code", "write_code", "delete_code", "run", "find_precedent", "ask", "tell", "write_note", "edit_note",
-                           "report_already_satisfied")
+                           "lint", "report_already_satisfied")
 # ★ An answering call (commit 19a): it reads and it replies. It can't ask, so no circle of agents can wait on each other,
 # and it can't write, run or act, so a question can't make an agent do anything.
 READ_NAMES = NAMES[:7] + ("find_precedent",)
@@ -663,7 +663,10 @@ DESCRIPTIONS = {
         "in_set and, for outside reads, your reason, and refused_reads, every read refused in the window. "
         "Commands written in task text (done_when, a red_test_note, a verification step in the body) must use only "
         "the programs on the project's allowed list (allowed_commands in read_context's manifest and in "
-        "plan_status), because the sandbox refuses anything else."
+        "plan_status), because the sandbox refuses anything else. If the project has a linter (lint, beside "
+        "allowed_commands), a task isn't done while its changes add a lint error, and a new suppression or a changed linter "
+        "setting is one: a task that needs one must say so in its summary, word for word (`# noqa: F401`; or the "
+        "linter's name, with its settings file in files)."
     ),
     "revise_plan": (
         "Submits the next version of a plan, usually after Mohamed rejected it (plan_status gives his reason). "
@@ -699,6 +702,11 @@ DESCRIPTIONS = {
     "list_plans": (
         "Read-only. The active project's plans: pending ones (id, slug, version, task count, each decision marked "
         "cited or NEW, and the version chain), approved ones, and rejected ones not yet revised (with the reason)."
+    ),
+    "lint": (
+        "Read-only. Runs the project's linter, and daedalus's note checks, on what this work changed, and says which errors "
+        "your changes added. The loop runs the same after your turn, and the task isn't done while there are any. It "
+        "doesn't use up a try."
     ),
     "report_already_satisfied": (
         "Only while running a plan's task. Call it INSTEAD of changing code when you find the task's goal already "

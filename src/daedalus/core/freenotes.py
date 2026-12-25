@@ -75,6 +75,16 @@ def by_agent(project: str, role: str) -> list[Written]:
     return _rows("w.project = ? AND w.role = ?", (project, role))
 
 
+def last_writer(project: str, rel_path: str) -> str | None:
+    """The agent whose write to a note is the latest that wasn't undone."""
+    found = _rows("w.project = ? AND p.rel_path = ? AND w.undone_at IS NULL", (project, rel_path))
+    return found[-1].role if found else None
+
+
+def of_run(project: str, run_id: str) -> list[Written]:
+    return _rows("w.project = ? AND w.run_id = ?", (project, run_id))
+
+
 def in_plan(plan_run: str) -> list[Written]:
     return _rows("w.plan_run = ?", (plan_run,))
 

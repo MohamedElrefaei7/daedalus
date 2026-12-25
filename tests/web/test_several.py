@@ -15,7 +15,7 @@ from test_planrun import statuses
 from web_helpers import TOKEN, client, make_server, tab, until
 
 from daedalus.app import workspace
-from daedalus.core import activity, lint, planruns
+from daedalus.core import activity, planruns
 from daedalus.terminal import ledger
 from daedalus.terminal.config import Config
 from daedalus.terminal.meter import Reading, several_meter
@@ -160,40 +160,6 @@ def test_a_tasks_copy_says_what_it_is(two) -> None:  # noqa: F811
     rows = {w["slug"]: w for w in panels.worktrees_view(two.session)["worktrees"]}
     assert rows["plan-mathx-v1"]["task"] is None and rows["plan-mathx-v1--t2"]["task"] == "t2"
     assert rows["plan-mathx-v1--t2"]["line"].endswith("t2's own copy, which joins mathx-v1 when it's done")
-
-
-# A card's lint is its own ------------------------------------------------------------------------------------
-
-def test_a_cards_lint_covers_only_its_own_files(gworld) -> None:
-    """Break 10 target."""
-    write_raw(gworld.alpha_repo, "src/a.py", "")
-    write_raw(gworld.alpha_repo, "tests/test_a.py", "")
-    write_note(gworld.alpha, "concepts/code.md", "concept", "# Code\n\n[[nowhere-at-all]]\n", code=["src/a.py"])
-    write_note(gworld.alpha, "concepts/tests.md", "concept", "# Tests\n\n[[storage-engine]]\n",
-               code=["tests/test_a.py", "tests/not_yet.py"])
-    write_note(gworld.alpha, "concepts/none.md", "concept", "# None\n\n[[nowhere-either]]\n")
-    own(gworld, "backend", ["src/**"])
-    own(gworld, "tests", ["tests/**"])
-    git_commit_all(gworld.alpha_repo)
-    found = lint.about_code(gworld.session.registry, "alpha")
-    cards = {a["slug"]: a["lint"] for a in workspace.agents(gworld.session, lint=found)["agents"]}
-    assert cards["orchestrator"] == ""
-    # The world's own components/usgs-fetcher.md names src/fetch.py, which isn't there: backend's warning.
-    assert (cards["backend"], cards["tests"]) == ("Lint: 1 error, 1 warning", "Lint: 1 warning")
-
-
-def test_a_working_agents_lint_covers_its_tasks_files(two) -> None:  # noqa: F811
-    own(two, "backend", ["src/**"])
-    p = plan(two)
-    run = planruns.create(plan_change_id=p.id, project="alpha", slug="mathx", version=1, branch="b", worktree_path="/w",
-                          wt_slug="plan-mathx-v1", task_rows=[("t1", "task t1"), ("t2", "task t2")])
-    found = [("error", ("src/a.py",)), ("error", ("src/b.py",)), ("error", ("src",))]
-    with planruns.claim("alpha", run.id):
-        planruns.set_run(run.id, "running")
-        planruns.set_task(run.id, "t1", status="running")
-        assert "2 errors" in workspace.agents(two.session, lint=found)["agents"][1]["lint"], "src/a.py, and its folder"
-        planruns.set_task(run.id, "t1", status="done")
-        assert "3 errors" in workspace.agents(two.session, lint=found)["agents"][1]["lint"], "idle: everything it owns"
 
 
 def test_the_orchestrator_counts_only_while_its_chat_answers(gworld) -> None:

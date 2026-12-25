@@ -12,7 +12,7 @@ import pytest
 
 JS = Path(__file__).parent / "js"
 # Every case must run: a file that stops loading early would otherwise pass. A new file needs a row here.
-JS_CASES = {"ask": 3, "boot": 4, "cards": 6, "chatlines": 2, "drawer": 2, "feed": 5, "fold": 3, "frontend": 6, "decisions": 4, "items": 7, "layout": 3, "panels": 7,
+JS_CASES = {"agentcard": 2, "ask": 3, "boot": 4, "cards": 6, "chatlines": 2, "drawer": 2, "feed": 5, "fold": 3, "frontend": 6, "decisions": 4, "items": 7, "layout": 3, "panels": 7,
             "pick": 2, "plans": 8, "questions": 2, "route": 1, "runs": 3,
             "split": 2, "targets": 2, "turn": 10, "windows": 8}
 

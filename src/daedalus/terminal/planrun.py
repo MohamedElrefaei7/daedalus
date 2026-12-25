@@ -47,7 +47,7 @@ from daedalus.sandbox.config import load_config, max_agents
 from daedalus.sandbox.errors import SandboxError
 from daedalus.sandbox.exec import stop_asked
 
-from . import ledger
+from . import ledger, linting
 from . import loop as goal_loop
 from . import schedule
 
@@ -310,7 +310,7 @@ class PlanRunner:
                 for goal, t, f in zip(tasks, planruns.tasks(run.id), fields)]
         with planruns.claim(self.session.active, run.id):
             worktree.sweep_temporary(self.session.active_repo, run.project,
-                                     (worktree.JOIN_PREFIX, COUNTERFACTUAL_PREFIX))
+                                     (worktree.JOIN_PREFIX, COUNTERFACTUAL_PREFIX, linting.LINT_PREFIX))
             if (started := getattr(self.ui, "run_started", None)) is not None:
                 started(run.id)
             if self.orchestrator is not None:
@@ -354,6 +354,8 @@ class PlanRunner:
             return  # the first task's preflight says why, and stops there
         for line in roles.missing(self.session):
             self.ui.say(f"⚠ {line}, so agents work without it.", "yellow")
+        if why := linting.missing(self.session):
+            raise RunError(f"{why}. Add it to the project's dependencies, or take lint out of daedalus.toml. Nothing was started.")
         gone = {r.slug: r.missing for r in roles.load(self.session)}
         if stuck := [f"{t.slug}: `{' '.join(t.argv)}`" for t in tasks if t.argv[0] in gone.get(t.agent, ())]:
             raise RunError(f"{'; '.join(stuck)} can't run, because the command isn't installed in {self.session.active}. "

@@ -21,6 +21,8 @@ from daedalus.core.planruns import PlanRun, RunError
 from daedalus.core.session import Session
 from daedalus.sandbox.runner import run as sandbox_run
 
+from . import fixes
+from .linting import LINT_PREFIX
 from .planrun import COUNTERFACTUAL_PREFIX, FINAL_OUTPUT_CHARS, FINAL_SUITE
 
 MERGE_PREFIX = "merge-"
@@ -42,12 +44,12 @@ def _one_merge() -> Iterator[bool]:
 
 # Merging ------------------------------------------------------------------------------------------------------------
 
-def main_moved(session: Session, run: PlanRun) -> int:
+def main_moved(session: Session, run: "PlanRun | fixes.Fix") -> int:
     """How many commits main has that the plan's branch was never tested with. ★ Notes don't count: only code does."""
     return worktree.code_commits(session.active_repo, run.branch, "HEAD")
 
 
-def merge(session: Session, run: PlanRun, runner: Any = None, say: Callable[[str], None] = lambda _t: None) -> str:
+def merge(session: Session, run: "PlanRun | fixes.Fix", runner: Any = None, say: Callable[[str], None] = lambda _t: None) -> str:
     """Merge a plan's branch into main, and return the merge's sha. ★ If main has code the branch doesn't, the full suite
     passes on the two together first, and main moves only if nobody else changed its code meanwhile. When they don't fit,
     main stays as it is and the plan needs revision."""
@@ -59,11 +61,12 @@ def merge(session: Session, run: PlanRun, runner: Any = None, say: Callable[[str
         main, mine = worktree.checkout_head(repo), worktree.head_of(repo, run.branch)
         if worktree.code_commits(repo, mine, main):
             say(describe.MERGE_TESTING)
-            _test_together(session, run, main, mine, runner or sandbox_run)
+            if not isinstance(run, fixes.Fix) or fixes.has_tests(session):
+                _test_together(session, run, main, mine, runner or sandbox_run)
         return worktree.merge(registry, session.active, run.wt_slug, since=main, head=mine)
 
 
-def _test_together(session: Session, run: PlanRun, main: str, mine: str, runner: Any) -> None:
+def _test_together(session: Session, run: "PlanRun | fixes.Fix", main: str, mine: str, runner: Any) -> None:
     try:
         with worktree.trial_merge(session.active_repo, run.project, main, mine, run.wt_slug, MERGE_PREFIX) as trial:
             result = runner(replace(session, worktree=trial.path), list(FINAL_SUITE), trial.path)
@@ -77,7 +80,10 @@ def _test_together(session: Session, run: PlanRun, main: str, mine: str, runner:
         _needs_revision(run, describe.merge_breaks(failed, result.exit_code), output[-FINAL_OUTPUT_CHARS:])
 
 
-def _needs_revision(run: PlanRun, why: str, output: str) -> None:
+def _needs_revision(run: "PlanRun | fixes.Fix", why: str, output: str) -> None:
+    if isinstance(run, fixes.Fix):  # it stays in his list, saying so
+        fixes.record_problem(fixes.of_item(run.id), why)
+        raise RunError(why)
     if run.status == "done":  # an unfinished one keeps the reason it stopped for
         planruns.set_run(run.id, "failed", reason="needs_revision", text=why, final_output=output or None)
     raise RunError(why)
@@ -161,7 +167,8 @@ def tidy(session: Session, run: PlanRun | None = None, busy: str | None = None) 
 
 def leftovers(session: Session) -> list[Copy]:
     """What cleaning up would keep, for the Plans page. It only looks."""
-    return [c for c, planned in _unneeded(session) if c.unsaved or not planned]
+    waiting = {s["wt_slug"] for s in fixes.all_open(session.active) if fixes.mergeable(session, s) or s["status"] == "paused"}
+    return [c for c, planned in _unneeded(session) if (c.unsaved or not planned) and c.slug not in waiting]
 
 
 def sweep(session: Session) -> None:
@@ -171,4 +178,4 @@ def sweep(session: Session) -> None:
     with _one_merge() as only:
         if only:
             worktree.sweep_temporary(session.active_repo, session.active,
-                                     (MERGE_PREFIX, worktree.JOIN_PREFIX, COUNTERFACTUAL_PREFIX))
+                                     (MERGE_PREFIX, worktree.JOIN_PREFIX, COUNTERFACTUAL_PREFIX, LINT_PREFIX))
