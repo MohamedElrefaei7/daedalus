@@ -113,3 +113,27 @@ test("a change made somewhere else shows, and a saved set takes two presses to d
   click(button(bar, "Delete cli?"));
   assert.deepEqual(at.sent, [["context_delete", { name: "cli" }]]);
 });
+
+test("changes close together: one look at a time, and the last one shows how things are now", async () => {
+  const asked = [];
+  let answer = null;
+  const doc = fakeDoc();
+  doc.createTextNode = doc.text;
+  const parts = { stage: doc.createElement("div"), see: doc.createElement("button"), bar: doc.createElement("div") };
+  const slow = createChooser({ doc, ...parts, live: () => true, onError: assert.fail, act() {}, ask() {}, graph: { setSeen() {}, setChoosing() {} },
+    api: () => new Promise((r) => { asked.push(1); answer = (button) => r({ ...SEEN, button, hidden: ["1 name doesn't fit.", "{n} names don't fit."] }); }) });
+  slow.refresh();
+  slow.refresh();
+  slow.refresh();
+  assert.equal(asked.length, 1, "each change asked the server at once, three times over");
+  answer("Claude sees 1 file");
+  await tick();
+  assert.deepEqual([parts.see.textContent, asked.length], ["Claude sees 1 file", 2]);
+  answer("Claude sees 3 files");
+  await tick();
+  assert.deepEqual([parts.see.textContent, asked.length], ["Claude sees 3 files", 2]);
+  slow.hidden(1204);
+  assert.match(parts.bar.textContent, /1,204 names don't fit\./);
+  slow.hidden(0);
+  assert.equal(find(parts.bar, (e) => e.textContent.includes("don't fit")).hidden ?? true, true);
+});

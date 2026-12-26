@@ -356,7 +356,7 @@ def test_the_rings_rows_are_the_whole_ledger_in_the_agents_own_colours(gworld) -
 
 WORKSPACE_FILES = ("index.html", "workspace.css", "workspace.js", "graph.js", "windows.js", "feed.js", "slots.js",
                    "turn.js", "targets.js", "drawer.js", "decisions.js", "items.js", "questions.js", "dom.js", "split.js",
-                   "phrases.js", "rings.js", "wires.js")
+                   "phrases.js", "rings.js", "wires.js", "names.js")
 
 
 def test_every_colour_is_in_the_variables_file() -> None:
@@ -457,7 +457,7 @@ def test_what_the_page_does_goes_through_the_command_layer(gworld, fake) -> None
     assert calls == [("/wt", "new tidy"), ("/vault", "beta")]
     sent = set(re.findall(r'send\(\{ type: "(\w+)"', "".join(
         (srv_mod.STATIC / name).read_text() for name in ("workspace.js", "questions.js"))))
-    assert (srv_mod.STATIC / "workspace.js").read_text().count("send({ ...sayMessage(text, composer.ref), to: log.agent() })") == 1
+    assert (srv_mod.STATIC / "workspace.js").read_text().count("send({ ...sayMessage(text, composer.ref, composer.quote), to: log.agent() })") == 1
     assert sent == {"command", "cancel", "confirm_response", "show_drafts", "action",
                     "picker_ask"}, "a new way to act needs a test here"  # 16b's bar: test_seen, test_picker
 

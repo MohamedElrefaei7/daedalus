@@ -2,9 +2,9 @@
 // data-ref-kind and data-ref-id (and data-ref-title). Selecting text inside one shows a small Ask button; a selection
 // that spans containers takes their nearest common container, and with none, there's no Ask.
 //
-// ★ Ask sends nothing. It puts the selection in the input as a quote block and attaches a reference chip that can be
-// removed; Mohamed types his question and sends it himself. The quote is untrusted text (the server says so to
-// DeepSeek), and everything here is set as text.
+// ★ Ask sends nothing. It attaches the selection and where it's from as a chip above the message box (commit 22d: one line
+// that opens, so it never pushes what he types out of view); Mohamed types his question and sends it himself. The quote is
+// untrusted text (the server says so to DeepSeek), and everything here is set as text.
 
 export const KINDS = ["plan", "task", "iteration", "note", "message", "agent", "item"];
 export const MAX_QUOTE = 2000;
@@ -40,22 +40,38 @@ export function quoteBlock(text) {
   return t.split("\n").map((line) => `> ${line}`).join("\n");
 }
 
-export function chipLabel(ref) {
-  return `${ref.kind} · ${ref.title}`;
+export function chipLabel(ref, quote = "") {
+  const said = quote.replace(/^> ?/gm, "").replace(/\s+/g, " ").trim().slice(0, 200);
+  return `${ref.kind} · ${ref.title}${said ? `: “${said}”` : ""}`;
 }
 
-// What clicking Ask does to the composer: the quote goes in the input (before anything already typed), the chip is
-// attached, the input gets the focus. ★ It never sends: there's no send here to call.
+// The chip above the message box: what he's asking about. ★ It holds the quote; the field holds only what he typed.
+export function createChip({ chip, line, whole, input }) {
+  return {
+    input,
+    ref: null,
+    quote: "",
+    setRef(ref, quote = "") {
+      this.ref = ref;
+      this.quote = ref ? quote : "";
+      chip.hidden = !ref;
+      chip.open = false;
+      line.textContent = ref ? chipLabel(ref, quote) : "";
+      whole.textContent = this.quote.replace(/^> ?/gm, "");
+    },
+  };
+}
+
+// What clicking Ask does: the quote and its source are attached, what's typed stays as it is, the field gets the focus.
+// ★ It never sends: there's no send here to call.
 export function fillAsk(composer, text, ref) {
-  const quote = quoteBlock(text);
-  const typed = composer.input.value.trim();
-  composer.input.value = `${quote}\n\n${typed}`.trimEnd() + (typed ? "" : "\n\n");
-  composer.setRef(ref);
+  composer.setRef(ref, quoteBlock(text));
   composer.input.focus();
 }
 
-// The say message for a send: the text, and the reference while its chip is attached.
-export function sayMessage(text, ref) {
+// The say message for a send: the quote above the text, and the reference, while the chip is attached.
+export function sayMessage(typed, ref, quote = "") {
+  const text = ref && quote ? `${quote}\n\n${typed}`.trim() : typed;
   return ref ? { type: "say", text, ref: { kind: ref.kind, id: ref.id, title: ref.title } } : { type: "say", text };
 }
 

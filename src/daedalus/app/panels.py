@@ -59,7 +59,7 @@ def context_view(session: Session) -> dict[str, Any]:
     why = context.reasons(project)  # commit 16b: the picker's reason for an entry, shown on hover
     entries = [{"kind": s.entry.kind, "path": s.entry.path, "chars": s.chars, "tokens": context.tokens(s.chars),
                 "files": s.files, "is_dir": s.entry.is_dir, "problems": list(s.problems),
-                "reason": why.get(s.entry)} for s in sizes]
+                "reason": why.get(s.entry), "paths": list(s.paths)} for s in sizes]
     total = sum(s.chars for s in sizes)
     cap = context.soft_cap(session)
     return {"project": project, "name": current.name, "changed_since": changed, "entries": entries,

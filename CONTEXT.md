@@ -1105,8 +1105,16 @@ Mohamed asked Claude Code to do Part E itself on scratch2, and said beforehand w
 - **A try's own logs are commits on `main`.** "Has it moved since the failed try" therefore counts code commits only; comparing shas offered the same hopeless try again.
 - **An agent's fix that conflicts** isn't covered: only plans are.
 
+### 2026-12-25 — Commit 22d: readable at every size
+
+- **Names on the graph never overlap** (`static/names.js`), checked by drawing 200 generated projects at 1440, 1100, 880 and 400 px with the page's own graph. The rest show on hover, whole, on their own background.
+- **What took the seconds at 2,000 files** was Claude's set, not the graph: every look started `git ls-files` once per folder in the set, twice, and read every file again; a press asked for two looks, and taking one file out compared the whole set before and after. With everything in the set, one press started about 300 programs: 1.6 s here on a warm machine. Now git is asked when its index changes and a file is measured when it changes: 60 to 90 ms, however much is in the set. Opening the page took 0.2 s before and after.
+- **The message box** has the panel's whole width wherever the panel is narrow, and grows to 6 lines. Ask's quote is a chip above it. A second Ask replaces the first.
+- **Found on the way:** every text field was in 13 px type, because its font rule was invalid CSS; they're 16 px now, as written. While choosing at 1000 px and below, the bar sits under the graph instead of over the files.
+
 ## Key decisions
 
+- ★ **A kept answer is keyed by what it depends on** (commit 22d): git's index, a file's own stamp and its folder's real path. The policy still decides; it's asked again whenever one of them changes.
 - ★ **An agent may settle a conflict, never merge it** (commit 22c): the result stays on the plan's branch, with both sides shown, until Mohamed presses Merge.
 - ★ **What he presses is what's saved, and only once** (commit 22b): options are whole answers, the next card waits a second, and nothing that spends money hides behind an answer.
 - ★ **"Clean", "ready", "done" and "nothing to do" are said only when they were checked** (commit 22a). Whether a decision was followed is the orchestrator's judgement, labelled as one: it costs an agent one try at most and never blocks a merge.
@@ -1290,7 +1298,7 @@ Mohamed asked Claude Code to do Part E itself on scratch2, and said beforehand w
 
 The overhaul (commit 17.0; direction in CLAUDE.md, "Where Daedalus is going"), in this order:
 
-1. **22: a fix-up commit** (22.0 to 22c are in; what's left below is 22d to 22f). No new features: it fixes what commit 21's live check and trials found, and what Mohamed doesn't like.
+1. **22: a fix-up commit** (22.0 to 22d are in; what's left below is 22e and 22f). No new features: it fixes what commit 21's live check and trials found, and what Mohamed doesn't like.
 
    **From Mohamed:**
    - One cap, per day, at $1, on his clock: it resets at local midnight. No session cap. When it stops a run, one item in Decisions says so, and only he can raise it.
@@ -1303,8 +1311,6 @@ The overhaul (commit 17.0; direction in CLAUDE.md, "Where Daedalus is going"), i
    - Lines curve around agents, the orchestrator is bigger, and hovering one agent quiets the rest. Agents stay in place: he tried ones that move and didn't like how it looked.
 
    **From the live check of commit 21**, worst first:
-   - While choosing files, the names overlap and can't be read, already with about 60 files in a window 880 px wide. The reason shown on hover is drawn over other names.
-   - The message box is a few words wide at that size, and Ask's quote pushes what he types out of view.
 
    **From the trials of commit 21:**
    - `pytest -q` with no `testpaths` always fails, because pytest walks into `vault/`, which the sandbox denies. So no plan can finish in such a project.
@@ -1312,7 +1318,6 @@ The overhaul (commit 17.0; direction in CLAUDE.md, "Where Daedalus is going"), i
    - `/new` leaves `.gitignore` changed and staged when it's refused because `.gitignore` ignores `vault/`.
    - The package's role notes assume `src/` and `tests/`; another layout needs `owns` edited first, and nothing says so before a plan is refused.
    - A slow suite is run in full several times per task, one run after another.
-   - With 2,000 files the names on the graph overlap, and choosing a file takes seconds.
 2. **23:** a real project, start to finish.
 3. **Later:** running plans in projects that aren't Python. A frontend agent, which needs JavaScript support in the sandbox and in the "done" checks. Also a better graph layout. (Agents that move were prototyped for commit 22 and turned down: Mohamed didn't like how it looked.)
 

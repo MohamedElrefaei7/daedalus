@@ -13,7 +13,8 @@ import { createChooser } from "./choose.js";
 import { createFeed } from "./feed.js";
 import { createGraph, symbol } from "./graph.js";
 import { createLog } from "./windows.js";
-import { chipLabel, createAsk, mark, sayMessage } from "./ask.js";
+import { createAsk, createChip, mark, sayMessage } from "./ask.js";
+import { grow } from "./dom.js";
 import { createUploads, postFile } from "./uploads.js";
 import { createDecisions, createPlaces } from "./decisions.js";
 import { createPlans } from "./plans.js";
@@ -115,6 +116,7 @@ const graph = createGraph({
   onPress: (id, all) => { // ★ choosing: it adds or removes. Otherwise a note opens, and nothing else happens
     if (!chooser.press(graph.index(), id, all) && graph.index().files.get(id)?.note) showNote(id);
   },
+  onHidden: (n) => chooser.hidden(n),
   onUnknown: (target) => {
     if (missed.has(target)) return; // asked once: a secrets-list file never comes, and its folder stands for it
     missed.add(target);
@@ -166,6 +168,13 @@ function onActivity(m) {
 }
 
 new ResizeObserver(() => requestAnimationFrame(() => { graph.redraw(); paint(); })).observe($("stage"));
+// What lies over the graph: no name shows half beneath it.
+const lids = [$("see"), $("pick"), $("behind"), document.querySelector(".key")];
+const covering = new ResizeObserver(() => {
+  const at = $("graph").getBoundingClientRect();
+  graph.setCovers(lids.map((e) => e.getBoundingClientRect()).filter((r) => r.width).map((r) => ({ x: r.x - at.x, y: r.y - at.y, w: r.width, h: r.height })));
+});
+for (const e of [...lids, $("stage")]) covering.observe(e);
 document.fonts.load("16px Michroma", "CODER").catch(() => {});
 symbol(document, $("logo"));
 
@@ -513,12 +522,14 @@ function closeQuestion(id = null) {
 $("composer").addEventListener("submit", (e) => {
   e.preventDefault();
   const text = $("input").value.trim();
-  if (!text || !can().send) return;
+  if (!(text || composer.quote) || !can().send) return;
   $("input").value = "";
-  if (text.startsWith("/")) send({ type: "command", line: text });
-  else send({ ...sayMessage(text, composer.ref), to: log.agent() });
+  grow($("input"));
+  if (text.startsWith("/") && !composer.ref) send({ type: "command", line: text });
+  else send({ ...sayMessage(text, composer.ref, composer.quote), to: log.agent() });
   composer.setRef(null);
 });
+$("input").addEventListener("input", () => grow($("input"))); // to 6 lines, then it scrolls
 $("input").addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !e.shiftKey) {
     e.preventDefault();
@@ -528,17 +539,12 @@ $("input").addEventListener("keydown", (e) => {
 $("stop").addEventListener("click", () => send({ type: "cancel" }));
 
 // Highlight-to-ask (16d's rules, on this page since commit 21c). ★ It fills the message box and never sends.
-const composer = {
-  input: $("input"),
-  ref: null,
-  setRef(ref) {
-    this.ref = ref;
-    $("chip").hidden = !ref;
-    $("chip-text").textContent = ref ? chipLabel(ref) : "";
-    this.input.rows = ref ? Math.min(8, this.input.value.split("\n").length + 1) : 1;
-  },
-};
-$("chip-remove").addEventListener("click", () => composer.setRef(null));
+const composer = createChip({ chip: $("chip"), line: $("chip-text"), whole: $("chip-whole"), input: $("input") });
+$("chip-remove").addEventListener("click", (e) => {
+  e.preventDefault(); // it's in the summary: taking the chip out doesn't open it
+  composer.setRef(null);
+  $("input").focus();
+});
 async function toMessageBox() { // the orchestrator's window, at its message box
   $("drawer").hidden = true;
   if (!win.open || log.agent() !== ORCHESTRATOR) await openWindow(ORCHESTRATOR);

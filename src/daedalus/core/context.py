@@ -21,10 +21,12 @@ them; that isn't solved here.
 
 from __future__ import annotations
 
+import bisect
 import functools
 import json
 import os
 import re
+import stat
 import threading
 from contextlib import closing
 from dataclasses import dataclass, field, replace
@@ -248,28 +250,90 @@ def _under_vault(session: Session, rel: str) -> bool:
     return r == v or r.startswith(v + "/")
 
 
+# What a look at the checkout found (commit 22d). ★ Working out Claude's set used to start git once per folder in it, several
+# times per press, and to read every file again: with 2,000 files in the set, a press took seconds. Now git is asked once per
+# state of its index, and a file is checked and measured once per state of the file. An answer is used again only while the
+# session's areas, the file's own stamp and its folder's real path are all what they were.
+
+_tracked: dict[str, tuple[tuple[int, ...], tuple[str, ...]]] = {}
+_index_of: dict[str, str] = {}
+_looked: dict[tuple[Any, ...], tuple[tuple[Any, ...], Any]] = {}
+MAX_LOOKED = 100_000
+
+
+def tracked(repo: Any) -> tuple[str, ...]:
+    """Every tracked path in the checkout, sorted. Git replaces its index file whole, so its stamp says when to ask again."""
+    key = str(repo)
+    if key not in _index_of:
+        _index_of[key] = os.path.join(key, tools.git(repo, "rev-parse", "--git-path", "index").strip())
+    try:
+        st = os.stat(_index_of[key])
+        stamp = (st.st_ino, st.st_mtime_ns, st.st_ctime_ns, st.st_size)
+    except OSError:
+        stamp = ()
+    had = _tracked.get(key)
+    if had is None or not stamp or had[0] != stamp:
+        found = tools.git(repo, "ls-files", "-z", "--cached")
+        had = _tracked[key] = (stamp, tuple(sorted({p for p in found.split("\0") if p})))
+    return had[1]
+
+
+def _once(session: Session, what: str, path: str, real_dirs: dict[str, str], look: Callable[[], Any]) -> Any:
+    """``look()``, or its last answer while nothing it depends on has changed. ★ A symlink is always looked at again."""
+    folder = os.path.dirname(path)
+    if folder not in real_dirs:
+        real_dirs[folder] = os.path.realpath(folder)
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return look()
+    if stat.S_ISLNK(st.st_mode):
+        return look()
+    key = (what, path, session.areas, session.deny_secrets)
+    stamp = (real_dirs[folder], st.st_mode, st.st_ino, st.st_mtime_ns, st.st_ctime_ns, st.st_size)
+    had = _looked.get(key)
+    if had is None or had[0] != stamp:
+        if len(_looked) > MAX_LOOKED:
+            _looked.clear()
+        had = _looked[key] = (stamp, look())
+    return had[1]
+
+
 def dir_files(session: Session, rel_dir: str) -> tuple[list[str], list[dict[str, str]]]:
     """Every tracked file under ``rel_dir`` in the checkout that Claude may read, and the ones skipped (why)."""
-    claude = _claude(session)
-    repo = session.active_repo
-    out = tools.git(repo, "--literal-pathspecs", "ls-files", "-z", "--cached", "--", rel_dir.rstrip("/"))
-    files, skipped = [], []
-    for rel in sorted({p for p in out.split("\0") if p}):
-        if _under_vault(session, rel):
-            continue
+    claude, repo = _claude(session), session.active_repo
+    under = "" if rel_dir.rstrip("/") in ("", ".") else rel_dir.rstrip("/")
+    every = tracked(repo)
+    if under:  # sorted, so what's beneath it is one run of the list
+        at = bisect.bisect_left(every, under + "/")
+        mine = list(every[at:bisect.bisect_left(every, under + "0")])  # "0" comes right after "/"
+        if (i := bisect.bisect_left(every, under)) < len(every) and every[i] == under:
+            mine.insert(0, under)
+    else:
+        mine = list(every)
+    files, skipped, real_dirs = [], [], {}
+    root = str(repo)
+
+    def why_not(rel: str) -> str | None:
         hit = secret_match(rel)
         if hit is not None:
-            skipped.append({"path": rel, "why": f"'{hit[0]}' matches the secrets deny list ({hit[1]})"})
-            continue
+            return f"'{hit[0]}' matches the secrets deny list ({hit[1]})"
         try:
             auth = authorize(repo / rel, Op.READ, claude)
         except PolicyError as e:
-            skipped.append({"path": rel, "why": _refused(e)})
+            return _refused(e)
+        return None if auth.path.is_file() else "tracked, but missing from the checkout"
+
+    vault = _vault_dir(session).casefold()
+    for rel in mine:
+        low = rel.casefold()
+        if low == vault or low.startswith(vault + "/"):
             continue
-        if not auth.path.is_file():
-            skipped.append({"path": rel, "why": "tracked, but missing from the checkout"})
-            continue
-        files.append(rel)
+        why = _once(claude, "may", f"{root}/{rel}", real_dirs, lambda rel=rel: why_not(rel))
+        if why is None:
+            files.append(rel)
+        else:
+            skipped.append({"path": rel, "why": why})
     return files, skipped
 
 
@@ -580,6 +644,17 @@ class Item:
     problem: str | None = None
 
 
+def _text(session: Session, kind: str, path: str) -> tuple[str | None, str | None]:
+    """(its text, why it can't be read)."""
+    try:
+        return (note_text if kind == "note" else code_text)(session, path), None
+    except PolicyError as err:
+        return None, _refused(err)
+    except (OSError, UnicodeDecodeError, ContextError, KeyError) as err:
+        return None, "it no longer exists" if isinstance(err, FileNotFoundError) else (
+            "its vault isn't in this session" if isinstance(err, KeyError) else str(err))
+
+
 def items(session: Session, entries: Iterable[Entry]) -> tuple[list[Item], list[dict[str, str]]]:
     """Every file the entries stand for, in the stable order (a directory expanded, its files sorted), and the
     files a directory leaves out (secrets, vanished) with why."""
@@ -593,16 +668,7 @@ def items(session: Session, entries: Iterable[Entry]) -> tuple[list[Item], list[
             skipped += skip
         else:
             paths = [e.path]
-        for p in paths:
-            try:
-                text = note_text(session, p) if e.kind == "note" else code_text(session, p)
-                out.append(Item(e, e.kind, p, text))
-            except PolicyError as err:
-                out.append(Item(e, e.kind, p, None, _refused(err)))
-            except (OSError, UnicodeDecodeError, ContextError, KeyError) as err:
-                why = "it no longer exists" if isinstance(err, FileNotFoundError) else (
-                    "its vault isn't in this session" if isinstance(err, KeyError) else str(err))
-                out.append(Item(e, e.kind, p, None, why))
+        out += [Item(e, e.kind, p, *_text(session, e.kind, p)) for p in paths]
     return out, skipped
 
 
@@ -612,16 +678,35 @@ class Size:
     chars: int
     files: int
     problems: tuple[str, ...]
+    paths: tuple[str, ...] = ()  # the files it stands for
 
 
 def sizes(session: Session, entries: Iterable[Entry]) -> tuple[list[Size], list[dict[str, str]]]:
-    found, skipped = items(session, entries)
+    """How much each entry is. The same files ``items`` gives, without holding their text."""
+    claude, real_dirs = _claude(session), {}
+    skipped: list[dict[str, str]] = []
+
+    def measured(kind: str, path: str) -> tuple[int | None, str | None]:
+        text, problem = _text(claude, kind, path)
+        return None if text is None else len(text), problem
+
     out = []
     for e in sorted(entries, key=order):
-        mine = [i for i in found if i.entry == e]
-        out.append(Size(e, sum(len(i.text) for i in mine if i.text is not None),
-                        sum(1 for i in mine if i.text is not None),
-                        tuple(f"{i.path}: {i.problem}" for i in mine if i.problem)))
+        paths = [e.path]
+        if e.is_dir:
+            paths, skip = dir_files(session, e.path)
+            skipped += skip
+        got = []
+        for p in paths:
+            vault, _, rel = p.partition(":") if e.kind == "note" else ("", "", p)
+            try:
+                root = session.vault_root(vault) if e.kind == "note" else session.active_repo
+            except KeyError:
+                got.append((p, *measured(e.kind, p)))
+                continue
+            got.append((p, *_once(claude, e.kind, f"{root}/{rel}", real_dirs, lambda kind=e.kind, p=p: measured(kind, p))))
+        out.append(Size(e, sum(n for _, n, _ in got if n is not None), sum(1 for _, n, _ in got if n is not None),
+                        tuple(f"{p}: {why}" for p, _, why in got if why), tuple(paths)))
     return out, skipped
 
 

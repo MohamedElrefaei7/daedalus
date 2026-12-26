@@ -3,6 +3,7 @@
 // always set with textContent. Moving parts are placed by SVG attributes, one frame at a time (the CSP allows no inline style).
 import { indexGraph, resolve } from "./targets.js";
 import { chosen } from "./choose.js";
+import { LINE, RANK, cut, fit, hint, wrap } from "./names.js";
 import { SHAPE, aim, createArrows, hub, move, short, sizeOf } from "./turn.js";
 import { connect } from "./wires.js";
 
@@ -11,6 +12,7 @@ const LIT_MS = 700; // how long a skipped file stays lit
 const EDGE = 16;
 const RAD = Math.PI / 180;
 const HOLD = 62; // where a line ends at an agent
+const NAME = 13; // px, as .nl in the stylesheet
 const COLOUR = { write: "write", ask: "ask", answer: "ask" }; // everything else is a kind of reading
 
 // The symbol standing still, for the top bar.
@@ -24,7 +26,7 @@ export function symbol(doc, parent) {
   for (const a of [-45, 135]) el("polygon", { class: "arr", points: SHAPE, transform: `rotate(${a})` });
 }
 
-export function createGraph({ doc, svg, still, feed, onAgent, onPress, onUnknown, later }) {
+export function createGraph({ doc, svg, still, feed, onAgent, onPress, onUnknown, onHidden = () => {}, later }) {
   const layers = {};
   let ix = null;
   let agents = []; // the server's cards
@@ -41,6 +43,11 @@ export function createGraph({ doc, svg, still, feed, onAgent, onPress, onUnknown
   let choosing = false; // he's choosing what Claude sees (choose.js)
   let seen = null; // Claude's set, as the server says it is
   const opened = new Set(); // folders too big to draw, opened while choosing
+  let pointed = null; // the file or folder under the pointer, or with the focus
+  let over = []; // the boxes of what shows on hover: no name shows beneath them
+  let covers = []; // and the boxes of what the page puts over the graph
+  const widths = new Map();
+  let pen = null;
 
   const el = (tag, attrs, parent) => {
     const e = doc.createElementNS(NS, tag);
@@ -60,12 +67,63 @@ export function createGraph({ doc, svg, still, feed, onAgent, onPress, onUnknown
     return [inside(f.at[0] * W + dx * k, W), inside(f.at[1] * H + dy * k, H)];
   }
 
-  function label(n) {
-    if (n.label) return n.label;
-    const anchor = n.x > W * 0.85 ? "end" : n.x < W * 0.15 ? "start" : "middle";
-    n.label = el("text", { class: "nl", x: n.x, y: n.y + (n.file ? 22 : -11), "text-anchor": anchor }, n.g); // a folder's above, a file's below
-    n.label.textContent = n.name;
-    return n.label;
+  // How wide a text is, without laying the page out: 2,000 names are measured once each.
+  function measure(text, font = `600 ${NAME}px system-ui, -apple-system, "Segoe UI", sans-serif`) {
+    const key = `${font}|${text}`;
+    if (!widths.has(key)) {
+      pen = pen || doc.createElement("canvas").getContext("2d");
+      pen.font = font;
+      widths.set(key, Math.ceil(pen.measureText(text).width) + 1);
+    }
+    return widths.get(key);
+  }
+
+  // ★ Which names show, worked out afresh whenever something is lit, chosen or pointed at (names.js).
+  function names() {
+    const most = Math.min(260, W - 8);
+    const list = [];
+    const taken = [...over, ...covers];
+    for (const [id, n] of nodes) {
+      const c = n.g.classList;
+      if (n.all) taken.push({ x: n.x - measure("Take all out") / 2, y: n.y + n.half + 4, w: measure("Take all out"), h: 17 });
+      const rank = ["on", "lit", "mem"].some((k) => c.contains(k)) ? RANK.active : choosing && c.contains("set") ? RANK.chosen
+        : n.file ? (choosing ? RANK.rest : null) : RANK.folder;
+      if (rank === null) continue;
+      if (n.cut === undefined || n.most !== most) [n.cut, n.most] = [cut(n.name, most, measure), most];
+      list.push({ id, rank, x: n.x, y: n.y, w: measure(n.cut), up: n.file ? 0 : n.half + 5 });
+    }
+    const shown = fit(list, W, H, taken);
+    for (const [id, n] of nodes) {
+      const at = shown.get(id);
+      n.g.classList.toggle("named", !!at);
+      if (!at) continue;
+      if (!n.label) n.label = el("text", { class: "nl" }, n.g);
+      if (n.label.textContent !== n.cut) n.label.textContent = n.cut;
+      n.label.setAttribute("x", at.x);
+      n.label.setAttribute("y", at.y);
+    }
+    onHidden(choosing ? list.length - shown.size : 0);
+    return shown;
+  }
+
+  // ★ The whole name of what he points at, and why it's in the set, on its own background and always on the stage.
+  function point(id) {
+    pointed = id;
+    layers.tips.replaceChildren();
+    over = over.filter((b) => b.agent);
+    const n = id && nodes.get(id);
+    const reason = n && choosing && seen ? seen.files[id] : "";
+    if (n) {
+      const max = Math.min(340, W - 24);
+      const lines = [...wrap(n.name, max, measure), ...wrap(reason || "", max, measure)];
+      const first = lines.length - wrap(reason || "", max, measure).length;
+      const busy = [...names()].filter(([other]) => other !== id && ["on", "lit", "mem", "set"].some((k) => nodes.get(other).g.classList.contains(k))).map(([, at]) => at.box);
+      const { box, text } = hint({ x: n.x, y: n.y, up: n.file ? 0 : n.half + 1 }, lines, W, H, measure, busy);
+      el("rect", { class: "tipbox", x: box.x, y: box.y, width: box.w, height: box.h, rx: 6 }, layers.tips);
+      text.forEach((l, i) => { el("text", { class: i < first ? "tip" : "tip why", x: l.x, y: l.y }, layers.tips).textContent = l.t; });
+      over.push(box);
+    }
+    names();
   }
 
   // Works from the keyboard as well as the mouse.
@@ -81,13 +139,6 @@ export function createGraph({ doc, svg, still, feed, onAgent, onPress, onUnknown
     });
   }
 
-  function why(n, id) { // under a chosen file's name: why it's there
-    layers.tips.replaceChildren();
-    if (!n || !choosing || !seen || !seen.files[id]) return;
-    const anchor = n.x > W * 0.7 ? "end" : n.x < W * 0.3 ? "start" : "middle";
-    el("text", { class: "why", x: n.x, y: n.y + 38, "text-anchor": anchor }, layers.tips).textContent = seen.files[id];
-  }
-
   // What Claude sees stands out. ★ From the server's set alone: a press never colours anything by itself.
   function showSeen() {
     for (const [id, n] of nodes) {
@@ -95,13 +146,14 @@ export function createGraph({ doc, svg, still, feed, onAgent, onPress, onUnknown
       n.g.classList.toggle("set", how === "all");
       n.g.classList.toggle("some", how === "some");
       if (!choosing) continue;
-      label(n);
       n.g.setAttribute("aria-label", n.name);
       if (n.all) {
         n.all.textContent = how === "all" ? "Take all out" : "Add all";
         n.all.setAttribute("aria-label", `${n.all.textContent}: ${n.name}`);
       } else n.g.setAttribute("aria-pressed", how === "all" ? "true" : how ? "mixed" : "false");
     }
+    if (pointed) point(nodes.has(pointed) ? pointed : null);
+    else names();
   }
 
   function node(id) {
@@ -115,11 +167,9 @@ export function createGraph({ doc, svg, still, feed, onAgent, onPress, onUnknown
     const shape = folder
       ? el("rect", { class: "nd", x: x - half, y: y - half, width: half * 2, height: half * 2, rx: 3 }, g)
       : el("circle", { class: "nd", cx: x, cy: y, r: 4 }, g);
-    const n = { g, shape, x, y, name: (file || folder).name, label: null, file: !!file };
+    const n = { g, shape, x, y, half, name: (file || folder).name, label: null, file: !!file };
     press(g, () => onPress(id));
     if (folder) {
-      label(n);
-      n.label.setAttribute("y", y - half - 5);
       el("circle", { class: "grab", cx: x, cy: y, r: 16 }, g);
       if (choosing && folder.collapsed) { // ★ pressing it opens it; adding all of it is a control of its own
         n.all = el("text", { class: "all", x, y: y + half + 17, "text-anchor": "middle" }, layers.nodes);
@@ -129,15 +179,9 @@ export function createGraph({ doc, svg, still, feed, onAgent, onPress, onUnknown
     } else {
       el("circle", { class: "grab", cx: x, cy: y, r: 9 }, g);
       if (file.note) g.classList.add("note");
-      g.addEventListener("pointerenter", () => {
-        label(n);
-        why(n, id);
-        if (layers.nodes.lastChild !== g && !g.contains(doc.activeElement)) layers.nodes.append(g); // moving it would lose the focus
-      });
-      g.addEventListener("pointerleave", () => why(null));
-      g.addEventListener("focus", () => why(n, id));
-      g.addEventListener("blur", () => why(null));
     }
+    for (const on of ["pointerenter", "focus"]) g.addEventListener(on, () => point(id));
+    for (const off of ["pointerleave", "blur"]) g.addEventListener(off, () => { if (pointed === id) point(null); });
     nodes.set(id, n);
     return n;
   }
@@ -153,7 +197,9 @@ export function createGraph({ doc, svg, still, feed, onAgent, onPress, onUnknown
     nodes.clear();
     symbols.clear();
     active = new Set();
-    for (const name of ["links", "beams", "nodes", "agents", "call", "tips"]) layers[name] = el("g", { class: name }, svg);
+    pointed = null;
+    over = [];
+    for (const name of ["links", "beams", "nodes", "agents", "tips", "call"]) layers[name] = el("g", { class: name }, svg);
     const line = (a, b) => el("line", { class: "lk", x1: a[0], y1: a[1], x2: b[0], y2: b[1] }, layers.links);
     for (const f of ix.graph.folders) {
       node(f.id);
@@ -204,7 +250,7 @@ export function createGraph({ doc, svg, still, feed, onAgent, onPress, onUnknown
       if (!arrows.has(a.slug)) arrows.set(a.slug, createArrows());
       symbols.set(a.slug, { g, x, y, to, drawn: new Map(), acts: new Map() });
       g.dataset.id = `agent ${a.slug}`;
-      const show = () => { if (called !== a.slug) { called = a.slug; draw(); callout(); } };
+      const show = () => { if (called !== a.slug) { called = a.slug; draw(); callout(); } }; // callout: again, drawing itself in
       const hide = () => { if (called === a.slug) { called = null; draw(); } };
       g.addEventListener("pointerenter", show);
       g.addEventListener("focus", show);
@@ -223,7 +269,6 @@ export function createGraph({ doc, svg, still, feed, onAgent, onPress, onUnknown
     const n = node(id);
     n.g.classList.add(...cls);
     if (n.file) n.shape.setAttribute("r", r);
-    label(n);
     if (!n.g.contains(doc.activeElement)) layers.nodes.append(n.g); // on top
     now.add(id);
   }
@@ -277,8 +322,8 @@ export function createGraph({ doc, svg, still, feed, onAgent, onPress, onUnknown
       }));
     }
     active = now;
-    showSeen();
     callout(true);
+    showSeen();
     if (lit.size) later(LIT_MS);
   }
 
@@ -366,31 +411,34 @@ export function createGraph({ doc, svg, still, feed, onAgent, onPress, onUnknown
   function callout(still = false) {
     if (!layers.call) return;
     layers.call.replaceChildren();
+    over = over.filter((b) => !b.agent);
     const a = called && agents.find((x) => x.slug === called);
     const s = called && symbols.get(called);
     if (!a || !s) return;
     const g = el("g", { class: `callout${still ? " still" : ""}` }, layers.call);
     const box = el("g", { class: "bx" }, g);
     const t = el("text", { class: "t" }, box);
-    const sub = el("text", { class: "s" }, box);
+    const mono = (text) => measure(text, "13px ui-monospace, Menlo, Consolas, monospace");
+    const lines = wrap(a.doing, Math.min(380, W - 40), mono); // whole, however long the question is
     t.textContent = a.name.toUpperCase();
-    sub.textContent = a.doing;
-    const w = t.getComputedTextLength() + 32;
-    const wide = Math.max(w, sub.getComputedTextLength() + 12);
+    const w = Math.min(W - 12, t.getComputedTextLength() + 32);
+    const wide = Math.max(w, ...lines.map((x) => mono(x) + 18));
     const dir = s.x + 90 + wide > W - 8 && s.x > W / 2 ? -1 : 1;
     const ex = s.x + dir * (small() ? 26 : 58);
     const ey = Math.max(28, s.y - 62);
     const hx = ex + dir * 26;
     const X = Math.max(6, Math.min(dir > 0 ? hx : hx - w, W - wide - 6));
+    const under = { x: X, y: ey + 23, w: wide, h: lines.length * LINE + 8 };
     el("circle", { class: "dot", cx: s.x, cy: s.y, r: 6 }, g);
     el("path", { d: `M${s.x} ${s.y}L${ex} ${ey}L${dir > 0 ? X : X + w} ${ey}`, pathLength: 1 }, g);
     const r = el("rect", { class: "b", x: X, y: ey - 19, width: w, height: 38 });
-    box.prepend(r);
+    box.prepend(el("rect", { class: "tipbox", x: under.x, y: under.y, width: under.w, height: under.h, rx: 6 }), r);
     t.setAttribute("x", X + 16);
     t.setAttribute("y", ey + 6);
-    el("rect", { class: "tick", x: X + 1, y: ey + 27, width: 2.5, height: 19 }, box);
-    sub.setAttribute("x", X + 9);
-    sub.setAttribute("y", ey + 41);
+    el("rect", { class: "tick", x: X + 1, y: ey + 27, width: 2.5, height: lines.length * LINE + 2 }, box);
+    lines.forEach((line, i) => { el("text", { class: "s", x: X + 9, y: ey + 41 + i * LINE }, box).textContent = line; });
+    g.append(box); // over its own line, which can pass behind it on a narrow stage
+    over.push({ x: X, y: ey - 19, w, h: 38, agent: true }, { ...under, agent: true }); // no name shows beneath it
   }
 
   return {
@@ -403,6 +451,10 @@ export function createGraph({ doc, svg, still, feed, onAgent, onPress, onUnknown
       redraw();
     },
     index: () => ix,
+    setCovers(boxes) { // in the graph's own pixels
+      covers = boxes;
+      if (layers.nodes) names();
+    },
     setSeen(to) {
       seen = to;
       if (layers.nodes) showSeen();

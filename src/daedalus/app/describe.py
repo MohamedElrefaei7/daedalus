@@ -1315,6 +1315,7 @@ def set_now(files: int, tokens: int, cap: int) -> str:
     return f"{size}. That's over your limit of {_size(cap)}, and Claude reads all of it each time." if tokens > cap else f"{size}."
 
 
+NAMES_HIDDEN = ("1 name doesn't fit. Hover or focus a file to read it.", "{n} names don't fit. Hover or focus a file to read it.")
 SET_HINT = "Click a file or folder to add or remove it."
 
 

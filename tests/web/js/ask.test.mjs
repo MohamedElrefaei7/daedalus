@@ -2,8 +2,9 @@
 // tests/web/test_js.py with `node --test`, only when Node is installed.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { fakeDoc } from "./fakedom.mjs";
 
-import { commonContainer, createAsk, fillAsk, quoteBlock, refOf, sayMessage } from "../../../src/daedalus/web/static/ask.js";
+import { chipLabel, commonContainer, createAsk, createChip, fillAsk, quoteBlock, refOf, sayMessage } from "../../../src/daedalus/web/static/ask.js";
 
 // A tiny tree: nodes with a parent and a dataset.
 function node(parent, ref) {
@@ -32,24 +33,32 @@ test("a selection inside one container takes it; across containers, their neares
   assert.equal(refOf(null), null);
 });
 
-test("Ask only fills the input: the quote, the chip, the focus, and nothing sent", () => {
+test("★ Ask attaches the quote as one line above the message box, and leaves the box to what he types", () => {
   const sent = [];
-  const composer = {
-    input: { value: "", focused: false, focus() { this.focused = true; } },
-    ref: null,
-    setRef(r) { this.ref = r; },
-    send(m) { sent.push(m); },
-    submit() { sent.push("submit"); },
-  };
+  const doc = fakeDoc();
+  const [chip, line, whole, input] = ["details", "span", "div", "textarea"].map((t) => doc.createElement(t));
+  const composer = createChip({ chip, line, whole, input });
+  input.focus = () => { input.focused = true; };
+  input.requestSubmit = () => sent.push("submit");
   const ref = refOf(planA);
   fillAsk(composer, "the CLI parses each operand as an int\nso non-numbers fail", ref);
-  assert.equal(composer.input.value, "> the CLI parses each operand as an int\n> so non-numbers fail\n\n");
-  assert.deepEqual(composer.ref, ref);
-  assert.equal(composer.input.focused, true);
+  assert.equal(input.value, "", "the quote is in the field, in front of what he types");
+  assert.equal(line.textContent, "plan · Add div command: “the CLI parses each operand as an int so non-numbers fail”");
+  assert.equal(whole.textContent, "the CLI parses each operand as an int\nso non-numbers fail");
+  assert.deepEqual([chip.hidden, chip.open, composer.ref, input.focused], [false, false, ref, true]);
   assert.deepEqual(sent, [], "Ask never sends");
   composer.input.value = "what about floats?";
   fillAsk(composer, "ints", ref);
-  assert.equal(composer.input.value, "> ints\n\nwhat about floats?", "what's typed stays, after the quote");
+  assert.equal(input.value, "what about floats?", "what's typed stays");
+  assert.deepEqual(sayMessage(input.value, composer.ref, composer.quote),
+    { type: "say", text: "> ints\n\nwhat about floats?", ref: { kind: "plan", id: "p1", title: "Add div command" } });
+  fillAsk(composer, "a long quote\n".repeat(400), ref);
+  assert.equal(input.value, "what about floats?", "a long quote takes the field");
+  assert.ok(line.textContent.length < 260 && !line.textContent.includes("\n"), "the chip isn't one line");
+  chip.open = true;
+  composer.setRef(null);
+  assert.deepEqual([chip.hidden, composer.quote, whole.textContent], [true, "", ""], "the quote stays after its source is taken out");
+  assert.equal(chipLabel(ref), "plan · Add div command");
   assert.deepEqual(sent, []);
   assert.equal(quoteBlock("x".repeat(3000)).length, 2002);
   assert.deepEqual(sayMessage("why?", ref), { type: "say", text: "why?", ref: { kind: "plan", id: "p1", title: "Add div command" } });
@@ -60,7 +69,7 @@ function asking(can = true) {
   const at = { sent: [], opened: [], placed: null, selection: null };
   const doc = { listeners: {}, addEventListener(n, fn) { this.listeners[n] = fn; }, getSelection: () => at.selection };
   at.button = { hidden: true, listeners: {}, addEventListener(n, fn) { this.listeners[n] = fn; } };
-  at.composer = { input: { value: "", focus() { at.focused = true; } }, ref: null, setRef(r) { this.ref = r; },
+  at.composer = { input: { value: "", focus() { at.focused = true; } }, ref: null, setRef(r, q) { this.ref = r; this.quote = q; },
     send(m) { at.sent.push(m); }, submit() { at.sent.push("submit"); }, form: { requestSubmit() { at.sent.push("requestSubmit"); } } };
   createAsk({ doc, win: { innerWidth: 800, innerHeight: 600 }, button: at.button, composer: at.composer, can: () => can,
     open: async () => at.opened.push("orchestrator"), host: () => ({ append() {} }), place: (...p) => { at.placed = p; } });
@@ -79,7 +88,7 @@ test("Ask on the workspace opens the orchestrator's window with the quote and it
   assert.deepEqual(p.placed, [728, 44], "kept on the screen");
   await p.button.listeners.click({ isTrusted: true });
   assert.deepEqual(p.opened, ["orchestrator"]);
-  assert.equal(p.composer.input.value, "> a div subcommand\n\n");
+  assert.equal(p.composer.quote, "> a div subcommand");
   assert.equal(p.composer.ref.id, "p1");
   assert.equal(p.focused, true);
   assert.equal(p.button.hidden, true);

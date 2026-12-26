@@ -283,9 +283,10 @@ def seen(session: Session) -> dict[str, Any]:
             if not e["problems"]:
                 chosen[e["path"]] = describe.in_the_set(e["reason"])
             continue
-        found, skipped = context.dir_files(session, e["path"])
-        for f in found:
-            chosen.setdefault(f, describe.in_the_set(e["reason"], e["path"]))
+        why = describe.in_the_set(e["reason"], e["path"])
+        for f in e["paths"]:
+            chosen.setdefault(f, why)
+        skipped = list({s["path"]: s for s in view["skipped"] if s["path"].startswith(e["path"])}.values())
         if skipped:  # ★ said for as long as the folder is in the set
             left.append(describe.left_out(skipped, e["path"]))
     gone = [p for e in view["entries"] if not e["is_dir"] for p in e["problems"]]
@@ -298,7 +299,7 @@ def seen(session: Session) -> dict[str, Any]:
     return {"project": project, "button": describe.claude_sees(len(chosen)), "files": chosen,
             "folders": [e["path"] for e in view["entries"] if e["is_dir"]],
             "now": describe.set_now(len(chosen), view["total_tokens"], context.tokens(view["soft_cap"])),
-            "over": view["over"], "hint": describe.SET_HINT, "left": left, "pick": pick,
+            "over": view["over"], "hint": describe.SET_HINT, "hidden": list(describe.NAMES_HIDDEN), "left": left, "pick": pick,
             "saved": [{"name": s["name"], "active": s["active"], "text": describe.plural(s["entries"], "entry", "entries")}
                       for s in view["saved"]]}
 

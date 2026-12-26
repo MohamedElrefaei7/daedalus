@@ -5,8 +5,11 @@ import { button, el } from "./dom.js";
 
 // The drawn files a folder on the graph stands for: a root has only its own, any other folder has everything beneath it.
 export function under(ix, id) {
-  if (id === "./" || id.endsWith(":")) return ix.folders.get(id).files.map((f) => f.id);
-  return [...ix.files.keys()].filter((f) => f.startsWith(id));
+  const known = ix.under || (ix.under = new Map()); // asked for every folder at every change, and it stays the same
+  if (!known.has(id)) {
+    known.set(id, id === "./" || id.endsWith(":") ? ix.folders.get(id).files.map((f) => f.id) : [...ix.files.keys()].filter((f) => f.startsWith(id)));
+  }
+  return known.get(id);
 }
 
 // "all", "some" or "": how much of a file or folder Claude sees. Pure.
@@ -26,6 +29,7 @@ export function createChooser({ doc, stage, see, bar, act, ask, api, graph, live
   const find = el(doc, "button", "btn go", "Find");
   const line = el(doc, "p");
   const left = el(doc, "p", "warn");
+  const names = el(doc, "p", "dim");
   const sets = el(doc, "details");
   const list = el(doc, "div", "sets");
   const saveForm = el(doc, "form");
@@ -43,15 +47,18 @@ export function createChooser({ doc, stage, see, bar, act, ask, api, graph, live
   form.append(label, input, find);
   saveForm.append(name, save);
   sets.append(el(doc, "summary", "", "Saved sets"), list, saveForm);
-  bar.append(form, line, left, sets);
+  bar.append(form, line, left, names, sets);
 
   let on = false;
+  let unread = 0; // names on the graph that don't fit
   let seen = null; // the server's word on the set
   let said = ""; // what the last change did
   let kept = ""; // what the picker was asked for and Claude can't read
   let mine = null; // the picker's change made here, so its Undo is offered
   let asking = null; // the request that's out
-  let round = 0;
+  let out = null; // the look that's on its way
+  let again = false; // something changed since it left
+  let era = 0;
   const sent = new Map(); // an action's id -> the node it was for
   const nodes = new Set(); // nodes with one on the way: a second press waits for the first
 
@@ -80,6 +87,7 @@ export function createChooser({ doc, stage, see, bar, act, ask, api, graph, live
       : button(doc, "Undo", "link", () => change("context_undo", { id: pick.id })));
     left.textContent = seen.left.join(" ");
     left.hidden = !seen.left.length;
+    showHidden();
     list.replaceChildren(...seen.saved.map((s) => {
       const row = el(doc, "div", "set-row");
       const use = button(doc, s.name, "link", () => change("context_use", { name: s.name }));
@@ -94,19 +102,36 @@ export function createChooser({ doc, stage, see, bar, act, ask, api, graph, live
     allow();
   }
 
+  function showHidden() { // ★ the count is the graph's, the words are the server's
+    names.hidden = !unread || !seen;
+    if (!names.hidden) names.textContent = unread === 1 ? seen.hidden[0] : seen.hidden[1].replace("{n}", unread.toLocaleString("en-US"));
+  }
+
   function allow() {
     for (const e of [input, find]) e.disabled = !live() || !!asking;
     for (const e of [name, save]) e.disabled = !live();
   }
 
-  async function refresh() {
-    const n = round += 1;
+  // ★ One look at a time: a change made meanwhile has one more follow it, so the last one always shows how things are.
+  function refresh() {
+    if (out) again = true;
+    else out = look().finally(() => {
+      out = null;
+      if (!again) return;
+      again = false;
+      refresh();
+    });
+    return out;
+  }
+
+  async function look() {
+    const mark = era;
     try {
       const got = await api("/api/seen");
-      if (n !== round) return; // a later look is on its way
+      if (mark !== era) return; // another project since
       seen = got;
     } catch (e) {
-      if (n === round) onError(e.message);
+      if (mark === era) onError(e.message);
       return;
     }
     graph.setSeen(seen);
@@ -142,9 +167,15 @@ export function createChooser({ doc, stage, see, bar, act, ask, api, graph, live
     refresh,
     allow,
     on: () => on,
+    hidden(n) {
+      if (n === unread) return;
+      unread = n;
+      showHidden();
+    },
     off() { if (on) turn(false); },
     reset() { // another project, or a new session
       seen = asking = mine = null;
+      era += 1;
       sent.clear();
       nodes.clear();
       turn(false);
