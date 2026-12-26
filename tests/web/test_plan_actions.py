@@ -399,3 +399,20 @@ def test_the_orchestrator_can_still_ask_to_merge_an_unfinished_plan(proj, fake) 
         ws.send_json({"v": 1, "type": "confirm_response", "id": asked["id"], "answer": "y"})
         assert until(ws, "card_done", timeout=30)["status"] == "done"
     assert head(proj.alpha_repo) != before and planruns.get(run.id).closed
+
+
+def test_a_plan_the_cap_would_stop_at_once_cant_be_run_or_resumed(two, monkeypatch) -> None:  # noqa: F811
+    """Break 22g/5 target: the button is off, it says why, and the server refuses too."""
+    from daedalus.terminal import planrun
+
+    plan(two)
+    monkeypatch.setattr(planrun, "room_today", lambda cfg: 0.01)
+    assert "today's cap is used up" in act_of(two, "mathx-v1")["run"]["blocked"].lower(), "Run is offered"
+    run = runner_for(two, ByTask({}), Several(), Truth()).run("mathx")
+    assert run.stop_reason == "daily_cap"
+    assert "today's cap is used up" in act_of(two, "mathx-v1")["run"]["blocked"].lower(), "Resume is offered, and would stop at once"
+    srv, _ = several(two, {})
+    with client(srv) as c, tab(c) as (ws, _):
+        assert "Nothing was started" in said(action(ws, "resume", {"plan": "mathx-v1"}))
+    monkeypatch.setattr(planrun, "room_today", lambda cfg: 0.5)
+    assert act_of(two, "mathx-v1")["run"]["blocked"] == ""

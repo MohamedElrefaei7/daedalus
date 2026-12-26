@@ -9,7 +9,7 @@ Only you merge the plan's branch into main (/wt merge).
 plan:<change_id>#<task id> only when the proposal row is applied and the note in plans/ is accepted.
 
 Before each task (its start, not a resume):
-  0. The daily cap: if today's remaining room is less than the task's budget (its worst case), stop with daily_cap.
+  0. The daily cap: if today has no room left for a call or two, stop with daily_cap. Each call is checked again before it's sent.
      That isn't a failure.
   1. Preflight: every protected path exists, and every test file the red test names exists (or this task writes it).
   2. done_when passes rule 7, including the venv pin.
@@ -54,11 +54,12 @@ from . import schedule, suite
 MAX_READ_RUNS_CHARS = 12_000
 FINAL_OUTPUT_CHARS = 4_000  # of the failing full suite's output, kept for read_runs
 COUNTERFACTUAL_PREFIX = "cf-"
+ROOM_TO_GO_ON = 0.02  # ★ dollars left today for a task to start or go on: a call or two, never its whole budget (commit 22g)
 # Stop texts are stored in plan_tasks and sent to Claude by read_runs, so they name no slash command; the
 # terminal adds the command to type (_say_stop).
 STOP_TEXTS = {
-    "daily_cap_before": ("today's remaining room under the daily cap (${room:.2f} of ${cap:.2f}) is less than "
-                         "{tid}'s budget (${budget:.2f}); it can start after midnight, or with a higher daily cap"),
+    "daily_cap_before": ("${room:.2f} is left of today's ${cap:.2f} cap, too little for {tid} to start; it can start "
+                         "after midnight, or with a higher daily cap"),
     "daily_cap_during": "the daily cap stopped it mid-task; it can resume after midnight, or with a higher daily cap",
     "checkin_stop": "Mohamed stopped it at",
 }
@@ -214,11 +215,17 @@ def launchable(session: Session, plan_ref: str) -> tuple[queue.Proposal, str, in
     return rec, slug, n, fields, run
 
 
-def refusal(session: Session, plan_ref: str, *, resume: bool) -> str | None:
+def room_today(cfg) -> float:
+    """What's left under the daily cap."""
+    return cfg.cap() - ledger.spent(since_utc=ledger.start_of_day(ledger.utc_now()))
+
+
+def refusal(session: Session, plan_ref: str, *, resume: bool, cfg=None) -> str | None:
     """Why the browser's Run (``resume=False``) or Resume (``resume=True``) can't start ``plan_ref``, or None. The
     command layer's own rules (``launchable``), plus: Run is for a plan with no run, Resume for a run stopped for a
     resumable reason, and neither while a plan run is running in the project (one /run at a time, across
-    processes: a running row whose process is gone is reconciled when the queue opens)."""
+    processes: a running row whose process is gone is reconciled when the queue opens), nor while today's cap would
+    stop it at once (commit 22g). A run that stopped for something else may have work left that costs nothing."""
     try:
         _rec, slug, n, _fields, run = launchable(session, plan_ref)
     except (RunError, queue.ProposalError, plans.PlanError, KeyError, ValueError) as e:
@@ -235,6 +242,11 @@ def refusal(session: Session, plan_ref: str, *, resume: bool) -> str | None:
         r = running[0]
         return (f"plan run {r.id} ({r.slug} v{r.version}) is running in another process (the REPL, or another "
                 "terminal); one /run at a time per project")
+    if run is None or run.stop_reason == "daily_cap":
+        from .config import load_config as terminal_config
+
+        if room_today(cfg or terminal_config().at(session.active_repo)) < ROOM_TO_GO_ON:
+            return "today's cap is used up; it can go on after midnight, or with a higher daily cap"
     return None
 
 
@@ -606,11 +618,9 @@ class PlanRunner:
         return worktree.create(self.session, slug, start=run.branch).record
 
     def _start_task(self, run: PlanRun, goal: Goal, t: PlanTask, f: dict, earlier: set[str], lo: goal_loop.Loop) -> tuple[str, str | None, str | None]:
-        now, cap = ledger.utc_now(), self.cfg.cap()
-        room = cap - ledger.spent(since_utc=ledger.start_of_day(now))
-        if room < goal.budget_usd:
+        if (room := room_today(self.cfg)) < ROOM_TO_GO_ON:
             return self._stop(run, t, "stopped", "daily_cap", STOP_TEXTS["daily_cap_before"].format(
-                room=max(room, 0), cap=cap, tid=t.task_id, budget=goal.budget_usd))
+                room=max(room, 0), cap=self.cfg.cap(), tid=t.task_id))
         self.header(goal, t, run, lo.ui)
         rec = self._own_copy(run, t.task_id)
         base = rec.base

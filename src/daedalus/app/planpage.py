@@ -295,14 +295,15 @@ def _decisions(session: Session, pv: plans.PlanView, run: PlanRun | None, names:
     from daedalus.terminal import followed
 
     out = _own_decisions(session, pv, run, names)
-    said = followed.of_plan(session, run) if run is not None else {"rows": [], "left": []}
+    said = followed.of_plan(session, run) if run is not None else {"rows": [], "left": [], "later": []}
     judged = {r["ref"]: r for r in said["rows"] if r["ref"]}
     shown = {followed._stem(ln.target) for d in out for ln in links.scan(str(d["ref"] or ""))}
     out += [{"text": describe.earlier_decision(a.text), "ref": f"[[{a.ref}]]"} for a in followed.applying(session, pv, run, None, fm)
             if a.ref and followed._stem(a.ref) not in shown]
     for d in out:
         r = next((judged[k] for ln in links.scan(str(d["ref"] or "")) if (k := f"decisions/{followed._stem(ln.target)}") in judged), None)
-        d["verdict"] = describe.verdict_short(r) if r else ""
+        waits = any(f"decisions/{followed._stem(ln.target)}" in said["later"] for ln in links.scan(str(d["ref"] or "")))
+        d["verdict"] = describe.verdict_short(r) if r else describe.VERDICT_LATER if waits else ""
     return out
 
 

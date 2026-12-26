@@ -40,6 +40,7 @@ Each check is a generator registered with `@check(id, severity)` over one parsed
 - **What applied comes from the records** (`followed.applying`): the plan's own decisions and those it links, decisions made for this plan or an earlier version, decisions about a file the task changes, Mohamed's answers while it ran, and the answers that task got. The agent is told them in every try, and the plan's page lists them before it runs.
 - ★ **The server checks that every quoted line is in the diff and that at least one was changed.** Otherwise the verdict is "can't tell".
 - **"Not followed" goes back to the agent once**, and costs a try. If nothing after it is finished, the finished try stands (`Loop.keep`).
+- ★ **Nothing is "followed" before the work is finished** (commit 22g). While a task a decision applies to isn't done, it's "not checked yet"; one that wasn't followed is still said at once. And tests that expect what was decided don't show that the code does it: the verdict on a task that only writes tests counts only where no task that changes code was judged.
 - ★ **It never blocks a merge.** What wasn't followed, can't be told, or wasn't checked ("Not checked against N decisions", with why) leads the merge item's facts, never behind "Show all", labelled as the orchestrator's judgement.
 - One call with no tools, on the orchestrator's own budget (`Orchestrator.judge`), in its turn (`Lane`). The terminal has no orchestrator, so there nothing is checked, and it says so.
 

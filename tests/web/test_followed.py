@@ -7,6 +7,7 @@ import json
 import re
 import sqlite3
 import threading
+from dataclasses import replace
 
 import httpx2
 import pytest
@@ -237,3 +238,72 @@ def test_stop_during_the_check_goes_on_with_only_that(decided) -> None:
     t1 = planruns.task(run.id, "t1")
     assert (t1.status, t1.iterations) == ("done", 1), "stopping it cost a try"
     assert any(f.startswith("Followed") for f in facts(srv))
+
+
+# Before the work is finished (commit 22g) ------------------------------------------------------------------------------------
+
+def judged_as(monkeypatch, run, red=(), **verdicts):
+    """The finished run ``run``, with each task's verdict on the empty list; one that has none isn't done. ``red``: they only write tests."""
+    tasks = planruns.tasks(run.id)
+    real_note, real_applying = followed.plan_note, followed.applying
+    monkeypatch.setattr(planruns, "tasks", lambda _id: [replace(t, status="done" if t.task_id in verdicts else "stopped") for t in tasks])
+    states = {t.run_id: {**goal_loop.load_state(t.run_id), "followed": verdicts.get(t.task_id)} for t in tasks}
+    monkeypatch.setattr(goal_loop, "load_state", lambda rid: states[rid])
+
+    def note(session, r):
+        view, fm = real_note(session, r)
+        return replace(view, tasks=tuple(replace(t, goal="red" if t.id in red else "green") for t in view.tasks)), fm
+
+    monkeypatch.setattr(followed, "plan_note", note)
+    monkeypatch.setattr(followed, "applying", lambda s, v, r=None, task=None, fm=None, accepted=None: [
+        a for a in real_applying(s, v, r, None, fm, accepted) if a.key == "empty-list"])
+
+
+def verdict(v: str) -> dict:
+    return {"rows": [{"key": "empty-list", "text": RAISES, "ref": "decisions/empty-list", "verdict": v, "why": "", "lines": ["x"]}], "left": [], "problem": ""}
+
+
+def not_checked() -> dict:
+    return {"rows": [], "left": [{"key": "empty-list", "text": RAISES}], "problem": "it took too long"}
+
+
+@pytest.fixture
+def ran(decided):
+    plan(decided)
+    srv, _fake, run = run_plan(decided, turn(*writes(a=OBEYS)), says(ValueError="followed"))
+    assert run.status == "done"
+    return srv, run
+
+
+def test_nothing_is_followed_while_a_task_it_applies_to_isnt_done(ran, monkeypatch) -> None:
+    """Break 22g/3 target. The live check's case: only the failing tests were there, and the page said "Followed"."""
+    srv, run = ran
+    judged_as(monkeypatch, run, red={"t1"}, t1=verdict("followed"))
+    said = followed.of_plan(srv.app.session, run)
+    assert said["rows"] == [], "followed, and the code isn't written"
+    assert (len(said["left"]), said["why"]) == (1, "t2 isn't done")
+    (row,) = [d for d in planpage.detail(srv.app.session, "mathx-v1")["decisions"] if "empty" in d["text"]]
+    assert row["verdict"] == describe.VERDICT_LATER
+
+
+def test_one_that_wasnt_followed_is_said_at_once(ran, monkeypatch) -> None:
+    srv, run = ran
+    judged_as(monkeypatch, run, t1=verdict("not followed"))
+    assert [r["verdict"] for r in followed.of_plan(srv.app.session, run)["rows"]] == ["not followed"]
+
+
+@pytest.mark.parametrize("tests, code, rows, left", [
+    ("followed", "can't tell", ["can't tell"], 0), ("followed", None, [], 1), ("followed", "followed", ["followed"], 0),
+    ("can't tell", "followed", ["followed"], 0), ("not followed", "followed", ["not followed"], 0)])
+def test_what_the_tests_show_never_hides_what_the_code_doesnt(ran, monkeypatch, tests, code, rows, left) -> None:
+    """Break 22g/4 target: this is what stands beside Merge."""
+    srv, run = ran
+    judged_as(monkeypatch, run, red={"t1"}, t1=verdict(tests), t2=verdict(code) if code else not_checked())
+    said = followed.of_plan(srv.app.session, run)
+    assert ([r["verdict"] for r in said["rows"]], len(said["left"])) == (rows, left), "the tests' verdict stands for the code's"
+
+
+def test_a_plan_that_only_writes_tests_keeps_its_verdict(ran, monkeypatch) -> None:
+    srv, run = ran
+    judged_as(monkeypatch, run, red={"t1", "t2"}, t1=verdict("followed"), t2=not_checked())
+    assert [r["verdict"] for r in followed.of_plan(srv.app.session, run)["rows"]] == ["followed"]

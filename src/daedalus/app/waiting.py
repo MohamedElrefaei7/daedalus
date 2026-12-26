@@ -21,7 +21,6 @@ from daedalus.core.session import Session
 
 from . import describe
 
-ROOM_TO_GO_ON = 0.02  # a task that's under way needs room for a call or two
 SUMMARY_S = 60  # an item with no summary by then says so
 _LINK = re.compile(r"\[\[([^\]|#]+)\]\]")
 
@@ -197,38 +196,28 @@ def _merge(session: Session, i: Item, names: dict[str, str]) -> dict[str, Any]:
             "buttons": ([_button(describe.UPDATE, "update", plan=ref)] if can else []) if clash else [_button(describe.merge_button(run.slug), "wt_merge", slug=run.wt_slug)]}
 
 
-def capped(session: Session) -> list[tuple[str, str, float]]:
-    """What the daily cap stopped and hasn't gone on since: (what it is, the plan's ref or "", what it needs to go on)."""
+def capped(session: Session) -> list[tuple[str, str]]:
+    """What the daily cap stopped and hasn't gone on since: (what it is, the plan's ref or "")."""
     from daedalus.terminal import loop
 
     out = []
     for r in planruns.runs(session.active):
         held = [t for t in planruns.tasks(r.id) if t.status == "stopped" and t.stop_reason == "daily_cap"]
         if held and r.status == "stopped" and not r.closed:
-            out.append((describe.cap_paused_plan(plan_title(session, r), [t.task_id for t in held]), f"{r.slug}-v{r.version}",
-                        _needed(session, r, held)))
+            out.append((describe.cap_paused_plan(plan_title(session, r), [t.task_id for t in held]), f"{r.slug}-v{r.version}"))
     for s in loop.all_runs(session.active):
         if s["stop_reason"] == loop.DAILY_CAP and s["status"] == "stopped" and not s.get("plan_run") and Path(s["wt_path"]).is_dir():
-            out.append((describe.cap_paused_run(s["goal_slug"], s["agent"], s.get("goal") or ""), "", 0.0))
+            out.append((describe.cap_paused_run(s["goal_slug"], s["agent"], s.get("goal") or ""), ""))
     return out
-
-
-def _needed(session: Session, run: planruns.PlanRun, held: list[planruns.PlanTask]) -> float:
-    """The least that has to be free for one of ``held`` to go on. One that never started needs its whole budget free."""
-    from daedalus.terminal import planrun
-
-    budgets = {str(f.get("id")): float(f.get("budget_usd") or 0) for f in planrun._task_fields(session, queue.get(run.plan_change_id))}
-    return min((ROOM_TO_GO_ON if t.run_id else budgets.get(t.task_id, 0.0)) for t in held)
 
 
 def _frees(session: Session, cfg: Any = None) -> list[tuple[str, bool]]:
     """Each plan the cap stopped, and whether there's room for it to go on now."""
-    from daedalus.terminal import ledger
+    from daedalus.terminal import planrun
     from daedalus.terminal.config import load_config
 
-    cfg = cfg or load_config().at(session.active_repo)
-    room = cfg.cap() - ledger.spent(since_utc=ledger.start_of_day(ledger.utc_now()))
-    return [(ref, room >= needs) for _, ref, needs in capped(session) if ref]
+    free = planrun.room_today(cfg or load_config().at(session.active_repo)) >= planrun.ROOM_TO_GO_ON
+    return [(ref, free) for _, ref in capped(session) if ref]
 
 
 def _cap(session: Session, cfg: Any) -> dict[str, Any]:

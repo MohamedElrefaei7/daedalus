@@ -9,9 +9,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import httpx2
 import pytest
 from core_conftest import git, write_note
-from fakes import reply_chunks
+from fakes import reply_chunks, sse
 from test_loop import ASK, UI, Runner, lessons_reply, plain, proj, pytest_out, turn  # noqa: F401
 
 from daedalus.core import accept, goals, planruns, plans, queue, roles, worktree
@@ -19,7 +20,7 @@ from daedalus.core.goals import GoalError
 from daedalus.core.planruns import RunError
 from daedalus.sandbox import venv
 from daedalus.terminal import ledger, loop, planrun
-from daedalus.terminal.config import Config
+from daedalus.terminal.config import Config, load_config
 
 
 # Everything these tests' agents touch: a plan's agent may write only its task's files (commit 18b).
@@ -231,16 +232,54 @@ def test_a_check_that_isnt_installed_refuses_the_plan_at_every_step(proj, fake) 
     assert not worktree.records("alpha") and fake.bodies() == []
 
 
-def test_a_task_too_big_for_todays_room_stops_with_daily_cap(proj, fake) -> None:
-    make_plan(proj, task("t1", budget_usd=0.5))
-    run = runner_for(proj, fake, UI(), Runner(), cfg=Config(daily_cap=0.30)).run("mathx")
-    assert (run.status, run.stop_reason) == ("stopped", "daily_cap")
-    assert planruns.task(run.id, "t1").resumable and "less than t1's budget" in planruns.task(run.id, "t1").text
+def test_a_task_starts_while_theres_any_room_today_whatever_its_budget(proj, fake) -> None:
+    """Break 22g/1 target. The live check's case: $1 a task and a $1 cap, so the first task's fraction of a cent held up the second."""
+    make_plan(proj, task("t1", budget_usd=1), task("t2", budget_usd=1, files=["src/y.py", "tests/test_y2.py"], red_test=["tests/test_y2.py::test_y2"]))
+    fake.responses += [*turn(("write_code", {"rel_path": "tests/test_x.py", "content": "def test_x():\n    pass\n"})),
+                       *turn(("write_code", {"rel_path": "tests/test_y2.py", "content": "def test_y2():\n    pass\n"}))]
+    runner = Runner(RED, RED, pytest_out(passed=2), pytest_out(passed=2), pytest_out(passed=3), pytest_out(passed=3))
+    run = runner_for(proj, fake, UI(), runner, cfg=Config(daily_cap=1.0)).run("mathx")
+    assert ledger.spent() > 0
+    assert statuses(run.id) == [("t1", "done", None), ("t2", "done", None)], planruns.task(run.id, "t2").text
+
+
+def test_with_no_room_left_today_a_task_doesnt_start(proj, fake) -> None:
+    make_plan(proj, task("t1"))
+    run = runner_for(proj, fake, UI(), Runner(RED, RED), cfg=Config(daily_cap=0.01)).run("mathx")
+    assert (run.status, run.stop_reason, fake.bodies()) == ("stopped", "daily_cap", [])
+    assert planruns.task(run.id, "t1").run_id is None, "it started with no room to do anything"
+    t = planruns.task(run.id, "t1")
+    assert t.resumable and "$0.01 is left of today's $0.01 cap, too little for t1 to start" in t.text
     assert worktree.records("alpha")  # the branch exists; the task just didn't start
     # Resumable: with room again, /run starts it.
     fake.responses += [*turn(("write_code", {"rel_path": "tests/test_x.py", "content": "def test_x():\n    pass\n"}))]
     again = runner_for(proj, fake, UI(), Runner(RED, RED, pytest_out(passed=2), pytest_out(passed=2))).run("mathx")
     assert again.id == run.id and again.status == "done"
+
+
+def test_a_try_the_daily_cap_cuts_short_isnt_counted_and_goes_on(proj, fake) -> None:
+    """Break 22g/2 target: the money ran out, which says nothing about the work. The task has one try, and still has it."""
+    path = proj.root / "config.toml"
+    path.write_text("daily_cap = 1.00\n")
+    cfg = load_config(path)
+    make_plan(proj, task("t1", max_iterations=1))
+    edit, last = turn(("write_code", {"rel_path": "tests/test_x.py", "content": "def test_x():\n    pass\n"}))
+
+    def then_the_money_runs_out(_request):
+        path.write_text("daily_cap = 0.0001\n")
+        return httpx2.Response(200, headers={"content-type": "text/event-stream"}, content=sse(edit))
+
+    fake.responses += [then_the_money_runs_out]
+    run = runner_for(proj, fake, UI(), Runner(RED, RED, pytest_out(passed=2)), cfg=cfg).run("mathx")
+    t = planruns.task(run.id, "t1")
+    assert (t.status, t.stop_reason, t.iterations) == ("stopped", "daily_cap", 0), "the cap cost it a try"
+    path.write_text("daily_cap = 1.00\n")
+    fake.responses += [last]
+    again = runner_for(proj, fake, UI(), Runner(pytest_out(passed=2), pytest_out(passed=2)), cfg=cfg).run("mathx")
+    assert (again.status, planruns.task(run.id, "t1").iterations) == ("done", 1), planruns.task(run.id, "t1").text
+    told = fake.bodies()[-1]["messages"][-1]["content"]
+    assert "You had begun this try" in told and "tests/test_x.py" in told
+    assert "def test_x" in git(proj.alpha_repo, "show", f"{run.branch}:tests/test_x.py"), "what it had written is lost"
 
 
 # Stopping and resuming ------------------------------------------------------------------------

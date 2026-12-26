@@ -850,6 +850,9 @@ class Loop:
         answered = [m for m in messages.asked_in_try(state["run_id"], n) if m.answer is not None]
         if answered:  # this try was stopped after them, so its conversation is gone
             parts.append(_section("What you asked in this try, and the answers", "\n\n".join(map(answer_text, answered))))
+        if state.get("cut"):
+            parts.append(_section("You had begun this try when today's money ran out", (
+                "Go on from what's in the worktree. Changed so far, and not checked yet: " + ", ".join(state["carried"]))))
         if inbox:
             parts.append(_section("From the other agents since your last turn", inbox_text(inbox)))
         if state.get("lint") and (state["lint"]["errors"] or state["lint"]["warnings"] or state["lint"]["problem"]):
@@ -905,7 +908,7 @@ class Loop:
                 self._answered(state)
             inbox = messages.unread(s.active, role.slug, state.get("plan_run"))
             text = self.message(state, n, inbox)
-            state["redirect"] = state["join_failed"] = state["not_followed"] = None
+            state["redirect"] = state["join_failed"] = state["not_followed"] = state["cut"] = None
             save(state)
             turn = agent.turn(text, self.ui.events)
             messages.mark_read(m.id for m in inbox)
@@ -938,8 +941,12 @@ class Loop:
             self.ui.say(f"Paused {state['run_id']}: {e}. {_resume(state)} retries iteration {n}.", "yellow")
             return "paused"
         self.proposals += agent.proposals
-        if capped is not None and (state.get("asking") or not agent.tool_calls):
-            # Stopped before anything happened in this iteration, or with a question open: it isn't a try yet.
+        if capped is not None and (capped.cap != "goal" or state.get("asking") or not agent.tool_calls):
+            # ★ The daily cap says nothing about the work (commit 22g): the try isn't over and isn't counted. Its edits stay
+            # uncommitted, and the same try goes on when there's room. Nor is one that hadn't begun, or has a question open.
+            if not state.get("asking"):
+                state["carried"] = carried + [f"{e.op} {e.rel_path}" for e in agent.edit_log.edits]
+                state["cut"] = bool(state["carried"])
             self.ui.say(str(capped), "bold red")
             return self._finish_capped(state, capped)
 

@@ -106,7 +106,7 @@ def _overlap(a: Iterable[str], b: Iterable[str]) -> bool:
 
 
 def applying(session: Session, view: plans.PlanView, run: PlanRun | None = None, task: str | None = None,
-             fm: dict[str, Any] | None = None) -> list[Applies]:
+             fm: dict[str, Any] | None = None, accepted: dict[str, tuple[dict[str, Any], str, str]] | None = None) -> list[Applies]:
     """★ What a plan's task has to follow, from the records alone:
 
     * the plan's own decisions, and the accepted ones it links;
@@ -115,7 +115,7 @@ def applying(session: Session, view: plans.PlanView, run: PlanRun | None = None,
     * his answers while it ran, and the answers this task itself got.
 
     ``task`` None: any of the plan's tasks. ``fm``: the plan note's frontmatter."""
-    accepted = _accepted(session)
+    accepted = _accepted(session) if accepted is None else accepted
     out: dict[str, Applies] = {}
 
     def add(name: str, text: str = "") -> None:
@@ -253,15 +253,30 @@ def broken(result: dict[str, Any] | None) -> list[dict[str, Any]]:
 # What a plan's records say --------------------------------------------------------------------------------------------------
 
 def of_plan(session: Session, run: PlanRun) -> dict[str, Any]:
-    """Every decision the plan's finished tasks were checked against: ``rows`` (each with its tasks, the worst verdict first), and
-    ``left``, the ones nobody checked, with ``why``."""
+    """Every decision the plan's finished tasks were checked against: ``rows`` (each with its tasks, the worst verdict first),
+    ``left``, the ones nobody checked, with ``why``, and ``later``, the notes of those a task still to be done has to follow.
+
+    ★ Tests that expect what was decided don't show that the code does it (commit 22g): what a task that only writes tests was
+    judged counts only where no other task was. ★ And nothing is "followed" while a task it applies to isn't done."""
     from . import loop
 
+    tasks = planruns.tasks(run.id)
+    try:
+        view, fm = plan_note(session, run)
+    except (OSError, ValueError):
+        view, fm = None, {}
+    only_tests = {t.id for t in view.tasks if t.goal == "red"} if view is not None else set()
     best: dict[str, dict[str, Any]] = {}
     left: dict[str, str] = {}
+    unread: set[str] = set()  # what a task that changes code wasn't checked against
     why: list[str] = []
-    rank = {NOT_FOLLOWED: 0, FOLLOWED: 1, CANT_TELL: 2}
-    for t in planruns.tasks(run.id):
+
+    def rank(r: dict[str, Any], tid: str) -> int:
+        n = {NOT_FOLLOWED: 0, FOLLOWED: 1, CANT_TELL: 2}[r["verdict"]]
+        return n + 2 if n and tid in only_tests else n
+
+    ranks: dict[str, int] = {}
+    for t in tasks:
         if t.status != "done" or t.run_id is None:
             continue  # nothing was built for it
         try:
@@ -271,17 +286,28 @@ def of_plan(session: Session, run: PlanRun) -> dict[str, Any]:
         if got is None:
             got = {"rows": [], "left": [asdict(a) for a in _before(session, run, t.task_id)], "problem": describe.JUDGE_BEFORE}
         for r in got["rows"]:
-            was = best.get(r["key"])
-            if was is None or rank[r["verdict"]] < rank[was["verdict"]]:
-                best[r["key"]] = {**r, "tasks": [t.task_id]}
-            elif was["verdict"] == r["verdict"]:
-                was["tasks"].append(t.task_id)
+            n = rank(r, t.task_id)
+            if r["key"] not in best or n < ranks[r["key"]]:
+                best[r["key"]], ranks[r["key"]] = {**r, "tasks": [t.task_id]}, n
+            elif n == ranks[r["key"]]:
+                best[r["key"]]["tasks"].append(t.task_id)
         if got["left"]:
             left |= {a["key"]: a["text"] for a in got["left"]}
+            unread |= {a["key"] for a in got["left"]} if t.task_id not in only_tests else set()
             why.append(got["problem"])
-    left = {k: v for k, v in left.items() if best.get(k, {}).get("verdict") not in (NOT_FOLLOWED, FOLLOWED)}
-    rows = sorted((r for r in best.values() if r["key"] not in left), key=lambda r: rank[r["verdict"]] if r["verdict"] != CANT_TELL else 0.5)
-    return {"rows": rows, "left": list(left.values()), "why": "; ".join(dict.fromkeys(why)) if left else ""}
+    left = {k: v for k, v in left.items() if ranks.get(k, 9) > 1 and not (ranks.get(k) == 3 and k not in unread)}
+    later: dict[str, str] = {}
+    to_do = [t.task_id for t in tasks if t.status not in ("done", "satisfied_at_base")]
+    if to_do and view is not None and (best or left):
+        accepted, waits = _accepted(session), []
+        for tid in to_do:
+            for a in applying(session, view, run, tid, fm, accepted):
+                if ranks.get(a.key) != 0:
+                    left[a.key], later[a.key] = a.text, a.ref
+                    waits.append(tid)
+        why += [describe.judge_not_done(list(dict.fromkeys(waits)))] if waits else []
+    rows = sorted((r for k, r in best.items() if k not in left), key=lambda r: {NOT_FOLLOWED: 0, CANT_TELL: 1, FOLLOWED: 2}[r["verdict"]])
+    return {"rows": rows, "left": list(left.values()), "why": "; ".join(dict.fromkeys(why)) if left else "", "later": sorted(filter(None, later.values()))}
 
 
 _seen: dict[tuple[str, str], list[Applies]] = {}  # an older plan's never change once it's done

@@ -201,16 +201,16 @@ def test_the_cap_that_stops_a_run_is_one_item_and_only_he_raises_it(proj, fake) 
 
     make_plan(proj, task("t1", budget_usd=0.5))
     path = proj.root / "config.toml"
-    path.write_text("daily_cap = 0.30\n")
+    path.write_text("daily_cap = 0.01\n")
     cfg = load_config(path).at(proj.alpha_repo)
     run = runner_for(proj, fake, UI(), Runner(), cfg=cfg).run("mathx")
     assert (run.status, run.stop_reason) == ("stopped", "daily_cap")
     (item,) = waiting.listed(plain(proj), cfg=cfg)
     facts = "\n".join(item["facts"])
     assert (item["kind"], item["heading"], item["buttons"]) == ("cap", describe.CAP_HEADING, []), "nothing here raises the cap"
-    for said in ("Spent today: $0.00 of $0.30", "the plan “mathx plan” (t1)", "midnight, your time", str(path), "daily_cap ="):
+    for said in ("Spent today: $0.00 of $0.01", "the plan “mathx plan” (t1)", "midnight, your time", str(path), "daily_cap ="):
         assert said in facts, said
-    path.write_text("daily_cap = 0.90\n")  # he raises it
+    path.write_text("daily_cap = 0.30\n")  # he raises it: less than the task's budget is enough (commit 22g)
     (item,) = waiting.listed(plain(proj), cfg=cfg)
     assert item["heading"] == describe.CAP_FREE
     assert [(b["name"], b["args"]) for b in item["buttons"]] == [("resume", {"plan": "mathx-v1"})]

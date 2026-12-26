@@ -1135,8 +1135,28 @@ Mohamed asked Claude Code to do Part E itself on scratch2, and said beforehand w
 - **Found by looking at the page:** a line could bulge off the bottom of the stage, which none of the spec's limits would have caught. It's kept on the stage now, and measured.
 - **Known:** the test's own schedule stays under 30° of turn between two points (28° at most), but in 20 more five-minute runs with other seeds, three went over: 31°, 32° and 42°, all with the same seed. An agent with five actions at once, close to a neighbour, had pushed the arrow about 70° aside, with no room for a gentler turn. None of the 20 had a line through an agent.
 
+### 2026-12-26 — Commit 22 live check, in progress (Mohamed, and Claude Code read-only)
+
+Mohamed started it on scratch2 and asked Claude Code to run it. Claude Code pressed nothing, opened no second tab, and read the records. Today's spend when it looked: $0.0042.
+
+- **Step 3 is stopped by a fault of commit 22.0.** `stats-raise-valueerror-v1` wrote its failing tests ($0.0015, 1 try), then stopped before the code: "remaining room ($1.00 of $1.00) is less than t2's budget ($1.00)". A task starts only if today's room covers its whole `budget_usd` (`planrun._start_task`, a rule from commit 12), and Claude gives most tasks $1. With a $1 daily cap, such a task can only start before anything is spent that day, so "it can start after midnight" is hardly true either. The cap itself is safe without this rule: every call is checked before it's sent.
+- **Before it ran**, the plan's page did name the decision that applies, but as the last of nine: every earlier decision about `mathx.py` is listed, `div`, `mod` and `power` too.
+- **"Followed" is shown too early.** With only the failing tests done, two decisions say "Followed, as the orchestrator judges it". `followed.of_plan` takes any finished task's verdict. From the code, "followed" from the tests' task would also win over "can't tell" from the code's task, in the merge item too.
+- **Resume isn't blocked** on the plan's page while the cap leaves no room, though it would stop again at once. The Decisions item gets this right: no button.
+- **Step 7:** the checkup of scratch2 is all ✓ (68 tests collected). The real project isn't in `vaults.toml` yet.
+- **Not done:** 4 and 5 (they need tasks that can start), 6, 8, and what's Mohamed's to judge in 1 and 2.
+
+### 2026-12-26 — Commit 22g: what the live check stopped on
+
+- **A task starts whenever there's room for a call or two today**, not only when its whole budget fits. Commit 12's rule and 22.0's $1 cap together let only the first $1 task of a day start. The cap holds as before: every call is checked before it's sent. A task can now stop partway at the cap, and go on the next day.
+- **So a try the cap cuts short isn't counted any more.** It was, which would have failed a task on its last try because the money ran out. Its edits wait, and the same try goes on.
+- **"Followed" is said only once the work is finished**, and the tests' verdict never stands for the code's, beside Merge too.
+- **Run and Resume are off, with why, while the cap would stop the plan at once.** The server refuses too.
+- **Left for 23:** a plan's page lists every earlier decision about the same file, nine for `mathx.py`. A real project would have many more.
+
 ## Key decisions
 
+- ★ **The daily cap is held by checking each call, not by keeping a task's whole budget free** (commit 22g).
 - ★ **A line never passes through an agent; everything else about a line gives way to that** (commit 22f): length, crossings, and how straight it is. Agents stay where they are.
 - ★ **A kept answer is keyed by what it depends on** (commit 22d): git's index, a file's own stamp and its folder's real path. The policy still decides; it's asked again whenever one of them changes.
 - ★ **An agent may settle a conflict, never merge it** (commit 22c): the result stays on the plan's branch, with both sides shown, until Mohamed presses Merge.
@@ -1323,7 +1343,7 @@ Mohamed asked Claude Code to do Part E itself on scratch2, and said beforehand w
 
 The overhaul (commit 17.0; direction in CLAUDE.md, "Where Daedalus is going"), in this order:
 
-1. **22: a fix-up commit** is in (22.0 to 22f). What's left is Mohamed's own live check (Part H of its prompt).
+1. **22: a fix-up commit** is in (22.0 to 22g). What's left is the live check (Part H of its prompt), stopped at step 3 until `daedalus ui` runs 22g.
 2. **23:** a real project, start to finish.
 3. **Later:** running plans in projects that aren't Python. A frontend agent, which needs JavaScript support in the sandbox and in the "done" checks. Also a better graph layout. (Agents that move were prototyped for commit 22 and turned down: Mohamed didn't like how it looked.)
 

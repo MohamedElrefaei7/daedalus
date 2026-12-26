@@ -1093,7 +1093,12 @@ JUDGE_TOO_MANY = "there were too many decisions to check at once"
 JUDGE_BEFORE = "it finished before Daedalus checked this"
 JUDGE_NOBODY = "the terminal has no orchestrator to check it"
 JUDGE_LATE = "the orchestrator took too long"
+VERDICT_LATER = "Not checked yet: the work isn't finished."
 ORCHESTRATOR_OUT_JUDGE = "the orchestrator has used its budget for this plan"
+
+
+def judge_not_done(tasks: list[str]) -> str:
+    return f"{' and '.join(tasks)} {'isn' if len(tasks) == 1 else 'aren'}'t done"
 
 
 def judged_turn(task: str) -> str:

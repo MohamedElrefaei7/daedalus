@@ -1441,7 +1441,7 @@ def action_line(server: Server, name: str, args: dict) -> tuple[str, tuple[str, 
         if not isinstance(plan, str) or not _REF.match(plan):
             raise ActionRefused("plan: a plan reference like <slug>-v<N>")
         # ★ the command layer's own rules (planrun.refusal), checked here: a hidden button is not the check
-        why = planrun.refusal(server.app.session, plan, resume=name == "resume")
+        why = planrun.refusal(server.app.session, plan, resume=name == "resume", cfg=server.app.cfg)
         if why is not None:
             if server.app.live_run is not None and "running in another process" in why:
                 why = "a plan run is already running in this session; wait for it, or press Stop"
