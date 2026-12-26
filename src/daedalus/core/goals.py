@@ -431,17 +431,30 @@ def suite_guard(baseline: Baseline, suite_now: tuple[str, ...] | None, suite_err
     return Guard("suite", False, "; ".join(said))
 
 
-# Which tests pass (commit 18b): one bad file must not hide the rest, so collection errors don't stop the run.
-PASSING_ARGV = ("pytest", "-q", "-rp", "--tb=no", "--continue-on-collection-errors")
+# The whole suite (commit 22e): one command for everything that needs it, so one run answers them all. It fails exactly when
+# `pytest -q` does, and also names what passes; one bad file must not hide the rest, so collection errors don't stop it.
+SUITE_ARGV = ("pytest", "-q", "-rpfE", "--continue-on-collection-errors")
 _PASSED = re.compile(r"^PASSED (.+)$", re.M)
+_SHORT = re.compile(r"^=+ short test summary info =+$", re.M)
+
+
+def is_whole_suite(argv: tuple[str, ...] | list[str]) -> bool:
+    """`pytest`, with nothing that selects or changes what runs."""
+    return bool(argv) and argv[0] == "pytest" and all(a in VERBOSITY for a in argv[1:])
+
+
+def without_passed(output: str) -> str:
+    """The output without the list of passing tests, which nobody reads and which hides what failed."""
+    return re.sub(r"^PASSED .+\n", "", output, flags=re.M)
 
 
 def parse_passing(exit_code: int, output: str) -> tuple[str, ...] | None:
-    """The tests a PASSING_ARGV run passed, or None if its output can't be trusted to name them all."""
+    """The tests a SUITE_ARGV run passed, or None if its output can't be trusted to name them all."""
     if exit_code == 5:
         return ()  # no tests at all
     counts = parse_pytest(output)
-    ids = tuple(sorted(m.strip() for m in _PASSED.findall(output)))
+    listed = _SHORT.split(output)[-1]  # not what a test printed itself
+    ids = tuple(sorted(m.strip() for m in _PASSED.findall(listed)))
     return ids if counts is not None and exit_code in (0, 1) and len(ids) == counts.passed else None
 
 

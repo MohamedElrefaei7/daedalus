@@ -161,7 +161,7 @@ def test_the_child_environment_is_exactly_the_allowlist(proj, monkeypatch) -> No
     vpath = call.param("VENV")
     assert call.env == {"PATH": f"{vpath}/bin:/usr/bin:/bin", "HOME": run_tmp, "TMPDIR": run_tmp,
                         "LANG": "en_US.UTF-8", "PYTHONDONTWRITEBYTECODE": "1",
-                        "PYTEST_ADDOPTS": "-p no:cacheprovider"}
+                        "PYTEST_ADDOPTS": "-p no:cacheprovider --ignore=vault"}
     assert tuple(call.env) == runner.ENV_KEYS
     assert not any("sk-TESTKEY" in v or "ssh-agent" in v for v in call.env.values())
 
@@ -357,3 +357,26 @@ def test_the_defaults_parse(world) -> None:
 def test_bad_daedalus_toml_is_an_error(data, match) -> None:
     with pytest.raises(SandboxConfigError, match=match):
         parse(data)
+
+
+def test_pytest_never_walks_into_the_vault(tmp_path) -> None:
+    """★ Commit 22e, on a project with no pytest settings at all. The sandbox denies reading vault/, and a denied folder stops
+    pytest: so no plan could finish in a project that didn't set testpaths. Real pytest, with exactly the run's environment."""
+    import subprocess
+    import sys
+
+    (tmp_path / "vault/notes").mkdir(parents=True)
+    (tmp_path / "vault/test_a_note.py").write_text("def test_note(): pass\n")
+    (tmp_path / "vault/notes/test_deep.py").write_text("raise RuntimeError('read')\n")
+    (tmp_path / "test_code.py").write_text("def test_code(): pass\n")
+    env = {**runner.child_env(tmp_path / "venv", tmp_path), "PYTHONPATH": os.pathsep.join(p for p in sys.path if p)}
+    env.pop("HOME")
+    for settings in ("", "[pytest]\naddopts = --ignore=other\n", "[pytest]\nnorecursedirs = build\n"):
+        (tmp_path / "pytest.ini").write_text(settings) if settings else None
+        os.chmod(tmp_path / "vault/notes", 0)
+        try:
+            done = subprocess.run([sys.executable, "-m", "pytest", "--collect-only", "-q"], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=60)
+        finally:
+            os.chmod(tmp_path / "vault/notes", 0o755)
+        assert done.returncode == 0 and done.stdout.splitlines()[0] == "test_code.py::test_code" and "vault" not in done.stdout, \
+            f"pytest collects from vault/: {done.stdout}{done.stderr}"

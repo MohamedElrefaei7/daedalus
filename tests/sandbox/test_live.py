@@ -363,9 +363,20 @@ def test_real_pytest_passes_and_fails(live) -> None:
     assert "deliberate failure for the sandbox check" in bad.stdout_tail and "1 failed, 1 passed" in bad.stdout_tail
 
 
-# The last scratch2 commit whose suite was green (the parent of 4968e32, which added Mohamed's red
-# tests/test_cli.py). Pinned so this sandbox test never depends on what's on scratch2's main.
-PINNED_SHA = "b50b5aeb7b8052eae2aeb52dd08d949ed0958e19"
+def test_real_pytest_leaves_the_vault_alone_with_no_settings_at_all(live) -> None:
+    """★ Commit 22e: the sandbox denies reading vault/, so a pytest that walks into it stops with an error, and no plan could
+    finish in a project that doesn't set testpaths."""
+    (live.worktree / "pyproject.toml").write_text('[project]\nname = "x"\nversion = "0"\n')
+    (live.worktree / "vault/test_a_note.py").write_text("raise RuntimeError('read')\n")
+    (live.worktree / "vault/concepts").mkdir()
+    for argv in (["pytest", "-q"], ["pytest", "--collect-only", "-q"]):
+        done = live.run(argv)
+        assert done.exit_code == 0 and "vault" not in done.stdout_tail, done
+
+
+# A scratch2 commit whose suite is green, with the uv.lock its environment is built from today (commit 21 added ruff to it, so
+# commit 22e pinned a newer one). Pinned so this sandbox test never depends on what's on scratch2's main.
+PINNED_SHA = "dac70aaf70ae6566ab6d06f1d7d2c14ee6e42657"
 CHECKOUT_ROOT = Path.home() / ".cache" / "daedalus" / "test-checkouts"
 
 

@@ -1,10 +1,12 @@
 """Project lifecycle: ``/new <name> --repo <path>`` creates a project vault and registers it.
 
+★ Everything that can be checked is checked before the first file changes (commit 22e), so a refusal has nothing to undo.
 Steps, in order; any failure rolls back every step before it, in reverse:
 
   1. the name is valid under the registry's rules and not registered yet;
   2. --repo is an existing git repo (its top level), with no .obsidian/ at its root;
-  3. <repo>/vault/ doesn't exist, or is empty;
+  3. <repo>/vault/ doesn't exist, or is empty; and git would take the commit: it doesn't ignore vault/, no merge or
+     rebase is half done, no other git program is at work, and it knows who's committing;
   4. templates/project-vault/ is copied into <repo>/vault/, and
      vault/.obsidian/types.json is written, pinning Obsidian's property types
      (created a Date; the list keys Lists), so the Properties panel writes real
@@ -16,9 +18,9 @@ Steps, in order; any failure rolls back every step before it, in reverse:
   7. the one manual step (Obsidian can't register a vault by path) is returned
      for the REPL to print.
 
-Rollback: unregister; undo the init commit only if it's still HEAD and touches
-only vault/ (a soft reset, then vault/ alone is dropped from the index, so
-your own staged work stays staged); remove the copied folder.
+★ Rollback puts back exactly what was there: the registry's bytes; HEAD, only if the init commit is still HEAD and touches
+only vault/ and .gitignore; git's index, byte for byte, so what was staged is staged as it was; .gitignore's bytes and
+mode; and no vault/.
 """
 
 from __future__ import annotations
@@ -27,6 +29,7 @@ import datetime as dt
 import json
 import os
 import shutil
+import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
@@ -34,6 +37,10 @@ from typing import Callable
 from . import registry as registry_mod
 from .registry import PROJECT_NAME, SHARED_NAME, RegistryError, load_registry, obsidian_mistake
 from .vaultio import CommitFailed, commit_path, commit_paths, git, head_or_none, write_lock
+
+# What git keeps while something is half done, and what that is.
+UNFINISHED = {"MERGE_HEAD": "a merge", "CHERRY_PICK_HEAD": "a cherry-pick", "REVERT_HEAD": "a revert",
+              "rebase-merge": "a rebase", "rebase-apply": "a rebase"}
 
 TEMPLATES = Path(__file__).resolve().parents[3] / "templates"  # the daedalus repo (editable install)
 # Obsidian's property types for a new vault: "multitext" is Obsidian's List type. The list keys that hold strings
@@ -128,6 +135,37 @@ def _check_vault_dir(vault: Path) -> bool:
     return False
 
 
+def git_path(repo: Path, name: str) -> Path:
+    return repo / git(repo, "rev-parse", "--git-path", name).strip()
+
+
+def _check_git(repo: Path, templates: Path) -> None:
+    """★ Whether git would take the init commit, asked before anything is written."""
+    files = [f"{VAULT_DIR}/{f}" for f in template_files(templates)]
+    try:
+        said = git(repo, "check-ignore", "-v", "--no-index", "--", *files).splitlines()
+    except CommitFailed as e:  # exit 1 is git's way of saying that none is ignored
+        if e.args and "exit 1)" not in str(e):
+            raise LifecycleError(f"git couldn't say whether it ignores {VAULT_DIR}/: {e}") from None
+        said = []
+    if said:
+        where, _, path = said[0].partition("\t")
+        source, line, pattern = where.split(":", 2) if where.count(":") >= 2 else (where, "", "")
+        raise LifecycleError(f"git ignores {path} because of `{pattern}` in {source}, line {line}, so the vault can't be committed. "
+                             "Take that line out, then try again. Nothing was changed.")
+    for name, what in UNFINISHED.items():
+        if git_path(repo, name).exists():
+            raise LifecycleError(f"{what} is half done in {repo}. Finish or abort it first. Nothing was changed.")
+    if (lock := git_path(repo, "index.lock")).exists():
+        raise LifecycleError(f"another git program is at work in {repo} ({lock} exists). Nothing was changed.")
+    try:
+        git(repo, "var", "GIT_COMMITTER_IDENT")
+        git(repo, "var", "GIT_AUTHOR_IDENT")
+    except CommitFailed:
+        raise LifecycleError(f"git doesn't know who's committing in {repo}. Set user.name and user.email with `git config`, then try "
+                             "again. Nothing was changed.") from None
+
+
 def copy_template(vault: Path, templates: Path = TEMPLATES) -> None:
     shutil.copytree(templates / "project-vault", vault, ignore=_SKIP, dirs_exist_ok=True)
     for note in sorted((vault / "agents").glob("*.md")):  # the first agents are notes, not templates: dated today
@@ -147,22 +185,22 @@ def write_obsidian_types(vault: Path) -> Path:
     return path
 
 
-def cache_ignores(repo: Path) -> tuple[str | None, str] | None:
-    """(the repo .gitignore's text now, or None if there's none; its text with the cache lines added), or None if
-    nothing needs adding. A .gitignore with uncommitted changes, or one git doesn't track, is yours: left alone."""
+def cache_ignores(repo: Path) -> bytes | None:
+    """The repo's .gitignore with the cache lines added, or None if nothing needs adding. One with uncommitted changes, one
+    git doesn't track, or a link is yours: left alone. ★ Every other byte stays, line ends included."""
     path = repo / GITIGNORE
-    if path.exists():
-        if git(repo, "status", "--porcelain", "--", GITIGNORE).strip():
+    old = b""
+    if os.path.lexists(path):
+        if path.is_symlink() or not path.is_file() or git(repo, "status", "--porcelain", "--ignored", "--", GITIGNORE).strip():
             return None
-        old = path.read_text(encoding="utf-8")
-    else:
-        old = None
-    have = {line.strip() for line in (old or "").splitlines()}
-    missing = [line for line in CACHE_IGNORES if line not in have and line.rstrip("/") not in have]
+        old = path.read_bytes()
+    end = b"\r\n" if b"\r\n" in old else b"\n"
+    have = {line.strip() for line in old.splitlines()}
+    missing = [m for line in CACHE_IGNORES if (m := line.encode()) not in have and m.rstrip(b"/") not in have]
     if not missing:
         return None
-    head = old if not old or old.endswith("\n") else old + "\n"
-    return old, (head or "") + "# test caches (added by daedalus /new)\n" + "".join(f"{m}\n" for m in missing)
+    head = old if not old or old.endswith(b"\n") else old + end
+    return head + b"".join(line + end for line in (b"# test caches (added by daedalus /new)", *missing))
 
 
 def commit_vault(repo: Path, extra: tuple[str, ...] = ()) -> str:
@@ -177,31 +215,45 @@ def _commit_files(repo: Path, sha: str) -> list[str]:
     return sorted(p for p in out.split("\0") if p)
 
 
-def _undo_commit(repo: Path, parent: str | None) -> str | None:
-    """Undo the init commit if it's still HEAD and touches only vault/. Returns why not, or None.
+def put_file(path: Path, before: tuple[bytes, int] | None) -> None:
+    """``path`` exactly as it was: its bytes and mode, or not there."""
+    if before is None:
+        path.unlink(missing_ok=True)
+    elif not path.is_file() or path.read_bytes() != before[0] or path.stat().st_mode != before[1]:
+        tmp = path.with_name(f".{path.name}.daedalus-{os.getpid()}")
+        tmp.write_bytes(before[0])
+        os.chmod(tmp, before[1] & 0o7777)
+        os.replace(tmp, path)
 
-    Tolerates a step 5 that never committed (HEAD is still ``parent``).
-    """
+
+def file_now(path: Path) -> tuple[bytes, int] | None:
+    return (path.read_bytes(), path.stat().st_mode) if path.is_file() else None
+
+
+def _undo_commit(repo: Path, parent: str | None, index: tuple[bytes, int] | None) -> str | None:
+    """Undo the init commit if it's still HEAD and touches only what /new wrote, and put git's index back as it was. Returns
+    why not, or None. Tolerates a step 5 that never committed (HEAD is still ``parent``)."""
     sha = head_or_none(repo)
-    if sha is None or sha == parent:
-        git(repo, "rm", "-r", "-q", "--cached", "--ignore-unmatch", "--", VAULT_DIR)  # maybe staged, never committed
-        return None
-    if git(repo, "log", "-1", "--format=%s", sha).strip() != INIT_MESSAGE:
-        return f"HEAD ({sha[:7]}) is no longer the init commit, so it was left in place"
-    if any(not p.startswith(VAULT_DIR + "/") and p != GITIGNORE for p in _commit_files(repo, sha)):
-        return f"the init commit {sha[:7]} touches files outside {VAULT_DIR}/, so it was left in place"
-    if parent is None:
-        git(repo, "update-ref", "-d", "HEAD")  # it was the repo's first commit: back to an unborn branch
-    else:
-        git(repo, "reset", "-q", "--soft", parent)  # moves HEAD only; the index keeps your staged work
-    git(repo, "rm", "-r", "-q", "--cached", "--ignore-unmatch", "--", VAULT_DIR)  # drop only vault/ from the index
-    git(repo, "reset", "-q", "--", GITIGNORE)  # the .gitignore lines, if committed, go back to unstaged
+    if sha is not None and sha != parent:
+        if git(repo, "log", "-1", "--format=%s", sha).strip() != INIT_MESSAGE:
+            return f"HEAD ({sha[:7]}) is no longer the init commit, so it was left in place"
+        if any(not p.startswith(VAULT_DIR + "/") and p != GITIGNORE for p in _commit_files(repo, sha)):
+            return f"the init commit {sha[:7]} touches files outside {VAULT_DIR}/, so it was left in place"
+        if parent is None:
+            git(repo, "update-ref", "-d", "HEAD", sha)  # it was the repo's first commit: back to an unborn branch
+        else:
+            git(repo, "update-ref", "HEAD", parent, sha)
+    put_file(git_path(repo, "index"), index)
     return None
 
 
-def _unregister_if_present(name: str, registry_path, state_path) -> None:
-    if name in load_registry(registry_path).projects:
-        registry_mod.unregister_project(name, registry_path, state_path)
+def _unregister(name: str, registry_path, state_path, before: bytes) -> None:
+    if name not in load_registry(registry_path).projects:
+        return
+    src, _ = registry_mod._registry_file(registry_path)
+    registry_mod.unregister_project(name, registry_path, state_path)
+    if tomllib.loads(src.read_text("utf-8")) == tomllib.loads(before.decode("utf-8")):  # nobody else changed it meanwhile
+        put_file(src, (before, src.stat().st_mode))
 
 
 def new_project(name: str, repo_arg: str | os.PathLike[str], registry_path=None, state_path=None,
@@ -215,6 +267,8 @@ def new_project(name: str, repo_arg: str | os.PathLike[str], registry_path=None,
     repo = _check_repo(repo_arg)  # 2
     vault = repo / VAULT_DIR
     existed = _check_vault_dir(vault)  # 3
+    _check_git(repo, templates)
+    registry_file, _ = registry_mod._registry_file(registry_path)
 
     def remove_copy() -> None:
         if existed:
@@ -225,28 +279,20 @@ def new_project(name: str, repo_arg: str | os.PathLike[str], registry_path=None,
 
     undo: list[tuple[str, Callable[[], str | None]]] = []
     with write_lock():
+        parent, index, registered = head_or_none(repo), file_now(git_path(repo, "index")), registry_file.read_bytes()
+        ignore, new_ignore = file_now(repo / GITIGNORE), cache_ignores(repo)
         try:
             undo.append(("remove the copied vault/", remove_copy))
             copy_template(vault, templates)  # 4
             write_obsidian_types(vault)
-            ignores = cache_ignores(repo)  # the repo ignores test caches (__pycache__/, .pytest_cache/)
-            if ignores is not None:
-                old_ignore, new_ignore = ignores
+            if new_ignore is not None:  # the repo ignores test caches (__pycache__/, .pytest_cache/)
+                undo.append(("restore .gitignore", lambda: put_file(repo / GITIGNORE, ignore)))
+                (repo / GITIGNORE).write_bytes(new_ignore)
 
-                def restore_ignore() -> None:
-                    if old_ignore is None:
-                        (repo / GITIGNORE).unlink(missing_ok=True)
-                    else:
-                        (repo / GITIGNORE).write_text(old_ignore, encoding="utf-8")
+            undo.append(("undo the init commit", lambda: _undo_commit(repo, parent, index)))
+            sha = commit_vault(repo, () if new_ignore is None else (GITIGNORE,))  # 5
 
-                undo.append(("restore .gitignore", restore_ignore))
-                (repo / GITIGNORE).write_text(new_ignore, encoding="utf-8")
-
-            parent = head_or_none(repo)
-            undo.append(("undo the init commit", lambda: _undo_commit(repo, parent)))
-            sha = commit_vault(repo, () if ignores is None else (GITIGNORE,))  # 5
-
-            undo.append(("unregister", lambda: _unregister_if_present(name, registry_path, state_path)))
+            undo.append(("unregister", lambda: _unregister(name, registry_path, state_path, registered)))
             registry_mod.register_project(name, vault, registry_path)  # 6
 
             made = NewProject(name, repo, vault, sha, tuple(_commit_files(repo, sha)))

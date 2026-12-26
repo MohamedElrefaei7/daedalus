@@ -6,7 +6,7 @@ SIGKILL. Whatever the outcome, the group is SIGKILLed once the leader is done,
 so a background child can't outlive its run, and the group is confirmed gone.
 ★ Stop (``stopping``) ends a run the same way, at once: SIGTERM, up to 2 s, SIGKILL, then ``Stopped``. A child that
 left the group is the runner's to find (``marks``).
-Output goes to unnamed temp files, of which the last 200 KB each is kept.
+Output goes to unnamed temp files, of which the last 2 MB each is kept.
 """
 
 from __future__ import annotations
@@ -26,7 +26,7 @@ from typing import Iterator, Mapping, Protocol, Sequence
 
 from .errors import RunnerError
 
-TAIL_BYTES = 200 * 1024
+TAIL_BYTES = 2 * 1024 * 1024  # commit 22e: enough to list 20,000 passing tests; 200 KB lost the list at about 2,500
 TERM_GRACE_S = 2.0
 GONE_WAIT_S = 3.0
 STOP_POLL_S = 0.05

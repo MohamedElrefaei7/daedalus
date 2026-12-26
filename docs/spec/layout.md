@@ -1,0 +1,130 @@
+# The map of the code, file by file, and the test setup
+
+Part of the build contract ([CLAUDE.md](../../CLAUDE.md)). A section named here that isn't in this file is in [the table](README.md).
+
+## Repo layout
+
+```
+daedalus/
+├── CLAUDE.md                 # the contract: what every session needs
+├── CONTEXT.md                # running log, key decisions, Up Next
+├── pyproject.toml            # hatchling build, src/ layout; deps pyyaml, fastmcp (pinned), openai, keyring, prompt_toolkit, rich, markitdown (pinned, 4 local extras), fastapi, uvicorn, markdown-it-py, python-multipart
+├── uv.lock
+├── docs/
+│   ├── spec/                 # commit 22e: this contract's detail, by topic; README.md there says where each section is
+│   └── design/
+│       ├── workspace-prototype.html   # the workspace's visual reference (sample data)
+│       └── ten-agents-prototype.html  # commit 22: ten agents and about 100 files: how lines and names behave
+├── config/
+│   └── vaults.example.toml   # shape of ~/.config/daedalus/vaults.toml
+├── scripts/
+│   └── smoke_read.py         # live read-layer smoke test against the real registry
+├── src/daedalus/
+│   ├── mcp_server.py         # daedalus-mcp: the stdio MCP server for the Claude desktop app
+│   ├── activity_cli.py       # `daedalus activity [project] [--follow]` (commit 17a): the feed as sentences; read-only
+│   ├── lint_cli.py           # `daedalus lint [project] [--all] [--json]` (commit 15): read-only; exit 1 on errors
+│   ├── toolset.py            # the agent tools: daedalus-mcp (eighteen), the terminal agent (twelve; plus act and the orchestrator's ten in the browser; nineteen for an agent with a worktree)
+│   ├── secrets.py            # API keys in the macOS Keychain (`python -m daedalus.secrets set|status`)
+│   ├── queue_cli.py          # debug CLI for the queue (list/diff/apply/reject); the REPL replaces it
+│   ├── state.py              # `python -m daedalus.state` entry point (logic in core/state.py)
+│   ├── sandbox/              # every command an agent triggers runs here, under Seatbelt (commit 10a)
+│   │   ├── marks.py          # commit 18a: each run's mark, and finding every process that carries it
+│   │   ├── runner.py         # run(session, argv, worktree) -> RunResult: checks, preflight, venv, execute
+│   │   ├── profile.py        # the SBPL profile; every path a realpath passed with -D
+│   │   ├── exec.py           # the one place a process is spawned: own session, killpg, rlimits, output tails
+│   │   ├── venv.py           # ~/.cache/daedalus/venvs/<project>-<sha12 of uv.lock>, via uv sync --frozen
+│   │   ├── config.py         # daedalus.toml ([sandbox] allow, timeout_s, allow_localhost)
+│   │   └── __main__.py       # python -m daedalus.sandbox run --project <name> -- <argv>
+│   ├── app/                  # the command layer (commit 14a): every slash command and the chat, for both front ends
+│   │   ├── frontend.py       # the front-end interface: emit(event), confirm(prompt, choices), stream(); the event types
+│   │   ├── state.py          # App: the session, the conversation, coder mode, /end's carry, ask(), the loop's view
+│   │   ├── commands.py       # REGISTRY of every slash command, dispatch(), HELP, completions; no stdin, no print
+│   │   ├── acts.py           # commit 16a: every command as acts (tier, schema, describe), act's tool, card prep and binding
+│   │   ├── describe.py       # commit 16c: every human sentence the page shows
+│   │   ├── startup.py        # commit 18a: what a starting front end clears up after a crash
+│   │   ├── refs.py           # commit 16d: a highlight-to-ask reference, checked, and framed for DeepSeek
+│   │   ├── orchestrator.py   # commit 19b: when the orchestrator runs, its ten tools, and the basis an answer needs
+│   │   ├── waiting.py        # commit 19b: the list that waits for Mohamed and "Answered without you", from the records; read-only
+│   │   ├── errors.py         # commit 21a: whose lint errors are whose, each in exactly one place; read-only
+│   │   ├── workspace.py      # commit 17b: the workspace's graph, agent cards and windows; read-only
+│   │   ├── layout.py         # commit 17b: every position in the graph, and the only code that decides one
+│   │   ├── planpage.py       # commit 20a: the Plans page, every plan and one plan, from the records, with what he can do about it (20b); read-only
+│   │   ├── panels.py         # what more than one part of the page shows (commit 14b): Claude's set, its reads, a plan, the worktrees, a note; read-only
+│   │   └── picker.py         # commit 16b: the bar that picks what Claude sees: read tools and propose_context, for the picker profile
+│   ├── web/                  # `daedalus ui` (commit 14a): the browser front end
+│   │   ├── server.py         # FastAPI + uvicorn on 127.0.0.1, the guard, the WebSocket, idle exit, ui.lock; ACTIONS, uploads, the watcher
+│   │   ├── protocol.py       # the WebSocket events (v1) as dataclasses, and their validator
+│   │   ├── cards.py          # commit 16a: the Actor that runs act, and the Desk of action cards only Mohamed's click completes
+│   │   ├── render.py         # server-side HTML: markdown-it-py with HTML off, links http/https/mailto only
+│   │   └── static/           # no build. The page: index.html, colors.css, workspace.css, workspace.js; the graph: graph.js, names.js, turn.js, wires.js, slots.js, targets.js, choose.js; the top bar: rings.js, phrases.js; the windows: windows.js, feed.js, decisions.js, items.js, questions.js, runs.js, cards.js, split.js, agentcard.js, ask.js, uploads.js; plans.js, checkup.js, route.js, drawer.js, dom.js; boot.js, session.js, token.js; michroma.woff2
+│   ├── terminal/             # `daedalus`: the REPL (commit 5), now one front end over app/ (commit 14a)
+│   │   ├── repl.py           # Repl: the front-end interface with rich and prompt_toolkit; main() is the script
+│   │   ├── agent.py          # tool specs, the 12-round tool loop, reasoning_content kept in history
+│   │   ├── deepseek.py       # OpenAI SDK client for DeepSeek: streaming, accumulation, errors, retries
+│   │   ├── meter.py          # token estimates, worst-case cap check, the meter line, interrupted calls
+│   │   ├── ledger.py         # spend ledger (SQLite, WAL): reservations, spent(), caps
+│   │   ├── pricing.py        # the price table, peak windows (UTC), cost(), worst_case()
+│   │   ├── prompts.py        # the byte-stable system prompt
+│   │   ├── obsidian.py       # the Obsidian bridge: /open by path, /here via `obsidian eval`
+│   │   ├── asking.py         # commit 19a: the short, read-only call that answers another agent's question
+│   │   ├── loop.py           # the coding loop: /goal, iterations, check-ins, run state, report, lessons
+│   │   ├── planrun.py        # /run: an approved plan's tasks as loop runs, joining one branch; preflight; read_runs
+│   │   ├── closing.py        # commit 20b: a plan's work in the end: merged (tested again if main moved), discarded, its copies cleaned up
+│   │   ├── linting.py        # commit 21a: what a try's changes add: the project's linter (sandboxed), suppressions, settings, its notes
+│   │   ├── followed.py       # commit 22a: whether a finished task did what was decided: what applied, the orchestrator's verdicts, the quoted lines checked
+│   │   ├── fixes.py          # commit 21a: Fix: an idle agent fixes the errors in its own files, on his click
+│   │   ├── uptodate.py       # commit 22c: Bring up to date: an agent settles a finished plan's conflicts with main, in a copy
+│   │   ├── suite.py          # commit 22e: the whole suite, once per version of the code; the only code that runs it
+│   │   ├── checkup.py        # commit 22e: what a plan needs from the project, whether it's there, and what Do it does
+│   │   ├── schedule.py       # commit 18c: which of a plan's tasks runs when; it knows only names and states
+│   │   └── config.py         # ~/.config/daedalus/config.toml: model, effort, max_tokens, caps
+│   └── core/                 # the safety core
+│       ├── schema.py         # SCHEMA: single source of truth for frontmatter
+│       ├── registry.py       # vaults.toml loading + validation; register/unregister_project (tomlkit)
+│       ├── roles.py          # commit 18b: the agents, read from the vault's agents/ notes every time
+│       ├── session.py        # Session dataclass, Area enum
+│       ├── state.py          # state.json -> Session (load_session, save_state, set_active/pull/drop) + CLI
+│       ├── lifecycle.py      # /new: vault from template, path-limited init commit, register; full rollback
+│       ├── playbook.py       # commit 16a: the shared vault's PLAYBOOK.md: seeded once, capped, never cut silently
+│       ├── policy.py         # Op enum, authorize(), authorize_command() (rule 7, pinned to the venv), secrets (rule 8): the eight rules
+│       ├── scope.py          # commit 16f: what an agent's edit to an accepted note may change (the edit scope)
+│       ├── notes.py          # frontmatter parsing + schema validation (NoteSchemaError)
+│       ├── links.py          # wikilink extraction + Obsidian-style resolution
+│       ├── index.py          # SQLite FTS5 search index
+│       ├── errors.py         # ProposalError and its subclasses
+│       ├── vaultio.py        # write lock, fd-relative file ops, path-limited git commits
+│       ├── queue.py          # proposal queue (SQLite, WAL) + crash reconciliation
+│       ├── apply.py          # apply, apply_changes (several paths, one commit), reject, pending, diff
+│       ├── gate.py           # the design-decision gate: check_basis, find_precedent, propose_with_basis
+│       ├── accept.py         # ask_user's question, /answer (an agent's question too), /promote
+│       ├── messages.py       # commit 19a: what agents ask and tell each other, one row each, in the queue
+│       ├── items.py          # commit 19b: what waits for Mohamed: one row each, no facts stored
+│       ├── freenotes.py      # commit 19c: the working notes agents write without a click, their mark, and Undo
+│       ├── ingest.py         # /add: local documents into sources/ as markdown (MarkItDown)
+│       ├── worktree.py       # agent worktrees: create, list, diff, commit, merge (yours), drop
+│       ├── goals.py          # goal notes and plan tasks: the launch rule, done_when under rule 7, pytest counts, honest-done guards
+│       ├── plans.py          # plans from Claude: validate_plan (every error at once), submit, revise, status, list, approve_plan
+│       ├── planruns.py       # plan run state in the queue (schema v5): runs, tasks, stored baselines, the run lock
+│       ├── context.py        # context sets (commit 13): entries, the store, read_context, where_is, the read log, read windows
+│       ├── alive.py          # commit 18a: which daedalus processes are still running
+│       ├── activity.py       # the activity feed (commit 17a): who does what, recorded at the core; its own SQLite file
+│       ├── codelint.py       # commit 21a: reading linters' output, and the one table of what silences or loosens each
+│       ├── lint.py           # lint (commit 15): every check, read-only; Finding(check, severity, path, line, message, fix)
+│       └── tools.py          # note read tools; list_files/read_code; propose_*; write_log; edit/write/delete_code
+├── templates/
+│   ├── project-vault/        # copied wholesale to create a project vault
+│   └── shared-vault/         # copied to create ~/daedalus/shared/
+└── tests/
+    ├── test_templates.py     # template contract test
+    ├── test_contract.py      # commit 22e: CLAUDE.md stays short, and every link in it and in docs/spec/ resolves
+    ├── core/                 # one file per core part, test_bench.py, test_write_integrity.py
+    ├── mcp/                  # daedalus-mcp via FastMCP's in-memory client, plus a stdio subprocess test
+    ├── sandbox/              # runner unit tests (fake executor); test_live.py is marked `sandbox`
+    ├── terminal/             # recorded SSE streams through httpx2.MockTransport; no live calls
+    └── web/                  # the browser server through FastAPI's TestClient (HTTP and WebSocket); js/ runs with `node --test` if Node is installed
+
+Test helpers live in plain modules (`tests/terminal/fakes.py`, `tests/mcp/mcp_helpers.py`), not in conftest:
+pytest binds `conftest` to whichever folder's it imported last. Every conftest re-exports the core helpers.
+```
+
+Run the tests with `uv run pytest`, which uses every core (pytest-xdist, `--dist worksteal`; `-n0` runs one process, for a debugger or a profile). So **a test never depends on order, on another test's leftovers, or on the length of its temp path**. The test worlds are built once per worker and cloned per test (`clone_tree`, APFS copy-on-write), and `git` starts through posix_spawn in tests only (`_spawned_git`): both are in `tests/core/conftest.py`. Helpers a test imports from `conftest` are listed once, in its `HELPERS`. A few tests have time limits (the search benchmark, lint over 1,000 notes, lock release) and fail on a throttled machine, such as behind a full-screen game; `--durations=10` is in the default addopts, so the ten slowest tests always print. The default addopts also deselect the live sandbox tests: run them on purpose with `uv run pytest -m sandbox`. They run the real `sandbox-exec` with scratch2's real venv, and **fail, never skip**, if the sandbox is unavailable.

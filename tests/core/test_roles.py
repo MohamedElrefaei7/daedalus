@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 
 import pytest
-from conftest import git, head, own, write_raw
+from conftest import git, git_commit_all, head, own, write_raw
 from test_plans import BODY, CAP, edit, only_error, pw, submit_errors  # noqa: F401  (pw is a fixture)
 
 from daedalus.core import accept, plans, policy, queue, roles, tools
@@ -111,7 +111,7 @@ def test_every_op_but_reading_and_adding_is_refused(gworld) -> None:
     note, new = gworld.alpha / "agents/backend.md", gworld.alpha / "agents/new.md"
     for op in Op:
         for path in (note, new):
-            if op is Op.READ or (op is Op.CREATE_ROLE and path is new):
+            if op is Op.READ or (op is Op.CREATE_ROLE and path is new) or (op is Op.SET_OWNS and path is note):  # both his
                 authorize(path, op, gworld.session)
             else:
                 with pytest.raises(PolicyError):
@@ -276,3 +276,24 @@ def test_nothing_in_the_code_lists_the_roles() -> None:
     named = [f"{p.relative_to(src)}: {ln.strip()}" for p in src.rglob("*.py") for ln in p.read_text().splitlines()
              if re.search(r"""["']backend["']""", ln)]
     assert named == ['core/roles.py: DEFAULT = "backend"  # who takes a /goal or /code that names nobody']
+
+
+def test_only_owns_changes_and_only_for_one_that_exists(gworld) -> None:
+    """Commit 22e: his field on the checkup. Every other byte of the note stays."""
+    note = gworld.alpha / "agents/backend.md"
+    was = note.read_text()
+    assert roles.set_owns(gworld.session, "backend", ["app/**", "lib/**"]).owns == ("app/**", "lib/**")
+    now = note.read_text()
+    assert [ln for ln in now.splitlines() if ln not in was.splitlines()] == ['owns: ["app/**", "lib/**"]']
+    assert len(now.splitlines()) == len(was.splitlines())
+    block = now.replace('owns: ["app/**", "lib/**"]', "owns:\n  - app/**\n  - lib/**")
+    note.write_text(block)
+    with pytest.raises(roles.RoleError, match="aren't committed"):  # he's editing it
+        roles.set_owns(gworld.session, "backend", ["src/**"])
+    git_commit_all(gworld.alpha_repo)
+    roles.set_owns(gworld.session, "backend", ["src/**"])
+    assert note.read_text() == was, "a list written the way Obsidian writes one is changed whole"
+    for slug, owns in (("orchestrator", ["src/**"]), ("nobody", ["src/**"]), ("backend", ["/etc/**"]), ("backend", ["../x"]), ("backend", [])):
+        with pytest.raises((roles.RoleError, PolicyError)):
+            roles.set_owns(gworld.session, slug, owns)
+    assert note.read_text() == was

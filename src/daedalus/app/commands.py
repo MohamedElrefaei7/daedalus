@@ -28,6 +28,7 @@ from daedalus.core.ingest import ingest
 from daedalus.core.lifecycle import LifecycleError, new_project
 from daedalus.core.policy import Op, PolicyError, authorize
 from daedalus.core.registry import SHARED_NAME, RegistryError, load_registry
+from daedalus.core.session import Session
 from daedalus.core.state import StateError, drop, pull
 from daedalus.core.tools import RefError
 from daedalus.sandbox.errors import SandboxError
@@ -67,6 +68,9 @@ HELP = """\
 /update <plan>         an agent settles a finished plan's conflicts with main, in a copy (at most $0.05); you still merge it
 /fix <agent>           the agent fixes the lint errors in the files it owns and the notes it wrote (at most $0.05)
 /agent new <name>      add an agent: its note in agents/, from the template, opened in Obsidian for you to fill in
+/checkup               what a plan will need from this project, whether it's there, and what to do about what isn't
+/setup lock|commands   make or update uv.lock, or make daedalus.toml, and commit it
+/owns <agent> <files>… which files an agent may write, as patterns (src/**); only that line of its note changes
 /review lessons        walk pending lessons in the shared inbox: approve, reject, or skip
 /context               Claude's context set for this project: each entry, its size, ≈ tokens, and the total
 /context add <entry>…  add notes (a stem or vault path) or code paths (a file, or a folder: its tracked files);
@@ -195,6 +199,8 @@ def new(app: App, a: Args) -> None:
     app.plain(f"{len(made.files)} files committed in {made.repo} as \"init: daedalus vault from "
               f"template\" ({made.commit_sha[:7]}).")
     app.plain(made.instructions())
+    app.say(describe.setup("heading"), "bold")
+    app.check_setup(Session(load_registry(app.registry_path), words[0]))
 
 
 @command("/vaults")
@@ -521,6 +527,30 @@ def agent(app: App, a: Args) -> None:
         obsidian.open_note(app.session, f"{app.session.active}:{rel}", app.bridge)
     except (obsidian.ObsidianError, OSError) as e:  # the note is there either way
         app.say(f"Couldn't open it in Obsidian: {e}", "yellow")
+
+
+@command("/checkup")
+def checkup_(app: App, a: Args) -> None:
+    """What a plan needs from the project (commit 22e). It changes nothing in it."""
+    if a.rest.strip():
+        raise ValueError("usage: /checkup")
+    app.check_setup()
+
+
+@command("/setup")
+def setup_(app: App, a: Args) -> None:
+    from daedalus.terminal import checkup
+
+    app.say(checkup.do(app.session, _id(a.rest, "/setup lock, or /setup commands")), "green")
+
+
+@command("/owns")
+def owns_(app: App, a: Args) -> None:
+    """★ Mohamed's alone, like the rest of a role: an agent that could change its own ``owns`` could write anywhere."""
+    if len(a.words) < 2:
+        raise ValueError("usage: /owns <agent> <files>…, e.g. /owns backend 'src/**'")
+    role = roles.set_owns(app.session, a.words[0], a.words[1:])
+    app.say(describe.setup("owns_saved", name=role.name, owns=", ".join(role.owns)), "green")
 
 
 @command("/review")
@@ -987,7 +1017,7 @@ def approve(app: App, a: Args) -> None:
 
 def approve_plan(app: App, change_id: str) -> None:
     """/approve on a plan: re-check it, show the decisions again, and write nothing without an explicit y."""
-    app.check_commands()
+    app.check_setup()
     try:
         prep = plans.prepare_approval(app.session, change_id, daily_cap=app.cfg.cap())
     except plans.PlanInvalid as e:

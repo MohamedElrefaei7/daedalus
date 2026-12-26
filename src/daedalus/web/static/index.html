@@ -20,6 +20,7 @@
     <button id="project" type="button" aria-expanded="false" aria-haspopup="true"><b id="project-name"></b> ▾</button>
     <div id="project-menu" class="menu" hidden></div>
   </div>
+  <button id="setup" type="button" class="btn" hidden></button>
   <nav><a id="nav-work" class="nav" href="/">Workspace</a><a id="nav-plans" class="nav" href="/plans">Plans</a></nav>
   <div class="drop" id="use">
     <button id="tokens" type="button" class="mono" aria-expanded="false" aria-controls="by-agent" aria-label="Today's tokens, by agent"><span id="up"></span> <span id="down"></span></button>
@@ -67,6 +68,10 @@
       </form>
     </section>
   </div>
+</dialog>
+<dialog id="checkup" aria-labelledby="checkup-title">
+  <div class="head"><b id="checkup-title"></b><button id="checkup-close" type="button" aria-label="Close">×</button></div>
+  <div id="checkup-body"></div>
 </dialog>
 <aside id="drawer" hidden>
   <header>

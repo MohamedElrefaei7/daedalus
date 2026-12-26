@@ -20,7 +20,7 @@ that it can stop:
      timeout. A profile that fails to load (exit 65 or 71 with a
      "sandbox-exec:" message) is SandboxUnavailable, never a result.
   9. ★ Whatever the outcome, kill every process of the run that left its group (marks.py).
- 10. Keep the last 200 KB of stdout and stderr, and delete the run folder.
+ 10. Keep the last 2 MB of stdout and stderr, and delete the run folder.
 """
 
 from __future__ import annotations
@@ -69,7 +69,8 @@ def child_env(venv: Path, run_tmp: Path) -> dict[str, str]:
         "TMPDIR": str(run_tmp),
         "LANG": "en_US.UTF-8",
         "PYTHONDONTWRITEBYTECODE": "1",
-        "PYTEST_ADDOPTS": "-p no:cacheprovider",
+        # ★ --ignore: pytest never walks into vault/ (which it can't read), whatever the project's settings say (commit 22e).
+        "PYTEST_ADDOPTS": "-p no:cacheprovider --ignore=vault",
     }
 
 

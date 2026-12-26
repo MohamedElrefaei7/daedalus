@@ -55,8 +55,7 @@ class Truth:
         if "--collect-only" in argv:
             return RunResult(2 if broken else 0, "\n".join(ok) + f"\n\n{errors}{len(ok)} tests collected"
                              + (f", {len(broken)} errors" if broken else "") + " in 0.01s\n", "", 0.1, False)
-        listed = "".join(f"PASSED {i}\n" for i in ok) if tuple(argv) == goals.PASSING_ARGV else \
-            "".join(f"FAILED {i}\n" for i in bad)
+        listed = "".join(f"PASSED {i}\n" for i in ok if tuple(argv) == goals.SUITE_ARGV) + "".join(f"FAILED {i}\n" for i in bad)
         summary = ", ".join(f"{len(x)} {w}" for x, w in ((bad, "failed"), (ok, "passed"), (broken, "errors")) if x) or "no tests ran"
         return RunResult(1 if bad or broken else 0 if ok else 5, f"{listed}{errors}{summary} in 0.01s\n", "", 0.1, False)
 

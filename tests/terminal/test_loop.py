@@ -78,6 +78,7 @@ class Runner:
     def __init__(self, *results: RunResult, collects: list[RunResult] | None = None, cf=None,
                  failing: tuple[str, ...] = ("tests/test_x.py::test_x", "tests/test_new.py::test_new")) -> None:
         self.failing, self.lint_calls = failing, []
+        self.scripted, self.listing = True, False  # conftest's scripted_suites: ``listing`` while asked what passes
         self.results, self.calls = list(results), []
         self.collects, self.collect_calls = list(collects or []), []
         self.cf, self.cf_calls = cf, []  # /run's counterfactual runs (a cf-* worktree); red unless scripted
@@ -91,13 +92,13 @@ class Runner:
         if "--collect-only" in argv:
             self.collect_calls.append(list(argv))
             return self.collects.pop(0) if self.collects else collected(Path(wt), argv)
-        if tuple(argv) == goals.PASSING_ARGV:
+        if tuple(argv) == goals.SUITE_ARGV and self.listing:
             ids = goals.parse_collect(collected(Path(wt), argv).stdout_tail).node_ids
             ok, bad = [i for i in ids if i not in self.failing], [i for i in ids if i in self.failing]
             said = "".join(f"PASSED {i}\n" for i in ok) + ", ".join(
                 f"{len(x)} {w}" for x, w in ((bad, "failed"), (ok, "passed")) if x) + " in 0.01s\n"
             return RunResult(1 if bad else 0, said, "", 0.1, False)
-        self.calls.append((list(argv), Path(wt), session.protected))
+        self.calls.append((["pytest", "-q"] if tuple(argv) == goals.SUITE_ARGV else list(argv), Path(wt), session.protected))
         if not self.results:
             raise AssertionError("an unscripted check ran")
         return self.results.pop(0)

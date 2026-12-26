@@ -24,7 +24,7 @@ from daedalus.sandbox import venv as venvs
 from daedalus.sandbox.errors import SandboxError
 from daedalus.sandbox.exec import spawn, stop_asked
 from daedalus.terminal import loop as goal_loop
-from daedalus.terminal import asking, closing, fixes, linting, obsidian, planrun, prompts, uptodate
+from daedalus.terminal import asking, closing, fixes, obsidian, planrun, prompts, uptodate
 from daedalus.terminal.agent import Agent
 from daedalus.terminal.config import Config
 from daedalus.terminal.deepseek import DeepSeek, DeepSeekError
@@ -373,23 +373,16 @@ class App:
                     self.say(f"error: {e}", "red")
                 break
 
-    def check_commands(self) -> None:
-        """Before a plan is approved (commit 21): the project's environment, built now if it never was, so a command an
-        agent may run but the project doesn't have is said before anything is decided, not when the plan starts."""
-        repo = self.session.active_repo
-        if not (repo / "uv.lock").is_file():
-            return  # /run says what to do about that
-        try:
-            if not (venvs.venv_path(self.session.active, repo) / venvs.READY).is_file():
-                self.say(f"Installing {self.session.active}'s dependencies from uv.lock, once …", "dim")
-                venvs.ensure_venv(self.session.active, repo, spawn)
-        except SandboxError as e:
-            self.say(f"The project's environment couldn't be built, so what the agents may run isn't checked: {e}", "yellow")
-            return
-        for line in roles.missing(self.session):
-            self.say(f"⚠ {line}, so agents work without it.", "yellow")
-        if why := linting.missing(self.session):
-            self.say(f"⚠ {why}, so the plan can't run until it is.", "yellow")
+    def check_setup(self, session: Session | None = None) -> None:
+        """What a plan needs from the project, before one is approved, after a project is added, and when he asks
+        (commit 22e). Its environment is built now if it never was, so what's missing is said before anything is decided."""
+        from daedalus.terminal import checkup
+
+        found = checkup.look(session or self.session, self.runner, lambda text: self.say(text, "dim"))
+        styles = {checkup.PROBLEM: "yellow", checkup.UNKNOWN: "yellow", checkup.OK: "dim"}
+        for i in found.items:
+            how = describe.setup("owns_typed", agent=i.agent, owns=" ".join(i.better)) if i.better else i.how  # there's no field here
+            self.say(describe.setup_line(i.state, i.text, how), styles.get(i.state, ""), soft_wrap=True)
 
     def run_plan(self, plan_ref: str) -> None:
         if self.coding is not None:

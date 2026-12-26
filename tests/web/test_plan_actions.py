@@ -15,7 +15,7 @@ from test_several import BEARER, finish, run_it, several, waiting_items
 from web_helpers import action, client, make_server, spy_registry, tab, text_of, until
 
 from daedalus.app import commands, describe, planpage, waiting
-from daedalus.core import planruns, plans, queue, worktree
+from daedalus.core import goals, planruns, plans, queue, worktree
 from daedalus.core.planruns import RunError
 from daedalus.terminal import closing
 from daedalus.web import server as srv_mod
@@ -89,7 +89,7 @@ def test_a_plan_that_still_passes_merges_after_the_second_check(pair) -> None:
     with client(srv) as c, tab(c) as (ws, _):
         assert action(ws, "wt_merge", {"slug": "plan-one-v1"})["ok"]
     (argv, where), = srv.app.runner.calls
-    assert argv == ["pytest", "-q"] and where.name.startswith("merge-") and where != w.alpha_repo
+    assert tuple(argv) == goals.SUITE_ARGV and where.name.startswith("merge-") and where != w.alpha_repo
     assert git(w.alpha_repo, "show", "HEAD:src/a.py").strip() == "A = 2"
 
 

@@ -61,6 +61,14 @@ def has_work(session: Session, run: PlanRun) -> bool:
     return run.wt_slug in worktree.records(session.active)
 
 
+def setup_of(session: Session, v: Version) -> tuple[Any, list[Any]]:
+    """(the project's checkup as far as it's known, what in it this plan can't run without)."""
+    from daedalus.terminal import checkup
+
+    found = checkup.known(session)
+    return found, found.blocking(checkup.red_files(plans._fm_of(_text(session, v)).get("tasks") or []))
+
+
 def status_of(session: Session, v: Version, run: PlanRun | None, waits: set[str], old_format: bool = False) -> tuple[str, str]:
     """★ Where a plan really is, from the records alone: ``(status, why)``. ``waits``: the runs an agent's question or a
     check-in holds up. ★ "Ready to merge" is said only when it would merge into main as main is now (``closing.fits_main``)."""
@@ -75,7 +83,11 @@ def status_of(session: Session, v: Version, run: PlanRun | None, waits: set[str]
     if v.status not in ("applied", "accepted"):
         return "revise", describe.PLAN_WHY["broken"]
     if run is None:
-        return ("revise", describe.PLAN_WHY["old_format"]) if old_format else ("needs_you", describe.PLAN_WHY["not_run"])
+        if old_format:
+            return "revise", describe.PLAN_WHY["old_format"]
+        # ★ What the project lacks is never the plan's fault, so it has its own status (commit 22e)
+        stuck = setup_of(session, v)[1]
+        return ("setup", stuck[0].text) if stuck else ("needs_you", describe.PLAN_WHY["not_run"])
     if run.closed:
         return "merged", describe.merged_line(run.merged_sha)
     if run.status == "running":
@@ -92,6 +104,8 @@ def status_of(session: Session, v: Version, run: PlanRun | None, waits: set[str]
     if run.status == "stopped" and run.stop_reason in queue.RESUMABLE:
         if run.id in waits or run.stop_reason == "question":
             return "needs_you", describe.PLAN_WHY["question" if run.id in waits else "answered"]
+        if run.stop_reason == "setup":
+            return "setup", describe.one_line(run.stop_text or "", 300)
         why = describe.run_status_phrase({"status": "stopped", "stop_reason": run.stop_reason})
         return "needs_you", why[:1].upper() + why[1:]
     if run.status == "pending":
@@ -326,7 +340,7 @@ def _versions(session: Session, slug: str, here: int, waits: set[str]) -> list[d
     return out
 
 
-def _run_action(session: Session, ref: str, run: PlanRun | None, waits: set[str], cost: Any) -> dict[str, Any]:
+def _run_action(session: Session, ref: str, run: PlanRun | None, waits: set[str], cost: Any, stuck: bool) -> dict[str, Any]:
     """Run or Resume, and why not when it can't be. ★ The same rules the server checks again (``planrun.refusal``)."""
     from daedalus.terminal import planrun
 
@@ -338,6 +352,8 @@ def _run_action(session: Session, ref: str, run: PlanRun | None, waits: set[str]
         stopped = {t.task_id for t in planruns.tasks(run.id) if t.status == "stopped"}
         asking = {m.task for m in messages.of_plan(session.active, run.id, 1_000) if m.status == messages.WAITING}
         why = describe.ANSWER_FIRST if stopped and stopped <= asking else None
+    if why is None and stuck:
+        why = describe.setup("first")
     return {"name": "resume" if resume else "run", "label": describe.PLAN_ACTIONS["resume" if resume else "run"], "args": {"plan": ref},
             "blocked": describe.sentence(why) if why else "", "note": cost(ref) if cost is not None and not why else ""}
 
@@ -345,7 +361,7 @@ def _run_action(session: Session, ref: str, run: PlanRun | None, waits: set[str]
 def _actions(session: Session, v: Version, ref: str, run: PlanRun | None, status: str, waits: set[str], pv: plans.PlanView,
              live_run: str | None, cost: Any) -> dict[str, Any]:
     """What Mohamed can do about this plan now. ★ Each is checked again by the server when he clicks."""
-    from daedalus.terminal import closing, uptodate
+    from daedalus.terminal import checkup, closing, uptodate
 
     out: dict[str, Any] = {"words": describe.PLAN_ACTIONS, "note": ""}
     if status == "pending" and v.status == "pending":
@@ -356,7 +372,7 @@ def _actions(session: Session, v: Version, ref: str, run: PlanRun | None, status
         out["note"] = "" if out["stop"] else describe.RUN_ELSEWHERE
         return out
     if v.status == "applied" and (run is None or (run.status == "stopped" and run.stop_reason in queue.RESUMABLE and not run.closed)):
-        out["run"] = _run_action(session, ref, run, waits, cost)
+        out["run"] = _run_action(session, ref, run, waits, cost, bool(setup_of(session, v)[1]))
     elif status == "conflict":
         can, said = uptodate.offer(session, run)
         out["note"] = "" if can else f"{said} {describe.REVISE_HINT}".strip()
@@ -366,6 +382,9 @@ def _actions(session: Session, v: Version, ref: str, run: PlanRun | None, status
         out["note"] = describe.REVISE_HINT
     if status in ("ready", "unchecked"):
         out["merge"] = {"slug": run.wt_slug, "label": describe.merge_button(run.slug), "note": describe.MERGE_AGAIN if closing.main_moved(session, run) else ""}
+    if "approve" in out or "run" in out:  # ★ the same list for both, the project's own
+        found, stuck = setup_of(session, v)
+        out["setup"] = {**checkup.view(found), "stuck": bool(stuck)}
     if run is not None and (mine := closing.copies(session, run)):
         lost = [describe.copy_line(c) for c in mine if c.unsaved]
         out["discard"] = {"plan": ref, "type": ref if lost else "", "note": describe.discard_note(lost, ref)}

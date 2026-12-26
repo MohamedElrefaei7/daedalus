@@ -188,20 +188,92 @@ def _then_fail(real):
     return wrapper
 
 
-@pytest.mark.parametrize("after", ["copy_template", "commit_vault", "register_project"],
-                         ids=["after_step_4", "after_step_5", "after_step_6"])
-def test_failure_after_each_step_rolls_back_fully(proj, monkeypatch, after) -> None:
-    before = snapshot(proj)
-    target = registry_mod if after == "register_project" else lifecycle
-    monkeypatch.setattr(target, after, _then_fail(getattr(target, after)))
-    with pytest.raises(LifecycleError) as exc:
+def exactly(w) -> dict:
+    """Everything /new may touch, to the byte: every file but git's own, what's staged, HEAD, and the registry."""
+    repo = w.extra["repo"]
+    files = {str(p.relative_to(repo)): (p.read_bytes(), p.stat().st_mode) for p in sorted(repo.rglob("*"))
+             if p.is_file() and ".git" not in p.relative_to(repo).parts}
+    return {"files": files, "folders": sorted(str(p.relative_to(repo)) for p in repo.iterdir()), "head": head(repo),
+            "index": git(repo, "ls-files", "-s", "-v"), "status": status(repo), "registry": w.registry_path.read_bytes(),
+            "refs": git(repo, "for-each-ref")}
+
+
+def _half_staged(repo) -> None:
+    """A tracked .gitignore with Windows line ends, a file staged in one version and edited since, and one staged as deleted."""
+    (repo / ".gitignore").write_bytes(b"*.log\r\n")
+    write_raw(repo, "gone.txt", "x\n")
+    git(repo, "add", ".gitignore", "gone.txt")
+    git(repo, "commit", "-q", "-m", "ignore", "--", ".gitignore", "gone.txt")
+    git(repo, "rm", "-q", "gone.txt")
+    write_raw(repo, "staged.txt", "edited since it was staged\n")
+
+
+STEPS = ["copy_template", "write_obsidian_types", "commit_paths", "commit_vault", "register_project"]
+
+
+@pytest.mark.parametrize("when", ["during", "after"])
+@pytest.mark.parametrize("step", STEPS)
+def test_a_failure_at_any_step_leaves_exactly_what_was_there(proj, monkeypatch, step, when) -> None:
+    """Break target, one case per step. ★ What was staged is staged as it was, to the byte."""
+    _half_staged(proj.extra["repo"])
+    before = exactly(proj)
+    target = registry_mod if step == "register_project" else lifecycle
+    real = getattr(target, step)
+
+    def failing(*a, **k):
+        if when == "after":
+            real(*a, **k)
+        elif step in ("commit_paths", "commit_vault"):
+            git(proj.extra["repo"], "add", "--", "vault", ".gitignore")  # staged, and then git gave up
+        raise OSError("injected failure")
+
+    monkeypatch.setattr(target, step, failing)
+    with pytest.raises(LifecycleError, match="injected failure.*Everything was rolled back"):
         new_project("delta", proj.extra["repo"], proj.registry_path)
-    assert "injected failure" in str(exc.value) and "Everything was rolled back" in str(exc.value)
-    after_state = snapshot(proj)
-    assert after_state["vault"] is False, "vault/ was left behind"
-    assert after_state["head"] == before["head"], "HEAD moved"
-    assert after_state["registry"] == before["registry"], "the registry changed"
-    assert after_state["status"] == before["status"], "your staged or modified work changed"
+    now = exactly(proj)
+    for what in before:
+        assert now[what] == before[what], f"it left {what} changed"
+
+
+def _ignored(repo) -> None:
+    write_raw(repo, ".gitignore", "*.log\n/vault/\n")
+    git(repo, "add", ".gitignore")
+    git(repo, "commit", "-q", "-m", "ignore the vault", "--", ".gitignore")
+
+
+def _notes_ignored(repo) -> None:
+    write_raw(repo, ".git/info/exclude", "AGENTS.md\n")
+
+
+def _merging(repo) -> None:
+    write_raw(repo, ".git/MERGE_HEAD", head(repo) + "\n")
+
+
+def _nobody(repo) -> None:
+    git(repo, "config", "user.useConfigOnly", "true")
+    git(repo, "config", "--unset", "user.email")
+
+
+@pytest.mark.parametrize("make, said", [(_ignored, r"`/vault/` in \.gitignore, line 2"), (_notes_ignored, "git ignores vault/AGENTS.md"),
+                                        (_merging, "a merge is half done"), (lambda r: write_raw(r, ".git/index.lock", ""), "another git program"),
+                                        (_nobody, "doesn't know who's committing")],
+                         ids=["vault ignored", "a note ignored", "a merge", "git at work", "no name"])
+def test_what_git_would_refuse_is_refused_before_anything_changes(proj, monkeypatch, make, said) -> None:
+    """★ /new used to leave .gitignore changed and staged when git ignores vault/."""
+    for name in ("GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL", "EMAIL"):
+        if make is _nobody:
+            monkeypatch.delenv(name, raising=False)
+    make(proj.extra["repo"])
+    lock = proj.extra["repo"] / ".git/index.lock"
+    held = lock.exists() and (lock.unlink(), True)[1]  # git itself won't look while it's there
+    before = exactly(proj)
+    if held:
+        lock.touch()
+    monkeypatch.setattr(lifecycle, "copy_template", lambda *a: pytest.fail("it changed something first"))
+    with pytest.raises(LifecycleError, match=said) as e:
+        new_project("delta", proj.extra["repo"], proj.registry_path)
+    lock.unlink(missing_ok=True)
+    assert "Nothing was changed" in str(e.value) and exactly(proj) == before
 
 
 def test_rollback_of_a_first_commit(proj, tmp_path, monkeypatch) -> None:
@@ -261,6 +333,15 @@ def test_an_existing_gitignore_gains_only_the_missing_lines(proj) -> None:
     git(repo, "commit", "-q", "-m", "ignore logs")
     new_project("delta", repo, proj.registry_path)
     assert (repo / ".gitignore").read_text() == "*.log\n__pycache__\n# test caches (added by daedalus /new)\n.pytest_cache/\n"
+
+
+def test_windows_line_ends_stay(proj) -> None:
+    repo = proj.extra["repo"]
+    (repo / ".gitignore").write_bytes(b"*.log\r\n.pytest_cache/")
+    git(repo, "add", ".gitignore")
+    git(repo, "commit", "-q", "-m", "ignore logs")
+    new_project("delta", repo, proj.registry_path)
+    assert (repo / ".gitignore").read_bytes() == b"*.log\r\n.pytest_cache/\r\n# test caches (added by daedalus /new)\r\n__pycache__/\r\n"
 
 
 def test_a_gitignore_with_uncommitted_changes_is_left_alone(proj) -> None:

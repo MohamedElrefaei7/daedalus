@@ -43,7 +43,7 @@ from .errors import (  # re-exported: callers import these from daedalus.core.qu
 
 STATE_ROOT = Path("~/.local/state/daedalus").expanduser()
 MAX_CONTENT_BYTES = 256 * 1024
-SCHEMA_VERSION = 17
+SCHEMA_VERSION = 18
 
 KINDS = ("create", "edit")
 STATUSES = ("pending", "applying", "applied", "rejected", "stale", "failed", "superseded")
@@ -54,8 +54,9 @@ RUN_STATUSES = ("pending", "running", "done", "stopped", "failed")
 TASK_STATUSES = RUN_STATUSES + ("satisfied_at_base",)
 FINISHED_TASK = ("done", "satisfied_at_base")
 STOP_REASONS = ("question", "checkin", "daily_cap", "interrupted", "preflight", "max_iterations", "budget",
-                "honest_done_refused", "integration")  # v12 (commit 18c): its work conflicts with the plan branch
-RESUMABLE = ("question", "checkin", "daily_cap", "interrupted")
+                "honest_done_refused", "integration",  # v12 (commit 18c): its work conflicts with the plan branch
+                "setup")  # v18 (commit 22e): the project isn't ready, which is never the plan's fault
+RESUMABLE = ("question", "checkin", "daily_cap", "interrupted", "setup")
 # A run (not a task) can also fail its final full-suite gate (v6, commit 12b); not resumable.
 # One that ends because a task failed "needs revision" (v12, commit 18c): its stop text names what failed.
 RUN_STOP_REASONS = STOP_REASONS + ("final_suite", "needs_revision")

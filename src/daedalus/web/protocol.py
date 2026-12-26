@@ -92,6 +92,7 @@ class Agents(Message):
     brief: str = ""
     plans_waiting: int = 0  # commit 20b: how many plans wait for his approval, on the Plans link
     count_said: str = ""  # commit 22.0: the same count, as a screen reader says it
+    setup: str = ""  # commit 22e: what the button to the project's checkup says, or empty with nothing to look at
 
 
 @dataclass(frozen=True)

@@ -1,6 +1,6 @@
 # Daedalus — spec
 
-The full build contract is `CLAUDE.md`. This is the short version.
+The build contract is `CLAUDE.md`, with its detail in `docs/spec/`. This is the short version.
 
 ## Goal
 

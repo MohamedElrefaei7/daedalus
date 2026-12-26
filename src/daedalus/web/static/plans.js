@@ -15,7 +15,7 @@ export function matching(cards, typed) {
 // show, in which order.
 export const settled = (shown, next, over) => (over && shown.length ? shown : next);
 
-export function createPlans({ doc, box, api, act, stop, go, openNote, openPlan, openWindow, waiting }) {
+export function createPlans({ doc, box, api, act, stop, go, openNote, openPlan, openWindow, waiting, checkup }) {
   let at = { view: "work" };
   let asked = 0; // only the newest answer is shown
   const a = (cls, ref, ...kids) => {
@@ -203,12 +203,17 @@ export function createPlans({ doc, box, api, act, stop, go, openNote, openPlan, 
   };
 
   function actions(d) {
-    const { words, approve, run, merge, update, discard, stop: stops, note } = d.actions;
+    const { words, setup, approve, run, merge, update, discard, stop: stops, note } = d.actions;
     const out = [];
     controls = [];
     if (stops !== undefined && ["run", "resume"].includes(working)) { // it began: the page now follows it
       working = null;
       said.textContent = "";
+    }
+    if (setup) { // what it needs from the project, before he approves or runs it
+      checkup.show(setup);
+      const bad = setup.stuck || setup.rows.some((r) => r.better);
+      out.push(fold(`setup ${bad}`, "part", [setup.heading], () => [checkup.box], bad));
     }
     if (approve) {
       const label = el(doc, "label", "tick");

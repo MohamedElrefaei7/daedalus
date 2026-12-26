@@ -536,6 +536,12 @@ def _fix_errors(a: dict[str, Any], app: "App") -> list[Any]:
     return found
 
 
+def _bind_setup(app: "App") -> list[str]:
+    from daedalus.terminal import checkup
+
+    return [f"{i.key} {i.state} {i.text}" for i in checkup.known(app.session).items]
+
+
 def _d_fix(a: dict[str, Any], app: "App") -> str:
     return describe.fix_heading(a["agent"], len(_fix_errors(a, app)))
 
@@ -641,6 +647,13 @@ _act(Act("open_note", ("/open",), "free", "Show a note in Obsidian on Mohamed's 
 _act(Act("lint", ("/lint",), "free", "Lint the vaults and their code links (read-only).",
          _obj({"all": {"type": "boolean"}}), lambda a: "/lint" + (" --all" if a.get("all") else ""),
          _plain("Lint {project}'s vault, the shared vault and the code links.")))
+_act(Act("project_needs", ("/checkup",), "free", "What a plan will need from this project, whether it's there, and what to do about what isn't.",
+         _obj(), lambda a: "/checkup", _plain("Check what a plan needs from {project}.")))
+_act(Act("setup", ("/setup",), "card", "Put one part of the project's setup right and commit it: lock (make or update uv.lock) or "
+         "commands (make daedalus.toml, which says what agents may run).",
+         _obj({"what": {"type": "string", "enum": ["lock", "commands"]}}, ("what",)), lambda a: f"/setup {a['what']}",
+         lambda a, app: describe.SETUP_HEADINGS[a["what"]].format(project=app.session.active),
+         lambda a, app: [describe.SETUP_FACTS[a["what"]]], lambda a, app: _bind_setup(app)))
 _act(Act("cost", ("/cost",), "free", "This session's and today's calls, tokens and dollars, and the caps.", _obj(),
          lambda a: "/cost", _plain("Show what this session and today cost.")))
 _act(Act("pending", ("/pending",), "free", "Proposals waiting for Mohamed.", _obj(), lambda a: "/pending",
@@ -787,7 +800,7 @@ NEVER_CONTROLS = ("answering a check-in", "the acceptance tick", "typing a branc
 
 
 # ★ Commands with no act on purpose (commit 18b): roles are Mohamed's, so DeepSeek can't even prepare a card for one.
-MOHAMEDS = ("/agent", "/correct", "/claude", "/undo", "/checked")
+MOHAMEDS = ("/agent", "/owns", "/correct", "/claude", "/undo", "/checked")
 
 
 def uncovered(registry: dict | None = None) -> list[str]:

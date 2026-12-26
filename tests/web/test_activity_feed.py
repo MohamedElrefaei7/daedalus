@@ -26,7 +26,7 @@ from test_plans import BODY, good, plan_world  # noqa: E402
 
 from daedalus import activity_cli, toolset  # noqa: E402
 from daedalus.app import picker  # noqa: E402
-from daedalus.core import activity, items, messages, planruns  # noqa: E402
+from daedalus.core import activity, goals, items, messages, planruns  # noqa: E402
 from daedalus.mcp_server import build_server  # noqa: E402
 from daedalus.terminal.agent import PROFILES, Agent  # noqa: E402
 from daedalus.terminal.config import Config  # noqa: E402
@@ -271,7 +271,7 @@ def test_a_plan_run_is_its_agents_with_its_run_task_and_iteration(proj, fake) ->
     assert ("write", "src/x.py") in inside and ("say", None) in inside
     assert ("write", "alpha:logs/plan-mathx-v1-t1-01.md") in inside
     last = [e for e in activity.since(0, "alpha") if e["agent"] == "orchestrator"][-1]
-    assert (last["kind"], last["task"], last["target"]) == ("run", None, "pytest -q"), "the final suite is no agent's"
+    assert (last["kind"], last["task"], last["target"]) == ("run", None, " ".join(goals.SUITE_ARGV)), "the final suite is no agent's"
     (wrote,) = [e for e in evs if e["target"] == "src/x.py"]
     assert said(wrote["span"]) == [("tool", "✓ Wrote x.py\n+X = 1")]
 

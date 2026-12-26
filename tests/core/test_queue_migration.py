@@ -720,3 +720,25 @@ def test_a_failed_v17_migration_leaves_the_file_at_v16(v16, monkeypatch) -> None
         queue.connect()
     monkeypatch.setattr(queue.sqlite3, "connect", real_connect)
     assert dump(v16) == before and all_table_sql(v16) == ddl
+
+
+# v17 → v18 (commit 22e): a run or a task that waits for the project's setup. Two rows in reference tables, nothing else. ----
+
+def test_v17_to_v18_adds_the_setup_stop_and_changes_no_table(state_root, monkeypatch) -> None:
+    monkeypatch.setattr(queue, "_reconciling", True)
+    build_queue(queue.queue_path(), 17, proposals=sample_proposals((*V3_STATUSES, "superseded")), extra_sql=(
+        "INSERT INTO items VALUES ('i9', 'alpha', 'cap', 'cap', NULL, NULL, 'x', '[]', 1, 'open', NULL, NULL, NULL, 'x', 'x', 'A title')",))
+    v17 = queue.queue_path()
+
+    def reasons() -> tuple[set[str], set[str]]:
+        with sqlite3.connect(v17) as con:
+            return tuple({r[0] for r in con.execute(f"SELECT name FROM {t}")} for t in ("task_stop_reasons", "run_stop_reasons"))
+
+    before, ddl, rows, had = dump(v17), all_table_sql(v17), (_plan_rows(v17), _context_rows(v17), _picks(v17), _messages(v17)), reasons()
+    assert not any("setup" in r for r in had)
+    with queue.connect() as con:
+        assert con.execute("PRAGMA foreign_key_check").fetchall() == []
+        assert con.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+    assert all_table_sql(v17) == ddl and all(b > a and "setup" in b for a, b in zip(had, reasons()))
+    assert (_plan_rows(v17), _context_rows(v17), _picks(v17), _messages(v17)) == rows
+    assert dump(v17) == {**before, "user_version": queue.SCHEMA_VERSION}

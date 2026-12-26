@@ -59,8 +59,8 @@ def test_a_background_child_never_outlives_a_normal_exit(tmp_path) -> None:
     assert not alive(child)
 
 
-def test_output_keeps_the_last_200_kb(tmp_path) -> None:
-    script = "import sys\nsys.stdout.write('a' * 300000 + 'END')\nsys.stderr.write('e' * 10)\n"
+def test_output_keeps_its_end(tmp_path) -> None:
+    script = "import sys\nsys.stdout.write('a' * 3000000 + 'END')\nsys.stderr.write('e' * 10)\n"
     done = spawn([sys.executable, "-c", script], cwd=tmp_path, env=ENV, timeout_s=30, limits=None)
     assert len(done.stdout_tail) == TAIL_BYTES and done.stdout_tail.endswith("END") and done.stderr_tail == "e" * 10
 

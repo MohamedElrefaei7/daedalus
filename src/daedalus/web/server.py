@@ -69,7 +69,7 @@ from daedalus.core.registry import SHARED_NAME, RegistryError, load_registry
 from daedalus.core.state import StateError, load_session, set_active
 from daedalus.sandbox import runner as sandbox_runner
 from daedalus.sandbox.exec import stopping
-from daedalus.terminal import closing, fixes, ledger, obsidian, planrun, uptodate
+from daedalus.terminal import checkup, closing, fixes, ledger, obsidian, planrun, uptodate
 from daedalus.terminal.agent import Agent, Events, ToolOutcome
 from daedalus.terminal.deepseek import DeepSeekError
 from daedalus.terminal.ledger import CapExceeded
@@ -895,7 +895,15 @@ class Server:
                         describe.BEHIND if activity.behind() is not None else "", shown["items"], shown["without_you"],
                         shown["brief"], sum(p.status == "pending" and plans._parse_rel(p.rel_path) is not None
                                             for p in queue.select(vault=self.app.session.active)),
-                        found["count_said"]).to_json()
+                        found["count_said"], self.setup_badge()).to_json()
+
+    def setup_badge(self) -> str:
+        try:
+            n = checkup.known(self.app.session).to_look_at()
+        except Exception:  # noqa: BLE001 - a checkout that's changing under it: the next look has it
+            log.exception("the checkup failed")
+            return ""
+        return describe.setup("badge", n=n) if n else ""
 
     def agent_name(self, slug: str | None) -> str:
         if slug == "claude":
@@ -1112,6 +1120,10 @@ def create_app(server: Server) -> Any:
                     "obsidian": obsidian.open_uri(Path(n["path"]))}  # ★ the app's own button: by path, never name
         return read(request, show)
 
+    @api.get("/api/checkup")  # commit 22e: as far as it's known; the checkup action asks the rest
+    def api_checkup(request: Request) -> Response:
+        return read(request, lambda: html_render.clean_data(checkup.view(checkup.known(server.app.session))))
+
     @api.get("/api/seen")  # commit 21b: what Claude sees, for the graph
     def api_seen(request: Request) -> Response:
         return read(request, lambda: html_render.clean_data(workspace.seen(server.app.session)))
@@ -1311,9 +1323,9 @@ _ID = re.compile(r"^[0-9a-z]{4,40}$")
 _SET = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 ACTIONS = ("context_add", "context_rm", "context_use", "context_save", "context_clear", "context_pick",
            "context_undo", "context_delete", "approve", "reject", "run", "resume", "wt_merge", "discard", "agent_new", "answer", "correct",
-           "ask_claude", "undo", "promote", "checked", "fix", "check_lint", "answer_resume", "update")
+           "ask_claude", "undo", "promote", "checked", "fix", "check_lint", "answer_resume", "update", "checkup", "setup", "owns")
 BESIDE = ("answer", "correct", "ask_claude", "undo", "promote", "reject", "checked", "context_add", "context_rm", "context_use",
-          "context_save", "context_delete", "context_clear", "context_pick", "context_undo")  # these run while a plan does: an agent may be waiting for one
+          "context_save", "context_delete", "context_clear", "context_pick", "context_undo", "checkup")  # these run while a plan does: an agent may be waiting for one
 BESIDE_CARDS = ("answer_question",)
 LIVE_ACTIONS = ("run", "resume", "fix", "update")  # their output goes to the chat and the live view, as a typed /run's does
 _REF = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,90}$")
@@ -1374,6 +1386,22 @@ def action_line(server: Server, name: str, args: dict) -> tuple[str, tuple[str, 
     if name == "check_lint":
         _keys(args, set())
         return "/lint --code", None
+    if name == "checkup":  # commit 22e
+        _keys(args, set())
+        return "/checkup", None
+    if name == "setup":
+        _keys(args, {"what"})
+        if args["what"] not in (checkup.LOCK, checkup.TOML):
+            raise ActionRefused("what: lock or commands")
+        return f"/setup {args['what']}", None
+    if name == "owns":  # ★ his field, on the checkup: no act runs it
+        _keys(args, {"agent", "owns"})
+        who, owns = args["agent"], args["owns"]
+        if not isinstance(who, str) or not roles.SLUG.fullmatch(who):
+            raise ActionRefused("agent: one of this project's")
+        if not isinstance(owns, str) or not owns.split() or len(owns) > 1_000 or any(ord(c) < 32 for c in owns):
+            raise ActionRefused("Say which files it may write, e.g. src/**")
+        return f"/owns {who} {shlex.join(owns.split())}", None
     if name in ("context_pick", "context_undo"):  # commit 16b: the picker's Apply anyway and Undo
         _keys(args, {"id"}, {"anyway"} if name == "context_pick" else set())
         if not isinstance(args["id"], str) or not _ID.match(args["id"]):

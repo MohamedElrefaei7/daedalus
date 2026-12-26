@@ -12,7 +12,8 @@ Rules (the number is PolicyError.rule):
      and anything inside <worktree>/vault/.
   5. Active vault writes, per op (see ACTIVE_VAULT_ALLOW). Never AGENTS.md or templates/.
      ★ Never agents/ either (commit 18b): an agent that could change its own `owns` could write anywhere.
-     CREATE_ROLE, Mohamed's "Add an agent", makes a new note there and changes none.
+     CREATE_ROLE, Mohamed's "Add an agent", makes a new note there and changes none. SET_OWNS, his too (commit 22e),
+     changes the ``owns`` of one that exists and nothing else in it.
      PROPOSE into decisions/, concepts/ or components/ only edits a note that exists (commit 16f), and
      only within core.scope's edit scope: never a decision's title, its ## Decision section, or a
      non-link frontmatter key.
@@ -50,6 +51,7 @@ class Op(Enum):
     WRITE_NOTE = "write_note"  # an agent writes a working note without a click (commit 19c)
     UNDO_NOTE = "undo_note"  # Mohamed takes one back
     CREATE_ROLE = "create_role"  # Mohamed adds an agent (commit 18b); no agent and no proposal has it
+    SET_OWNS = "set_owns"  # Mohamed changes which files an agent may write, on the checkup (commit 22e); no one else has it
 
 
 class PolicyError(Exception):
@@ -85,6 +87,7 @@ ACTIVE_VAULT_ALLOW: Mapping[Op, tuple[str, ...]] = {
     Op.WRITE_NOTE: ("concepts/", "components/", "logs/"),
     Op.UNDO_NOTE: ("concepts/", "components/", "logs/"),
     Op.CREATE_ROLE: ("agents/",),
+    Op.SET_OWNS: ("agents/",),
 }
 SHARED_ALLOW: Mapping[Op, tuple[str, ...]] = {
     Op.READ: ANYWHERE,
@@ -230,7 +233,7 @@ def _check_area(area: Area, op: Op, rel: str, raw: str, real: str) -> None:
     if area is Area.ACTIVE_VAULT:
         if op is Op.WRITE_CODE:
             raise PolicyError(6, real, "WRITE_CODE is allowed only in the worktree")
-        if op not in (Op.READ, Op.CREATE_ROLE) and _matches(rel.casefold(), [p.casefold() for p in HUMAN_ONLY]):
+        if op not in (Op.READ, Op.CREATE_ROLE, Op.SET_OWNS) and _matches(rel.casefold(), [p.casefold() for p in HUMAN_ONLY]):
             raise PolicyError(5, real, "roles are Mohamed's: he writes the notes in agents/ himself, in Obsidian"
                               if rel.casefold().startswith("agents/") else "AGENTS.md and templates/ are human-only")
         _allow(5, op, rel, real, ACTIVE_VAULT_ALLOW, "the active vault")
@@ -238,6 +241,8 @@ def _check_area(area: Area, op: Op, rel: str, raw: str, real: str) -> None:
             raise PolicyError(5, real, "logs are create-only, and this log already exists")
         if op is Op.CREATE_ROLE and (os.path.lexists(raw) or os.path.lexists(real)):
             raise PolicyError(5, real, "this agent already has a note; change it in Obsidian")
+        if op is Op.SET_OWNS and not os.path.isfile(real):
+            raise PolicyError(5, real, "there's no such agent to change")
         if op is Op.PROPOSE and _matches(rel, PROPOSE_EDIT_ONLY) and not os.path.isfile(real):
             raise PolicyError(5, real, "a proposal may edit an existing note in decisions/, concepts/ or components/, "
                                        "but not create one there; draft a new note in inbox/")

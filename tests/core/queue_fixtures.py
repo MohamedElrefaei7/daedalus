@@ -418,6 +418,8 @@ V14_TABLES = (
 V15_TABLES = (*V14_TABLES, "INSERT INTO item_kinds VALUES ('lint')")
 # v16 (commit 22.0), frozen: v15 plus the item kind for the daily cap.
 V16_TABLES = (*V15_TABLES, "INSERT INTO item_kinds VALUES ('cap')")
+# v17 (commit 22b), frozen: v16 plus what a decision will be called.
+V17_TABLES = (*V16_TABLES, "ALTER TABLE items ADD COLUMN title TEXT")
 SAMPLE_MESSAGE_ROWS_V13 = (
     "INSERT INTO items VALUES ('i1', 'alpha', 'decision', NULL, 't1', NULL, 'Which one?', '[]', 1, 'open', NULL, NULL, NULL, 'x', 'x')",
     "INSERT INTO briefs VALUES ('r1', 'Going well.', 'x')",
@@ -429,7 +431,7 @@ DDL = {3: (V3_PROPOSALS, *CHANGESETS, INDEX), 4: (V4_PROPOSALS, *CHANGESETS, IND
        5: (V4_PROPOSALS, *CHANGESETS, INDEX, *V5_PLAN_RUNS), 6: (V4_PROPOSALS, *CHANGESETS, INDEX, *V6_PLAN_RUNS),
        7: (V4_PROPOSALS, *CHANGESETS, INDEX, *V7_PLAN_RUNS), 8: V8_TABLES, 9: V9_TABLES, 10: V10_TABLES,
        11: V11_TABLES, 12: V12_TABLES, 13: V13_TABLES, 14: V14_TABLES, 15: V15_TABLES,
-       16: V16_TABLES}
+       16: V16_TABLES, 17: V17_TABLES}
 SAMPLE_ROWS = {5: SAMPLE_PLAN_ROWS, 6: SAMPLE_PLAN_ROWS_V6, 7: SAMPLE_PLAN_ROWS_V7, 8: SAMPLE_PLAN_ROWS_V7,
                9: (*SAMPLE_PLAN_ROWS_V7, *SAMPLE_CONTEXT_ROWS_V9),
                10: (*SAMPLE_PLAN_ROWS_V7, *SAMPLE_CONTEXT_ROWS_V10),

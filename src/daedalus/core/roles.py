@@ -225,5 +225,45 @@ def create(session: Session, slug: str) -> str:
     return rel
 
 
+_OWNS = re.compile(r"^owns:[^\n]*\n(?:[ \t]+[^\n]*\n|-[^\n]*\n)*", re.M)
+
+
+def set_owns(session: Session, slug: str, owns: Iterable[str]) -> Role:
+    """★ Mohamed's action (commit 22e): which files an agent may write. Only ``owns`` changes, in one commit; every other
+    byte of the note stays."""
+    import hashlib
+    import json
+
+    from .apply import Change, apply_changes, repo_for
+    from .vaultio import has_changes, write_lock
+
+    owns, rel = tuple(dict.fromkeys(p.strip() for p in owns if p.strip())), f"{FOLDER}/{slug}.md"
+    if slug == ORCHESTRATOR or not SLUG.fullmatch(slug):
+        raise RoleError(f"{slug!r} isn't an agent that owns files")
+    with write_lock():
+        target = authorize(session.active_vault / rel, Op.SET_OWNS, session)
+        repo = repo_for(session.registry, session.active)
+        if has_changes(repo, os.path.relpath(target.path, os.path.realpath(repo))):
+            raise RoleError(f"{rel} has changes that aren't committed, so it was left alone. Commit them, then try again.")
+        old = target.path.read_bytes()
+        raw, _ = notes.split_frontmatter(text := old.decode("utf-8"))
+        found = list(_OWNS.finditer((raw or "") + "\n"))
+        if len(found) != 1:
+            raise RoleError(f"{rel} has no single owns line to change; change it in Obsidian")
+        at = text.index(raw) + found[0].start()
+        size = len(found[0].group()) - 1  # the line end stays
+        new = f"{text[:at]}owns: {json.dumps(list(owns), ensure_ascii=False)}{text[at + size:]}"
+        was, now = (notes.load_frontmatter(notes.split_frontmatter(t)[0] or "")[0] for t in (text, new))
+        if {k: v for k, v in was.items() if k != "owns"} != {k: v for k, v in now.items() if k != "owns"}:
+            raise RoleError(f"{rel} can't be changed without touching something else; change it in Obsidian")
+        role = _parse(slug, new, allowed_programs(session.active_repo))
+        if bad := [p for p in role.problems if p.startswith("owns")]:
+            raise RoleError("; ".join(bad))
+        if new != text:
+            apply_changes(repo, [Change(target.path, new, hashlib.sha256(old).hexdigest())], f"{slug} owns {', '.join(owns)}",
+                          message=[f"agent: {slug} owns {', '.join(owns)}"])
+    return role
+
+
 __all__ = ["DEFAULT", "FOLDER", "ORCHESTRATOR", "Role", "RoleError", "create", "get", "is_test_file", "load",
-           "load_from", "missing", "summary", "why_not", "workers"]
+           "load_from", "missing", "set_owns", "summary", "why_not", "workers"]

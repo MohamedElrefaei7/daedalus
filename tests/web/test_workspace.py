@@ -169,7 +169,7 @@ def test_add_an_agent_makes_its_note_and_opens_it(gworld, fake) -> None:
 def test_deepseek_cant_add_an_agent() -> None:
     from daedalus.app import acts
 
-    assert acts.MOHAMEDS == ("/agent", "/correct", "/claude", "/undo", "/checked")
+    assert acts.MOHAMEDS == ("/agent", "/owns", "/correct", "/claude", "/undo", "/checked")
     assert not [a.name for a in acts.ACTS.values() if "/agent" in a.commands or a.name.startswith("agent")]
 
 
@@ -356,7 +356,7 @@ def test_the_rings_rows_are_the_whole_ledger_in_the_agents_own_colours(gworld) -
 
 WORKSPACE_FILES = ("index.html", "workspace.css", "workspace.js", "graph.js", "windows.js", "feed.js", "slots.js",
                    "turn.js", "targets.js", "drawer.js", "decisions.js", "items.js", "questions.js", "dom.js", "split.js",
-                   "phrases.js", "rings.js", "wires.js", "names.js")
+                   "phrases.js", "rings.js", "wires.js", "names.js", "checkup.js")
 
 
 def test_every_colour_is_in_the_variables_file() -> None:

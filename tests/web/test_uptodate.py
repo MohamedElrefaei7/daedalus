@@ -14,7 +14,7 @@ from test_several import several
 from web_helpers import action, client, tab
 
 from daedalus.app import acts, describe, planpage, waiting
-from daedalus.core import items, planruns, worktree
+from daedalus.core import goals, items, planruns, worktree
 from daedalus.terminal import closing, uptodate
 from daedalus.terminal import loop as goal_loop
 
@@ -84,7 +84,7 @@ def test_a_conflict_is_settled_in_a_copy_and_waits_for_his_merge(clash) -> None:
     srv_runner = Truth()
     done, _, fake = bring(w, BOTH, runner=srv_runner, then=then)
     assert done["ok"] and "What main changed" in fake.said_to("update") and "<<<<<<<" not in fake.said_to("update").split("## src/a.py")[0]
-    assert ["pytest", "-q"] in runs, "what an agent settled was merged without the suite running again"
+    assert list(goals.SUITE_ARGV) in runs, "what an agent settled was merged without the suite running again"
     assert git(w.alpha_repo, "show", "HEAD:src/a.py") == "A = 2\nM = 5\n" and planruns.get(run.id).closed
     assert not worktree.records("alpha"), "its copy was left"
     log = git(w.alpha_repo, "log", "-p", "--first-parent", "-m", f"{main}..HEAD")

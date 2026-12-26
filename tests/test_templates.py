@@ -16,7 +16,7 @@ import pytest
 import yaml
 
 # The frontmatter schema, defined once in daedalus.core.schema. The schema
-# blocks in both AGENTS.md files and in CLAUDE.md must say exactly this
+# blocks in both AGENTS.md files and in docs/spec/vaults.md must say exactly this
 # (test_schema_block_matches_docs).
 from daedalus.core.schema import SCHEMA, enums, required_keys
 
@@ -47,7 +47,7 @@ CONTEXT_SECTIONS = ["## Log", "## Decisions index", "## Where things live", "## 
 SCHEMA_DOCS = {
     "templates/project-vault/AGENTS.md": TEMPLATES / "project-vault" / "AGENTS.md",
     "templates/shared-vault/AGENTS.md": TEMPLATES / "shared-vault" / "AGENTS.md",
-    "CLAUDE.md": REPO / "CLAUDE.md",
+    "docs/spec/vaults.md": REPO / "docs/spec/vaults.md",
 }
 
 
@@ -388,7 +388,7 @@ def test_agents_md_names_exactly_the_design_categories(path: Path) -> None:
 
 @pytest.mark.parametrize("path", _live_agents_files(), ids=lambda p: str(p).replace(str(Path.home()), "~"))
 def test_live_agents_md_schema_block_matches_the_template(path: Path) -> None:
-    """A live vault's AGENTS.md carries the same schema block as the templates and CLAUDE.md."""
+    """A live vault's AGENTS.md carries the same schema block as the templates and docs/spec/vaults.md."""
     m = SCHEMA_BLOCK.search(path.read_text(encoding="utf-8"))
     assert m, f"{path}: no ```yaml schema block starting with '# Base keys'"
     reference = schema_block("templates/project-vault/AGENTS.md")

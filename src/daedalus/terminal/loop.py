@@ -58,7 +58,7 @@ from daedalus.core.policy import PolicyError
 
 from daedalus.app import describe
 
-from . import asking, followed, ledger, linting
+from . import asking, followed, ledger, linting, suite
 from .agent import Agent, Events
 from .config import Config
 from .deepseek import DeepSeek, DeepSeekError
@@ -382,7 +382,7 @@ def _with_its_result(runner: Runner) -> Runner:
     def run(session: Session, argv: Any, wt: Any) -> Any:
         with activity.tool_call() as calls:
             result = runner(session, argv, wt)
-        got = {"exit_code": result.exit_code, "timed_out": result.timed_out, "stdout_tail": result.stdout_tail}
+        got = {"exit_code": result.exit_code, "timed_out": result.timed_out, "stdout_tail": goals.without_passed(result.stdout_tail)}
         activity.result(calls, session, "run", describe.tool_result("run", {"argv": list(argv)}, True, got, ""), True)
         return result
     return run
@@ -473,7 +473,7 @@ class Loop:
         if goal.is_pytest and dropped and not goals.named_paths(argv):
             baseline.update(empty=True, reason="all named paths are created by the task")
         else:
-            result = self.runner(s, argv, wt)
+            result, _ = self.run_check(s, argv, wt)
             output = result.stdout_tail
             baseline["exit_code"] = result.exit_code
             if goal.is_pytest and goals.classify_run(result.exit_code, result.stdout_tail,
@@ -500,13 +500,23 @@ class Loop:
             baseline["passing"] = list(passing)
         return baseline, output
 
-    def passing(self, s: Session, wt: Path) -> tuple[str, ...] | None:
-        """Every test in the suite that passes in ``wt``, or None if that can't be told."""
+    def passing(self, s: Session, wt: Path, joining: bool = False) -> tuple[str, ...] | None:
+        """Every test in the suite that passes in ``wt``, or None if that can't be told. ★ ``joining``: one that can't run at all
+        is the project's setup, not the work's fault, so it's raised and costs no try (commit 22e)."""
         try:
-            result = self.runner(s, list(goals.PASSING_ARGV), wt)
+            return suite.run(s, wt, self.runner).passing
         except (PolicyError, SandboxError):
+            if joining:
+                raise
             return None
-        return None if result.timed_out else goals.parse_passing(result.exit_code, result.stdout_tail)
+
+    def run_check(self, s: Session, argv: list[str], wt: Path) -> tuple[Any, str | None]:
+        """A task's own check: (its result, when it last ran if this is that result again). The whole suite runs once per
+        version of the code (commit 22e)."""
+        if not goals.is_whole_suite(argv):
+            return self.runner(s, argv, wt), None
+        full = suite.run(s, wt, self.runner)
+        return full.result, full.same_as
 
     def collect_suite(self, s: Session, wt: Path) -> dict[str, Any]:
         """The whole suite's test IDs and the files that failed to collect, or why they couldn't be listed."""
@@ -667,6 +677,14 @@ class Loop:
             settled = self.settle(state, last, state["joining"])
             if settled is not None:
                 return settled
+        if state.get("unchecked"):  # ★ its check couldn't run: only that is left of the try, no model call
+            state["status"], state["pause"] = "running", None
+            self.ui.say(f"Resuming {state['run_id']}: checking what iteration {state['next']} left.", "bold")
+            if self._finish_try(state, **state["unchecked"]) != "ok":
+                return state
+            decided = self.decide(state, state["iterations"][-1])
+            if decided is not None:
+                return decided
         if held is not None:
             # ★ The same check-in, asked again: the same decision as right after the iteration (decide), no model
             # call. Continue on a done iteration finishes it; Stop holds it again; a decline pauses it again.
@@ -938,10 +956,25 @@ class Loop:
         claimed = turn is not None and turn.claimed  # the goal already holds, says the agent: verified, not trusted
         if claimed:
             record["claim"] = claimed["evidence"]
+        return self._finish_try(state, record, reply, bool(claimed), capped)
+
+    def _finish_try(self, state: dict, record: dict, reply: str, claimed: bool, capped: CapExceeded | None = None) -> str:
+        """The rest of a try, once its agent is done: the check, the log, the commit. ★ A check that couldn't run at all is the
+        project's setup, not the work's fault (commit 22e): the try is kept as it is, and resuming only checks it."""
+        nn, s = record["nn"], self.run_session(state)
         try:
-            self._check(state, record, claim=bool(claimed))
+            self._check(state, record, claim=claimed)
         except KeyboardInterrupt:  # stopped while the loop's own check ran: no verdict, so no iteration yet
             return self._interrupted(state)
+        except (PolicyError, SandboxError) as e:
+            state["unchecked"] = {"record": record, "reply": reply, "claimed": claimed}
+            state["status"], state["pause"], state["setup"] = "paused", "setup", str(e)
+            save(state)
+            self.ui.say(f"Paused {state['run_id']}: its check couldn't run: {e}. Put that right, then {_resume(state)} checks what's "
+                        "there.", "yellow")
+            return "paused"
+        state.pop("unchecked", None)
+        edits, config = record["edits"], record["config"]
         record["summary"] = record["summary"] or _one_line(", ".join(edits) or "no changes", 60)
         self._log(state, record, reply, capped)
         changes = worktree.uncommitted(s)
@@ -950,7 +983,7 @@ class Loop:
         record["at"] = activity.now()
         state["iterations"].append(record)
         state["config_changed"] = sorted(set(state["config_changed"]) | set(config))
-        state["next"] = n + 1
+        state["next"] = record["n"] + 1
         save(state)
         if self.after_iteration is not None:
             self.after_iteration(state)
@@ -1047,7 +1080,7 @@ class Loop:
         if state.get("goal") in ("red", *ON_A_CLICK):  # neither is judged by its done_when
             return self._check_red(state, record)
         s = self.run_session(state)
-        result = self.runner(s, list(state["argv"]), Path(state["wt_path"]))
+        result, same_as = self.run_check(s, list(state["argv"]), Path(state["wt_path"]))
         out = result.stdout_tail + (("\n" + result.stderr_tail) if result.stderr_tail.strip() else "")
         state["last_output"] = out[-MESSAGE_TAIL_CHARS:]
         goal_like = Goal(state["goal_ref"], state["goal_slug"], None, "", tuple(state["argv"]), 0, 0.0, 1,
@@ -1091,7 +1124,7 @@ class Loop:
             missing = sorted(set(missing or ()) | (set(baseline.suite_node_ids) - set(suite_now)))
         record.update(exit_code=result.exit_code, counts=counts.__dict__ if counts else None,
                       guards=[g.__dict__ for g in verdict.guards], done=verdict.done, verdict=verdict_reason or verdict.reason,
-                      timed_out=result.timed_out, output_tail=_tail_lines(out, LOG_TAIL_LINES),
+                      timed_out=result.timed_out, same_as=same_as, output_tail=_tail_lines(out, LOG_TAIL_LINES),
                       missing_node_ids=missing, protected_changed=changed)
 
     def _log(self, state: dict, r: dict, reply: str, capped: CapExceeded | None) -> None:
@@ -1113,7 +1146,7 @@ class Loop:
             lines += ["", "## Questions it asked", "", *(f"- {_one_line(answer_text(m), 600)}" for m in asked)]
         b = state["baseline"]
         lines += ["", "## Check", "",
-                  f"`{' '.join(state['argv'])}` → {describe.check_ran(r['exit_code'], r.get('not_run'), bool(r.get('timed_out')))}"
+                  f"`{' '.join(state['argv'])}` → {describe.check_ran(r['exit_code'], r.get('not_run'), bool(r.get('timed_out')), bool(r.get('same_as')))}"
                   + (f" · {_counts_text(r['counts'])} (at the start: "
                      + ("the done_when baseline is empty" if b.get("empty") else _counts_text(b["counts"])) + ")"
                      if b["counts"] is not None or r["counts"] else ""),
@@ -1130,7 +1163,7 @@ class Loop:
     def _say_iteration(self, r: dict) -> None:
         held = " ".join(("✓" if g["held"] else "✗") + g["name"] for g in r["guards"])
         style = "green" if r["done"] else "yellow"
-        self.ui.say(f"  check: {describe.check_ran(r['exit_code'], r.get('not_run'))}"
+        self.ui.say(f"  check: {describe.check_ran(r['exit_code'], r.get('not_run'), same=bool(r.get('same_as')))}"
                     + (f" · {_counts_text(r['counts'])}" if r["exit_code"] is not None else "") + f" · {held}", style)
         self.ui.say(f"  {'done' if r['done'] else 'not done'}: {r.get('verdict', '')}", style)
         self.ui.say(f"  logged iteration {r['nn']:02d}" + (f", committed {r['commit'][:7]}" if r["commit"] else

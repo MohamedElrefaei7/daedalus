@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Instructions for coding agents working on this repo. `CLAUDE.md` is the full build contract. Read it before changing behaviour.
+Instructions for coding agents working on this repo. `CLAUDE.md` is the build contract, and `docs/spec/` is its detail, by topic. Read `CLAUDE.md`, and the file for what you're changing, before changing behaviour.
 
 (Not to be confused with the `AGENTS.md` inside each vault, which tells Daedalus's own agents how to work in that vault.)
 

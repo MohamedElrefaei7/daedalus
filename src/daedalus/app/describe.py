@@ -15,6 +15,8 @@ import re
 import shlex
 from typing import Any, Iterable
 
+from daedalus.core import goals
+
 MAX_LINE = 160  # a collapsed card's summary line
 
 
@@ -229,11 +231,14 @@ def read_group_sentence(g: dict[str, Any]) -> str:
 
 # Runs ----------------------------------------------------------------------------------------------------------
 
-def check_ran(exit_code: int | None, why: str | None, timed_out: bool = False) -> str:
+SAME_CODE = "same code as the last full run"  # commit 22e: the whole suite runs once per version of the code
+
+
+def check_ran(exit_code: int | None, why: str | None, timed_out: bool = False, same: bool = False) -> str:
     """How a try's command went. ★ One that didn't run says so, and why: there's no "exit None"."""
     if exit_code is None:
         return f"didn't run: {why or 'the reason was not recorded'}"
-    return f"exit {exit_code}" + (" (timed out)" if timed_out else "")
+    return f"exit {exit_code}" + (" (timed out)" if timed_out else f" ({SAME_CODE})" if same else "")
 
 
 FIX_JUDGED = "a fix is judged by the checks listed with it, which ran the linter on the files it was given"
@@ -291,7 +296,7 @@ def guard_checklist(guards: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 STOP_PHRASES = {"checkin": "stopped at a check-in", "question": "waiting on a question",
-                "daily_cap": "stopped at the daily cap", "interrupted": "interrupted", "preflight": "stopped before it began",
+                "daily_cap": "stopped at the daily cap", "setup": "stopped: the project's setup needs something", "interrupted": "interrupted", "preflight": "stopped before it began",
                 "max_iterations": "out of iterations", "budget": "out of budget",
                 "honest_done_refused": "stopped: a guard failed", "needs_revision": "stopped: needs a revised plan",
                 "integration": "stopped: its work conflicts with the plan's branch", "final_suite": "stopped: the whole suite failed"}
@@ -312,10 +317,87 @@ def run_status_phrase(run: dict[str, Any]) -> str:
     return str(status or "not run")
 
 
+# The checkup (commit 22e): what a plan will need, and whether it's there -------------------------------------------
+
+SETUP_MARKS = {"ok": "✓", "note": "·", "problem": "✗", "unknown": "?"}
+SETUP = {
+    "heading": "What a plan needs from this project", "again": "Check again", "save": "Save", "open": "Open its note",
+    "owns_label": "The files it may write, with a space between them",
+    "do_lock": "Do it", "do_commands": "Do it",
+    "git_ok": "git has a commit to start from", "git_none": "This git repository has no commit yet",
+    "git_none_how": "Commit something first: each plan works on a copy of the last commit.",
+    "vault_ok": "git keeps vault/", "vault_ignored": "git ignores vault/, so plans, decisions and logs can't be saved",
+    "vault_ignored_how": "Take the line that names vault out of .gitignore.",
+    "no_pyproject": "There's no pyproject.toml, so nothing says what the project depends on",
+    "no_pyproject_how": "Add one: `uv init --bare` makes it, and `uv add --dev pytest` adds the tests' own needs.",
+    "no_lock": "There's no uv.lock, so its environment can't be built", "no_lock_how": "It's made from pyproject.toml, then committed.",
+    "lock_ignored": "git ignores uv.lock, so its environment can't be told from the last commit",
+    "lock_ignored_how": "Take the line that names it out of .gitignore.",
+    "lock_uncommitted": "uv.lock isn't committed as it is now", "lock_uncommitted_how": "It's brought up to date, then committed.",
+    "lock_unknown": "Is uv.lock current? Not checked yet", "lock_ok": "uv.lock is committed and current",
+    "lock_old": "uv.lock is older than pyproject.toml", "lock_old_how": "It's brought up to date, then committed.",
+    "lock_failed": "Whether uv.lock is current couldn't be checked: {why}", "lock_failed_do": "uv couldn't make it, so nothing changed: {why}",
+    "commit_pyproject": "pyproject.toml has changes that aren't committed. Commit them first, so the lock matches what's saved.",
+    "no_uv": "uv couldn't be started: {why}", "no_uv_how": "Install uv: it builds the project's environment.",
+    "no_toml": "There's no daedalus.toml, so agents can't run anything, tests included",
+    "no_toml_how": "It's made with pytest and what the agents' notes say they may run, then committed.",
+    "toml_bad_how": "Correct daedalus.toml.",
+    "no_pytest": "daedalus.toml doesn't let agents run pytest", "no_pytest_how": 'Add "pytest" to allow under [sandbox].',
+    "pytest_missing": "pytest isn't installed in this project", "pytest_missing_how": "Add it to the dependencies with `uv add --dev pytest`, then commit.",
+    "commands_ok": "Agents can run {programs}",
+    "no_lint": "No linter is named, so agents' code isn't linted",
+    "no_lint_how": 'To have it linted, add lint = "ruff check" under [sandbox] in daedalus.toml, with ruff in allow and installed.',
+    "lint_ok": "Code is linted with {command}", "lint_missing": "{program} is this project's linter, but it isn't installed",
+    "lint_missing_how": "Add {program} to the dependencies, or take lint out of daedalus.toml.",
+    "tests_unknown": "Can the tests be collected? Not checked yet", "tests_ok": "pytest finds the tests ({n})",
+    "tests_none": "There are no tests yet. A plan's first task can write them.",
+    "tests_broken": "pytest can't collect {files}", "tests_failed": "pytest couldn't list the tests: {why}",
+    "tests_failed_how": "Correct pytest's settings, then commit.",
+    "tests_slow": "Listing the tests took longer than daedalus.toml's timeout_s", "tests_slow_how": "Raise timeout_s under [sandbox].",
+    "tests_cant_run": "The tests can't be run: {why}", "tests_cant_run_how": "No plan can run here until this is put right.",
+    "no_env": "Its environment couldn't be built: {why}", "no_env_how": "Correct the dependencies, then commit pyproject.toml and uv.lock.",
+    "building": "Installing {project}'s dependencies from uv.lock, once …",
+    "testpaths_unset": "testpaths isn't set, so pytest looks everywhere but vault/", "testpaths_ok": "testpaths: {paths}",
+    "testpaths_vault": "testpaths takes in vault/, which holds notes and no tests", "testpaths_vault_how": "Name only the folders with tests in them, then commit.",
+    "testpaths_gone": "testpaths names {paths}, which isn't there, so pytest looks everywhere instead", "testpaths_gone_how": "Name the folders that hold the tests.",
+    "no_agents": "No agent can take work", "no_agents_how": "Add one from this menu, or correct a note in agents/.",
+    "role_ok": "{name} may write {owns}", "role_broken": "{name} can't work: {why}", "role_broken_how": "Correct its note.",
+    "role_nowhere": "{name} may write {owns}, and no file here matches that",
+    "role_better": "This is where such files are now. Change it as you like, then save it.",
+    "role_later": "That's right if its first task makes them. If they go somewhere else, open its note and say where.",
+    "role_missing": "{name} may run {programs}, which isn't installed here", "role_missing_how": "Agents work without it, or add it to the dependencies.",
+    "already": "{file} was already as it should be.", "did": "{file} is there and committed.",
+    "first": "Put right what's marked ✗ above first.",
+    "refused": "The project's setup needs something before {ref} can run. The plan is fine, and nothing was started.",
+    "owns_typed": "Such files are in {owns} now. `/owns {agent} {owns}` lets it write there.",
+    "owns_saved": "{name} may now write {owns}.", "badge": "Setup ({n})",
+}
+
+
+SETUP_HEADINGS = {"lock": "Make or update {project}'s uv.lock and commit it", "commands": "Add daedalus.toml to {project} and commit it"}
+SETUP_FACTS = {"lock": "uv works the lock out from pyproject.toml. Only uv.lock is committed.",
+               "commands": "Agents may then run pytest and what their notes say they may run, sandboxed. Only daedalus.toml is committed."}
+
+
+def setup(key: str, **words: Any) -> str:
+    return SETUP[key].format(**words) if words else SETUP[key]
+
+
+def setup_line(state: str, text: str, how: str = "") -> str:
+    """One line of the checkup, as the terminal and the chat show it."""
+    return f"{SETUP_MARKS[state]} {text}" + (f". {how}" if how else "")
+
+
+def collect_why(output: str) -> str:
+    """Why pytest couldn't collect a file: its own first E line."""
+    said = next((ln[1:].strip() for ln in output.splitlines() if ln.startswith("E ")), "")
+    return (f"pytest says: {one_line(said, 240)}. " if said else "") + "Correct it, then commit."
+
+
 # The Plans page (commit 20a) ------------------------------------------------------------------------------------
 
 # ★ Every status a plan can have, in the page's order: what it's called, and its tone.
-PLAN_STATUSES = {"needs_you": ("Needs you", "warn"), "progress": ("In progress", "good"), "ready": ("Ready to merge", "good"),
+PLAN_STATUSES = {"needs_you": ("Needs you", "warn"), "setup": ("Setup needed", "warn"), "progress": ("In progress", "good"), "ready": ("Ready to merge", "good"),
                  "unchecked": ("Not checked against main", "warn"), "conflict": ("Conflicts with main", "warn"),
                  "revise": ("Needs revision", "warn"), "pending": ("Waiting for approval", "warn"), "merged": ("Merged", "dim"),
                  "rejected": ("Rejected", "dim"), "discarded": ("Discarded", "dim")}
@@ -597,7 +679,7 @@ CARD_VERBS = {  # what a card would do, in a few words: "Put up a card to …"
     "promote_draft": "accept a draft", "add_source": "add a document", "new_project": "make a project",
     "goal_run": "run a goal", "goal_resume": "resume a goal", "fix": "have an agent fix its lint errors", "bring_up_to_date": "bring a plan up to date with main", "end_session": "end the session", "quit": "quit",
     "code_start": "start coding in a worktree", "code_off": "stop coding", "review_lessons": "review the lessons",
-    "approve_plan": "approve a plan", "reject_plan": "reject a plan", "run_plan": "run a plan",
+    "setup": "put the project's setup right", "approve_plan": "approve a plan", "reject_plan": "reject a plan", "run_plan": "run a plan",
 }
 
 
@@ -729,6 +811,8 @@ def _folder_name(target: str | None) -> str:
     return f"{vault}'s {rel}" if rel else f"{vault}'s notes"
 
 
+WHOLE_SUITE = " ".join(goals.SUITE_ARGV)  # said in words, since nobody typed it
+
 # One sentence for each of core.activity.ACTIONS, from its target and its detail (a query, a folder, a command).
 DOING = {
     "read_note": lambda t, d: f"Reading {note_name(t)}",
@@ -772,7 +856,7 @@ DOING = {
     "open_questions": lambda t, d: "Reading the questions saved for it",
     "suggest_answer": lambda t, d: "Suggesting an answer to you",
     "card": lambda t, d: f"Putting up a card to {card_verb(d)}",
-    "run": lambda t, d: f"Running `{t}`",
+    "run": lambda t, d: "Running all the tests" if t == WHOLE_SUITE else f"Running `{t}`",
     "lint": lambda t, d: "Running lint",
     "say": lambda t, d: "Thinking",
     "get_scope": lambda t, d: "Checking what's in scope",
@@ -855,7 +939,8 @@ CLAUDE_QUIET = "Not reading anything right now"  # what it does in its own app i
 FIX_TO_MERGE = "Its last fix waits for you to merge it"
 FIX_STOPPED = "Its fix was stopped partway. Fix goes on with it"
 HELD_TASK = {"question": "{0} has its answer. Resume the plan to go on", "checkin": "Waiting for you: {0} is at a check-in. Resume the plan to see it",
-             "daily_cap": "{0} is paused by today's cap", "interrupted": "{0} was stopped partway. Resume the plan to go on"}
+             "daily_cap": "{0} is paused by today's cap", "interrupted": "{0} was stopped partway. Resume the plan to go on",
+             "setup": "{0} waits for the project's setup"}
 WINDOW_NOTE = {"claude": "View only: talk to it in the Claude app"}  # the orchestrator can't message Claude
 VIEW_ONLY = "View only: talk to it through the orchestrator"
 BEHIND = "The activity feed is behind: what you see here may be late"
@@ -1167,7 +1252,7 @@ STOPPED_AT = {"question": "it has a question for you", "checkin": "stopped at a 
               "daily_cap": "out of today's money", "interrupted": "interrupted", "max_iterations": "out of tries",
               "budget": "out of its budget", "honest_done_refused": "a check didn't hold",
               "integration": "it conflicts with the others' work", "needs_revision": "its plan needs a revision",
-              "preflight": "it couldn't start", "final_suite": "the full test suite fails"}
+              "preflight": "it couldn't start", "setup": "the project's setup needs something", "final_suite": "the full test suite fails"}
 
 
 def stopped_run(title: str, reason: str | None) -> str:

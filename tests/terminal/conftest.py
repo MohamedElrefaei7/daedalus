@@ -29,7 +29,7 @@ _golden_git_world = core_conftest._golden_git_world
 gworld = core_conftest.gworld
 
 
-from fakes import FakeDeepSeek, MemoryKeyring  # noqa: E402
+from fakes import FakeDeepSeek, MemoryKeyring, scripted_suites, set_up  # noqa: E402, F401  (an autouse fixture)
 
 from daedalus.terminal import obsidian  # noqa: E402
 from daedalus.terminal.config import Config  # noqa: E402

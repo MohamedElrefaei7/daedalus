@@ -47,12 +47,11 @@ from daedalus.sandbox.config import load_config, max_agents
 from daedalus.sandbox.errors import SandboxError
 from daedalus.sandbox.exec import stop_asked
 
-from . import followed, ledger, linting
+from . import checkup, followed, ledger, linting
 from . import loop as goal_loop
-from . import schedule
+from . import schedule, suite
 
 MAX_READ_RUNS_CHARS = 12_000
-FINAL_SUITE = ("pytest", "-q")
 FINAL_OUTPUT_CHARS = 4_000  # of the failing full suite's output, kept for read_runs
 COUNTERFACTUAL_PREFIX = "cf-"
 # Stop texts are stored in plan_tasks and sent to Claude by read_runs, so they name no slash command; the
@@ -239,6 +238,10 @@ def refusal(session: Session, plan_ref: str, *, resume: bool) -> str | None:
     return None
 
 
+class SetupNeeded(Exception):
+    """★ The project isn't ready for a plan (commit 22e). It stops what it holds up, resumable, and never fails a plan."""
+
+
 class PlanRunner:
     """One run of a plan (commit 18c): its tasks, several at once where the front end can show several
     (``ui.parallel``), each in its own copy of the plan's branch, joining it when it's done."""
@@ -289,6 +292,7 @@ class PlanRunner:
         rec, slug, n, fields, run = launchable(self.session, plan_ref)
         fields = in_order(fields)
         tasks = [goals.load(self.session, f"plan:{rec.id}#{t.get('id')}") for t in fields]  # the launch rule
+        self._check_setup(f"{slug}-v{n}", fields)
         self._check_commands(tasks)
         limit = max_agents(self.session.active_repo) if self.parallel else 1
         if run is None:
@@ -329,6 +333,10 @@ class PlanRunner:
             # ★ A5: the plan is done only if the whole suite passes on its branch, after the last task.
             try:
                 failure = self.final_suite(run)
+            except SetupNeeded as e:  # ★ not the plan's fault: once it's put right, /run again repeats only this check
+                planruns.set_run(run.id, "stopped", reason="setup", text=f"every task is done, but {e}", ended=True)
+                self.ui.say(f"Plan {slug} v{n}: every task is done, but {e}. Put that right, then /run {slug}-v{n} checks it again.", "yellow")
+                return planruns.get(run.id)
             except BaseException:  # stopped (or killed) during the last check: /run again repeats only that
                 planruns.set_run(run.id, "stopped", reason="interrupted", ended=True,
                                  text="stopped during the final check; every task is done")
@@ -344,6 +352,12 @@ class PlanRunner:
         self.ui.say(f"Plan {slug} v{n}: every task is done and the full suite passes on {run.branch}. Review it with "
                     f"/wt diff {run.wt_slug}, then /wt merge {run.wt_slug}.", "bold green")
         return planruns.get(run.id)
+
+    def _check_setup(self, ref: str, fields: list[dict[str, Any]]) -> None:
+        """★ Everything a plan needs from the project is there, or nothing starts (commit 22e): the same list its page shows."""
+        found = checkup.look(self.session, self.loop.runner, lambda text: self.ui.say(text, "dim"))
+        if stuck := found.blocking(checkup.red_files(fields)):
+            raise RunError("\n".join([describe.setup("refused", ref=ref), *(describe.setup_line(i.state, i.text, i.how) for i in stuck)]))
 
     def _check_commands(self, tasks: list[Goal]) -> None:
         """★ Every command a role may run is there, or Mohamed is told; one a task's check needs, and nothing starts."""
@@ -402,8 +416,13 @@ class PlanRunner:
         except RunError:  # refused before the task ran (its question is unanswered): as it was
             raise
         except BaseException as e:
-            planruns.set_task(run.id, job.id, status="stopped", stop_reason="interrupted", text=_said(e),
+            setup = isinstance(e, SandboxError) or isinstance(e, PolicyError) and e.rule == 7  # ★ it couldn't run: not the work's fault
+            planruns.set_task(run.id, job.id, status="stopped", stop_reason="setup" if setup else "interrupted", text=_said(e),
                               ended_at=queue._now())
+            if setup:
+                self._say_stop(run, job.id, "stopped", "setup", _said(e), ui)
+                self._wake(run, describe.event_task(job.id, goal.agent, "stopped", "setup", _said(e)))
+                return schedule.STOPPED
             if not isinstance(e, Exception):
                 self.schedule.stop()
                 if self.parallel:
@@ -497,8 +516,8 @@ class PlanRunner:
             return None, None  # a project with no tests to compare
         if head not in self._passing:
             self._passing[head] = self.loop.passing(replace(self.session, worktree=Path(run.worktree_path)),
-                                                    Path(run.worktree_path))
-        now = self.loop.passing(s, trial.path)
+                                                    Path(run.worktree_path), joining=True)
+        now = self.loop.passing(s, trial.path, joining=True)
         guard = goals.passing_guard(self._passing[head], now)
         if guard.held:
             return None, now
@@ -525,14 +544,15 @@ class PlanRunner:
         self.ui.say(f"Final gate: the full suite (`pytest -q`) on {run.branch} …", "bold")
         try:
             with activity.acting(roles.ORCHESTRATOR, self.session, plan_run=run.id):
-                result = self.loop.runner(replace(self.session, worktree=wt), list(FINAL_SUITE), wt)
+                full = suite.run(replace(self.session, worktree=wt), wt, self.loop.runner)
+                result = full.result
         except (PolicyError, SandboxError) as e:
-            return f"the full suite couldn't run on {run.branch}: {e}", ""
+            raise SetupNeeded(f"the full suite couldn't run on {run.branch}: {e}") from None
         output = result.stdout_tail + (("\n" + result.stderr_tail) if result.stderr_tail.strip() else "")
         counts = goals.parse_pytest(result.stdout_tail)
         if result.exit_code == 0:
             said = ", ".join(f"{n} {k}" for k, n in asdict(counts).items() if n) if counts else ""
-            self.suite_said = f"the full suite passed ({said})" if said else None
+            self.suite_said = f"the full suite passed ({said}{', ' + describe.SAME_CODE if full.same_as else ''})" if said else None
             return None
         what = f" ({counts.failed} failed, {counts.errors} errors)" if counts else ""
         return f"the full suite failed on {run.branch} (exit {result.exit_code}{what})", output[-FINAL_OUTPUT_CHARS:]
@@ -594,7 +614,10 @@ class PlanRunner:
         self.header(goal, t, run, lo.ui)
         rec = self._own_copy(run, t.task_id)
         base = rec.base
-        problem, red = self.preflight(run, goal, f, earlier, Path(rec.path))
+        try:
+            problem, red = self.preflight(run, goal, f, earlier, Path(rec.path))
+        except SetupNeeded as e:
+            return self._stop(run, t, "stopped", "setup", str(e))
         if problem:
             return self._stop(run, t, "failed", "preflight", problem)
         state = lo.new_state(goal, rec, base=base)
@@ -605,6 +628,8 @@ class PlanRunner:
             baseline, output = lo.measure_baseline(state, goal)
         except GoalError as e:
             return self._stop(run, t, "failed", "preflight", str(e))
+        except (PolicyError, SandboxError) as e:
+            return self._stop(run, t, "stopped", "setup", str(e))
         baseline["red_test"] = red["status"]  # A3's record, stored with the baseline
         baseline["red_exit"] = red["exit_code"]
         # ★ Stored before the first iteration; set_task refuses a second baseline for the same task.
@@ -630,7 +655,7 @@ class PlanRunner:
         state["baseline"] = t.baseline  # ★ the stored baseline, never a re-measured one
         # A held check-in is asked again before anything runs (commit 15 A), so it needs no iterations or budget
         # left; what runs after the answer is checked by the loop against the same totals.
-        held = state.get("joining") or lo.held_at_checkin(state)
+        held = state.get("joining") or state.get("unchecked") or lo.held_at_checkin(state)
         used_up = t.iterations >= goal.max_iterations or max(t.cost_usd, ledger.spent(run_id=t.run_id)) >= goal.budget_usd
         if held is None and used_up and state.get("kept"):  # ★ a finished try stands behind the one that was stopped
             state["cumulative"], state["limit_iterations"], state["limit_budget"] = True, goal.max_iterations, goal.budget_usd
@@ -703,7 +728,7 @@ class PlanRunner:
             venv = venvs.ensure_venv(self.session.active, self.session.active_repo, goal_loop.sandbox_runner.spawn)
             goals.authorize_check(goal, config, venv)  # rule 7 with the venv pin, which commit 11 couldn't check
         except (GoalError, SandboxError) as e:
-            return str(e), red
+            raise SetupNeeded(str(e)) from None
         present = [ref for file, ref in refs if file not in absent]
         if not present:
             red.update(status="created_by_task")
@@ -712,8 +737,11 @@ class PlanRunner:
         try:
             check_argv(argv, config)
         except PolicyError as e:
-            return f"the red test can't run sandboxed: rule {e.rule}: {e.reason}", red
-        result = self.loop.runner(replace(self.session, worktree=wt, protected=goal.protected), argv, wt)
+            raise SetupNeeded(f"the red test can't run sandboxed: rule {e.rule}: {e.reason}") from None
+        try:
+            result = self.loop.runner(replace(self.session, worktree=wt, protected=goal.protected), argv, wt)
+        except (PolicyError, SandboxError) as e:
+            raise SetupNeeded(str(e)) from None
         red["exit_code"] = result.exit_code
         kind = goals.classify_run(result.exit_code, result.stdout_tail, result.stderr_tail)
         if kind == "pass":
@@ -791,7 +819,7 @@ class PlanRunner:
                 (tmp / rel).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(wt / rel, tmp / rel)
             result = self.loop.runner(replace(self.session, worktree=tmp), argv, tmp)
-        except (PolicyError, SandboxError, subprocess.CalledProcessError) as e:
+        except subprocess.CalledProcessError as e:  # a run the sandbox refuses is the setup's: the try waits for it (commit 22e)
             return goals.Guard("counterfactual", False, f"the red test couldn't be run against the code before your "
                                                         f"change: {e}")
         finally:
@@ -887,6 +915,8 @@ def outcome(state: dict) -> tuple[str, str | None, str | None]:
             if m.status == messages.WAITING:
                 return "stopped", "question", f"asked {m.id}: {' '.join(m.text.split())}"
             return "stopped", "interrupted", f"stopped with a question to {m.asked} open, in iteration {state['next']}"
+        if pause == "setup":
+            return "stopped", "setup", state["setup"]
         if pause == "checkin":
             return "stopped", "checkin", "paused at " + _checkin_text(state)
         return "stopped", "interrupted", f"interrupted in iteration {state['next']}"

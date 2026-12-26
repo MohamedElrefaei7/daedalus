@@ -368,6 +368,13 @@ def _overlaps(path: str, others: set[str]) -> bool:
     return any(path == o or path.startswith(o + "/") or o.startswith(path + "/") for o in others)
 
 
+def _should_own(team: dict[str, roles.Role], slug: str, path: str) -> str:
+    """Whose ``owns`` should take in a file nobody owns: for a test, the agent that already writes tests; else the task's own."""
+    if roles.is_test_file(path):
+        return next((r.slug for r in team.values() if r.active and any("test" in p.casefold() for p in r.owns)), slug)
+    return slug
+
+
 def _agent_errors(session: Session, where: str, t: dict[str, Any], team: dict[str, roles.Role],
                   commands: _Commands) -> list[str]:
     """The role exists and can take work, owns every file (or it's a green task's own red test), and may run
@@ -389,8 +396,11 @@ def _agent_errors(session: Session, where: str, t: dict[str, Any], team: dict[st
         folder = f.strip().endswith("/") or os.path.isdir(session.active_repo / norm)
         # A folder is owned only if anything below it is, however deep.
         if not role.may_write(f"{norm}/_/_/_/_" if folder else norm) and norm.casefold() not in own_red:
-            errors.append(f"{where}.files: {f!r} isn't {slug}'s to write ({slug} owns {', '.join(role.owns)}); give the "
-                          "task to the agent that owns it, or split it")
+            can = [r.slug for r in team.values() if r.active and r.may_write(f"{norm}/_/_/_/_" if folder else norm)]
+            what = f"give the task to {' or '.join(can)}, or split it" if can else (
+                f"no agent owns it. The one to change is {(who := _should_own(team, slug, norm))}: Mohamed can add the file to its owns "
+                f"in agents/{who}.md, which he can open from “Check this project” in Daedalus's project menu")
+            errors.append(f"{where}.files: {f!r} isn't {slug}'s to write ({slug} owns {', '.join(role.owns)}); {what}")
     try:
         program = shlex.split(t["done_when"])[0] if isinstance(t.get("done_when"), str) else None
     except (ValueError, IndexError):

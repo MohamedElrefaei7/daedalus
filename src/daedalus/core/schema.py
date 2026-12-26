@@ -1,6 +1,6 @@
 """The frontmatter schema: the single source of truth for note structure.
 
-The schema blocks in CLAUDE.md and in both AGENTS.md templates document this
+The schema blocks in docs/spec/vaults.md and in both AGENTS.md templates document this
 dict, and tests/test_templates.py fails if they drift apart. The same dict
 validates the templates (tests/test_templates.py) and live notes
 (daedalus.core.notes), so the two can't disagree.

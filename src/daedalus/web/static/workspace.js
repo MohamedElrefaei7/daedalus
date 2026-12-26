@@ -20,6 +20,7 @@ import { createDecisions, createPlaces } from "./decisions.js";
 import { createPlans } from "./plans.js";
 import { planPath, route } from "./route.js";
 import { initSplit } from "./split.js";
+import { createCheckup } from "./checkup.js";
 import { createCount } from "./phrases.js";
 import { createRings } from "./rings.js";
 
@@ -86,7 +87,7 @@ const openNote = initDrawer({ doc: document, win: window, api,
   mark: (ref, seen) => can().live && send({ type: "action", id: "checked", name: "checked", args: { ref, seen } }),
   undo: (id) => can().live && send({ type: "action", id: `undo-${id}`, name: "undo", args: { id } }) });
 function showNote(ref, url) { // over the window it was opened from, which is modal
-  (win.open ? win : document.body).append($("drawer"));
+  ([win, $("checkup")].find((d) => d.open) || document.body).append($("drawer"));
   openNote(ref, url);
 }
 let timer = null;
@@ -233,7 +234,14 @@ function renderProjects(projects) {
     send({ type: "action", id: adding.id, name: "agent_new", args: { name: name.value.trim() } });
     name.value = "";
   });
-  $("project-menu").replaceChildren(...items, add, form);
+  const check = el("button", "", "Check this project");
+  check.type = "button";
+  check.append(el("small", "", "What a plan will need, and whether it's there"));
+  check.addEventListener("click", () => {
+    closeMenu();
+    openCheckup();
+  });
+  $("project-menu").replaceChildren(...items, check, add, form);
 }
 
 $("project").addEventListener("click", (e) => {
@@ -285,6 +293,8 @@ function showAgents(m) {
   }
   for (const a of agents) agentCards.get(a.slug).update(a);
   waits = m;
+  $("setup").textContent = m.setup;
+  $("setup").hidden = !m.setup;
   $("nav-plans").textContent = m.plans_waiting ? `Plans (${m.plans_waiting})` : "Plans";
   showDecisions();
   plansMoved();
@@ -298,13 +308,34 @@ function showAgents(m) {
 }
 document.addEventListener("visibilitychange", () => { if (!document.hidden && project) document.title = `daedalus · ${project}`; });
 
+// The checkup (commit 22e): from the project's menu, and beside Approve and Run on a plan's page.
+const roleNote = (path) => showNote(`${project}:${path}`);
+const checkup = createCheckup({ doc: document, act, openNote: roleNote, changed: () => showCheckup() });
+const planCheckup = createCheckup({ doc: document, act, openNote: roleNote, changed: () => plansMoved() });
+$("checkup-body").append(checkup.box);
+async function showCheckup() {
+  try {
+    const d = await api("/api/checkup");
+    $("checkup-title").textContent = d.heading;
+    checkup.show(d);
+  } catch (e) { $("checkup-title").textContent = String(e.message || e); }
+}
+async function openCheckup() {
+  if (!$("checkup").open) $("checkup").showModal();
+  await showCheckup();
+  checkup.check(); // what isn't known yet is asked now
+}
+$("setup").addEventListener("click", openCheckup);
+$("checkup-close").addEventListener("click", () => $("checkup").close());
+$("checkup").addEventListener("click", (e) => { if (e.target === $("checkup")) $("checkup").close(); });
+
 // The windows ------------------------------------------------------------------------------------------------
 const win = $("window");
 initSplit({ doc: document, win: window, box: $("split"), grip: $("grip") });
 
 // The Plans page ----------------------------------------------------------------------------------------------
 const plans = createPlans({
-  doc: document, box: $("plans"), api, go, act, stop: () => send({ type: "cancel" }),
+  doc: document, box: $("plans"), api, go, act, checkup: planCheckup, stop: () => send({ type: "cancel" }),
   openNote: (ref) => showNote(ref),
   openPlan: (ref) => showNote(ref, `/api/plan_text?plan=${encodeURIComponent(ref)}`),
   openWindow: (slug, part) => openWindow(slug, part),
@@ -468,6 +499,8 @@ function setEnabled() {
   questions.setEnabled(c.live);
   for (const a of agentCards.values()) a.setEnabled(c.actions);
   plans.setEnabled(c);
+  checkup.setEnabled(c);
+  planCheckup.setEnabled(c);
   chooser.allow();
   places.setEnabled(c.live); // an agent may be waiting, so these don't wait for the plan
 }
@@ -579,6 +612,7 @@ function onHello(m) {
     missed = new Set();
     graphText = "";
     if (win.open) win.close();
+    $("checkup").close();
     composer.setRef(null); // what it's about is in the other project
     chooser.reset();
     waits = { items: [], without_you: [] };
@@ -637,7 +671,7 @@ const handlers = {
   },
   action_done: (m) => {
     if (adding && adding.id === m.id) adding.said.textContent = textOf(m.html);
-    else if (chooser.done(m, textOf(m.html))) return;
+    else if (chooser.done(m, textOf(m.html)) || checkup.done(m, textOf(m.html)) || planCheckup.done(m, textOf(m.html))) return;
     else if (fixing.has(m.id)) {
       agentCards.get(fixing.get(m.id))?.say(m.ok ? "" : textOf(m.html));
       fixing.delete(m.id);

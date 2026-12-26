@@ -130,7 +130,7 @@ def test_waiting_and_rejected_plans_and_the_order_of_the_page(gworld, fake) -> N
     (card,) = planpage.cards(gworld.session)["cards"]
     assert card["status"] == "rejected" and card["finished"] and "too big" in card["why"]
     order = list(describe.PLAN_STATUSES)
-    assert order[:9] == ["needs_you", "progress", "ready", "unchecked", "conflict", "revise", "pending", "merged", "rejected"]
+    assert order[:10] == ["needs_you", "setup", "progress", "ready", "unchecked", "conflict", "revise", "pending", "merged", "rejected"]
 
 
 # Only this project's, and only to look at -----------------------------------------------------------------------------

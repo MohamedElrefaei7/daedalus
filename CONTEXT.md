@@ -1112,6 +1112,19 @@ Mohamed asked Claude Code to do Part E itself on scratch2, and said beforehand w
 - **The message box** has the panel's whole width wherever the panel is narrow, and grows to 6 lines. Ask's quote is a chip above it. A second Ask replaces the first.
 - **Found on the way:** every text field was in 13 px type, because its font rule was invalid CSS; they're 16 px now, as written. While choosing at 1000 px and below, the bar sits under the graph instead of over the files.
 
+### 2026-12-25 — Commit 22e: a real project's first day
+
+- **The checkup** (`terminal/checkup.py`, `/checkup`, "Check this project"): what a plan needs from the project, whether it's there, and what to do about it. `/new` prints it, and Approve and Run show the same list. A setup problem has its own status, "Setup needed", and its own stop reason, `setup` (queue v18), which can be resumed. It costs no try, wherever it comes up: in the red test, the baseline, a try's own check, joining, or the last check.
+- **What wasn't checked says so.** Opening a page only asks git. The slower answers (is the lock current, can the tests be collected) come when he presses Check, approves or runs.
+- **Do it** makes and commits one file: `uv.lock`, or a first `daedalus.toml` with what the agents' notes say they may run. Its first version allowed pytest only, which made `backend`'s note invalid, so no agent could take work; a test caught it.
+- **Roles that fit the project**: `owns` proposed from the folders there are, which he edits and saves (`/owns`, his alone, a new policy op that writes that one key). A plan naming a file nobody owns says whose note to change.
+- **pytest never walks into `vault/`** (`--ignore=vault` in every run's environment), proven on a project with no pytest settings, with a real sandboxed pytest too.
+- **`/new` checks everything first**, and puts back exactly what was there, git's index byte for byte. It also used to turn a `.gitignore`'s Windows line ends into Unix ones.
+- **The whole suite runs once per version of the code** (`terminal/suite.py`). A one-task plan needed 5 full runs; now 2 when the task writes the red test, and 3 when a failing test is there at the start (a failed result is never reused).
+- **Found on the way:** a run kept 200 KB of output, so in a suite of about 2,500 passing tests the list of what passes was cut, and no task could ever join. It's 2 MB now. And the live sandbox suite was red since commit 21 added ruff to scratch2: the commit it pins had an older lock. It pins a newer one.
+- **`CLAUDE.md` went from 198,346 bytes to under 11,000.** Every section moved unchanged into `docs/spec/`, by topic; `docs/spec/README.md` is the table, and `tests/test_contract.py` checks the size, every link and the table. What this commit itself changes was written into the sections before they moved.
+- **Carried over** is tidied: 3 items were done long ago (detached processes in 18a, a red test that names a test file in 12c, Claude's "in the terminal" in 22a), "a real project" is 23 itself, and two about giving a task more tries are one.
+
 ## Key decisions
 
 - ★ **A kept answer is keyed by what it depends on** (commit 22d): git's index, a file's own stamp and its folder's real path. The policy still decides; it's asked again whenever one of them changes.
@@ -1277,6 +1290,7 @@ Mohamed asked Claude Code to do Part E itself on scratch2, and said beforehand w
 - ★ **Switching projects starts a fresh conversation;** pulling doesn't. History about project A mustn't leak into B. The session id, and so the session cap, belongs to the terminal.
 - ★ **The system prompt runs from most stable to least stable,** so a `CONTEXT.md` change only re-bills the tail. Dated text, such as `/end`'s date, goes in the user message.
 - ★ **`/end` goes through `propose_edit` with the current `base_sha256`,** never a direct write. A `CONTEXT.md` edited before approval makes the approval refuse as stale.
+- **What protects file contents from DeepSeek is the read denial, not the network denial**: a run's output is sent to it.
 - **Practices are packed whole, in path order, until the 12,000-character cap.** The rest are named in the truncation note, for `read_note`. A single practice over the cap is cut.
 - **`/end` reviews every proposal this conversation made that's still pending,** not only the ones from `/end`.
 - **Block 6 keeps the 8 newest Log entries; the rest stay one `read_note` away.** Decisions index, Where things live, and Up Next stay whole, since they're bounded and the agent needs them every session.
@@ -1285,7 +1299,7 @@ Mohamed asked Claude Code to do Part E itself on scratch2, and said beforehand w
 - **templates/ is not notes.** One walk skips the vault's top-level `templates/` for every read tool, so the tools can't disagree about what a note is. An explicit `vault:templates/x.md` read still works.
 - ★ **FTS5 is required.** `require_fts5()` fails with a clear message, and a test asserts FTS5 is present.
 - ★ **Naming contract.** CLI `daedalus`; package `daedalus` with the safety core in `daedalus.core`; MCP server `daedalus-mcp`; global config `~/.config/daedalus/`; per-vault runtime state `.daedalus/` (git-ignored); shared vault `~/daedalus/shared/`.
-- ★ **The schema block is the contract.** The fenced YAML block in `AGENTS.md` (both vaults) and in `CLAUDE.md` is the frontmatter schema. `tests/test_templates.py` parses each doc's block against `SCHEMA` (now in `daedalus.core.schema`), and fails if they disagree or if the three blocks aren't identical.
+- ★ **The schema block is the contract.** The fenced YAML block in `AGENTS.md` (both vaults) and in `docs/spec/vaults.md` (`CLAUDE.md` until commit 22e) is the frontmatter schema. `tests/test_templates.py` parses each doc's block against `SCHEMA` (now in `daedalus.core.schema`), and fails if they disagree or if the three blocks aren't identical.
 - ★ **Quote `"{{date}}"` and wikilinks in YAML.** Unquoted, `{{date}}` parses as a nested mapping and the frontmatter fails to load. Obsidian's Templates plugin still replaces it inside the quotes. Unquoted wikilinks are worse: `related: [[a]]` raises no error but parses as the nested list `[['a']]`. `AGENTS.md` requires quotes, and the lint in commit 15 will enforce them.
 - ★ **No `.obsidian/` in the templates.** Obsidian's settings formats change between versions, so the Templates plugin is enabled by hand once per vault. The resulting `.obsidian/` is committed in each vault's own repo, with the workspace files ignored.
 - **No YAML comments in template frontmatter.** Obsidian's Properties panel drops comments when it rewrites frontmatter, so the `decisions` and `tasks` entry shapes live in a "Plan format" section in the body of `plan.md`. `test_frontmatter_has_no_comments` guards this.
@@ -1298,7 +1312,7 @@ Mohamed asked Claude Code to do Part E itself on scratch2, and said beforehand w
 
 The overhaul (commit 17.0; direction in CLAUDE.md, "Where Daedalus is going"), in this order:
 
-1. **22: a fix-up commit** (22.0 to 22d are in; what's left below is 22e and 22f). No new features: it fixes what commit 21's live check and trials found, and what Mohamed doesn't like.
+1. **22: a fix-up commit** (22.0 to 22e are in; what's left below is 22f). No new features: it fixes what commit 21's live check and trials found, and what Mohamed doesn't like.
 
    **From Mohamed:**
    - One cap, per day, at $1, on his clock: it resets at local midnight. No session cap. When it stops a run, one item in Decisions says so, and only he can raise it.
@@ -1309,50 +1323,21 @@ The overhaul (commit 17.0; direction in CLAUDE.md, "Where Daedalus is going"), i
    - The idle spin goes from 9° to 9.7° a second.
    - "X of Y agents chipping away" changes its phrase; "extractinating" must be one of them.
    - Lines curve around agents, the orchestrator is bigger, and hovering one agent quiets the rest. Agents stay in place: he tried ones that move and didn't like how it looked.
-
-   **From the live check of commit 21**, worst first:
-
-   **From the trials of commit 21:**
-   - `pytest -q` with no `testpaths` always fails, because pytest walks into `vault/`, which the sandbox denies. So no plan can finish in such a project.
-   - A project with no `uv.lock` is told only when a run starts, and its approved plan then needs a revision it doesn't deserve.
-   - `/new` leaves `.gitignore` changed and staged when it's refused because `.gitignore` ignores `vault/`.
-   - The package's role notes assume `src/` and `tests/`; another layout needs `owns` edited first, and nothing says so before a plan is refused.
-   - A slow suite is run in full several times per task, one run after another.
 2. **23:** a real project, start to finish.
 3. **Later:** running plans in projects that aren't Python. A frontend agent, which needs JavaScript support in the sandbox and in the "done" checks. Also a better graph layout. (Agents that move were prototyped for commit 22 and turned down: Mohamed didn't like how it looked.)
 
 ### Carried over
 
-Use the active context set in DeepSeek chat (commit 13 left the DeepSeek prompt alone: a set block would move the cache boundary).
+For Mohamed to decide: do it in 23, keep it for later, or drop it. Tidied in 22e.
 
-Apply the secrets deny list (rule 8) to the DeepSeek agent's reads too; commit 13 scoped it to Claude.
-
-A read window can mix several Claude conversations served by one daedalus-mcp process (documented in commit 13, not solved).
-
-Let Mohamed grant extra iterations at a check-in.
-
-`--retry` for failed plan tasks.
-
-validate_plan could check that a red_test names a test file (`/run`'s preflight does, at the task's start).
-
-detached processes can outlive a run (sandboxed, low risk).
-
-garbage-collect old venvs.
-
-run output is sent to DeepSeek; the read denial, not the network denial, is what protects file contents.
-
-When accepted practices exceed the 12,000-char cap, filter by project tags (registry `tags = [...]`).
-
-`ask_user` writes `context_refs` into `related` and links `find_precedent`'s hits from the body, so a question citing a shared practice can't be applied since 16.0: put shared refs in `shared_refs` and name them in plain text.
-
-Undo for the chat's own context acts (16a's free `context_add`, `context_rm` and friends through `act`): today only the picker's (16b) can be undone.
-
-Touch ID on card actions (optional): Do it on a card that writes, merges or spends would also ask for Touch ID.
-
-A real project: use Daedalus on real work, past the mathx test worlds and scratch2.
-
-A proposals view in the browser (the drafts card opens its drafts as cards in Decisions; the REPL's `/pending` is the only list today).
-
-Claude's daedalus-mcp texts still say Mohamed approves "in the terminal": true in the REPL, half-true now that the browser approves too.
-
-Claude's daedalus-mcp has no propose_edit: give it one, under the same edit scope, if Claude should fill in decisions too.
+1. **A question that cites a shared practice can't be saved** (since 16.0): `ask_user` puts it in `related`, where a link into the shared vault doesn't resolve. A bug, and small.
+2. **More tries for a plan task that ran out**: granted at a check-in, or as a retry of a failed one. Today only a revised plan can.
+3. **The secrets list for DeepSeek's reads too.** Today it protects only what Claude reads.
+4. **A list of every draft that waits**, in the browser. Those made outside the chat are only in the terminal's `/pending`.
+5. **Let Claude propose edits to notes**, within the same limits as DeepSeek.
+6. **Undo for files the orchestrator adds to or takes out of Claude's set.** Only the bar on the graph has one.
+7. **Clean up old environments** in `~/.cache/daedalus/venvs`; one stays for every version of a project's `uv.lock`.
+8. **When the shared practices pass 12,000 characters**, pick them by project tags instead of leaving out the last ones.
+9. **Give DeepSeek the files in Claude's set** at the start of a chat. It would cost more per message.
+10. **Two Claude chats at once share one record of what was read**, so a plan can list files the other one read.
+11. **Touch ID** on cards that write, merge or spend.

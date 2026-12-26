@@ -22,9 +22,9 @@ from daedalus.core.planruns import PlanRun, RunError
 from daedalus.core.session import Session
 from daedalus.sandbox.runner import run as sandbox_run
 
-from . import fixes, uptodate
+from . import fixes, suite, uptodate
 from .linting import LINT_PREFIX
-from .planrun import COUNTERFACTUAL_PREFIX, FINAL_OUTPUT_CHARS, FINAL_SUITE
+from .planrun import COUNTERFACTUAL_PREFIX, FINAL_OUTPUT_CHARS
 
 MERGE_PREFIX = "merge-"
 _FAILED = re.compile(r"^(?:FAILED|ERROR) (\S+)", re.M)
@@ -74,14 +74,14 @@ def merge(session: Session, run: "PlanRun | fixes.Fix", runner: Any = None, say:
         if worktree.code_commits(repo, mine, main) or settled:
             say(describe.MERGE_SETTLED if settled else describe.MERGE_TESTING)
             if not isinstance(run, fixes.Fix) or fixes.has_tests(session):
-                _test_together(session, run, main, mine, runner or sandbox_run)
+                _test_together(session, run, main, mine, runner or sandbox_run, again=settled)
         return worktree.merge(registry, session.active, run.wt_slug, since=main, head=mine)
 
 
-def _test_together(session: Session, run: "PlanRun | fixes.Fix", main: str, mine: str, runner: Any) -> None:
+def _test_together(session: Session, run: "PlanRun | fixes.Fix", main: str, mine: str, runner: Any, again: bool) -> None:
     try:
         with worktree.trial_merge(session.active_repo, run.project, main, mine, run.wt_slug, MERGE_PREFIX) as trial:
-            result = runner(replace(session, worktree=trial.path), list(FINAL_SUITE), trial.path)
+            result = suite.run(replace(session, worktree=trial.path), trial.path, runner, again=again).result
     except worktree.MergeConflict as e:
         raise RunError(describe.merge_conflicts(e.files)) from None  # nothing about the plan itself failed
     if result.timed_out:  # nothing was learned about the plan, so it stays as it is

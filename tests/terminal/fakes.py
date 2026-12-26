@@ -7,13 +7,17 @@ folders pytest is running.
 from __future__ import annotations
 
 import datetime as dt
+import inspect
 import json
+import sys
 from dataclasses import dataclass, field
 from typing import Any, Iterable
 
 import httpx2
+import pytest
 from keyring.backend import KeyringBackend
 
+from daedalus.terminal import suite
 from daedalus.terminal.deepseek import DeepSeek
 
 TEST_KEY = "sk-TESTKEY-123"
@@ -161,3 +165,32 @@ class FakeDeepSeek:
 
 def fixed(when: dt.datetime):
     return lambda: when
+
+
+@pytest.fixture(autouse=True)
+def scripted_suites(monkeypatch):
+    """A scripted runner gives its results in order, so none of them is used again (commit 22e's kept results). Only a runner
+    that really looks at the files, like parallel.Truth, can show that one is."""
+    real = suite.run
+
+    def run(session, wt, runner, *, again=False):
+        base = inspect.unwrap(runner)
+        if not getattr(base, "scripted", False):
+            return real(session, wt, runner, again=again)
+        base.listing = sys._getframe(1).f_code.co_name == "passing"
+        try:
+            return real(session, wt, runner, again=True)
+        finally:
+            base.listing = False
+
+    monkeypatch.setattr(suite, "run", run)
+
+
+@pytest.fixture(autouse=True)
+def set_up(monkeypatch):
+    """The test worlds' projects count as set up: the checkup (commit 22e) runs uv and a real pytest, and has its own tests, in
+    test_checkup.py, which put the real one back by naming a fixture of their own ``set_up``."""
+    from daedalus.terminal import checkup
+
+    monkeypatch.setattr(checkup, "known", lambda session: checkup.Found(()))
+    monkeypatch.setattr(checkup, "look", lambda *a, **k: checkup.Found(()))
