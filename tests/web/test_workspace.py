@@ -123,7 +123,7 @@ def test_who_is_here_and_what_each_is_doing(gworld) -> None:
     assert [(a["slug"], a["working"], a["doing"]) for a in now["agents"]] == [
         ("orchestrator", False, "Nothing to do right now"), ("backend", True, "Editing src/a.py"),
         ("tests", False, "Nothing to do right now"),
-        ("claude", False, "Nothing to do right now")]
+        ("claude", False, "Not reading anything right now")]
     assert now["count"] == "1 of 3 agents", "the roster; Claude isn't in it"
     assert now["agents"][3]["state"] == "Active just now" and "View only" in now["agents"][1]["about"]
     assert now["agents"][3]["about"].endswith("talk to it in the Claude app"), "the orchestrator can't message Claude"
@@ -254,7 +254,8 @@ def test_the_cards_come_over_the_socket_with_lint_and_the_meter_in_pieces(gworld
     with client(srv) as c, tab(c) as (ws, hello):
         c.get("/api/graph", headers=BEARER)
         m = until(ws, lambda m: m["type"] == "agents" and "error" in m["agents"][0]["lint"]["text"])
-    assert m["agents"][0]["lint"]["text"] == "1 lint error no agent owns" and "concepts/bad.md" in m["agents"][0]["lint"]["lines"][0]
+    lint = m["agents"][0]["lint"]
+    assert lint["text"] == "1 lint error no agent owns, and the code wasn't checked" and "concepts/bad.md" in lint["lines"][1]
     assert (m["count"], m["count_said"], m["behind"]) == ("0 of 3 agents", "0 of 3 agents working", "")
     bar = hello["meter"]["bar"]
     assert bar["today"] == "$0.0000 of $1" and bar["share"] == 0 and bar["up"] == "↑ 0"

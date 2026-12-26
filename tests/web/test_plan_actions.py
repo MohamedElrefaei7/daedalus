@@ -132,14 +132,39 @@ def test_a_note_committed_during_the_check_doesnt_stop_the_merge(pair) -> None:
     assert closing.merge(plain(w), one, Truth(meanwhile)) == head(w.alpha_repo)
 
 
-def test_a_conflict_with_main_names_the_files_and_needs_revision(pair) -> None:
+def test_a_plan_that_conflicts_with_main_is_never_ready_and_names_the_files(pair) -> None:
+    """Break 22a/2 target. Nothing about the plan failed, so its run stays done."""
     w, one, _other = pair
+    assert planpage.detail(plain(w), "one-v1")["status"] == "ready"
+    srv, fake = several(w, {})
+    srv.check_changes()
     (w.alpha_repo / "src/a.py").write_text("A = 7\n")
     git(w.alpha_repo, "commit", "-qam", "mine")
+    assert srv.check_changes() == ["runs_changed"] and srv.lint_due, "a page that's open wouldn't hear of it"
+    page = planpage.detail(plain(w), "one-v1")
+    assert (page["status"], page["label"]) == ("conflict", "Conflicts with main") and "src/a.py" in page["why"]
+    assert "merge" not in page["actions"]
+    (card,) = [c for c in planpage.cards(plain(w))["cards"] if c["ref"] == "one-v1"]
+    assert card["status"] == "conflict" and "src/a.py" in card["why"]
+    (item,) = [i for i in waiting.listed(plain(w)) if "one plan" in i["heading"]]
+    assert "Merge" not in item["heading"] and "src/a.py" in item["facts"][0] and not item["buttons"]
     before = head(w.alpha_repo)
     with pytest.raises(RunError, match="src/a.py"):
         closing.merge(plain(w), one, Truth())
-    assert head(w.alpha_repo) == before and planpage.detail(plain(w), "one-v1")["status"] == "revise"
+    assert head(w.alpha_repo) == before and planruns.get(one.id).status == "done" and not fake.requests, "a model was asked"
+    git(w.alpha_repo, "revert", "--no-edit", "HEAD")
+    assert planpage.detail(plain(w), "one-v1")["status"] == "ready", "main moved back, and it's still said to conflict"
+
+
+def test_a_plan_whose_fit_cant_be_tried_isnt_said_to_be_ready(pair, monkeypatch) -> None:
+    w, _one, _other = pair
+
+    def broken(*_a):
+        raise worktree.WorktreeError("git couldn't read the branch")
+
+    monkeypatch.setattr(worktree, "conflicts", broken)
+    page = planpage.detail(plain(w), "one-v1")
+    assert page["status"] == "unchecked" and "couldn't read the branch" in page["why"]
 
 
 def test_a_check_that_runs_out_of_time_says_nothing_about_the_plan(pair) -> None:

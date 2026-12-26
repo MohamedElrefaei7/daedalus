@@ -212,6 +212,7 @@ def where_is(s: Session, query: str) -> dict[str, Any]:
 # posts the proposal's card by itself when the turn ends: DeepSeek is never told to send him anywhere else.
 QUEUED = {
     "terminal": "Nothing is written until Mohamed approves it in the terminal.",
+    "claude": "Nothing is written until Mohamed approves it in Daedalus: the orchestrator shows it to him when he asks for it.",
     "browser": ("Its card appears in Mohamed's chat by itself when your turn ends; nothing is written until he "
                 "clicks Do it on it. Never ask him to approve it anywhere else."),
 }
@@ -340,8 +341,8 @@ def _submitted(s: Session, r: plans.Submitted) -> dict[str, Any]:
     p = r.proposal
     out = {"status": p.status, "id": p.id, "slug": r.slug, "version": r.version, "vault": p.vault,
            "rel_path": p.rel_path, "source": p.source,
-           "message": (f"Queued as {p.id}. Nothing is written until Mohamed approves it in the terminal "
-                       f"(/plans, /diff {p.id}). Check plan_status later for his decision or his reason for "
+           "message": (f"Queued as {p.id}. Nothing is written until Mohamed approves it on the plan's page in "
+                       "Daedalus. Check plan_status later for his decision or his reason for "
                        "rejecting it.")}
     if r.superseded:
         out["superseded"] = r.superseded
@@ -619,7 +620,7 @@ DESCRIPTIONS = {
         "duration_s, timed_out, and the end of stdout and stderr. Run the tests after every change."
     ),
     "submit_plan": (
-        "Submits a plan you wrote to Mohamed's spec for him to approve in the terminal. It's validated in full; if "
+        "Submits a plan you wrote to Mohamed's spec for him to approve on the plan's page in Daedalus. It's validated in full; if "
         "anything is wrong you get EVERY error at once (status 'invalid') and nothing is queued, so fix them all and "
         "call again. If valid it's queued as plans/<slug>-v1.md; nothing touches the vault until he approves it. "
         "slug: letters, digits, '-' or '_' (no -v<N>; the server adds the version). body: markdown for the "
@@ -682,7 +683,7 @@ DESCRIPTIONS = {
         "or <slug>-v<N>. Call it to learn why a plan was rejected before revising it."
     ),
     "read_runs": (
-        "Read-only. How a plan run went, after Mohamed approved a plan and ran it in the terminal: the plan slug "
+        "Read-only. How a plan run went, after Mohamed approved a plan and ran it from its page: the plan slug "
         "and version, its branch, head commit, and diffstat against his checkout, the run's status and stop reason, "
         "and for each task its status, iterations, cost, tokens in and out, the honest-done numbers against the "
         "baseline stored at the task's start (collected, skipped, xfailed, test IDs that disappeared, protected "
@@ -753,6 +754,7 @@ CODER_DESCRIPTIONS = {
 
 # The browser chat (commit 16e): what a propose tool queues gets its card by itself; no "terminal" there.
 IN_THE_TERMINAL = "Mohamed approves it in the terminal"
+IN_DAEDALUS = "Mohamed approves it in Daedalus"  # Claude's: it's in its own app, and he may use the page or the terminal
 ON_ITS_CARD = "Mohamed clicks Do it on its card, which appears in the chat by itself when your turn ends"
 
 
@@ -760,4 +762,6 @@ def description(name: str, source: str, profile: str = "chat") -> str:
     text = (CODER_DESCRIPTIONS.get(name) if profile in ("coder", "answer") else None) or DESCRIPTIONS[name]
     if profile == "ui":
         text = text.replace(IN_THE_TERMINAL, ON_ITS_CARD)
+    if source == "claude":
+        text = text.replace(IN_THE_TERMINAL, IN_DAEDALUS)
     return text.replace("{source}", source)

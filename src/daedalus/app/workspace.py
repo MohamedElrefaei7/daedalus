@@ -9,7 +9,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from daedalus.core import activity, context, freenotes, index, lint as linting, messages, planruns, queue, roles
+from daedalus.core import activity, context, freenotes, index, items as items_, lint as linting, messages, planruns, queue, roles
 from daedalus.core.policy import secret_match
 from daedalus.core.registry import SHARED_NAME
 from daedalus.core.session import Session
@@ -108,23 +108,29 @@ def graph(session: Session) -> dict[str, Any]:
 Mine = tuple[planruns.PlanTask, "int | None", "tuple[str, ...]"]  # a task, its tries, its files
 
 
-def _working_on(session: Session) -> tuple[planruns.PlanRun | None, dict[str, Mine]]:
-    """The latest plan run, and each agent's task in it: the one it's on, else the last one that stopped."""
+def _working_on(session: Session) -> tuple[planruns.PlanRun | None, dict[str, Mine], dict[str, tuple[str, list[str]]]]:
+    """The latest plan run, each agent's task in it (the one it's on, else the last one that stopped), and each agent's next
+    task with the ones it waits for."""
     from daedalus.terminal import planrun
 
     run = planruns.latest(session.active)
     if run is None or run.closed:
-        return None, {}
+        return None, {}, {}
     try:
         fields = {str(f.get("id")): f for f in planrun._task_fields(session, queue.get(run.plan_change_id))}
     except (queue.ProposalError, OSError, ValueError):
-        return run, {}
+        return run, {}, {}
     out: dict[str, Mine] = {}
-    for t in planruns.tasks(run.id):
+    then: dict[str, tuple[str, list[str]]] = {}
+    rows = planruns.tasks(run.id)
+    done = {t.task_id for t in rows if t.finished}
+    for t in rows:
         f = fields.get(t.task_id, {})
+        if t.status == "pending":
+            then.setdefault(str(f.get("agent")), (t.task_id, [a for a in f.get("after") or () if a not in done]))
         if t.status == "running" or (t.status in ("stopped", "failed") and str(f.get("agent")) not in out):
             out[str(f.get("agent"))] = (t, f.get("max_iterations"), tuple(f.get("files") or ()))
-    return run, out
+    return run, out, then
 
 
 def _worker_state(run: planruns.PlanRun | None, mine: Mine | None, waiting: str | None,
@@ -138,6 +144,19 @@ def _worker_state(run: planruns.PlanRun | None, mine: Mine | None, waiting: str 
         if not working:
             return describe.stopped_run(t.task_id, t.stop_reason), "warn"
     return ("Working", "good") if working else ("Idle", "dim")
+
+
+def _not_working(run: planruns.PlanRun | None, mine: Mine | None, then: tuple[str, list[str]] | None, fix: str) -> str:
+    """★ Why an agent isn't at work (commit 22a). That it has nothing to do is said only when nothing here holds it up.
+    ``fix``: how its last fix stands."""
+    going = run is not None and run.status == "running"
+    if mine is not None and not (mine[0].status == "running" and going):
+        return describe.held_task(mine[0].task_id, mine[0].stop_reason if mine[0].status in ("stopped", "failed") else "interrupted")
+    if mine is not None:
+        return describe.starting(mine[0].task_id)
+    if then is not None:
+        return describe.next_task(*then, going)
+    return fix or describe.NOTHING
 
 
 def team(session: Session) -> list[str]:
@@ -154,19 +173,27 @@ def _claude_age(project: str) -> timedelta | None:
 
 
 def agents(session: Session, *, cards: int = 0, questions: tuple[str | None, ...] = (), items: int = 0,
-           lint: errors.Sorted | None = None, spent: bool = False) -> dict[str, Any]:
+           lint: errors.Sorted | None = None, spent: bool = False, about: dict[str, str] | None = None,
+           first: str = "") -> dict[str, Any]:
     """Who is here, and what each is doing. ★ The roles are read from their notes every time, so a new one appears
     without a restart, and one that's wrong says why. ``cards``: action cards nobody has answered. ``questions``: who
     asked each open question (None: not an agent's). ``lint``: whose errors are whose, None until looked at.
-    ★ An agent waiting for an answer isn't working."""
+    ``about``: what each open question is about, by who asked it. ``first``: the first thing that waits for Mohamed.
+    ★ An agent waiting for an answer isn't working, and its card says what it waits for."""
+    from daedalus.terminal import fixes
+
     project = session.active
     spans = activity.open_spans(project)
     waiting = cards + len(questions) + items
-    questions = (*questions, *(m.asker for m in messages.unsettled(project) if m.status == messages.WAITING))
+    asked = {m.asker: m for m in messages.unsettled(project)}
+    about = {m.asker: m.text for m in asked.values() if m.status == messages.WAITING} | (about or {})
+    questions = (*questions, *(m.asker for m in asked.values() if m.status == messages.WAITING))
+    # Each agent's last fix: the item that merges it, or that it was stopped.
+    to_merge = {state["agent"]: i.id for i in items_.waiting(project) if i.kind == items_.MERGE and (state := fixes.of_item(i.ref))}
     age = _claude_age(project)
     team_now = roles.load(session)
     at = layout.team([r.slug for r in team_now] + (["claude"] if age is not None else []))
-    run, tasks = _working_on(session)
+    run, tasks, then = _working_on(session)
     names = {r.slug: r.name for r in team_now if r.slug != ORCHESTRATOR}
     held = activity.holding(project)  # ★ from what is in each one's conversation, not from what it did lately
 
@@ -182,9 +209,18 @@ def agents(session: Session, *, cards: int = 0, questions: tuple[str | None, ...
         # ★ Whose answer it's waiting for (commit 19a): while its question is open it isn't chipping away.
         whom = MOHAMED if asking else next((names.get(e["target"], e["target"]) for e in spans if e["agent"] == r.slug
                                             and e["kind"] == "ask" and e["target_kind"] == "agent"), None)
-        now = acts[-1]["label"] if acts else describe.NOTHING
-        if r.missing and not acts:  # ★ said on its card, and it isn't told it can run them (roles.load)
-            now = describe.not_installed(r.missing, project)
+        if acts:
+            now = acts[-1]["label"]
+        elif whom is not None or r.slug in asked:
+            what = about.get(r.slug) or (asked[r.slug].text if r.slug in asked else "")
+            now = describe.waiting_about(whom or names.get(asked[r.slug].holder, asked[r.slug].holder), what)
+        elif r.slug == ORCHESTRATOR:
+            now = describe.waiting_about(MOHAMED, first) if waiting else describe.NOTHING
+        else:
+            fix = describe.FIX_TO_MERGE if r.slug in to_merge else describe.FIX_STOPPED if fixes.paused(session, r.slug) else ""
+            now = _not_working(run, tasks.get(r.slug), then.get(r.slug), fix)
+            if r.missing and now == describe.NOTHING:  # ★ said on its card, and it isn't told it can run them (roles.load)
+                now = describe.not_installed(r.missing, project)
         if r.problems:
             state, tone, now = describe.NEEDS_FIXING, "warn", describe.one_line("; ".join(r.problems), 300)
         elif r.slug == ORCHESTRATOR:
@@ -199,15 +235,15 @@ def agents(session: Session, *, cards: int = 0, questions: tuple[str | None, ...
         # ★ The orchestrator counts only while its chat is answering: a plan's own checks are recorded as its work too.
         busy = any(e["plan_run"] is None for e in acts) if r.slug == ORCHESTRATOR else bool(acts) and not whom
         out.append({"slug": r.slug, "name": r.name, "specialty": r.specialty, "working": busy, "asking": asking,
-                    "doing": now, "state": state, "tone": tone, "lint": errors.card(lint, r.slug, free and not acts and r.active and not r.problems),
+                    "doing": now, "state": state, "tone": tone, "lint": errors.card(lint, r.slug, free and not acts and r.active and not r.problems, to_merge.get(r.slug, "")),
                     "about": describe.about(r.slug, r.specialty), "at": at[r.slug], "from": _listed(held.get(r.slug, []))})
     count = describe.chipping(sum(a["working"] for a in out), len(out))
     if age is not None:
         name, specialty = describe.CLAUDE
         acts = doing("claude")
         out.append({"slug": "claude", "name": name, "specialty": specialty, "working": bool(acts), "asking": False,
-                    "doing": acts[-1]["label"] if acts else describe.NOTHING, "state": describe.ago(age.total_seconds()),
-                    "tone": "good" if acts else "dim", "lint": {"text": "", "lines": [], "fix": ""}, "about": describe.about("claude", specialty),
+                    "doing": acts[-1]["label"] if acts else describe.CLAUDE_QUIET, "state": describe.ago(age.total_seconds()),
+                    "tone": "good" if acts else "dim", "lint": {"text": "", "lines": [], "fix": "", "check": "", "merge": "", "item": ""}, "about": describe.about("claude", specialty),
                     "at": at["claude"], "from": _claudes(session)})
     return {"project": project, "agents": out, "waiting": waiting, "waiting_text": describe.waiting_for_you(waiting),
             "count": count, "count_said": f"{count} {describe.CHIPPING}"}

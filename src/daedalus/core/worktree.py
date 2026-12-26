@@ -30,6 +30,7 @@ import shutil
 import subprocess
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
+from functools import lru_cache
 from pathlib import Path
 from typing import Iterator
 
@@ -309,6 +310,16 @@ def checkout_head(repo: Path) -> str:
 
 def contains(repo: Path, branch_head: str, sha: str) -> bool:
     return _git(repo, "merge-base", "--is-ancestor", sha, branch_head, check=False).returncode == 0
+
+
+@lru_cache(maxsize=256)
+def conflicts(repo: Path, main: str, mine: str) -> tuple[str, ...]:
+    """★ The files that would conflict if the commit ``mine`` were merged into ``main`` (commit 22a). git works it out from the two
+    commits alone: no copy is made, no branch moves and no model is asked, so it's looked at again whenever either one moves."""
+    proc = _git(repo, "merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", main, mine, check=False)
+    if proc.returncode not in (0, 1):
+        raise WorktreeError(f"git couldn't try the merge: {proc.stderr.strip()[:300] or f'exit {proc.returncode}'}")
+    return tuple(dict.fromkeys(p for p in proc.stdout.split("\0")[1:] if p)) if proc.returncode else ()
 
 
 @contextmanager

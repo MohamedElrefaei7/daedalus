@@ -105,10 +105,13 @@ def _fix(session: Session, state: dict[str, Any], names: dict[str, str]) -> dict
     """An agent's finished fix (commit 21a)."""
     from daedalus.terminal import closing, fixes
 
-    again = [describe.MERGE_AGAIN] if closing.main_moved(session, fixes.as_merge(state)) else []
+    clash, unknown = closing.fits_main(session, fixes.as_merge(state))
+    again = [describe.fix_conflicts(clash)] if clash else [describe.fit_unknown(unknown)] if unknown else \
+        [describe.MERGE_AGAIN] if closing.main_moved(session, fixes.as_merge(state)) else []
     code = [g for g in state["given"] if not g["vault"]]
-    return {"heading": describe.fix_title(names.get(state["agent"], state["agent"]), len(code)), "source": state["wt_slug"], "options": [],
-            "field": False, "facts": again + fixes.facts(session, state), "buttons": [_button("Merge", "wt_merge", slug=state["wt_slug"])]}
+    return {"heading": describe.fix_title(names.get(state["agent"], state["agent"]), len(code), bool(clash)), "source": state["wt_slug"], "options": [],
+            "field": False, "facts": again + fixes.facts(session, state),
+            "buttons": [] if clash else [_button("Merge", "wt_merge", slug=state["wt_slug"])]}
 
 
 found_lint: dict[str, Any] = {}  # app.errors.Sorted by project: the last look, which the workspace keeps fresh
@@ -135,14 +138,19 @@ def _merge(session: Session, i: Item, names: dict[str, str]) -> dict[str, Any]:
     run = planruns.get(i.ref)
     written = [w.rel_path for w in freenotes.in_plan(run.id) if not w.undone_at]
     answered = len(messages.without_mohamed(session.active, plan_run=run.id))
-    from daedalus.terminal import closing
+    from daedalus.terminal import closing, followed
 
-    again = [describe.MERGE_AGAIN] if closing.main_moved(session, run) else []
-    return {"heading": describe.merge_title(plan_title(session, run)), "source": f"Plan {run.slug}-v{run.version}", "options": [], "field": False,
-            "facts": again + describe.merge_facts(planruns.tasks(run.id), run.stop_text,
+    clash, unknown = closing.fits_main(session, run)
+    again = [describe.conflicts_with_main(clash)] if clash else [describe.fit_unknown(unknown)] if unknown else \
+        [describe.MERGE_AGAIN] if closing.main_moved(session, run) else []
+    title = plan_title(session, run)
+    first, kept = describe.decision_facts(followed.of_plan(session, run))
+    return {"whole": len(again) + len(first),  # ★ a decision nothing says was followed is never behind "Show all"
+            "heading": describe.conflict_title(title) if clash else describe.merge_title(title), "source": f"Plan {run.slug}-v{run.version}", "options": [], "field": False,
+            "facts": again + first + describe.merge_facts(planruns.tasks(run.id), run.stop_text,
                                           _stat(session.active_repo, run.branch, run.updated_at),
-                                          list(dict.fromkeys(written)), answered),
-            "buttons": [_button("Merge", "wt_merge", slug=run.wt_slug)]}
+                                          list(dict.fromkeys(written)), answered) + kept,
+            "buttons": [] if clash else [_button("Merge", "wt_merge", slug=run.wt_slug)]}
 
 
 def capped(session: Session) -> list[tuple[str, str, float]]:

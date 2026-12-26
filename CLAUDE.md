@@ -97,6 +97,7 @@ daedalus/
 │   │   ├── planrun.py        # /run: an approved plan's tasks as loop runs, joining one branch; preflight; read_runs
 │   │   ├── closing.py        # commit 20b: a plan's work in the end: merged (tested again if main moved), discarded, its copies cleaned up
 │   │   ├── linting.py        # commit 21a: what a try's changes add: the project's linter (sandboxed), suppressions, settings, its notes
+│   │   ├── followed.py       # commit 22a: whether a finished task did what was decided: what applied, the orchestrator's verdicts, the quoted lines checked
 │   │   ├── fixes.py          # commit 21a: Fix: an idle agent fixes the errors in its own files, on his click
 │   │   ├── schedule.py       # commit 18c: which of a plan's tasks runs when; it knows only names and states
 │   │   └── config.py         # ~/.config/daedalus/config.toml: model, effort, max_tokens, caps
@@ -532,6 +533,7 @@ Each check is a generator registered with `@check(id, severity)` over one parsed
 - ★ **Every colour is a variable in `static/colors.css`**, and a test scans the workspace's CSS and JS for any other. `ui.css` still overrides them. ★ **What they mean** (commit 22.0): reading `#5ce1e6`, writing `#ff914d`, asking and idle white, the ring `#2f9e77`; on a light page white is near-black and reading is `#0b8f96`. The legend's lines are solid. The idle spin is 9.7° a second.
 - ★ **One line per conversation** (`static/wires.js`, commit 22.0): while a question is open, both agents have an arrow on it, and one line runs from tip to tip, also when each asks the other. The asked agent's arrow takes a place like any other. ★ A new arrow with no room yet has no size until its neighbours have shrunk.
 - **A card's lint line** is what "Fix" below says: the errors that are that agent's to fix.
+- ★ **An agent that isn't working says why** (commit 22a): "Waiting for you: empty list", the task it waits for, or that its plan is stopped. "Nothing to do right now" is said only when nothing holds it up.
 - **The label font** is Michroma (SIL OFL), vendored with its license.
 
 ## The Plans page (commit 20a)
@@ -558,6 +560,17 @@ Each check is a generator registered with `@check(id, severity)` over one parsed
 - **Hovering or focusing an agent** lights the files it's working from, and its window lists them. ★ That's exactly what its conversation has read and still holds: `Agent.held`, kept beside `history` and written to the feed's file (`activity.hold`). A read that was refused or failed isn't in it, a turn that failed takes its reads out again, and a try that ends takes everything. What the server puts in every prompt (`AGENTS.md`, `CONTEXT.md`, practices) isn't counted. For Claude it's the latest read window: refused reads first, each file with its reason.
 - `/context delete <name>` forgets a saved set; what Claude sees stays as it is.
 
+## Never say what isn't known (commit 22a)
+
+★ **"Clean", "ready", "done" and "nothing to do" are shown only when they were checked; otherwise the page says what's missing.** For lint there are three answers: clean, N errors, or **not checked**, with why (`errors.Code`, `Sorted.not_checked`): no linter named, its environment not built, a linter that broke down, a look that failed. A file left out (uncommitted, or on the secrets list) is counted: "clean, but 1 file not checked". **Check now** (`/lint --code`) builds the environment and looks. A command that didn't run says so and why (`describe.check_ran`), never "exit None".
+
+★ **Whether what was decided was done** (`terminal/followed.py`). When a plan's task is done, before it joins, the orchestrator reads its change beside every decision that applied and says followed, not followed or can't tell, quoting the lines it judged by.
+- **What applied comes from the records** (`followed.applying`): the plan's own decisions and those it links, decisions made for this plan or an earlier version, decisions about a file the task changes, Mohamed's answers while it ran, and the answers that task got. The agent is told them in every try, and the plan's page lists them before it runs.
+- ★ **The server checks that every quoted line is in the diff and that at least one was changed.** Otherwise the verdict is "can't tell".
+- **"Not followed" goes back to the agent once**, and costs a try. If nothing after it is finished, the finished try stands (`Loop.keep`).
+- ★ **It never blocks a merge.** What wasn't followed, can't be told, or wasn't checked ("Not checked against N decisions", with why) leads the merge item's facts, never behind "Show all", labelled as the orchestrator's judgement.
+- One call with no tools, on the orchestrator's own budget (`Orchestrator.judge`), in its turn (`Lane`). The terminal has no orchestrator, so there nothing is checked, and it says so.
+
 ## Fix: errors nobody is working on (commit 21a)
 
 `app/errors.py` puts every lint error, in the notes and in the checkout's tracked code as committed, in exactly one place:
@@ -571,7 +584,7 @@ Each check is a generator registered with `@check(id, severity)` over one parsed
 The look runs in the background after something is written. It never builds a project's environment, so code is looked at once a plan was approved there. A file with uncommitted changes is left out.
 
 ★ **Nothing starts by itself.** `/fix <agent>` runs on his click, or on the card the orchestrator's `act fix` puts up. `terminal/fixes.py` is the coding loop with a narrower rule: 2 tries, $0.05, its own copy (`fix-<agent>`), at most 20 errors, whole files at a time. It writes only the files with the errors, and with no click only the notes it was given (`Session.notes`). Done means: those errors are gone and none was added or silenced; nothing else changed; every test is still there and still passes; and no test checks less (`fixes.weakened` counts each test's checks and skips).
-- Code comes back as a merge item, and Merge tests it with main first, as for a plan. A note is fixed in place, with Undo in the agent's window.
+- Code comes back as a merge item, and Merge tests it with main first, as for a plan. While it waits, Fix isn't offered again: the card links to the item. A note is fixed in place, with Undo in the agent's window.
 - An unfinished fix keeps its copy, and `/plans` names it. One that was stopped goes on when Fix is pressed again; `/goal resume` never takes it.
 
 ## The Obsidian bridge: `/open`, `/here`
@@ -1039,7 +1052,9 @@ Then the commit 10c loop runs the task with a goal built from it (the summary, `
 
 **REPL.** `/run` streams the loop as `/code` does, with a one-line header per task (`t2 · argparse add CLI · 0 of 5 iterations used · $0.0000 of $0.40`). `/runs [plan-ref]` prints `read_runs`' summary for a person: per task its iterations and cost against the limits, how many times it was resumed and each run's stop, and `satisfied_at_base` and the run's `merged_sha` when set. `/plans` shows each approved plan's run status.
 
-★ **main only takes what was tested with it** (commit 20b, `terminal/closing.py`). If `main` has code commits the plan's branch doesn't (`worktree.code_commits`; one that only touches `vault/` isn't code), a merge first puts the two together in a temporary copy (`merge-*`) and runs the whole suite there, sandboxed. `main` moves only if it passes, and ★ only if no code landed on `main`, and the branch didn't move, since the check began (`worktree.merge(since=, head=)`, inside the write lock). A conflict or a failing test leaves `main` as it was and makes the plan `needs_revision`, naming the files or the tests. A check that couldn't finish (a timeout, no sandbox, Stop) changes nothing, and it can be merged again. One merge is tested at a time (`merge.lock`). This is for plans; `/wt merge` of another worktree is a plain merge.
+★ **main only takes what was tested with it** (commit 20b, `terminal/closing.py`). If `main` has code commits the plan's branch doesn't (`worktree.code_commits`; one that only touches `vault/` isn't code), a merge first puts the two together in a temporary copy (`merge-*`) and runs the whole suite there, sandboxed. `main` moves only if it passes, and ★ only if no code landed on `main`, and the branch didn't move, since the check began (`worktree.merge(since=, head=)`, inside the write lock). A failing test leaves `main` as it was and makes the plan `needs_revision`, naming the tests; a conflict leaves `main` as it was and the run `done`, naming the files. A check that couldn't finish (a timeout, no sandbox, Stop) changes nothing, and it can be merged again. One merge is tested at a time (`merge.lock`). This is for plans; `/wt merge` of another worktree is a plain merge.
+
+★ **"Ready to merge" is checked, not assumed** (commit 22a, `closing.fits_main`). Every time a finished plan or fix is shown, git tries the merge in memory (`worktree.conflicts`: no model, no tests, kept per pair of commits), and the watcher looks again when `main` moves, by hand too. One that conflicts says "Conflicts with main", names the files and has no Merge button; one git couldn't try says "Not checked against main".
 
 ★ **Discard** (`/wt drop` on a plan's branch, any front end) removes the branch and every copy its tasks left, and is refused while the plan runs. Work that isn't in `main` needs `--force`, which the page sends only when the plan's name (`<slug>-v<N>`) was typed; the server checks it. An unmerged plan's run then ends as `needs_revision`, shown as Discarded.
 

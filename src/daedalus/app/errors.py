@@ -5,6 +5,9 @@
 * Everything else: the orchestrator's card.
 
 ★ It only reads. Nothing here starts a fix (``terminal.fixes`` does, on his click).
+
+★ There are three answers (commit 22a): clean, some errors, or **not checked**, with why. No errors found by a check that didn't
+run is never "clean".
 """
 
 from __future__ import annotations
@@ -18,6 +21,7 @@ from daedalus.core import activity, freenotes, lint, policy, roles
 from daedalus.core.codelint import Found, lintable
 from daedalus.core.roles import ORCHESTRATOR, Role
 from daedalus.core.session import Session
+from daedalus.sandbox.config import FILENAME, SandboxConfigError, load_config
 from daedalus.terminal import linting
 
 from . import describe
@@ -45,10 +49,16 @@ class Sorted:
     agents: dict[str, list[Err]] = field(default_factory=dict)
     mohamed: list[Err] = field(default_factory=list)
     nobody: list[Err] = field(default_factory=list)
-    problem: str = ""  # why the code wasn't looked at
+    problem: str = ""  # ★ why the code wasn't checked, for everyone who asks: "" only when it was
+    can_check: bool = False  # building the project's environment would let it be checked
+    skipped: dict[str, list[str]] = field(default_factory=dict)  # role -> its files that were left out of the check, with why
 
     def of(self, role: str) -> list[Err]:
         return self.nobody if role == ORCHESTRATOR else self.agents.get(role, [])
+
+    def not_checked(self, role: str) -> str:
+        """Why "no errors" can't be said for this role, or ""."""
+        return self.problem or "; ".join(self.skipped.get(role, []))
 
 
 def notes(session: Session) -> list[Err]:
@@ -56,34 +66,63 @@ def notes(session: Session) -> list[Err]:
             if f.severity == "error"]
 
 
+@dataclass(frozen=True)
+class Code:
+    errors: list[Err]
+    problem: str = ""
+    can_check: bool = False
+    skipped: tuple[tuple[str, str], ...] = ()  # (a lintable file that was left out, why)
+
+
 _code: dict[str, tuple[str, list[Err], str]] = {}  # the last look at each project's code, and what it was a look at
 
 
-def _state(session: Session) -> tuple[str, list[str]]:
-    """(what the code is now, the files to look at): tracked ones as they're committed, since a fix starts from there."""
+def _state(session: Session) -> tuple[str, list[str], tuple[tuple[str, str], ...]]:
+    """(what the code is now, the files to look at, the ones left out): tracked ones as they're committed, since a fix starts from
+    there."""
     git = lambda *a: linting.git(session.active_repo, *a)  # noqa: E731
     dirty = set(git("diff", "--name-only", "-z", "HEAD", "--", ":!vault").split("\0"))
     listing = git("ls-files", "-s", "-z", "--", ":!vault")
     names = [x.partition("\t")[2] for x in listing.split("\0") if x]
     key = hashlib.sha256(repr((listing, git("diff", "HEAD", "--", ":!vault"), linting.configured(session))).encode()).hexdigest()
-    return key, [f for f in lintable(names) if f not in dirty and not policy.secret_match(f)]
+    left = {f: describe.ON_SECRETS_LIST if policy.secret_match(f) else describe.not_committed(f) for f in lintable(names)
+            if policy.secret_match(f) or f in dirty}
+    return key, [f for f in lintable(names) if f not in left], tuple(left.items())
 
 
-def code(session: Session, runner: Callable[..., Any]) -> tuple[list[Err], str]:
-    """The linter's errors in the whole checkout, looked at again only when the code changed. ★ Sandboxed. It never builds the
-    project's environment: that's for the first plan, or approving one."""
-    if not linting.configured(session):
-        return [], ""
+def code(session: Session, runner: Callable[..., Any]) -> Code:
+    """The linter's errors in the whole checkout, looked at again only when the code changed. ★ Sandboxed. ★ When it couldn't look,
+    it says why. It never builds the project's environment: that's for the first plan, approving one, or "Check now"."""
+    if not (session.active_repo / FILENAME).is_file():
+        return Code([], describe.NO_LINTER)
+    try:
+        argv = load_config(session.active_repo).lint
+    except SandboxConfigError as e:
+        return Code([], describe.one_line(str(e), 300))
+    if not argv:
+        return Code([], describe.NO_LINTER)
     if why := linting.missing(session):
-        return [], why
-    key, files = _state(session)
+        return Code([], why)
+    key, files, skipped = _state(session)
     was = _code.get(session.active)
     if was is None or was[0] != key:
         if not linting.built(session):
-            return [], ""
+            return Code([], describe.NOT_BUILT, can_check=(session.active_repo / "uv.lock").is_file())
         found, problem = linting.run_linter(session, runner, session.active_repo, files)
         was = _code[session.active] = (key, [Err(None, f) for f in found if f.error], problem or "")
-    return was[1], was[2] and f"{linting.configured(session)[0]} couldn't run: {was[2]}"
+    if was[2]:
+        return Code([], f"{argv[0]} couldn't run: {was[2]}", can_check=True)
+    return Code(was[1], skipped=skipped)
+
+
+def check_now(session: Session, runner: Callable[..., Any], spawn: Callable[..., Any]) -> Sorted:
+    """His "Check now": the environment is built if it's missing, and what an earlier look said is forgotten."""
+    from daedalus.sandbox import venv as venvs
+
+    if linting.configured(session):
+        venvs.ensure_venv(session.active, session.active_repo, spawn)
+    _code.pop(session.active, None)
+    return look(session, runner)
 
 
 def _owner(team: list[Role], project: str, e: Err) -> str | None:
@@ -111,22 +150,29 @@ def sort_out(session: Session, errs: list[Err], problem: str = "") -> Sorted:
 
 def look(session: Session, runner: Callable[..., Any]) -> Sorted:
     with activity.mohamed():  # he or his page is looking, not an agent
-        in_code, problem = code(session, runner)
-        return sort_out(session, notes(session) + in_code, problem)
+        in_code = code(session, runner)
+        out = sort_out(session, notes(session) + in_code.errors, in_code.problem)
+        out.can_check = in_code.can_check
+        team = [r for r in roles.load(session) if not r.problems and r.slug != ORCHESTRATOR]
+        for f, why in in_code.skipped:
+            out.skipped.setdefault(_owner(team, session.active, Err(None, Found(f, None, "", ""))) or ORCHESTRATOR, []).append(why)
+        return out
 
 
-def card(found: Sorted | None, slug: str, idle: bool) -> dict[str, Any]:
-    """What one agent's card says about its errors. ``fix``: whether it can be told to fix them now."""
+def card(found: Sorted | None, slug: str, idle: bool, to_merge: str = "") -> dict[str, Any]:
+    """What one agent's card says about its errors. ``fix``: whether it can be told to fix them now. ``to_merge``: the item its last
+    fix waits in, if it does: ★ the errors are fixed in there, so Fix isn't offered until it's merged or thrown away."""
+    waits = {"merge": describe.FIX_TO_MERGE if to_merge else "", "item": to_merge}
     if found is None:
-        return {"text": describe.LINT_LOOKING, "lines": [], "fix": ""}
-    mine = found.of(slug)
-    extra = [found.problem] if slug == ORCHESTRATOR and found.problem else []
-    lines = extra + [e.text for e in mine[:SHOWN]]
+        return {"text": describe.LINT_LOOKING, "lines": [], "fix": "", "check": "", **waits}
+    mine, skipped = found.of(slug), found.skipped.get(slug, [])
+    lines = [describe.sentence(found.problem)] if found.problem else [f"{s}." for s in dict.fromkeys(skipped[:SHOWN])]
+    lines += [e.text for e in mine[:SHOWN]]
     if len(mine) > SHOWN:
         lines.append(describe.more_errors(len(mine) - SHOWN))
-    text = describe.errors_nobodys(len(mine)) if slug == ORCHESTRATOR else describe.lint_state(len(mine), 0)
-    return {"text": text or (describe.LINT_CANT if extra else ""), "lines": lines,
-            "fix": describe.FIX if mine and idle and slug != ORCHESTRATOR else ""}
+    text = describe.lint_state(len(mine), bool(found.problem), len(skipped), slug == ORCHESTRATOR)
+    return {"text": text, "lines": lines, "fix": describe.FIX if mine and idle and slug != ORCHESTRATOR and not to_merge else "",
+            "check": describe.CHECK_NOW if found.problem and found.can_check else "", **waits}
 
 
 def digest(errs: list[Err]) -> str:

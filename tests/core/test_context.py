@@ -163,7 +163,7 @@ def test_read_context_never_cuts_silently(cw) -> None:
 
 def test_an_empty_set_still_opens_a_window_and_says_how_to_fill_it(cw) -> None:
     out = context.read_context(cw.plain, context.Reader())
-    assert out["entries"] == [] and "/context add" in out["note"] and "Mohamed" in out["note"]
+    assert out["entries"] == [] and "on the graph" in out["note"] and "Mohamed" in out["note"]
 
 
 # C3: the boundary, the log, windows, the budget --------------------------------------------------------

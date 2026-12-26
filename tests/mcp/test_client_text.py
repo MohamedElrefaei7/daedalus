@@ -58,6 +58,8 @@ def leaks(client: str, texts: list[str], allowed: set[str]) -> list[str]:
         for name in sorted(named_tools(text) - allowed):
             problems.append(f"{client} is told about {name}, which it doesn't have: {text[:300]!r}")
         if client == "claude":
+            if re.search(r"\bterminal\b", text):  # commit 22a: he approves on the page
+                problems.append(f"claude is told about a terminal: {text[:300]!r}")
             for sentence in sentences(text):
                 if COMMAND_RE.search(sentence) and "Mohamed" not in sentence:
                     problems.append(f"claude is told a slash command outside a sentence addressed to Mohamed: "
@@ -154,6 +156,13 @@ def test_the_check_catches_the_commit_11_bug(mcp, mworld, monkeypatch) -> None:
     monkeypatch.setitem(toolset.NO_PRECEDENT, "claude", toolset.NO_PRECEDENT["agent"])
     problems = leaks("claude", claude_texts(mcp, mworld), set(toolset.MCP_NAMES))
     assert any("ask_user" in p for p in problems), problems
+
+
+def test_claude_is_told_where_a_plan_is_approved(mcp, mworld) -> None:
+    texts = claude_texts(mcp, mworld)
+    told = [t for t in texts if "approve" in t and "Daedalus" in t]
+    assert sum("on the plan's page" in " ".join(t.split()) for t in told) >= 3, "the instructions, submit_plan and what it returns"
+    assert leaks("claude", ["Mohamed approves it in the terminal."], set())
 
 
 def test_a_slash_command_not_addressed_to_mohamed_is_caught() -> None:
@@ -270,7 +279,7 @@ def test_claude_hears_only_about_its_own_tools_in_the_context_texts(mcp, mworld,
     joined = "\n".join(texts)
     assert "Exploration budget passed" in joined and "an outside read needs a reason" in joined
     assert "omitted whole, never cut" in joined and "hasn't been read in this session" in joined
-    assert "/context add" in joined, "the scenarios reached the texts that name Mohamed's commands"
+    assert "“Claude sees”" in joined or 'with "Claude sees"' in joined, "the scenarios reached the text that says where he builds a set"
     problems = leaks("claude", texts, set(toolset.MCP_NAMES))
     assert not problems, "\n".join(problems)
 

@@ -47,8 +47,8 @@ F = TypeVar("F", bound=Callable[..., Any])
 INSTRUCTIONS = """\
 Daedalus gives you read access to the user's Obsidian project vaults, the shared vault of practices and \
 lessons, and the active project's code. You can't change anything directly: propose_note queues a new note \
-for the user to approve in their terminal, and submit_plan queues a plan written to their spec (revise_plan \
-after a rejection; plan_status tells you why). After a plan run stops with a failure, call read_runs, then \
+for the user to approve in Daedalus, and submit_plan queues a plan written to their spec, which they approve on \
+the plan's page there (revise_plan after a rejection; plan_status tells you why). After a plan run stops with a failure, call read_runs, then \
 revise_plan if the plan was the problem, and say in chat which it was: the plan, or the code. Call get_scope \
 first to see which project is active, then read_context: it returns the context set Mohamed checked in for \
 the project, in one call, which keeps usage down. The set is a soft boundary. Before reading anything outside \
@@ -174,7 +174,7 @@ def build_server(registry_path: str | os.PathLike[str] | None = None,
     @mcp.tool(name="propose_note", description=describe("propose_note"))
     @_tool_errors("propose_note", session)
     def propose_note(rel_path: str, content: str, summary: str, vault: str | None = None) -> dict[str, Any]:
-        result = toolset.propose_note(session(), SOURCE, rel_path, content, summary, vault)
+        result = toolset.propose_note(session(), SOURCE, rel_path, content, summary, vault, client="claude")
         log.info("proposed %s -> %s:%s", result["id"], result["vault"], result["rel_path"])
         return result
 

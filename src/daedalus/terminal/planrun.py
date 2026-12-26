@@ -47,7 +47,7 @@ from daedalus.sandbox.config import load_config, max_agents
 from daedalus.sandbox.errors import SandboxError
 from daedalus.sandbox.exec import stop_asked
 
-from . import ledger, linting
+from . import followed, ledger, linting
 from . import loop as goal_loop
 from . import schedule
 
@@ -390,6 +390,8 @@ class PlanRunner:
         ui = self.ui.for_task(goal.agent, job.id, self.schedule.waiting, job) if self.parallel else self.ui
         lo = self._new_loop(ui)
         lo.join = lambda state: self.join(run, goal, state, lo)
+        lo.decided = lambda state: self._decided(run, job.id)
+        lo.judge = lambda state: self._judge(run, goal, job.id, state)
         if hasattr(ui, "question"):
             lo.ask_mohamed = ui.question  # ★ answered by a command of his (core.accept), never from here
         if self.orchestrator is not None:
@@ -419,6 +421,31 @@ class PlanRunner:
         self._say_stop(run, job.id, status, reason, text, ui)
         self._wake(run, describe.event_task(job.id, goal.agent, status, reason, text))
         return schedule.FAILED if status == "failed" else schedule.STOPPED
+
+    # What was decided (commit 22a) -------------------------------------------------------
+
+    def _decided(self, run: PlanRun, tid: str) -> list[followed.Applies]:
+        try:
+            view, fm = followed.plan_note(self.session, run)
+        except (OSError, ValueError):
+            return []
+        return followed.applying(self.session, view, run, tid, fm)
+
+    def _judge(self, run: PlanRun, goal: Goal, tid: str, state: dict) -> dict[str, Any]:
+        """★ The orchestrator reads the finished change beside each decision that applied. Never raises but for Stop: a check that
+        couldn't run says so, and the work goes on."""
+        def ask(system: str, user: str) -> str:
+            if self.orchestrator is None:
+                raise followed.NotChecked(describe.JUDGE_NOBODY)
+            return self.orchestrator.judge(run.id, tid, system, user)
+
+        found: list[followed.Applies] = []
+        try:
+            found = self._decided(run, tid)
+            return followed.check(f"{tid}: {planruns.task(run.id, tid).summary}", found,
+                                  followed.diff_of(state["wt_path"], state["base"]), ask)
+        except Exception as e:  # noqa: BLE001 - ★ it's a check on finished work, and never what stops it
+            return {"rows": [], "left": [asdict(d) for d in found], "problem": describe.one_line(str(e) or type(e).__name__, 300)}
 
     # Joining the plan's branch (commit 18c) ---------------------------------------------
 
@@ -604,6 +631,11 @@ class PlanRunner:
         # A held check-in is asked again before anything runs (commit 15 A), so it needs no iterations or budget
         # left; what runs after the answer is checked by the loop against the same totals.
         held = state.get("joining") or lo.held_at_checkin(state)
+        used_up = t.iterations >= goal.max_iterations or max(t.cost_usd, ledger.spent(run_id=t.run_id)) >= goal.budget_usd
+        if held is None and used_up and state.get("kept"):  # ★ a finished try stands behind the one that was stopped
+            state["cumulative"], state["limit_iterations"], state["limit_budget"] = True, goal.max_iterations, goal.budget_usd
+            with activity.acting(goal.agent, self.session, plan_run=run.id, task=t.task_id):
+                return self._settle(run, t, lo.keep(state, "max_iterations"))
         # ★ max_iterations and budget_usd are the task's totals over every batch, from the stored counts.
         if held is None and t.iterations >= goal.max_iterations:
             return self._stop(run, t, "failed", "max_iterations",
@@ -772,7 +804,7 @@ class PlanRunner:
     # A red task: its job is the failing test (commit 18b) -------------------------------------
 
     def check_red(self, state: dict) -> tuple[list[goals.Guard], bool, Any]:
-        """★ (the guards, whether the red test passed, its run). All must hold: the red test fails against the code
+        """★ (the guards, whether the red test passed, its run, or why it didn't run). All must hold: the red test fails against the code
         before the task, with only its test files copied in, so a change to the code can't be what makes it fail;
         nothing but those files and conftest.py changed; every test from the start is still collected; every test that
         passed then still passes; no protected path changed."""
@@ -805,7 +837,7 @@ class PlanRunner:
                 goals.suite_guard(baseline, None if suite["suite_error"] else tuple(suite["suite_node_ids"]),
                                   tuple(suite["suite_collection_errors"]), wt, tuple(red["files"])),
                 goals.passing_guard(state["baseline"].get("passing"), self.loop.passing(s, wt)),
-                goals.protected_guard(goals.protected_changes(wt, base, tuple(state["protected"])))], passed, result
+                goals.protected_guard(goals.protected_changes(wt, base, tuple(state["protected"])))], passed, result or fails.detail
 
     # Part C: a goal that already holds ----------------------------------------------------
 
@@ -947,7 +979,7 @@ def task_summary(session: Session, t: PlanTask, limits: dict[str, Any] | None = 
     out["honest_done"] = {
         "baseline": _counts((t.baseline or {}).get("counts")),
         "baseline_exit_code": (t.baseline or {}).get("exit_code"),
-        "last_check": None if last is None else {"exit_code": last["exit_code"], **(_counts(last["counts"]) or {})},
+        "last_check": None if last is None else {"exit_code": last["exit_code"], **({"not_run": last["not_run"]} if last.get("not_run") else {}), **(_counts(last["counts"]) or {})},
         "missing_node_ids": None if last is None else last.get("missing_node_ids"),
         "protected_changed": None if last is None else last.get("protected_changed"),
         "verdict": None if last is None else last.get("verdict"),
@@ -975,7 +1007,7 @@ def read_runs(session: Session, plan_ref: str | None = None) -> dict[str, Any]:
         slug, v = plans.resolve(session, plan_ref)
         run = planruns.for_plan(session.active, v.id) if v.id else None
         if run is None:
-            raise RunError(f"plan {slug} v{v.version} hasn't run; Mohamed starts it with /run {slug}-v{v.version}")
+            raise RunError(f"plan {slug} v{v.version} hasn't run; Mohamed starts it from the plan's page")
     else:
         run = planruns.latest(session.active)
         if run is None:
@@ -1000,10 +1032,20 @@ def read_runs(session: Session, plan_ref: str | None = None) -> dict[str, Any]:
         "merged_sha": run.merged_sha,
         "tasks": [task_summary(session, t, limits.get(t.task_id)) for t in planruns.tasks(run.id)],
     }
+    said = followed.of_plan(session, run)
+    if said["rows"] or said["left"]:  # the orchestrator's judgement, not a check (commit 22a)
+        out["decisions_as_the_orchestrator_judges"] = [
+            {"decision": r["text"], "verdict": r["verdict"], "why": r["why"], "tasks": r["tasks"]} for r in said["rows"]] + [
+            {"decision": t, "verdict": "not checked", "why": said["why"], "tasks": []} for t in said["left"]]
     if run.final_output is not None or run.stop_reason == "final_suite":
         out["final_suite"] = {"passed": False, "output": run.final_output or ""}
     elif run.status == "done":
         out["final_suite"] = {"passed": True}
+        if not run.closed and head is not None:  # ★ it passed alone, and main may have moved since
+            from . import closing
+
+            files, unknown = closing.fits_main(session, run)
+            out["conflicts_with_main"] = list(files) if not unknown else f"not known: {unknown}"
     return cap_output(out)
 
 
@@ -1055,7 +1097,7 @@ def format_runs(summary: dict[str, Any]) -> str:
         if hd and hd.get("last_check"):
             b, c = hd.get("baseline") or {}, hd["last_check"]
             start = "empty" if (t.get("baseline") or {}).get("empty") else b.get("collected")
-            lines.append(f"      check: exit {c.get('exit_code')}, collected {c.get('collected')} (start "
+            lines.append(f"      check: {describe.check_ran(c.get('exit_code'), c.get('not_run'))}, collected {c.get('collected')} (start "
                          f"{start}), skipped {c.get('skipped')}, xfailed {c.get('xfailed')}"
                          + (f"; missing: {', '.join(hd['missing_node_ids'])}" if hd.get("missing_node_ids") else "")
                          + (f"; protected changed: {', '.join(hd['protected_changed'])}"

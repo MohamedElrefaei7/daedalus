@@ -89,8 +89,9 @@ def choose(errs: list[Err]) -> list[Err]:
     return out
 
 
-def check_can_start(session: Session, who: str, errs: list[Err] | None = None) -> roles.Role:
-    """Why a fix can't start is a FixError. ``errs``: the agent's errors, or None when they weren't looked at."""
+def check_can_start(session: Session, who: str, errs: list[Err] | None = None, unchecked: str = "") -> roles.Role:
+    """Why a fix can't start is a FixError. ``errs``: the agent's errors, or None when they weren't looked at. ``unchecked``: why
+    none being found doesn't mean there are none."""
     if who == roles.ORCHESTRATOR:
         raise FixError("the orchestrator fixes nothing itself")
     try:
@@ -103,7 +104,8 @@ def check_can_start(session: Session, who: str, errs: list[Err] | None = None) -
         if s["agent"] == role.slug and mergeable(session, s):
             raise FixError(f"{role.name}'s last fix, {s['wt_slug']}, waits to be merged first")
     if errs is not None and not errs and paused(session, role.slug) is None:
-        raise FixError(f"{role.name} has no lint errors to fix")
+        raise FixError(f"nothing was found to fix, but not everything was checked. {describe.sentence(unchecked)}" if unchecked else
+                       f"{role.name} has no lint errors to fix")
     return role
 
 
@@ -112,9 +114,9 @@ def paused(session: Session, who: str) -> dict[str, Any] | None:
     return next((s for s in all_open(session.active) if s["agent"] == who and s["status"] in ("paused", "running")), None)
 
 
-def run(lo: goal_loop.Loop, session: Session, who: str, errs: list[Err]) -> dict[str, Any]:
+def run(lo: goal_loop.Loop, session: Session, who: str, errs: list[Err], unchecked: str = "") -> dict[str, Any]:
     """``errs``: the agent's own, from ``app.errors``."""
-    role = check_can_start(session, who, errs)
+    role = check_can_start(session, who, errs, unchecked)
     lo.check_red = lambda state: check(lo, state)
     state = paused(session, role.slug)
     if state is not None:
@@ -181,9 +183,9 @@ def measure(lo: goal_loop.Loop, state: dict[str, Any]) -> dict[str, Any]:
     return empty(test_files=list(goals.base_test_files(wt, state["base"])), passing=list(passing), **suite)
 
 
-def check(lo: goal_loop.Loop, state: dict[str, Any]) -> tuple[list[goals.Guard], bool, Any]:
+def check(lo: goal_loop.Loop, state: dict[str, Any]) -> tuple[list[goals.Guard], bool, str]:
     """★ Done when the errors it was given are gone, only its own files changed, every test is still there and passes, and no
-    test checks less. (That it added none, and silenced none, is the loop's own lint guard.)"""
+    test checks less. (That it added none, and silenced none, is the loop's own lint guard.) Last: why there's no exit code."""
     s, wt, base = lo.run_session(state), Path(state["wt_path"]), state["base"]
     files, notes = list(state["files"] or []), {g["path"] for g in state["given"] if g["vault"]}
     left, problem = linting.run_linter(s, lo.runner, wt, [f for f in files if (wt / f).is_file()])
@@ -193,7 +195,7 @@ def check(lo: goal_loop.Loop, state: dict[str, Any]) -> tuple[list[goals.Guard],
                           f"{len(left)} of its errors {'is' if len(left) == 1 else 'are'} still there: "
                           + "; ".join(linting.shown(f) for f in left[:5]))]
     if not files:
-        return guards, False, None
+        return guards, False, describe.FIX_NOTES
     changed = {c.path: c for c in linting.changes(wt, base)}
     extra = sorted(p for p in changed if p not in files)
     guards.append(goals.Guard("only_its_files", not extra, "only the files with errors changed" if not extra else
@@ -207,7 +209,7 @@ def check(lo: goal_loop.Loop, state: dict[str, Any]) -> tuple[list[goals.Guard],
     weaker = [w for f in files if f in baseline.test_files for w in weakened(linting.at(wt, base, f) or "", (wt / f).read_text(
         "utf-8", errors="replace") if (wt / f).is_file() else "", f)]
     guards.append(goals.Guard("tests_kept", not weaker, "no test checks less than it did" if not weaker else "; ".join(weaker)))
-    return guards, False, None
+    return guards, False, problem or describe.FIX_JUDGED
 
 
 _CHECKS = re.compile(r"^(assert\w*|raises|warns|fail)$")

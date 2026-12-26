@@ -794,7 +794,7 @@ def budget_warning(session: Session, window_id: str) -> str | None:
     most = ", ".join(f"{t} ({c:,} chars)" for t, c in totals[:5])
     return (f"Exploration budget passed: {total:,} characters read outside {session.active}'s context set in this "
             f"read window (the budget is {budget:,}). Read most: {most}. Ask Mohamed in chat whether to add those to "
-            "the set, so the next session reads them in one call (he adds them with /context add or /context adopt). "
+            "the set, so the next session reads them in one call (he adds them on the graph in Daedalus, with \"Claude sees\"). "
             "This read still went through; the budget only warns.")
 
 
@@ -917,7 +917,7 @@ def _read_context(session: Session, reader: Reader) -> dict[str, Any]:
     out: dict[str, Any] = {"project": session.active, "window": window, "set": current.name,
                            "entries": listed, "total_chars": used}
     if not current.entries:
-        out["note"] = (f"{session.active} has no active context set: Mohamed builds one with /context add. Until he "
+        out["note"] = (f"{session.active} has no active context set: Mohamed builds one on the graph in Daedalus, with \"Claude sees\". Until he "
                        "does, every read is outside the set and needs a reason.")
     else:
         out["note"] = ("These are the set's contents. Use the manifest and where_is before reading anything else; "

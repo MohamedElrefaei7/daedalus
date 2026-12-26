@@ -267,6 +267,7 @@ export function createPlans({ doc, box, api, act, stop, go, openNote, openPlan, 
       const li = el(doc, "li");
       li.append(x.text);
       if (x.ref) li.append(" ", noteLink(d.words, x.ref));
+      if (x.verdict) li.append(el(doc, "div", "dim", x.verdict));
       return li;
     }))] : [el(doc, "p", "dim", d.words.no_decisions)])]],
     ["answered"],

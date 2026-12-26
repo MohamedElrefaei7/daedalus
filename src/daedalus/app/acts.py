@@ -393,10 +393,17 @@ def _f_merge(a: dict[str, Any], app: "App") -> list[str]:
     else:
         out.append("No plan run belongs to it.")
     if run and not w["task"] and w["ahead"]:
-        from daedalus.terminal import closing
+        from daedalus.terminal import closing, followed
 
-        if closing.main_moved(app.session, planruns.for_worktree(app.session.active, a["slug"])):
+        mine = planruns.for_worktree(app.session.active, a["slug"])
+        clash, unknown = closing.fits_main(app.session, mine)
+        if clash:
+            raise ActRefused(describe.conflicts_with_main(clash))
+        if unknown:
+            out.append(describe.fit_unknown(unknown))
+        elif closing.main_moved(app.session, mine):
             out.append(describe.MERGE_AGAIN)
+        out += describe.decision_facts(followed.of_plan(app.session, mine))[0]
     if not w["ahead"]:
         raise ActRefused(f"{w['branch']} has nothing to merge: it's no commits ahead of your checkout")
     return out
@@ -521,8 +528,9 @@ def _fix_errors(a: dict[str, Any], app: "App") -> list[Any]:
     from . import errors
 
     try:
-        found = errors.look(app.session, app.runner or runner.run).of(a["agent"])
-        fixes.check_can_start(app.session, a["agent"], found)
+        looked = errors.look(app.session, app.runner or runner.run)
+        found = looked.of(a["agent"])
+        fixes.check_can_start(app.session, a["agent"], found, looked.not_checked(a["agent"]))
     except fixes.FixError as e:
         raise ActRefused(str(e)) from None
     return found

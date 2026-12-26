@@ -12,7 +12,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from daedalus.core import freenotes, goals, items, messages, planruns, plans, queue, roles, worktree
+from daedalus.core import freenotes, goals, items, links, messages, planruns, plans, queue, roles, worktree
 from daedalus.core.plans import Version
 from daedalus.core.planruns import PlanRun
 from daedalus.core.session import Session
@@ -63,7 +63,9 @@ def has_work(session: Session, run: PlanRun) -> bool:
 
 def status_of(session: Session, v: Version, run: PlanRun | None, waits: set[str], old_format: bool = False) -> tuple[str, str]:
     """★ Where a plan really is, from the records alone: ``(status, why)``. ``waits``: the runs an agent's question or a
-    check-in holds up."""
+    check-in holds up. ★ "Ready to merge" is said only when it would merge into main as main is now (``closing.fits_main``)."""
+    from daedalus.terminal import closing
+
     if v.status in ("pending", "applying"):
         return "pending", describe.PLAN_WHY["pending"]
     if v.status == "rejected":
@@ -81,7 +83,12 @@ def status_of(session: Session, v: Version, run: PlanRun | None, waits: set[str]
     if not has_work(session, run):
         return "discarded", describe.PLAN_WHY["discarded"]
     if run.status == "done":
-        return "ready", describe.PLAN_WHY["ready"]
+        files, unknown = closing.fits_main(session, run)
+        if files:
+            return "conflict", describe.conflicts_with_main(files)
+        if unknown:  # ★ never "ready" about something nobody could check
+            return "unchecked", describe.fit_unknown(unknown)
+        return "ready", describe.PLAN_WHY["ready"] + (f". {describe.MERGE_AGAIN}" if closing.main_moved(session, run) else "")
     if run.status == "stopped" and run.stop_reason in queue.RESUMABLE:
         if run.id in waits or run.stop_reason == "question":
             return "needs_you", describe.PLAN_WHY["question" if run.id in waits else "answered"]
@@ -242,7 +249,8 @@ def _log_of(session: Session, row: planruns.PlanTask, i: dict[str, Any]) -> str:
 
 def _joined(i: dict[str, Any]) -> list[dict[str, Any]]:
     """A try that passed its own checks can still be sent back, when its work didn't fit with the others'."""
-    return [{"name": "joined", "held": False, "detail": i["join_failed"]}] if i.get("join_failed") else []
+    return [{"name": "joined", "held": False, "detail": i["join_failed"]}] if i.get("join_failed") else \
+        [{"name": "decisions", "held": False, "detail": i["not_followed"]}] if i.get("not_followed") else []
 
 
 def _task(session: Session, t: plans.TaskView, row: planruns.PlanTask | None, run: PlanRun | None,
@@ -266,8 +274,25 @@ def _task(session: Session, t: plans.TaskView, row: planruns.PlanTask | None, ru
                                            "max_iterations": t.max_iterations, "budget_usd": t.budget_usd, "protected": t.protected})]}
 
 
-def _decisions(session: Session, pv: plans.PlanView, run: PlanRun | None, names: dict[str, str]) -> list[dict[str, Any]]:
-    """The plan's own decisions, then what Mohamed answered while it ran, each with the note it's in."""
+def _decisions(session: Session, pv: plans.PlanView, run: PlanRun | None, names: dict[str, str],
+               fm: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    """The plan's own decisions, what Mohamed answered while it ran, and the earlier decisions it has to follow, each with the
+    note it's in and (commit 22a) what the orchestrator made of it once the work was finished. ★ The last are here before it runs."""
+    from daedalus.terminal import followed
+
+    out = _own_decisions(session, pv, run, names)
+    said = followed.of_plan(session, run) if run is not None else {"rows": [], "left": []}
+    judged = {r["ref"]: r for r in said["rows"] if r["ref"]}
+    shown = {followed._stem(ln.target) for d in out for ln in links.scan(str(d["ref"] or ""))}
+    out += [{"text": describe.earlier_decision(a.text), "ref": f"[[{a.ref}]]"} for a in followed.applying(session, pv, run, None, fm)
+            if a.ref and followed._stem(a.ref) not in shown]
+    for d in out:
+        r = next((judged[k] for ln in links.scan(str(d["ref"] or "")) if (k := f"decisions/{followed._stem(ln.target)}") in judged), None)
+        d["verdict"] = describe.verdict_short(r) if r else ""
+    return out
+
+
+def _own_decisions(session: Session, pv: plans.PlanView, run: PlanRun | None, names: dict[str, str]) -> list[dict[str, Any]]:
     out = [{"text": describe.decision_sentence({"choice": d.choice, "basis": d.basis, "consequences": d.consequences}),
             "ref": (d.note if d.is_new else d.basis) or None} for d in pv.decisions]
     if run is None:
@@ -332,9 +357,9 @@ def _actions(session: Session, v: Version, ref: str, run: PlanRun | None, status
         return out
     if v.status == "applied" and (run is None or (run.status == "stopped" and run.stop_reason in queue.RESUMABLE and not run.closed)):
         out["run"] = _run_action(session, ref, run, waits, cost)
-    elif status == "revise":
+    elif status in ("revise", "conflict"):
         out["note"] = describe.REVISE_HINT
-    if status == "ready":
+    if status in ("ready", "unchecked"):
         out["merge"] = {"slug": run.wt_slug, "note": describe.MERGE_AGAIN if closing.main_moved(session, run) else ""}
     if run is not None and (mine := closing.copies(session, run)):
         lost = [describe.copy_line(c) for c in mine if c.unsaved]
@@ -364,7 +389,7 @@ def detail(session: Session, plan_ref: str, prompts: Any = (), live_run: str | N
         "newer": {"ref": ref_of(slug, latest), "text": describe.newer_version(latest)} if latest > v.version else None,
         "stands": _stands(session, pv, run, status),
         "tasks": [_task(session, t, row, run, names) for t, row in _tasks(pv, run)],
-        "decisions": _decisions(session, pv, run, names),
+        "decisions": _decisions(session, pv, run, names, plans._fm_of(_text(session, v))),
         "without_you": waiting.without_you(session, run.id) if run is not None else [],
         "saved": _saved(run),
         "notes": [{"text": f"{names.get(w.role, w.role)}: {describe.written(w)}", "ref": f"{w.project}:{w.rel_path}"} for w in wrote],

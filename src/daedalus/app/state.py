@@ -418,7 +418,7 @@ class App:
         if self.orchestrator is not None:
             lo.orchestrate = lambda m: self.orchestrator.settle(m, stop_asked)
         try:
-            done = fixes.run(lo, self.session, who, found.of(who))
+            done = fixes.run(lo, self.session, who, found.of(who), found.not_checked(who))
         finally:
             self.carried_proposals += lo.proposals
         self.say(describe.fix_said(done["status"], done["done"], done.get("stop_reason"),

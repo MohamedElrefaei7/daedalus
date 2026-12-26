@@ -1,6 +1,6 @@
 // An agent's card (commit 17b), with its lint errors and Fix (commit 21a). ★ Everything on it is text, and Fix is a real
 // click: nothing else starts one.
-export function createAgentCard(doc, { open, fix }) {
+export function createAgentCard(doc, { open, fix, check, openItem }) {
   const el = (tag, cls = "", text = "") => {
     const e = doc.createElement(tag);
     e.className = cls;
@@ -20,11 +20,18 @@ export function createAgentCard(doc, { open, fix }) {
   press.type = "button";
   const list = el("ul", "lint-list");
   const said = el("div", "dim lint-said");
-  row.append(count, press);
-  box.append(main, row, list, said);
+  const look = el("button", "btn"); // "Check now", where "clean" can't be said yet (commit 22a)
+  look.type = "button";
+  row.append(count, press, look);
+  const merge = el("button", "linkish"); // its last fix waits for him: to the item, never the merge itself
+  merge.type = "button";
+  merge.addEventListener("click", () => openItem(item));
+  box.append(main, row, merge, list, said);
   let shown = false; // his choice: a new look never opens or closes it
   let lines = "";
   let live = true;
+  let item = "";
+  let waits = false; // building the environment takes a while: one press is enough
   const show = () => {
     list.hidden = !shown || !lines;
     count.setAttribute("aria-expanded", String(!list.hidden));
@@ -38,7 +45,17 @@ export function createAgentCard(doc, { open, fix }) {
     said.textContent = "";
     fix();
   });
-  const allow = () => { press.disabled = !live; };
+  look.addEventListener("click", (e) => {
+    if (!e.isTrusted || look.disabled) return;
+    said.textContent = "";
+    waits = true;
+    allow();
+    check();
+  });
+  const allow = () => {
+    press.disabled = !live;
+    look.disabled = !live || waits;
+  };
   return {
     box,
     update(a) {
@@ -50,6 +67,11 @@ export function createAgentCard(doc, { open, fix }) {
       row.hidden = !a.lint.text;
       press.textContent = a.lint.fix;
       press.hidden = !a.lint.fix;
+      look.textContent = a.lint.check;
+      look.hidden = !a.lint.check;
+      item = a.lint.item;
+      merge.textContent = a.lint.merge;
+      merge.hidden = !a.lint.merge;
       const now = a.lint.lines.join("\n");
       if (now !== lines) {
         lines = now;
@@ -58,7 +80,14 @@ export function createAgentCard(doc, { open, fix }) {
       show();
       allow();
     },
-    say(text) { said.textContent = text; },
+    say(text) {
+      said.textContent = text;
+      this.free();
+    },
+    free() {
+      waits = false;
+      allow();
+    },
     setEnabled(yes) {
       live = yes;
       allow();

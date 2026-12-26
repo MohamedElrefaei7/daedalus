@@ -125,7 +125,8 @@ def test_a_fix_that_no_longer_fits_main_stays_in_the_list_and_says_so(owned) -> 
 
     press(srv, then=then)
     (item,) = waiting.listed(srv.app.session)
-    assert [git(owned.alpha_repo, "rev-parse", "HEAD")] == heads and any("didn't go through" in f for f in item["facts"])
+    assert [git(owned.alpha_repo, "rev-parse", "HEAD")] == heads and "src/old.py" in item["facts"][0] and "onflict" in item["heading"]
+    assert not item["buttons"], "it can't be merged as it is"
 
 
 # Break 3: only its own files -----------------------------------------------------------------------------------
@@ -187,7 +188,7 @@ def test_every_error_is_shown_in_exactly_one_place(owned) -> None:
     git_commit_all(owned.alpha_repo)
     git_commit_all(owned.shared)
     s = owned.session
-    all_of_them = errors.notes(s) + errors.code(s, Runner())[0]
+    all_of_them = errors.notes(s) + errors.code(s, Runner()).errors
     got = errors.look(s, Runner())
     where = [*got.nobody, *got.mohamed, *(e for es in got.agents.values() for e in es)]
     assert len(where) == len(all_of_them) and {e.text for e in where} == {e.text for e in all_of_them}, "one is shown nowhere"

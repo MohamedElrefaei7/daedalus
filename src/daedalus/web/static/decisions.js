@@ -102,6 +102,7 @@ export function createDecisions({ doc, box, empty, scroller, act, confirm, openN
     wait: items.wait,
     done: items.done,
     openFirst: stack.openFirst,
+    open: stack.open,
     count: stack.count,
   };
 }

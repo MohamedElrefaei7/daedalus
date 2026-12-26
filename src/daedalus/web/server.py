@@ -46,6 +46,7 @@ import shlex
 import shutil
 import socket
 import sqlite3
+import subprocess
 import tempfile
 import threading
 import time
@@ -404,6 +405,11 @@ class WebUI:
         """The open questions that are in his list, by id."""
         return {r.id: r for r in self.open_requests() if r.item}
 
+    def about(self) -> dict[str, str]:
+        """What each open question is about, by who asked it."""
+        with self._lock:
+            return {asked["agent"]: describe.question_about(asked["request"]) for asked in self.open.values() if asked["agent"]}
+
     def asking(self) -> tuple[str | None, ...]:
         """Who asked each open question."""
         with self._lock:
@@ -682,6 +688,7 @@ class Server:
 
         def after(result: Any) -> None:
             html, failed, said = result if result else ("", True, "")
+            self.lint_due |= name == "check_lint"
             self.ui.send(p.ActionDone(aid, name, not failed, html, said))
 
         return self.run_beside(fn, after) if beside else self.run_job(fn, after)
@@ -746,11 +753,18 @@ class Server:
         return self.run_beside(fn, after) if beside else self.run_job(fn, after)
 
     # Changes other processes make (daedalus-mcp, the REPL): the queue database, every WATCH_S
+    def _main(self) -> str:
+        """★ main moving, by hand too, can make a finished plan conflict and an old look at lint wrong (commit 22a)."""
+        try:
+            return worktree.checkout_head(self.app.session.active_repo)
+        except (worktree.WorktreeError, OSError, subprocess.SubprocessError):
+            return ""
+
     def fingerprints(self) -> dict[str, Any] | None:
         path = queue.queue_path()
         project = self.app.session.active
         if not path.exists():  # nothing written yet: empty, so the first write is a change
-            return {"project": project, "context": repr(([], [])), "plans": repr(([], [])),
+            return {"project": project, "main": self._main(), "context": repr(([], [])), "plans": repr(([], [])),
                     "runs": repr(([], [])), "pending": []}
         try:
             con = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=5)
@@ -770,7 +784,7 @@ class Server:
             return None
         finally:
             con.close()
-        return {"project": project, "context": repr(ctx), "plans": repr((rows, runs)),
+        return {"project": project, "main": self._main(), "context": repr(ctx), "plans": repr((rows, runs)),
                 "runs": repr((runs, tasks)), "pending": [r[0] for r in rows if r[1] == "pending"]}
 
     def check_changes(self) -> list[str]:
@@ -790,7 +804,9 @@ class Server:
         if moved or old["plans"] != fp["plans"]:
             self.ui.send(p.PlansChanged(fp["project"], list(fp["pending"])))
             sent.append("plans_changed")
-        if moved or old["runs"] != fp["runs"]:  # ★ plan_runs and plan_tasks: a REPL's run shows its progress here
+        if old["main"] != fp["main"]:
+            self.lint_due = True
+        if moved or old["runs"] != fp["runs"] or old["main"] != fp["main"]:  # ★ plan_runs and plan_tasks: a REPL's run shows its progress here
             self.ui.send(p.RunsChanged(fp["project"]))
             sent.append("runs_changed")
         return sent
@@ -858,7 +874,9 @@ class Server:
         shown = html_render.clean_data(waiting.everything(self.app.session, self.ui.listed(), self.app.cfg))
         found = workspace.agents(self.app.session, cards=cards_open, questions=self.ui.asking(),
                                  items=len(shown["items"]) - sum(i["kind"] == items.CHECKIN for i in shown["items"]),
-                                 lint=found_here, spent=self.orchestrator.out_of_budget())
+                                 lint=found_here, spent=self.orchestrator.out_of_budget(), about=self.ui.about(),
+                                 first=next((c.heading for c in self.desk.open_cards()), "") or
+                                 next((i["heading"] for i in shown["items"]), ""))
         return p.Agents(found["project"], found["agents"], found["count"], found["waiting"], found["waiting_text"],
                         describe.BEHIND if activity.behind() is not None else "", shown["items"], shown["without_you"],
                         shown["brief"], sum(p.status == "pending" and plans._parse_rel(p.rel_path) is not None
@@ -890,6 +908,8 @@ class Server:
             self.lint_found, self.lint_project = found, session.active
         except Exception:  # noqa: BLE001 - a vault being written under it: the next look has it
             log.exception("lint for the cards failed")
+            # ★ An older look would go on saying "clean" about what's there now.
+            self.lint_found, self.lint_project = errors.Sorted(session.active, problem=describe.LOOK_FAILED), session.active
         finally:
             self.linting = False
 
@@ -1276,7 +1296,7 @@ _ID = re.compile(r"^[0-9a-z]{4,40}$")
 _SET = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 ACTIONS = ("context_add", "context_rm", "context_use", "context_save", "context_clear", "context_pick",
            "context_undo", "context_delete", "approve", "reject", "run", "resume", "wt_merge", "discard", "agent_new", "answer", "correct",
-           "ask_claude", "undo", "promote", "checked", "fix")
+           "ask_claude", "undo", "promote", "checked", "fix", "check_lint")
 BESIDE = ("answer", "correct", "ask_claude", "undo", "promote", "reject", "checked", "context_add", "context_rm", "context_use",
           "context_save", "context_delete", "context_clear", "context_pick", "context_undo")  # these run while a plan does: an agent may be waiting for one
 BESIDE_CARDS = ("answer_question",)
@@ -1318,6 +1338,9 @@ def action_line(server: Server, name: str, args: dict) -> tuple[str, tuple[str, 
     if name == "context_clear":
         _keys(args, set())
         return "/context clear", None
+    if name == "check_lint":
+        _keys(args, set())
+        return "/lint --code", None
     if name in ("context_pick", "context_undo"):  # commit 16b: the picker's Apply anyway and Undo
         _keys(args, {"id"}, {"anyway"} if name == "context_pick" else set())
         if not isinstance(args["id"], str) or not _ID.match(args["id"]):

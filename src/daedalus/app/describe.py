@@ -229,6 +229,17 @@ def read_group_sentence(g: dict[str, Any]) -> str:
 
 # Runs ----------------------------------------------------------------------------------------------------------
 
+def check_ran(exit_code: int | None, why: str | None, timed_out: bool = False) -> str:
+    """How a try's command went. ★ One that didn't run says so, and why: there's no "exit None"."""
+    if exit_code is None:
+        return f"didn't run: {why or 'the reason was not recorded'}"
+    return f"exit {exit_code}" + (" (timed out)" if timed_out else "")
+
+
+FIX_JUDGED = "a fix is judged by the checks listed with it, which ran the linter on the files it was given"
+FIX_NOTES = "the errors are in notes, which Daedalus checks itself"
+
+
 # ★ Every guard, held and failed, as the sentence the checklist shows. A guard the table doesn't know still gets
 # its mark from ``held``: the mark is never looked up by name.
 GUARDS: dict[str, tuple[str, str]] = {
@@ -252,6 +263,8 @@ GUARDS: dict[str, tuple[str, str]] = {
     "red_fails": ("The new test fails, as it should at this point.", "The new test doesn't fail against the code as it was."),
     "red_only_tests": ("Only test files changed.", "The task changed more than its test files."),
     "still_passing": ("Every test that passed still passes.", "Tests that used to pass don't any more."),
+    "decisions": ("It does what was decided, as the orchestrator judges it.",
+                  "It doesn't do what was decided, as the orchestrator judges it."),
     "joined": ("Its work fits with the others'.", "Its work doesn't fit with the others' finished work."),
     "fixed": ("The errors it was given are gone.", "Some of the errors it was given are still there."),
     "only_its_files": ("Only the files with errors changed.", "It changed files it wasn't given."),
@@ -300,6 +313,7 @@ def run_status_phrase(run: dict[str, Any]) -> str:
 
 # ★ Every status a plan can have, in the page's order: what it's called, and its tone.
 PLAN_STATUSES = {"needs_you": ("Needs you", "warn"), "progress": ("In progress", "good"), "ready": ("Ready to merge", "good"),
+                 "unchecked": ("Not checked against main", "warn"), "conflict": ("Conflicts with main", "warn"),
                  "revise": ("Needs revision", "warn"), "pending": ("Waiting for approval", "warn"), "merged": ("Merged", "dim"),
                  "rejected": ("Rejected", "dim"), "discarded": ("Discarded", "dim")}
 PLAN_FINISHED = ("merged", "rejected", "discarded")
@@ -408,6 +422,14 @@ MERGE_TIMED_OUT = "The tests didn't finish in time, so nothing was merged. The p
 DISCARD_RUNNING = "Agents are working on this plan. Stop it first, then discard it."
 DISCARDED = "Mohamed discarded its work"
 COPIES_KEPT = "These copies belong to no plan that's still open. None of them was deleted:"
+
+
+def conflicts_with_main(files: Iterable[str]) -> str:
+    return f"This plan and main both changed the same lines in {', '.join(files)}, so it can't be merged as it is."
+
+
+def fit_unknown(why: str) -> str:
+    return f"Every task is done, but whether it fits with main couldn't be checked: {why}"
 
 
 def merge_conflicts(files: list[str]) -> str:
@@ -713,6 +735,25 @@ DOING = {
 }
 
 
+def waiting_about(who: str | None, what: str) -> str:
+    """★ What an agent that waits is waiting for, never "nothing to do"."""
+    return waiting_for(who) + (f": {one_line(what, 90).rstrip('.')}" if what else "")
+
+
+def held_task(task: str, reason: str | None) -> str:
+    return HELD_TASK.get(str(reason), "{0} didn't finish: " + STOPPED_AT.get(str(reason), "stopped")).format(task)
+
+
+def starting(task: str) -> str:
+    return f"Between steps of {task}"
+
+
+def next_task(task: str, after: list[str], going: bool) -> str:
+    if not going:
+        return f"{task} hasn't started: the plan is stopped"
+    return f"{task} waits for {' and '.join(after)}" if after else f"{task} waits for its turn"
+
+
 def waiting_for(who: str | None) -> str:
     """What an agent's card says while it waits for an answer (commit 19a)."""
     return "Waiting for " + {"mohamed": "you", "orchestrator": "the orchestrator"}.get(str(who), str(who))
@@ -761,7 +802,12 @@ def activity_line(e: dict[str, Any]) -> str:
 # The workspace (commit 17b): its top bar, its cards, its windows ---------------------------------------------
 
 CLAUDE = ("Claude", "Writes plans in the Claude app")  # every other agent is a note in agents/ (commit 18b)
-NOTHING = "Nothing to do right now"
+NOTHING = "Nothing to do right now"  # ★ only when nothing holds it up (workspace._not_working)
+CLAUDE_QUIET = "Not reading anything right now"  # what it does in its own app isn't known here
+FIX_TO_MERGE = "Its last fix waits for you to merge it"
+FIX_STOPPED = "Its fix was stopped partway. Fix goes on with it"
+HELD_TASK = {"question": "{0} has its answer. Resume the plan to go on", "checkin": "Waiting for you: {0} is at a check-in. Resume the plan to see it",
+             "daily_cap": "{0} is paused by today's cap", "interrupted": "{0} was stopped partway. Resume the plan to go on"}
 WINDOW_NOTE = {"claude": "View only: talk to it in the Claude app"}  # the orchestrator can't message Claude
 VIEW_ONLY = "View only: talk to it through the orchestrator"
 BEHIND = "The activity feed is behind: what you see here may be late"
@@ -878,6 +924,76 @@ def merge_facts(tasks: list[Any], suite: str | None, stat: str, notes: list[str]
     return out + ([f"Each file:\n{each}"] if each else [])
 
 
+# Whether what was decided was done (commit 22a, terminal.followed). ★ Always said to be the orchestrator's judgement.
+JUDGE_UNREADABLE = "the orchestrator's answer couldn't be read"
+JUDGE_SAID_NOTHING = "The orchestrator said nothing about it"
+JUDGE_NO_LINES = "The orchestrator showed no line of the change that says so"
+JUDGE_TOO_LONG = "the change is too long for the orchestrator to check"
+JUDGE_NO_CODE = "nothing in the change could be read as lines of code"
+JUDGE_TOO_MANY = "there were too many decisions to check at once"
+JUDGE_BEFORE = "it finished before Daedalus checked this"
+JUDGE_NOBODY = "the terminal has no orchestrator to check it"
+JUDGE_LATE = "the orchestrator took too long"
+ORCHESTRATOR_OUT_JUDGE = "the orchestrator has used its budget for this plan"
+
+
+def judged_turn(task: str) -> str:
+    return f"Read what {task} changed, beside what was decided"
+
+
+def _tasks_said(r: dict[str, Any]) -> str:
+    return f" ({', '.join(r['tasks'])})" if r.get("tasks") else ""
+
+
+def verdict_line(r: dict[str, Any]) -> str:
+    """One decision, and what the orchestrator thinks came of it."""
+    said = {"followed": "Followed", "not followed": "Not followed"}.get(r["verdict"], "Can't tell if it was followed")
+    why = f" {sentence(r['why'])}" if r["why"] and r["verdict"] != "followed" else ""
+    lines = "".join(f"\n    {ln}" for ln in r["lines"])
+    return f"{said}, as the orchestrator judges it{_tasks_said(r)}: “{r['text'].rstrip('.')}”.{why}" + (f" It judged by:{lines}" if lines else "")
+
+
+def verdict_short(r: dict[str, Any]) -> str:
+    said = {"followed": "Followed", "not followed": "Not followed"}.get(r["verdict"], "Can't tell if it was followed")
+    return f"{said}, as the orchestrator judges it."
+
+
+def earlier_decision(text: str) -> str:
+    return f"Decided earlier, and it applies here: {text}"
+
+
+def not_checked(n: int, why: str) -> str:
+    return f"Not checked against {plural(n, 'decision')}" + (f": {why}" if why else "")
+
+
+def decision_facts(found: dict[str, Any]) -> tuple[list[str], list[str]]:
+    """★ (what can't be left out of sight: decisions that weren't followed, or that nothing says were; the ones that were)."""
+    first = [verdict_line(r) for r in found["rows"] if r["verdict"] != "followed"]
+    if found["left"]:
+        first.append(not_checked(len(found["left"]), found["why"]) + "".join(f"\n    {one_line(t, 200)}" for t in found["left"]))
+    return first, [verdict_line(r) for r in found["rows"] if r["verdict"] == "followed"]
+
+
+def judged(got: dict[str, Any]) -> list[str]:
+    """What the check said, as a running plan prints it."""
+    return [verdict_line(r) for r in got["rows"]] + ([not_checked(len(got["left"]), got["problem"])] if got["left"] else [])
+
+
+def not_followed_guard(rows: list[dict[str, Any]]) -> str:
+    return "it doesn't do what was decided, as the orchestrator judges it: " + "; ".join(
+        f"“{one_line(r['text'], 160)}”" + (f" ({one_line(r['why'], 160).rstrip('.')})" if r["why"] else "") for r in rows)
+
+
+def sent_back(rows: list[dict[str, Any]]) -> str:
+    """What the agent reads. The verdict is another agent's words; the decision is the record's."""
+    out = []
+    for r in rows:
+        lines = "\n".join(f"    {ln}" for ln in r["lines"])
+        out.append(f"Decided: {r['text']}\nThe orchestrator's judgement: {r['why'] or 'not followed'}\nIt judged by these lines of yours:\n{lines}")
+    return "\n\n".join(out) + ("\n\nMake your work do what was decided, with a test for it if there's none. If you think it already does, "
+                               "say why in DONE. This is said once.")
+
+
 def practice_facts(where: str, log: str | None, tags: list[str], text: str) -> list[str]:
     out = [f"From {where}" + (f", {log.strip('[]')}" if log else "")]
     if tags:
@@ -989,11 +1105,16 @@ def ago(seconds: float) -> str:
     return "Active just now" if m < 1 else f"Active {plural(m, 'minute')} ago"
 
 
-LINT_LOOKING, LINT_CANT, FIX = "Lint: checking", "Lint can't run", "Fix"
+LINT_LOOKING, FIX, CHECK_NOW = "Lint: checking", "Fix", "Check now"
+# ★ Why the code wasn't checked (commit 22a): said instead of "clean", never beside it.
+NO_LINTER = "This project's daedalus.toml names no linter, so only its notes are checked"
+NOT_BUILT = "This project's environment isn't built for its uv.lock as it is now, so its code can't be checked yet"
+LOOK_FAILED = "The last look failed. The server's log says why"
+ON_SECRETS_LIST = "A file on the secrets list is never checked"
 
 
-def errors_nobodys(n: int) -> str:
-    return f"{plural(n, 'lint error')} no agent owns" if n else ""
+def not_committed(path: str) -> str:
+    return f"{path} has changes that aren't committed, so it wasn't checked"
 
 
 def more_errors(n: int) -> str:
@@ -1026,7 +1147,18 @@ def fix_unfinished(slug: str) -> str:
     return f"What it changed is kept in {slug}, and nothing was merged."
 
 
-def fix_title(agent: str, n: int) -> str:
+def fix_conflicts(files: Iterable[str]) -> str:
+    return (f"This fix and main both changed the same lines in {', '.join(files)}, so it can't be merged. Ask the orchestrator to "
+            "throw it away, then press Fix again")
+
+
+def conflict_title(plan: str) -> str:
+    return f"“{plan}” conflicts with main"
+
+
+def fix_title(agent: str, n: int, clash: bool = False) -> str:
+    if clash:
+        return f"{agent}'s fix of {plural(n, 'lint error')} conflicts with main"
     return f"Merge {agent}'s fix of {plural(n, 'lint error')} into main"
 
 
@@ -1078,11 +1210,15 @@ def not_installed(programs: tuple[str, ...], project: str) -> str:
     return f"May run {', '.join(programs)}, but {'it isn' if len(programs) == 1 else 'they aren'}'t installed in {project}"
 
 
-def lint_state(errors: int, warnings: int) -> str:
-    if not errors and not warnings:
-        return "Lint: clean"
-    return "Lint: " + ", ".join(x for x in (plural(errors, "error") if errors else "",
-                                            plural(warnings, "warning") if warnings else "") if x)
+def lint_state(errors: int, unchecked: bool, skipped: int, nobodys: bool = False) -> str:
+    """★ "Clean" only when everything was checked. ``nobodys``: the errors no agent owns, which the orchestrator shows; it says
+    nothing when there are none."""
+    what = f"{plural(errors, 'lint error')} no agent owns" if nobodys and errors else f"Lint: {plural(errors, 'error')}" if errors else ""
+    if unchecked:
+        return f"{what}, and the code wasn't checked" if what else "Lint: not checked"
+    if skipped:
+        return f"{what or 'Lint: clean'}, but {plural(skipped, 'file')} not checked"
+    return what or ("" if nobodys else "Lint: clean")
 
 
 # Choosing what Claude sees, on the graph (commit 21b) ----------------------------------------------------------
@@ -1182,6 +1318,13 @@ def working_from(files: int, refused: int = 0, claude: bool = False) -> str:
 
 def folder_label(name: str, files: int, collapsed: bool) -> str:
     return f"{name} · {files:,} files" if collapsed else name
+
+
+def question_about(request: Any) -> str:
+    """A check-in's few words, on the card of the agent that waits at it."""
+    task = request.task or "its work"
+    return {"checkin": f"how {task} should go on", "satisfied": f"whether {task} is already done",
+            "guidance": f"what to do instead in {task}"}.get(request.panel, request.heading)
 
 
 def question(panel: str, prompt: str, name: str = "The agent") -> str:

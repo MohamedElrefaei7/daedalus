@@ -1,0 +1,239 @@
+"""Commit 22a: whether a finished task did what was decided. The orchestrator judges, the server checks the lines it quotes, and what it
+says is a fact beside Merge, never a gate."""
+
+from __future__ import annotations
+
+import json
+import re
+import sqlite3
+import threading
+
+import httpx2
+import pytest
+from core_conftest import git, git_commit_all, write_note
+from parallel import writes
+from test_loop import plain, proj, turn  # noqa: F401  (proj is a fixture)
+from test_parallel import plan, show, two  # noqa: F401  (two is a fixture)
+from test_planrun import statuses
+from test_several import finish, run_it, several
+from web_helpers import action, client, tab
+
+from daedalus.app import describe, planpage, waiting
+from daedalus.core import planruns
+from daedalus.terminal import followed, ledger, planrun
+from daedalus.terminal import loop as goal_loop
+
+RAISES = "An empty list raises ValueError in src/a.py."
+PRINTS = "A = 0  # prints a message"
+OBEYS = "A = 2  # raises ValueError"
+
+
+@pytest.fixture
+def decided(two):  # noqa: F811
+    """The live check's case: he decided something while an earlier plan changed src/a.py, and a new plan changes that file again."""
+    (two.alpha / "plans/stats-v1.md").write_text(
+        "---\ntype: plan\nstatus: accepted\ntasks:\n- {id: t1, files: [src/a.py]}\n---\n# Stats\n")
+    write_note(two.alpha, "decisions/empty-list.md", "decision", f"# What happens when the list is empty\n\n## Decision\n\n{RAISES}\n",
+               related=["[[plans/stats-v1]]"])
+    write_note(two.alpha, "decisions/elsewhere.md", "decision", "# Logs\n\n## Decision\n\nLogs are JSON.\n", related=["[[storage-engine]]"])
+    write_note(two.alpha, "decisions/not-yet.md", "decision", "# Maybe\n\n## Decision\n\nMaybe.\n", status="proposed",
+               related=["[[plans/stats-v1]]"])
+    git_commit_all(two.alpha_repo)
+    return two
+
+
+def says(**by_text):
+    """A judge: a verdict for each decision, by a word in it; the lines are the change's own added ones unless given."""
+    def judge(said: str) -> str:
+        listed, change = said.split("# The change")
+        added = [ln[1:] for ln in change.splitlines() if ln.startswith("+") and not ln.startswith("+++")]
+        rows = []
+        for n, text in re.findall(r"^(\d+)\. (.*?)(?=^\d+\. |\Z)", listed.split("# The decisions")[1], re.M | re.S):
+            got = next((v for k, v in by_text.items() if k in text), None)
+            if got is not None:
+                verdict, lines = got(change) if callable(got) else got if isinstance(got, tuple) else (got, None)
+                rows.append({"n": int(n), "verdict": verdict, "lines": added[:1] if lines is None else lines, "why": "it prints a message"})
+        return "Here it is:\n" + json.dumps({"decisions": rows})
+    return judge
+
+
+def by_code(change: str):
+    return "followed" if "raises ValueError" in change.split("diff --git", 1)[1] else "not followed", None
+
+
+def run_plan(w, t1, judge, t2=None):
+    srv, fake = several(w, {"t1": t1, "t2": t2 or turn(*writes(b="B = 0"))})
+    fake.judge = judge
+    srv.app.run_plan("mathx")
+    return srv, fake, planruns.latest("alpha")
+
+
+def facts(srv) -> list[str]:
+    (item,) = [i for i in waiting.listed(srv.app.session) if i["kind"] == "merge"]
+    return item["facts"]
+
+
+# What applies ---------------------------------------------------------------------------------------------------------
+
+def test_what_applies_comes_from_the_records(decided) -> None:
+    plan(decided)
+    view, fm = followed.plan_note(plain(decided), type("R", (), {"slug": "mathx", "version": 1}))
+    got = lambda task: [a.key for a in followed.applying(plain(decided), view, None, task, fm)]  # noqa: E731
+    assert "empty-list" in got("t1") and "empty-list" not in got("t2"), "it's about src/a.py, which t2 doesn't touch"
+    assert not {"elsewhere", "not-yet"} & set(got("t1")), "nothing ties it to this plan, or it isn't accepted"
+
+
+def test_the_plans_page_names_them_before_it_runs(decided) -> None:
+    plan(decided)
+    (row,) = [d for d in planpage.detail(plain(decided), "mathx-v1")["decisions"] if "empty" in d["text"]]
+    assert RAISES.rstrip(".") in row["text"] and row["ref"] == "[[decisions/empty-list]]" and row["verdict"] == ""
+
+
+def test_the_agent_is_told_what_was_decided(decided) -> None:
+    plan(decided)
+    _srv, fake, _run = run_plan(decided, turn(*writes(a=OBEYS)), says(ValueError="followed"))
+    assert RAISES in fake.said_to("t1") and RAISES not in fake.said_to("t2")
+
+
+# The whole way --------------------------------------------------------------------------------------------------------------
+
+def test_work_that_wasnt_done_as_decided_goes_back_once_and_costs_a_try(decided) -> None:
+    plan(decided, t1={"max_iterations": 3})
+    srv, fake, run = run_plan(decided, [*turn(*writes(a=PRINTS)), *turn(*writes(a=OBEYS))], says(ValueError=by_code))
+    assert run.status == "done" and planruns.task(run.id, "t1").iterations == 2
+    assert show(decided, run, "src/a.py").strip() == OBEYS
+    again = [text for t, text in fake.asked if t == "t1"][-1]
+    assert "doesn't do what was decided" in again and PRINTS in again and RAISES in again
+    assert any(f.startswith("Followed, as the orchestrator judges it (t1)") and OBEYS in f for f in facts(srv))
+    state = goal_loop.load_state(planruns.task(run.id, "t1").run_id)
+    log = (decided.alpha / f"logs/{state['goal_slug']}-02.md").read_text()
+    assert "Why the try before this one wasn't done" in log and "as the orchestrator judges it" in log
+
+
+def test_a_decision_that_wasnt_followed_is_in_the_merge_facts_and_doesnt_block(decided) -> None:
+    """Break 22a/3 target."""
+    plan(decided, t1={"max_iterations": 4})
+    srv, fake, run = run_plan(decided, [*turn(*writes(a=PRINTS)), *turn(*writes(a=PRINTS + "."))], says(ValueError="not followed"))
+    assert run.status == "done" and planruns.task(run.id, "t1").iterations == 2, "it went back more than once"
+    (item,) = [i for i in waiting.listed(srv.app.session) if i["kind"] == "merge"]
+    first = item["facts"][0]
+    assert first.startswith("Not followed, as the orchestrator judges it (t1)") and "ValueError" in first and PRINTS in first
+    assert first in item["short"], "it's behind Show all"
+    assert [b["name"] for b in item["buttons"]] == ["wt_merge"], "it's his to decide"
+    (row,) = [d for d in planpage.detail(srv.app.session, "mathx-v1")["decisions"] if "empty" in d["text"]]
+    assert row["verdict"] == "Not followed, as the orchestrator judges it."
+    told = planrun.read_runs(srv.app.session)["decisions_as_the_orchestrator_judges"]
+    assert [(d["verdict"], d["tasks"]) for d in told if "ValueError" in d["decision"]] == [("not followed", ["t1"])]
+
+
+def test_a_quoted_line_that_isnt_in_the_change_proves_nothing(decided) -> None:
+    """Break 22a/3 target: neither "followed" nor "not followed" rests on a line the server can't find."""
+    for verdict in ("followed", "not followed"):
+        got = followed.check("t1", [followed.Applies("k", "Decided", "Decided")], DIFF, lambda _s, _u: json.dumps(
+            {"decisions": [{"n": 1, "verdict": verdict, "lines": ["raise ValueError('empty')"], "why": "it does"}]}))
+        assert (got["rows"][0]["verdict"], got["rows"][0]["lines"]) == ("can't tell", []), "it was believed"
+    plan(decided, t1={"max_iterations": 3})
+    srv, _fake, run = run_plan(decided, turn(*writes(a=PRINTS)), says(ValueError=("followed", ["raise ValueError('empty')"])))
+    assert planruns.task(run.id, "t1").iterations == 1, "a verdict with nothing behind it cost a try"
+    (mine,) = [f for f in facts(srv) if "ValueError" in f]
+    assert mine.startswith("Can't tell if it was followed, as the orchestrator judges it") and describe.JUDGE_NO_LINES in mine
+
+
+DIFF = """\
+diff --git a/src/a.py b/src/a.py
+index 1..2 100644
+--- a/src/a.py
++++ b/src/a.py
+@@ -1,2 +1,2 @@
+ import os
+-A = 1
++print("empty")
+"""
+
+
+@pytest.mark.parametrize("quoted, kept", [
+    (['print("empty")'], 1), (['+print("empty")'], 1), (["-A = 1"], 1), (['  print("empty")  ', "import os"], 2),
+    (["import os"], 0), (["+++ b/src/a.py"], 0), (["index 1..2 100644"], 0), (['print("empty")', "raise ValueError"], 0), ([], 0),
+    ("print", 0), ([1], 0), ([""], 0)])
+def test_which_quotes_count(quoted, kept) -> None:
+    """Every line is really in the change's code, and at least one was changed: context alone, or git's own lines, prove nothing."""
+    assert len(followed.really_there(quoted, followed.diff_lines(DIFF))) == kept
+
+
+# When it can't be checked ------------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("judge, why", [
+    (lambda _t: "I think it's fine.", describe.JUDGE_UNREADABLE),
+    (lambda _t: '{"decisions": "all good"}', describe.JUDGE_UNREADABLE),
+    (lambda _t: httpx2.Response(400, json={"error": {"message": "broken"}}), "broken")])
+def test_a_check_that_couldnt_run_says_how_many_decisions_nobody_checked(decided, judge, why) -> None:
+    plan(decided)
+    srv, _fake, run = run_plan(decided, turn(*writes(a=PRINTS)), judge)
+    assert run.status == "done", "finished work waits for nothing"
+    first = facts(srv)[0]
+    n = len(followed._before(srv.app.session, run, "t1"))
+    assert n and first.startswith("Not checked against") and why in first and "ValueError" in first
+
+
+def test_with_no_budget_left_it_says_so_and_calls_nobody(decided) -> None:
+    plan(decided)
+    srv, fake = several(decided, {"t1": turn(*writes(a=PRINTS)), "t2": turn(*writes(b="B = 0"))})
+    (decided.alpha_repo / "daedalus.toml").write_text((decided.alpha_repo / "daedalus.toml").read_text() + "\n[agents]\norchestrator_budget = 0.000001\n")
+    git_commit_all(decided.alpha_repo)
+    srv.app.run_plan("mathx")
+    assert planruns.latest("alpha").status == "done" and not fake.judged
+    assert describe.ORCHESTRATOR_OUT_JUDGE in facts(srv)[0]
+
+
+def test_a_change_too_long_to_read_isnt_cut_and_isnt_judged() -> None:
+    asked = []
+    got = followed.check("t1", [followed.Applies("k", "Decided", "Decided")], DIFF + "+x\n" * followed.MAX_DIFF, lambda *a: asked.append(a))
+    assert not asked and got["rows"] == [] and got["problem"] == describe.JUDGE_TOO_LONG and len(got["left"]) == 1
+
+
+def test_the_judges_tokens_are_the_orchestrators_and_not_the_tasks(decided) -> None:
+    plan(decided)
+    _srv, _fake, run = run_plan(decided, turn(*writes(a=OBEYS)), says(ValueError="followed"))
+    t1 = planruns.task(run.id, "t1").run_id
+    with sqlite3.connect(ledger.path()) as con:
+        rows = con.execute("SELECT agent, run_id FROM calls").fetchall()
+    assert {a for a, r in rows if r == f"orchestrator-{run.id}"} == {"orchestrator"} and {a for a, r in rows if r == t1} == {"backend"}
+
+
+# What comes after "not followed" ----------------------------------------------------------------------------------------------
+
+def test_a_finished_try_stands_when_the_next_ones_come_to_nothing(decided) -> None:
+    """★ The judgement never costs him finished work: the try it sent back is still what he can merge."""
+    plan(decided, t1={"max_iterations": 2})
+    srv, _fake, run = run_plan(decided, [*turn(*writes(a=PRINTS)), *turn(*writes(a="A = 1"))], says(ValueError="not followed"))
+    assert statuses(run.id)[0] == ("t1", "done", None) and run.status == "done"
+    assert show(decided, run, "src/a.py").strip() == PRINTS, "the broken try is what he'd merge"
+    assert facts(srv)[0].startswith("Not followed") and planruns.task(run.id, "t1").iterations == 2
+    assert "back to iter" in git(decided.alpha_repo, "log", "--format=%s", run.branch), "nothing was thrown away"
+
+
+def test_stop_during_the_check_goes_on_with_only_that(decided) -> None:
+    plan(decided)
+    srv, fake = several(decided, {"t1": turn(*writes(a=OBEYS)), "t2": turn(*writes(b="B = 0"))})
+    asked, go = threading.Event(), threading.Event()
+
+    def slow(said: str) -> str:
+        if OBEYS in said and not go.is_set():
+            asked.set()
+            assert go.wait(20)
+        return says(ValueError="followed")(said)
+
+    fake.judge = slow
+    with client(srv) as c, tab(c) as (ws, _):
+        run_it(ws)
+        assert asked.wait(20)
+        ws.send_json({"v": 1, "type": "cancel"})
+        assert srv.ui.cancelled.wait(20)
+        go.set()
+        finish(ws)
+        run = planruns.latest("alpha")
+        assert (planruns.task(run.id, "t1").status, planruns.task(run.id, "t1").stop_reason) == ("stopped", "interrupted")
+        assert action(ws, "resume", {"plan": "mathx"}, aid="r2")["ok"]
+    t1 = planruns.task(run.id, "t1")
+    assert (t1.status, t1.iterations) == ("done", 1), "stopping it cost a try"
+    assert any(f.startswith("Followed") for f in facts(srv))

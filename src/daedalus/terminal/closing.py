@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import fcntl
 import re
+import subprocess
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
@@ -49,10 +50,20 @@ def main_moved(session: Session, run: "PlanRun | fixes.Fix") -> int:
     return worktree.code_commits(session.active_repo, run.branch, "HEAD")
 
 
+def fits_main(session: Session, run: "PlanRun | fixes.Fix") -> tuple[tuple[str, ...], str]:
+    """★ ``(the files that conflict with main as it is now, why that couldn't be checked)``. It's asked every time a finished plan
+    is shown, so "Ready to merge" is never said about work that conflicts."""
+    repo = session.active_repo
+    try:
+        return worktree.conflicts(repo, worktree.checkout_head(repo), worktree.head_of(repo, run.branch)), ""
+    except (worktree.WorktreeError, subprocess.SubprocessError, OSError) as e:
+        return (), describe.sentence(e)
+
+
 def merge(session: Session, run: "PlanRun | fixes.Fix", runner: Any = None, say: Callable[[str], None] = lambda _t: None) -> str:
     """Merge a plan's branch into main, and return the merge's sha. ★ If main has code the branch doesn't, the full suite
     passes on the two together first, and main moves only if nobody else changed its code meanwhile. When they don't fit,
-    main stays as it is and the plan needs revision."""
+    main stays as it is: a plan whose tests fail with it needs revision, and one that conflicts stays done, and says so."""
     repo, registry = session.active_repo, session.registry
     with _one_merge() as only:
         if not only:
@@ -71,7 +82,7 @@ def _test_together(session: Session, run: "PlanRun | fixes.Fix", main: str, mine
         with worktree.trial_merge(session.active_repo, run.project, main, mine, run.wt_slug, MERGE_PREFIX) as trial:
             result = runner(replace(session, worktree=trial.path), list(FINAL_SUITE), trial.path)
     except worktree.MergeConflict as e:
-        _needs_revision(run, describe.merge_conflicts(e.files), "")
+        raise RunError(describe.merge_conflicts(e.files)) from None  # nothing about the plan itself failed
     if result.timed_out:  # nothing was learned about the plan, so it stays as it is
         raise RunError(describe.MERGE_TIMED_OUT)
     if result.exit_code != 0:

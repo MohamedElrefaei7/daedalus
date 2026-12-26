@@ -58,7 +58,7 @@ from daedalus.core.policy import PolicyError
 
 from daedalus.app import describe
 
-from . import asking, ledger, linting
+from . import asking, followed, ledger, linting
 from .agent import Agent, Events
 from .config import Config
 from .deepseek import DeepSeek, DeepSeekError
@@ -256,7 +256,7 @@ def baseline_text(b: dict) -> str:
         head = f"done_when baseline: empty ({b.get('reason')})"
     else:
         head = (f"done_when baseline: {_counts_text(b['counts'])}, " if b.get("counts") else "done_when baseline: ") \
-            + f"exit {b.get('exit_code')}"
+            + describe.check_ran(b.get("exit_code"), b.get("reason"))
     if b.get("dropped"):
         head += f" (not yet there, so left out: {', '.join(b['dropped'])})"
     if "suite_node_ids" in b:
@@ -390,6 +390,9 @@ class Loop:
         self.check_red: Callable[[dict], tuple[list[goals.Guard], bool, Any]] | None = None
         # A finished plan task joins the plan's branch (commit 18c): None once it has, or why not. /run sets it.
         self.join: Callable[[dict], NotJoined | None] | None = None
+        # What was decided that this task has to follow, and whether its finished change does (commit 22a, terminal.followed).
+        self.decided: Callable[[dict], list[followed.Applies]] | None = None
+        self.judge: Callable[[dict], dict[str, Any]] | None = None
         # Puts an agent's question to Mohamed and makes his answer a decision (commit 19a): whether he answered. /run
         # sets it for a front end that can ask while the others go on; else the run pauses and /answer has it.
         self.orchestrate: Callable[[messages.Message], messages.Message] | None = None  # commit 19b
@@ -569,8 +572,10 @@ class Loop:
             return self.finish(state, reason)
         state["joining"] = reason
         save(state)
-        self.ui.say(f"  joining {state['branch']} to the plan's branch …", "dim")
         try:
+            if reason == "done" and self._sent_back(state, last):
+                return None
+            self.ui.say(f"  joining {state['branch']} to the plan's branch …", "dim")
             problem = self.join(state)
         except KeyboardInterrupt:
             self.stopped = True
@@ -583,6 +588,7 @@ class Loop:
         if problem is None:
             state["joined"] = True
             return self.finish(state, reason)
+        state.pop("kept", None)  # that work alone isn't enough any more
         last.update(done=False, satisfied=False, join_failed=problem.why, verdict=problem.why)
         if not problem.retry:
             return self.finish(state, "integration")
@@ -591,6 +597,44 @@ class Loop:
         save(state)
         self.ui.say(f"  not joined: {problem.why}", "yellow")
         return self.finish(state, "max_iterations") if len(state["iterations"]) >= state["limit_iterations"] else None
+
+    def _sent_back(self, state: dict, last: dict) -> bool:
+        """★ Whether the finished work does what was decided (commit 22a). Work that doesn't goes back to the agent once, and that
+        costs a try. The verdict is kept beside the commit it's about, and it never stops the work from being merged: if the next
+        tries come to nothing, this one stands (``_keep``)."""
+        if self.judge is None:
+            return False
+        head = _git(state["wt_path"], "rev-parse", "HEAD").strip()
+        got = state.get("followed")
+        if got is None or got.get("at") != head:
+            got = state["followed"] = {**self.judge(state), "at": head}
+            save(state)
+            for line in describe.judged(got):
+                self.ui.say(f"  {line}", "dim")
+        wrong = followed.broken(got)
+        if not wrong or state.get("sent_back") or len(state["iterations"]) >= state["limit_iterations"] \
+                or ledger.spent(run_id=state["run_id"]) >= state["limit_budget"]:
+            return False
+        why = describe.not_followed_guard(wrong)
+        state.update(sent_back=True, kept={"at": head, "n": last["n"], "followed": got}, not_followed=wrong, joining=None)
+        last.update(done=False, not_followed=why, verdict=why)
+        save(state)
+        self.ui.say(f"  not done: {why}", "yellow")
+        return True
+
+    def keep(self, state: dict, reason: str) -> dict:
+        """★ The try after "not followed" came to nothing, so the finished one stands, with what was found about it: the files go
+        back to that commit in a new one, and its work joins the plan's."""
+        kept = state.pop("kept")
+        s, last = self.run_session(state), next(i for i in state["iterations"] if i["n"] == kept["n"])
+        _git(state["wt_path"], "read-tree", "-u", "--reset", kept["at"])
+        if worktree.uncommitted(s):
+            worktree.commit(s, f"back to iter {last['nn']:02d}: nothing after it was finished")
+        last.update(done=True, verdict=f"done, but {last['not_followed']}")
+        state["followed"] = {**kept["followed"], "at": _git(state["wt_path"], "rev-parse", "HEAD").strip()}
+        state["stands"] = kept["n"]
+        self.ui.say(f"  iteration {kept['n']} was finished, so it stands; what it doesn't follow is said where you merge it", "yellow")
+        return self.settle(state, last, "done") or self.finish(state, reason)
 
     @_as_agent
     def continue_run(self, state: dict, guidance: str | None = None) -> dict:
@@ -776,6 +820,11 @@ class Loop:
             parts.append(_section("Your last try passed on its own, but not together with the others' work", (
                 f"{state['join_failed']}. The other agents' finished work is now merged into your worktree: make the "
                 "check pass there, changing only your own files.")))
+        if self.decided is not None and (told := self.decided(state)):
+            parts.append(_section("What was decided that applies to this task (follow it; it isn't yours to change)",
+                                  "\n\n".join(f"- {d.full}" for d in told)))
+        if state.get("not_followed"):
+            parts.append(_section("Your last try passed its checks, but doesn't do what was decided", describe.sent_back(state["not_followed"])))
         if state.get("redirect"):
             parts.append(_section("Mohamed's redirect", state["redirect"]))
         return "\n\n".join(parts)
@@ -818,7 +867,7 @@ class Loop:
                 self._answered(state)
             inbox = messages.unread(s.active, role.slug, state.get("plan_run"))
             text = self.message(state, n, inbox)
-            state["redirect"] = state["join_failed"] = None
+            state["redirect"] = state["join_failed"] = state["not_followed"] = None
             save(state)
             turn = agent.turn(text, self.ui.events)
             messages.mark_read(m.id for m in inbox)
@@ -940,6 +989,8 @@ class Loop:
         guards, passed, result = self.check_red(state)
         if (linted := self._lint_guard(state)) is not None:
             guards = [*guards, linted]
+        why = result if isinstance(result, str) else None  # its command didn't run: said, never shown as an exit code
+        result = None if why else result
         out = "" if result is None else result.stdout_tail + (
             ("\n" + result.stderr_tail) if result.stderr_tail.strip() else "")
         state["last_output"] = out[-MESSAGE_TAIL_CHARS:]
@@ -948,7 +999,7 @@ class Loop:
         if record["satisfied"]:
             record["claim"] = "the new test passes with no change to the code"
         counts = goals.parse_pytest(out)
-        record.update(exit_code=None if result is None else result.exit_code, counts=counts.__dict__ if counts else None,
+        record.update(exit_code=None if result is None else result.exit_code, not_run=why, counts=counts.__dict__ if counts else None,
                       guards=[g.__dict__ for g in guards], done=not failed,
                       verdict=("the errors are gone" if state["goal"] == "fix" else "the test fails, for the right reason") if not failed else "; and ".join(failed),
                       timed_out=bool(result and result.timed_out), output_tail=_tail_lines(out, LOG_TAIL_LINES),
@@ -1033,12 +1084,14 @@ class Loop:
         if r.get("after_join_failed"):
             lines += ["", "## Why the try before this one wasn't done", "",
                       f"It passed, but its work couldn't join the plan's branch: {r['after_join_failed']}"]
+        if (before := next((i for i in state["iterations"] if i["n"] == r["n"] - 1), {})).get("not_followed"):
+            lines += ["", "## Why the try before this one wasn't done", "", f"It passed its checks, but {before['not_followed']}"]
         asked = messages.asked_in_try(state["run_id"], r["n"])
         if asked:
             lines += ["", "## Questions it asked", "", *(f"- {_one_line(answer_text(m), 600)}" for m in asked)]
         b = state["baseline"]
         lines += ["", "## Check", "",
-                  f"`{' '.join(state['argv'])}` → exit {r['exit_code']}" + (" (timed out)" if r.get("timed_out") else "")
+                  f"`{' '.join(state['argv'])}` → {describe.check_ran(r['exit_code'], r.get('not_run'), bool(r.get('timed_out')))}"
                   + (f" · {_counts_text(r['counts'])} (at the start: "
                      + ("the done_when baseline is empty" if b.get("empty") else _counts_text(b["counts"])) + ")"
                      if b["counts"] is not None or r["counts"] else ""),
@@ -1055,7 +1108,8 @@ class Loop:
     def _say_iteration(self, r: dict) -> None:
         held = " ".join(("✓" if g["held"] else "✗") + g["name"] for g in r["guards"])
         style = "green" if r["done"] else "yellow"
-        self.ui.say(f"  check: exit {r['exit_code']} · {_counts_text(r['counts'])} · {held}", style)
+        self.ui.say(f"  check: {describe.check_ran(r['exit_code'], r.get('not_run'))}"
+                    + (f" · {_counts_text(r['counts'])}" if r["exit_code"] is not None else "") + f" · {held}", style)
         self.ui.say(f"  {'done' if r['done'] else 'not done'}: {r.get('verdict', '')}", style)
         self.ui.say(f"  logged iteration {r['nn']:02d}" + (f", committed {r['commit'][:7]}" if r["commit"] else
                                                           ", nothing to commit"), "dim")
@@ -1131,8 +1185,10 @@ class Loop:
     # The end ----------------------------------------------------------------------------
 
     def finish(self, state: dict, reason: str) -> dict:
+        if reason in ("max_iterations", "budget_usd") and state.get("kept"):
+            return self.keep(state, reason)
         state["status"], state["pause"], state["stop_reason"] = "stopped", None, reason
-        last = state["iterations"][-1] if state["iterations"] else None
+        last = next((i for i in state["iterations"] if i["n"] == state.get("stands")), state["iterations"][-1]) if state["iterations"] else None
         state["done"] = bool(last and last["done"]) and reason == "done"
         if state.get("asking") and reason != DAILY_CAP:
             messages.close_run(state["run_id"])  # it won't go on, so nobody waits for the answer
@@ -1153,7 +1209,7 @@ class Loop:
                  f"  iterations: {len(its)} of {state['limit_iterations']} · {_spend_text(state)}",
                  f"  {baseline_text(b)}"]
         if last is not None:
-            lines.append(f"  last check: `{' '.join(state['argv'])}` exit {last['exit_code']}"
+            lines.append(f"  last check: `{' '.join(state['argv'])}` {describe.check_ran(last['exit_code'], last.get('not_run'))}"
                          + (f", {_counts_text(last['counts'])}" if last["counts"] else ""))
             lines += [f"    {'✓' if g['held'] else '✗'} {g['name']}: {g['detail']}" for g in last["guards"]]
         else:

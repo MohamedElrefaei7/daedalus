@@ -1078,8 +1078,19 @@ Mohamed asked Claude Code to do Part E itself on scratch2, and said beforehand w
 - **Asking lines** go tip to tip with an arrow at each end. A `tell` gets a brief arrow back too.
 - **A bug found and fixed, older than this commit:** `waiting.sync` read every run first and judged merge items by that old copy, so an item another thread added in between was settled as "gone" for good, and the plan never showed as ready to merge. It reads the run again before settling.
 
+### 2026-12-25 — Commit 22a: the page never says something it doesn't know
+
+- **Lint has three answers**: clean, N errors, or not checked, with why. "Check now" is `/lint --code`, which builds the environment and looks. A project with no linter says "not checked" too, and uncommitted or secrets-list files are counted as not checked.
+- **"Ready to merge" is a trial merge in memory** (`git merge-tree`), kept per pair of commits, and looked at again when `main` moves. A plan that conflicts stays `done` and says "Conflicts with main"; before, only pressing Merge told, and it then became `needs_revision`. A fix that conflicts has no Merge button either.
+- **Finished work is checked against what was decided** (`terminal/followed.py`). The live check's case is a test: a decision made for an earlier plan about the same file applies to the next one, the agent is told it, and "not followed" is the first fact beside Merge.
+- **A finished try stands** when the one after "not followed" comes to nothing: its files come back in a new commit, so the orchestrator's judgement can't cost him work.
+- **Agents that wait say what for**, and Claude's idle card says "Not reading anything right now".
+- **Fix isn't offered** while the last one waits to be merged. A command that didn't run is never "exit None".
+- **Claude is told** Mohamed approves on the plan's page, and adds files on the graph.
+
 ## Key decisions
 
+- ★ **"Clean", "ready", "done" and "nothing to do" are said only when they were checked** (commit 22a). Whether a decision was followed is the orchestrator's judgement, labelled as one: it costs an agent one try at most and never blocks a merge.
 - ★ **Agents write working notes without a click; what decides, accepts or merges stays Mohamed's** (commit 19c). A free write takes every step an approved one does, is marked unchecked, and can be undone.
 - ★ **The orchestrator answers only from what's accepted, and a question reaches Mohamed whatever happens to it** (commit 19b).
 - ★ **Agents' work meets on the plan's branch, checked together, one at a time; only Mohamed's click takes it to main** (commit 18c).
@@ -1260,7 +1271,7 @@ Mohamed asked Claude Code to do Part E itself on scratch2, and said beforehand w
 
 The overhaul (commit 17.0; direction in CLAUDE.md, "Where Daedalus is going"), in this order:
 
-1. **22: a fix-up commit.** No new features: it fixes what commit 21's live check and trials found, and what Mohamed doesn't like.
+1. **22: a fix-up commit** (22.0 and 22a are in; what's left below is 22b to 22f). No new features: it fixes what commit 21's live check and trials found, and what Mohamed doesn't like.
 
    **From Mohamed:**
    - One cap, per day, at $1, on his clock: it resets at local midnight. No session cap. When it stops a run, one item in Decisions says so, and only he can raise it.
@@ -1273,19 +1284,13 @@ The overhaul (commit 17.0; direction in CLAUDE.md, "Where Daedalus is going"), i
    - Lines curve around agents, the orchestrator is bigger, and hovering one agent quiets the rest. Agents stay in place: he tried ones that move and didn't like how it looked.
 
    **From the live check of commit 21**, worst first:
-   - The page says "Lint: clean" when the code was never looked at: `errors.code` returns no errors and no problem while the environment for the current `uv.lock` isn't built. After ruff was added to scratch2, two real errors were hidden this way.
-   - An accepted decision can be only partly followed, and nothing says so. The stats answer said to raise `ValueError`; Backend printed the message itself, though the orchestrator had told it. The orchestrator saw it only when asked, and its merge summary didn't mention it.
    - After a merge in Decisions, the next card's Merge button lands where the last one was, so a second click could merge another plan.
-   - A plan that conflicts with `main` still says "Ready to merge"; only pressing Merge tells. Then the page offers only a revised plan or Discard, even when keeping both sides is all it takes.
+   - A plan that conflicts with `main` only offers a revised plan or Discard, even when keeping both sides is all it takes.
    - While choosing files, the names overlap and can't be read, already with about 60 files in a window 880 px wide. The reason shown on hover is drawn over other names.
    - The message box is a few words wide at that size, and Ask's quote pushes what he types out of view.
    - After he answers a question for a stopped plan, nothing in Decisions says he has to press Resume on the plan's page.
    - The orchestrator's suggested answers can be placeholders ("exit 1, stderr with your own wording (give it)"), and pressing one would make it the decision.
    - A decision made from an answer is titled and named after the cut-off question (`plan-stats-cli-subcommand-v1-task-t1-open-question-not`), says "Rejected options: (none)" though there were options, and has an empty Consequences section, which lint then warns about.
-   - An agent waiting for Mohamed says "Nothing to do right now" on its card and when hovered.
-   - Fix is still offered on an agent whose last fix is waiting to be merged.
-   - `submit_plan` tells Claude that Mohamed approves "in the terminal"; he uses the page.
-   - A fix's log says "`ruff check` → exit None".
 
    **From the trials of commit 21:**
    - `pytest -q` with no `testpaths` always fails, because pytest walks into `vault/`, which the sandbox denies. So no plan can finish in such a project.

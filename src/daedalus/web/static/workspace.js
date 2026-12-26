@@ -263,7 +263,12 @@ function showAgents(m) {
   if (was !== agents.map((a) => a.slug).join()) {
     agentCards.clear();
     $("cards").replaceChildren(...agents.map((a) => {
-      const card = createAgentCard(document, { open: () => openWindow(a.slug), fix: () => can().actions && act("fix", { agent: a.slug }) });
+      const card = createAgentCard(document, { open: () => openWindow(a.slug), fix: () => can().actions && act("fix", { agent: a.slug }),
+        check: () => fixing.set(act("check_lint", {}), a.slug),
+        openItem: (id) => {
+          openWindow(ORCHESTRATOR);
+          decisions.open(id);
+        } });
       card.setEnabled(can().actions);
       agentCards.set(a.slug, card);
       return card.box;
@@ -620,13 +625,14 @@ const handlers = {
   error: (m) => {
     if (adding) adding.said.textContent = m.message;
     adding = null;
+    for (const c of agentCards.values()) c.free(); // nothing it asked for was started
     aside(m.message);
   },
   action_done: (m) => {
     if (adding && adding.id === m.id) adding.said.textContent = textOf(m.html);
     else if (chooser.done(m, textOf(m.html))) return;
     else if (fixing.has(m.id)) {
-      if (!m.ok) agentCards.get(fixing.get(m.id))?.say(textOf(m.html));
+      agentCards.get(fixing.get(m.id))?.say(m.ok ? "" : textOf(m.html));
       fixing.delete(m.id);
     } else if (m.id === "checked") {
       if (m.ok) openNote.again();

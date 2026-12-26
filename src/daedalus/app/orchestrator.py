@@ -30,9 +30,10 @@ from daedalus.core import activity, gate, items, messages, planruns, plans, tool
 from daedalus.core import items as store
 from daedalus.core.messages import ORCHESTRATOR, Message, MessageError
 from daedalus.sandbox.config import orchestrator_budget
+from daedalus.terminal import followed
 from daedalus.terminal.agent import PARAMETERS, SOURCE, Agent, Events, ToolOutcome, cap_result
 from daedalus.terminal.ledger import CapExceeded
-from daedalus.terminal.meter import Interrupted
+from daedalus.terminal.meter import Interrupted, metered_call
 
 from . import describe
 
@@ -359,6 +360,35 @@ class Orchestrator:
             if why:
                 self._pass_on(e, why)
         self.app.event_notes.append(describe.event_record([e.text for e in batch], self.did, why))
+
+    def judge(self, run_id: str, task: str, system: str, user: str) -> str:
+        """One call with no tools, on its own budget for the plan: does a finished change follow what was decided (commit 22a)?
+        ★ It only says what it thinks: it can't act, and what it says changes no check. It waits its turn like any event turn."""
+        if run_id in self.spent:
+            raise followed.NotChecked(describe.ORCHESTRATOR_OUT_JUDGE)
+        app = self.app
+        with self.lane.turn(mohamed=False), activity.acting(ORCHESTRATOR, app.session), \
+                activity.action(app.session, "event_turn") as span:
+            view = _Timed(app.ui.stream("orchestrator"), self.stopped, time.monotonic() + TURN_S)
+            try:
+                view.call_start()
+                reply, reading = metered_call(app.ds, app.agent.meter, app.cfg, app.session_id,
+                                              [{"role": "system", "content": system}, {"role": "user", "content": user}], None,
+                                              on_reading=view.reading, on_delta=view.delta, run_id=f"orchestrator-{run_id}",
+                                              run_cap=orchestrator_budget(app.session.active_repo))
+                view.call_done(reply, reading)
+                span.say("agent", describe.judged_turn(task))
+                return reply.content
+            except CapExceeded as e:
+                if e.cap == "goal":
+                    self.spent.add(run_id)
+                raise followed.NotChecked(describe.ORCHESTRATOR_OUT_JUDGE if e.cap == "goal" else str(e)) from None
+            except (KeyboardInterrupt, Interrupted) as e:
+                if self.stopped() and not isinstance(getattr(e, "cause", e), _TooLong):
+                    raise KeyboardInterrupt from None
+                raise followed.NotChecked(describe.JUDGE_LATE) from None
+            finally:
+                view.end()
 
     def _prompts(self) -> dict[str, Any]:
         """The check-ins open now, which are in his list too."""

@@ -777,16 +777,38 @@ def completions(app: App, text: str, registry: dict[str, Command] | None = None)
 
 # Lint (commit 15) ---------------------------------------------------------------------------------------------
 
+def _lint_code(app: App) -> None:
+    from daedalus.sandbox import exec as sandbox_exec
+    from daedalus.sandbox import runner
+
+    from . import describe, errors
+
+    found = errors.check_now(app.session, app.runner or runner.run, sandbox_exec.spawn)
+    here = [e for errs in (*found.agents.values(), found.nobody) for e in errs if e.vault is None]
+    for e in here:
+        app.say(e.text, soft_wrap=True)  # not red: finding errors is what it's for, and it worked
+    skipped = [s for each in found.skipped.values() for s in each]
+    if found.problem:
+        raise ValueError(describe.sentence(found.problem))
+    app.say(describe.lint_state(len(here), False, len(skipped)), "" if here else "green")
+    for s in dict.fromkeys(skipped):
+        app.say(f"{s}.", "yellow", soft_wrap=True)
+
+
 @command("/lint")
 def lint_(app: App, a: Args) -> None:
-    """/lint [project] [--all]: lint the vaults and their code links. It only reads; fixes are yours, in Obsidian."""
+    """/lint [project] [--all]: lint the vaults and their code links. It only reads; fixes are yours, in Obsidian.
+    /lint --code (commit 22a, the cards' "Check now"): the project's own linter on its code, building its environment first if
+    it isn't there."""
     from daedalus.core import lint
 
     words = a.words
+    if words == ["--code"]:
+        return _lint_code(app)
     everything = "--all" in words
     rest = [w for w in words if w != "--all"]
     if len(rest) > 1 or any(w.startswith("-") for w in rest):
-        raise ValueError("usage: /lint [project] [--all]")
+        raise ValueError("usage: /lint [project] [--all], or /lint --code")
     project = rest[0] if rest else app.session.active
     if project not in app.session.registry.projects:
         raise ValueError(f"no project {project!r} in the registry")
