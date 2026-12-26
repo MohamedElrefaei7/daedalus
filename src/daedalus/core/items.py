@@ -9,6 +9,7 @@ answer one, or hide a question that's in one.
 from __future__ import annotations
 
 import json
+import re
 from contextlib import closing
 from dataclasses import dataclass
 from typing import Any, Iterable
@@ -19,6 +20,7 @@ from .messages import OPEN, PASSED, WAITING, Message, MessageError
 DECISION, PRACTICE, MERGE, CHECKIN, LINT, CAP = queue.ITEM_KINDS
 MAX_SUMMARY = 400
 MAX_OPTIONS = 4
+MAX_TITLE = 70
 MAX_BRIEF = 1_200
 
 
@@ -39,6 +41,7 @@ class Item:
     suggested_at: str | None
     created_at: str
     updated_at: str
+    title: str | None = None  # of the decision his answer becomes
 
     @property
     def open(self) -> bool:
@@ -109,20 +112,60 @@ def hand_over(m: Message, why: str | None = None) -> Message:
     return messages.get(m.id)
 
 
+_QUOTED = re.compile(r"`[^`]*`|\"[^\"]*\"|“[^”]*”|(?<!\w)'[^']*'(?!\w)")
+_BLANK = re.compile(r"<[a-z][^<>]*\s[^<>]*>|<(?:message|text|value|name|number|code|wording|reason|path|x|n)>"
+                    r"|\[(?:your|the|a|an|insert|some|message|text|value|name|number)\b[^\]]*\]|_{3,}|\b(?:TBD|TODO|XXX|FIXME)\b"
+                    r"|\bto be (?:decided|determined|confirmed|agreed)\b|\bfill (?:this |it )?in\b", re.I)
+_TO_HIM = re.compile(r"\b(?:you|your|yours|yourself|mohamed)\b|\b(?:give|tell|say|specify|state|write|name|describe|provide|supply|enter|pick|choose)\s+"
+                     r"(?:it\s*(?:[).,;]|$)|me\b|us\b|(?:which|what|one|the (?:exact|wording|text|message|value|number|name)|a (?:different|custom|better))\b)"
+                     r"|\b(?:something|anything|someone) else\b|^\W*(?:other|another (?:answer|way|option)|none of (?:these|the above)|custom|it depends|specify|decide|fill)\b"
+                     r"|\b(?:custom|own|different) (?:wording|text|message|answer)\b", re.I)
+
+
+def unfinished(option: str) -> str:
+    """★ Why a suggested answer can't be saved word for word as his decision, or "" (commit 22b): it leaves a blank, tells him to
+    write something, or asks. What's quoted (a message the code prints) may say anything but a blank."""
+    bare = _QUOTED.sub(" ", option)
+    if (m := _BLANK.search(option)) or (m := re.search(r"\.\.\.|…|(?<!\S)\[[a-z][a-z _-]*\](?!\w)", bare)):
+        return f"it leaves a blank ({m.group(0)!r})"
+    if "?" in bare:
+        return "it asks a question"
+    if m := _TO_HIM.search(bare):
+        return f"it tells him to do something ({m.group(0).strip()!r})"
+    return ""
+
+
+def titled(title: Any) -> str:
+    """The decision's name, as the orchestrator writes it."""
+    text = " ".join(messages._text(title, "the title", 400).split()).rstrip(".")
+    if len(text) > MAX_TITLE:
+        raise MessageError(f"the title is {len(text)} characters; keep it under {MAX_TITLE}, so it can name a file")
+    if why := unfinished(text):
+        raise MessageError(f"the title names the decision, so it can't be {text!r}: {why}")
+    if not re.search(r"[a-z0-9]", text, re.I):
+        raise MessageError("the title needs words")
+    return text
+
+
 def _worded(summary: Any, options: Any) -> tuple[str, list[str]]:
     text = messages._text(summary, "the summary", MAX_SUMMARY)
     if not isinstance(options or [], list) or not all(isinstance(o, str) and o.strip() for o in options or []):
         raise MessageError("options is a list of answers he could give")
     if len(options or []) > MAX_OPTIONS:
         raise MessageError(f"at most {MAX_OPTIONS} options")
-    return text, [messages._text(o, "an option", 200) for o in options or []]
+    opts = [messages._text(o, "an option", 200) for o in options or []]
+    if wrong := [f"{o!r}: {why}" for o in opts if (why := unfinished(o))]:
+        raise MessageError("an option is saved word for word as his decision, so each has to be a whole answer. " + "; ".join(wrong)
+                           + ". Rewrite it, or leave it out: he has a field for his own answer")
+    return text, opts
 
 
 def escalate(project: str, questions: list[str], summary: str, options: list[str] | None = None,
-             item: str | None = None) -> Item:
+             item: str | None = None, title: str | None = None) -> Item:
     """The orchestrator puts questions to Mohamed as one item: new ones, ones he already has, or both. ★ Every question
-    stays in its item's facts, whatever the summary says."""
+    stays in its item's facts, whatever the summary says. ``title``: what the decision will be called."""
     text, opts = _worded(summary, options)
+    called = titled(title) if title is not None else None
     if not isinstance(questions, list) or not questions:
         raise MessageError("questions names at least one question's id")
 
@@ -143,8 +186,8 @@ def escalate(project: str, questions: list[str], summary: str, options: list[str
         for m in found:
             con.execute("UPDATE messages SET status = ?, item = ?, updated_at = ? WHERE id = ?",
                         (WAITING, into, activity.now(), m.id))
-        con.execute("UPDATE items SET summary = ?, options = ?, updated_at = ? WHERE id = ?",
-                    (text, json.dumps(opts), activity.now(), into))
+        con.execute("UPDATE items SET summary = ?, options = ?, title = COALESCE(?, title), updated_at = ? WHERE id = ?",
+                    (text, json.dumps(opts), called, activity.now(), into))
         # An item whose every question moved into this one. ★ The questions are all still here.
         con.execute("UPDATE items SET status = 'gone' WHERE project = ? AND status = 'open' AND kind = 'decision' AND "
                     "NOT EXISTS (SELECT 1 FROM messages WHERE item = items.id)", (project,))

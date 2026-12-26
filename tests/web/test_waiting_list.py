@@ -101,7 +101,7 @@ def test_the_list_keeps_every_item_and_every_question(two) -> None:  # noqa: F81
     """Break 7 target."""
     srv, _ = several(two, {})
     first, second = (open_question(two, t, asker=a) for t, a in (("Print 0?", "backend"), ("What exit code?", "tests")))
-    out = tool(srv, "escalate", questions=[first.id, second.id], summary="One thing about the empty list.")
+    out = tool(srv, "escalate", questions=[first.id, second.id], title="What an empty list does", summary="One thing about the empty list.")
     assert out.ok, out.text
     other = items.hand_over(open_question(two, "Which database?"))
     assert tool(srv, "order", items=[other.item]).ok
@@ -163,7 +163,7 @@ def test_claude_suggests_and_mohamed_decides(two) -> None:  # noqa: F811
         assert item["claude"] == "Exit 1,\nand say why."
         (use,) = item["buttons"]
         assert action(ws, use["name"], use["args"], aid="a2")["ok"]
-    assert messages.get(m.id).answer == "Exit 1, and say why." and len(decided()) == len(before) + 1
+    assert messages.get(m.id).answer == "Exit 1,\nand say why." and len(decided()) == len(before) + 1
 
 
 # Merges ----------------------------------------------------------------------------------------------------------------

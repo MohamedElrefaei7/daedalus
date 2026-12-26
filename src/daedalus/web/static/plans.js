@@ -230,7 +230,7 @@ export function createPlans({ doc, box, api, act, stop, go, openNote, openPlan, 
     if (run) {
       out.push(row(press(run.label, "btn go", () => can.actions && !run.blocked, run.name, () => run.args), el(doc, "span", run.blocked ? "warn" : "dim", run.blocked || run.note)));
     }
-    if (merge) out.push(row(press(words.merge, "btn go", () => can.actions, "wt_merge", () => ({ slug: merge.slug })), el(doc, "span", "dim", merge.note)));
+    if (merge) out.push(row(press(merge.label, "btn go", () => can.actions, "wt_merge", () => ({ slug: merge.slug })), el(doc, "span", "dim", merge.note)));
     if (note) out.push(el(doc, "p", "dim", note));
     if (discard) {
       out.push(fold("discard", "discard", [words.discard], () => {

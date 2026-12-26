@@ -43,7 +43,7 @@ from .errors import (  # re-exported: callers import these from daedalus.core.qu
 
 STATE_ROOT = Path("~/.local/state/daedalus").expanduser()
 MAX_CONTENT_BYTES = 256 * 1024
-SCHEMA_VERSION = 16
+SCHEMA_VERSION = 17
 
 KINDS = ("create", "edit")
 STATUSES = ("pending", "applying", "applied", "rejected", "stale", "failed", "superseded")
@@ -266,6 +266,8 @@ _CHECK_TABLES = (
     )""",
     "CREATE INDEX note_checks_by_note ON note_checks (project, rel_path)",
 )
+# v17 (commit 22b): what a decision will be called, in the orchestrator's words.
+_ITEM_TITLES = ("ALTER TABLE items ADD COLUMN title TEXT",)
 # v13 (commit 19): messages between agents.
 _MESSAGE_TABLES = (
     """CREATE TABLE items (
@@ -506,6 +508,9 @@ def _ensure_schema(con: sqlite3.Connection) -> None:
                 con.execute(ddl)
         if version < 14:  # a table added, nothing rebuilt
             for ddl in _CHECK_TABLES:
+                con.execute(ddl)
+        if version < 17:  # a column added, nothing rebuilt
+            for ddl in _ITEM_TITLES:
                 con.execute(ddl)
         for ddl in _INDEXES:
             con.execute(ddl)

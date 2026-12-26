@@ -100,7 +100,7 @@ UI_TOOLS = {
     "order": ({"items": [ITEM]}, ("state", None, None)),
     "act": ({"command": "lint", "args": {}}, ("state", "command", "lint")),
     "answer": ({"question": ASKED, "text": "SQLite", "basis": "[[storage-engine]]"}, ("answer", "agent", "backend")),
-    "escalate": ({"questions": [ASKED], "summary": "Which?"}, ("ask", "agent", "mohamed")),
+    "escalate": ({"questions": [ASKED], "title": "Which database", "summary": "Which?"}, ("ask", "agent", "mohamed")),
     "save_for_claude": ({"question": ASKED, "why": "it planned this"}, ("ask", "agent", "claude")),
     "tell": ({"role": "tests", "text": "It's add()."}, ("ask", "agent", "tests")),
     "read_messages": ({}, ("read", None, None)),

@@ -568,12 +568,21 @@ def v13(state_root, monkeypatch):
     return queue.queue_path()
 
 
+V13_ITEM = "id, project, kind, plan_run, task, ref, summary, options, position, status, claude_why, suggestion, suggested_at, created_at, updated_at"
+
+
 def _messages(path):
     con = sqlite3.connect(path)
     try:
-        return [con.execute(f"SELECT * FROM {t}").fetchall() for t in ("items", "briefs", "messages", "note_writes")]
+        return [con.execute(f"SELECT {V13_ITEM if t == 'items' else '*'} FROM {t}").fetchall()
+                for t in ("items", "briefs", "messages", "note_writes")]
     finally:
         con.close()
+
+
+def _but_titles(ddl):
+    """v17 (commit 22b) adds one column to items, and nothing else to any table."""
+    return {k: v.replace(", title TEXT)", ")") if k == "items" else v for k, v in ddl.items()}
 
 
 def test_v13_to_v14_adds_the_checks_and_keeps_every_row(v13) -> None:
@@ -583,7 +592,7 @@ def test_v13_to_v14_adds_the_checks_and_keeps_every_row(v13) -> None:
     with queue.connect() as con:
         assert con.execute("PRAGMA foreign_key_check").fetchall() == []
         assert con.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
-    after = all_table_sql(v13)
+    after = _but_titles(all_table_sql(v13))
     assert {k: v for k, v in after.items() if k in ddl} == ddl and set(after) - set(ddl) == V14_OBJECTS
     assert (_plan_rows(v13), _context_rows(v13), _picks(v13), _messages(v13)) == rows
     assert dump(v13) == {**before, "user_version": queue.SCHEMA_VERSION}
@@ -632,7 +641,7 @@ def test_v14_to_v15_adds_the_lint_item_and_changes_no_table(v14) -> None:
     with queue.connect() as con:
         assert con.execute("PRAGMA foreign_key_check").fetchall() == []
         assert con.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
-    assert all_table_sql(v14) == ddl and _kinds(v14) == (kinds | {"lint", "cap"}, checks)
+    assert _but_titles(all_table_sql(v14)) == ddl and _kinds(v14) == (kinds | {"lint", "cap"}, checks)
     assert (_plan_rows(v14), _context_rows(v14), _picks(v14), _messages(v14)) == rows
     assert dump(v14) == {**before, "user_version": queue.SCHEMA_VERSION}
 
@@ -667,6 +676,47 @@ def test_v15_to_v16_adds_the_cap_item_and_changes_no_table(state_root, monkeypat
     with queue.connect() as con:
         assert con.execute("PRAGMA foreign_key_check").fetchall() == []
         assert con.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
-    assert all_table_sql(v15) == ddl and _kinds(v15)[0] == kinds | {"cap"}
+    assert _but_titles(all_table_sql(v15)) == ddl and _kinds(v15)[0] == kinds | {"cap"}
     assert (_plan_rows(v15), _context_rows(v15), _picks(v15), _messages(v15)) == rows
     assert dump(v15) == {**before, "user_version": queue.SCHEMA_VERSION}
+
+
+# v16 → v17 (commit 22b): what a decision will be called. One column, nothing rebuilt. ---------------------------------
+
+@pytest.fixture
+def v16(state_root, monkeypatch):
+    monkeypatch.setattr(queue, "_reconciling", True)
+    build_queue(queue.queue_path(), 16, proposals=sample_proposals((*V3_STATUSES, "superseded")), extra_sql=(
+        "INSERT INTO items VALUES ('i9', 'alpha', 'cap', 'cap', NULL, NULL, 'x', '[]', 1, 'open', NULL, NULL, NULL, 'x', 'x')",))
+    return queue.queue_path()
+
+
+def test_v16_to_v17_adds_the_title_and_keeps_every_row(v16) -> None:
+    before, ddl = dump(v16), all_table_sql(v16)
+    rows = (_plan_rows(v16), _context_rows(v16), _picks(v16), _messages(v16))
+    assert "title" not in ddl["items"] and rows[3][0]
+    with queue.connect() as con:
+        assert con.execute("PRAGMA foreign_key_check").fetchall() == []
+        assert con.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+        assert {r[0] for r in con.execute("SELECT title FROM items")} == {None}
+    after = all_table_sql(v16)
+    assert after != ddl and _but_titles(after) == ddl
+    assert (_plan_rows(v16), _context_rows(v16), _picks(v16), _messages(v16)) == rows
+    assert dump(v16) == {**before, "user_version": queue.SCHEMA_VERSION}
+
+
+def test_a_failed_v17_migration_leaves_the_file_at_v16(v16, monkeypatch) -> None:
+    before, ddl = dump(v16), all_table_sql(v16)
+    real_connect = sqlite3.connect
+
+    class _Fails(sqlite3.Connection):
+        def execute(self, sql, *args):
+            if "PRAGMA foreign_key_check" in sql:  # the column is there by now
+                raise sqlite3.OperationalError("injected: disk I/O error")
+            return super().execute(sql, *args)
+
+    monkeypatch.setattr(queue.sqlite3, "connect", lambda *a, **k: real_connect(*a, factory=_Fails, **k))
+    with pytest.raises(sqlite3.OperationalError, match="injected"):
+        queue.connect()
+    monkeypatch.setattr(queue.sqlite3, "connect", real_connect)
+    assert dump(v16) == before and all_table_sql(v16) == ddl

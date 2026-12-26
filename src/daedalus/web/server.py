@@ -63,7 +63,7 @@ from daedalus import secrets
 from daedalus.app import acts, commands, describe, errors, frontend, panels, picker, planpage, refs, startup, waiting, workspace
 from daedalus.app.orchestrator import Orchestrator
 from daedalus.app.state import App
-from daedalus.core import activity, context, items, planruns, playbook, plans, queue, roles, worktree
+from daedalus.core import activity, context, items, messages, planruns, playbook, plans, queue, roles, worktree
 from daedalus.core.ingest import MAX_INPUT_BYTES
 from daedalus.core.registry import SHARED_NAME, RegistryError, load_registry
 from daedalus.core.state import StateError, load_session, set_active
@@ -668,7 +668,7 @@ class Server:
         return self.run_job(lambda: commands.dispatch(self.app, line, self.registry), after)
 
     def run_action(self, aid: str, name: str, line: str, preset: tuple[str, str] | None = None,
-                   capture: bool = True) -> bool:
+                   capture: bool = True, then: str = "") -> bool:
         """A panel action: its slash command, dispatched through the one registry; its output goes to the panel
         (``capture``), or, for a plan run, to the chat and the live view as a typed /run's would. ★ Answering an agent
         doesn't wait for the plan that waits for the answer (``BESIDE``)."""
@@ -681,6 +681,9 @@ class Server:
             return self.run_job(run_live, lambda result: self.ui.send(p.ActionDone(aid, name, result is not None,
                                                                                     "")))
 
+        if name == "answer_resume":
+            return self._answer_and_resume(aid, line, then)
+
         def fn() -> tuple[str, bool, str]:
             with self.ui.capturing(preset, beside=beside) as cap:
                 commands.dispatch(self.app, line, self.registry)
@@ -692,6 +695,17 @@ class Server:
             self.ui.send(p.ActionDone(aid, name, not failed, html, said))
 
         return self.run_beside(fn, after) if beside else self.run_job(fn, after)
+
+    def _answer_and_resume(self, aid: str, line: str, then: str) -> bool:
+        """★ His answer first, with how it went on the item; then the plan goes on, shown live like any run (commit 22b)."""
+        def fn() -> None:
+            with self.ui.capturing(None) as cap:
+                commands.dispatch(self.app, line, self.registry)
+            self.ui.send(p.ActionDone(aid, "answer_resume", not cap.failed, cap.html))
+            if not cap.failed:
+                commands.dispatch(self.app, then, self.registry)
+
+        return self.run_job(fn, lambda _result: None)
 
     def run_picker(self, rid: str, text: str) -> bool:
         """The bar on the graph (commit 16b): a picker turn, metered like any chat, its answer to the bar and
@@ -1227,12 +1241,13 @@ async def _handle(server: Server, ws: WebSocket, msg: p.Message) -> None:
     elif isinstance(msg, p.Action):
         try:
             line, preset = action_line(server, msg.name, msg.args)
+            then = f"/run {_resume_after(server, msg.args['id'])}" if msg.name == "answer_resume" else ""
         except ActionRefused as e:
             await ws.send_json(p.Error(str(e)).to_json())
             await ws.send_json(p.ActionDone(msg.id[:64], msg.name[:64], False,
                                             html_render.text(str(e), "red")).to_json())
             return
-        if not server.run_action(msg.id[:64], msg.name, line, preset, capture=msg.name not in LIVE_ACTIONS):
+        if not server.run_action(msg.id[:64], msg.name, line, preset, capture=msg.name not in LIVE_ACTIONS, then=then):
             await ws.send_json(p.Error("Busy: wait for the current reply or command, or press stop.").to_json())
     elif isinstance(msg, p.PickerAsk):
         text = msg.text.strip()
@@ -1296,7 +1311,7 @@ _ID = re.compile(r"^[0-9a-z]{4,40}$")
 _SET = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 ACTIONS = ("context_add", "context_rm", "context_use", "context_save", "context_clear", "context_pick",
            "context_undo", "context_delete", "approve", "reject", "run", "resume", "wt_merge", "discard", "agent_new", "answer", "correct",
-           "ask_claude", "undo", "promote", "checked", "fix", "check_lint")
+           "ask_claude", "undo", "promote", "checked", "fix", "check_lint", "answer_resume")
 BESIDE = ("answer", "correct", "ask_claude", "undo", "promote", "reject", "checked", "context_add", "context_rm", "context_use",
           "context_save", "context_delete", "context_clear", "context_pick", "context_undo")  # these run while a plan does: an agent may be waiting for one
 BESIDE_CARDS = ("answer_question",)
@@ -1308,6 +1323,24 @@ def _keys(args: dict, required: set[str], optional: set[str] = frozenset()) -> N
     missing, extra = required - set(args), set(args) - required - set(optional)
     if missing or extra:
         raise ActionRefused(f"action arguments: missing {sorted(missing)}, unknown {sorted(extra)}")
+
+
+def _words(text: str) -> str:
+    """★ What he typed, line for line: a decision holds exactly what he saw in the field."""
+    lines = [" ".join(re.sub(r"[\x00-\x1f\x7f]", " ", ln).split()) if not ln.startswith(("  ", "\t")) else
+             re.sub(r"[\x00-\x08\x0a-\x1f\x7f]", "", ln).rstrip() for ln in text.splitlines()]
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
+
+
+def _resume_after(server: Server, item: str) -> str:
+    """The plan ``answer_resume`` goes on with. ★ The server works it out again: only a plan this answer was all it was stopped for."""
+    try:
+        ref = waiting.after(server.app.session, item)["resume"]
+    except messages.MessageError as e:
+        raise ActionRefused(str(e)) from None
+    if not ref:
+        raise ActionRefused("The plan can't go on with this answer alone, so nothing was saved. Look at the card again.")
+    return ref
 
 
 def _paths(value: Any) -> list[str]:
@@ -1454,13 +1487,15 @@ def action_line(server: Server, name: str, args: dict) -> tuple[str, tuple[str, 
         if not isinstance(seen, str) or not re.fullmatch(r"[0-9a-f]{12}", seen):
             raise ActionRefused("seen: which text he was shown")
         return f"/checked {shlex.join([ref, seen])}", None
-    if name in ("answer", "correct"):  # commit 19b: an item in his list, or an answer given without him
+    if name in ("answer", "answer_resume", "correct"):  # commit 19b: an item in his list, or an answer given without him
         _keys(args, {"id", "text"})
-        text = " ".join(str(args["text"]).split())
+        text = _words(str(args["text"]))
         if not isinstance(args["id"], str) or not _ID.match(args["id"]) or not isinstance(args["text"], str):
             raise ActionRefused("id: what it answers; text: the answer")
         if not text:
             raise ActionRefused("Say what the answer is.")
+        if name == "answer_resume":  # ★ two of his commands, on one press: the second only if the first went through
+            return f"/answer {args['id']} {text}", None
         return f"/{name} {args['id']} {text}", None
     raise ActionRefused(f"no panel action {name!r}")
 

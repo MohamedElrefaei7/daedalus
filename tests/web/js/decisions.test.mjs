@@ -2,8 +2,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { createDecisions, createPlaces, createStack } from "../../../src/daedalus/web/static/decisions.js";
-import { button, click, fakeDoc, find, seen } from "./fakedom.mjs";
+import { HOLD_MS, clearOf, createDecisions, createPlaces, createStack } from "../../../src/daedalus/web/static/decisions.js";
+import { all, button, click, fakeDoc, find, seen } from "./fakedom.mjs";
 
 function world(ids = ["a", "b", "c"]) {
   const doc = fakeDoc(), box = Object.assign(doc.createElement("div"), { scrollTop: 0 });
@@ -19,9 +19,9 @@ function world(ids = ["a", "b", "c"]) {
   };
   const set = (...names) => stack.set(names.map((n) => (typeof n === "string" ? entry(n) : n)));
   const node = (id) => find(box, (e) => e.dataset.id === id);
-  const opened = () => box.children.filter((n) => n.className === "it open").map((n) => n.dataset.id);
+  const opened = () => box.children.filter((n) => n.className.split(" ").includes("open")).map((n) => n.dataset.id);
   // each card is 50 high, and the open one 200
-  Object.defineProperty(box, "layout", { value: () => { let y = 0; for (const n of box.children) { n.offsetTop = y; y += n.className === "it open" ? 200 : 50; } } });
+  Object.defineProperty(box, "layout", { value: () => { let y = 0; for (const n of box.children) { n.offsetTop = y; y += n.className.split(" ").includes("open") ? 200 : 50; } } });
   set(...ids);
   return { doc, box, stack, set, entry, node, opened };
 }
@@ -97,4 +97,45 @@ test("the window and a plan's page show one list: answered in either, it's answe
   assert.ok(!button(win, "Exit 1").disabled && seen(win).includes("it's been answered"));
   places.set({ first: [], items: [item("b", "y-v1")], without_you: [] });
   assert.deepEqual([find1(win), find1(page)], [undefined, undefined]);
+});
+
+test("a second quick click never acts on the next item: its buttons don't work for a second", () => { // 22b's break 1
+  const doc = fakeDoc(), box = doc.createElement("div"), timers = [], did = [];
+  const stack = createStack({ doc, box, empty: "Nothing.", later: (fn, ms) => timers.push([fn, ms]) });
+  const card = (id) => {
+    const body = doc.createElement("div"), b = doc.createElement("button");
+    b._text = `Merge ${id}`;
+    b.addEventListener("click", () => did.push(id));
+    body.append(b);
+    return { id, small: "Merge", title: id, body };
+  };
+  const [a, b, c] = ["login", "stats", "pow"].map(card);
+  stack.set([a, b, c]);
+  click(button(box, "Merge login")); // the first is there to be read, so it works at once
+  stack.set([b, c]);
+  assert.equal(stack.current(), "stats");
+  click(button(box, "Merge stats"));
+  assert.deepEqual(did, ["login"], "the second click acted on the next item");
+  assert.equal(HOLD_MS, 1000);
+  assert.deepEqual(timers.map(([, ms]) => ms), [HOLD_MS]);
+  stack.set([c]); // settled elsewhere before the second was up: the one after it is held for its own second
+  timers[0][0]();
+  click(button(box, "Merge pow"));
+  assert.deepEqual(did, ["login"], "the last card's second let this one go early");
+  timers[1][0]();
+  click(button(box, "Merge pow"));
+  assert.deepEqual(did, ["login", "pow"]);
+  assert.equal(all(box, (e) => e.inert).length, 0);
+});
+
+test("the next card's buttons are moved out from under the pointer, by as little as clears them", () => {
+  const at = { x: 100, y: 300 }, b = (top, left = 80) => ({ left, right: left + 60, top, bottom: top + 38 });
+  assert.equal(clearOf(at, [b(500)]), 0, "nothing's there, so nothing moves");
+  assert.equal(clearOf(at, [b(290, 400)]), 0, "a button beside the pointer isn't under it");
+  for (const spots of [[b(290)], [b(290), b(340)], [b(250), b(300), b(350)], [b(262)]]) {
+    const by = clearOf(at, spots);
+    assert.ok(by !== 0 && spots.every((s) => at.y < s.top - by || at.y > s.bottom - by), "a button is still under the pointer");
+  }
+  assert.ok(clearOf(at, [b(290)], [0, 500]) > 0, "it can't scroll up, so it goes down");
+  assert.equal(clearOf(at, [b(290)], [0, 5]), null, "with nowhere to go it says so");
 });

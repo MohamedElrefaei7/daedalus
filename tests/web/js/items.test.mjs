@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 
 import { createAnswered, createItems } from "../../../src/daedalus/web/static/items.js";
 import { stepNode } from "../../../src/daedalus/web/static/windows.js";
-import { button, fakeDoc, find, seen } from "./fakedom.mjs";
+import { button, click, fakeDoc, find, seen } from "./fakedom.mjs";
 import { controls } from "../../../src/daedalus/web/static/session.js";
 
 const item = (id, more = {}) => ({ id, kind: "decision", label: "Decision", heading: `${id}?`, summary: "", summary_note: "No summary",
@@ -50,6 +50,33 @@ test("an answer names its own item, wherever the list has moved it, on a real cl
   form.children[0].value = " Print nothing ";
   form.listeners.submit({ isTrusted: true, preventDefault() {} });
   assert.deepEqual(sent, [["answer", { id: "b", text: "Print nothing" }]]);
+});
+
+test("an answer of more than one line, and one that also starts the plan, are read in the field before they're sent", () => {
+  const sent = [], opened = [], doc = fakeDoc();
+  const items = createItems(doc, (name, args) => sent.push([name, args]), undefined, (ref) => opened.push(ref), (id) => opened.push(id));
+  const long = "Exit 1.\nSay why on stderr.", after = { resume: "x-v1", both: "Answer and resume", only: "Only answer", text: "" };
+  const [a, b, c] = items.update([item("a", { options: [long, "Exit 1"] }), item("b", { after, saved_as: "Your answer is saved as the decision “B”." }),
+    item("c", { plan: "x-v1", plan_text: "Open the plan's page", after: { text: "The plan still waits for “b?”.", open: "b", button: "Open the other question" } })]).map((x) => x.body);
+  items.setEnabled(true);
+  const field = (n) => find(n, (e) => e.tag === "textarea");
+  click(button(a, long));
+  assert.deepEqual([sent, field(a).value], [[], long], "it was sent before he saw it whole");
+  assert.equal(button(a, "Only answer"), undefined);
+  field(a).listeners.keydown({ key: "Enter", shiftKey: true, isTrusted: true, preventDefault() { assert.fail("Shift+Enter is a new line"); } });
+  field(a).listeners.keydown({ key: "Enter", isTrusted: true, preventDefault() {} });
+  assert.deepEqual(sent.pop(), ["answer", { id: "a", text: long }]);
+  click(button(b, "Exit 1"));
+  assert.deepEqual([sent, field(b).value], [[], "Exit 1"], "an option started the plan by itself");
+  assert.match(seen(b), /saved as the decision “B”/);
+  find(b, (e) => e.tag === "form").listeners.submit({ isTrusted: true, preventDefault() {} });
+  assert.deepEqual(sent.pop(), ["answer_resume", { id: "b", text: "Exit 1" }], "the plan still has to be resumed from its page");
+  items.done("b", true, "");
+  click(button(b, "Only answer"));
+  assert.deepEqual(sent.pop(), ["answer", { id: "b", text: "Exit 1" }]);
+  assert.match(seen(c), /still waits for “b\?”/);
+  click(button(c, "Open the other question"));
+  assert.deepEqual(opened, ["b"]);
 });
 
 test("while an answer is on its way its buttons wait, and a refusal is said on its own card", () => {

@@ -360,7 +360,7 @@ def _actions(session: Session, v: Version, ref: str, run: PlanRun | None, status
     elif status in ("revise", "conflict"):
         out["note"] = describe.REVISE_HINT
     if status in ("ready", "unchecked"):
-        out["merge"] = {"slug": run.wt_slug, "note": describe.MERGE_AGAIN if closing.main_moved(session, run) else ""}
+        out["merge"] = {"slug": run.wt_slug, "label": describe.merge_button(run.slug), "note": describe.MERGE_AGAIN if closing.main_moved(session, run) else ""}
     if run is not None and (mine := closing.copies(session, run)):
         lost = [describe.copy_line(c) for c in mine if c.unsaved]
         out["discard"] = {"plan": ref, "type": ref if lost else "", "note": describe.discard_note(lost, ref)}

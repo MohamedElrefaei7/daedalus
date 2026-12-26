@@ -14,7 +14,7 @@ const PAGE = { back: "All plans", stands: "Where it stands", tasks: "Tasks", wai
   answered: "Answered without you", saved: "Saved for Claude", notes: "Notes", files: "What changed", reads: "What Claude read", versions: "Versions",
   whole: "Read the whole plan", spec: "Read what it was asked for", no_tries: "No tries yet.", open_note: "Open the note", asked: "What it was given",
   log: "Read its log", diff: "Line by line", source: "The plan's raw text", output: "What the tests said" };
-const ACTIONS = { approve: "Approve", reject: "Reject", why_not: "Why not?", run: "Run", resume: "Resume", stop: "Stop all", merge: "Merge", discard: "Discard this plan's work", working: "Working on it…" };
+const ACTIONS = { approve: "Approve", reject: "Reject", why_not: "Why not?", run: "Run", resume: "Resume", stop: "Stop all", discard: "Discard this plan's work", working: "Working on it…" };
 const detail = (more = {}) => ({ ref: "x-v1", title: "X", summary: "adds x", label: "In progress", tone: "good", why: "", words: PAGE, newer: null, spec: "[[spec]]",
   stands: { text: "1 of 2 done", note: "The orchestrator wrote this", stale: false }, decisions: [], without_you: [], saved: [], notes: [], files: [], files_note: "Nothing yet",
   reads: { heading: "Claude read 1 file", refused: [], outside: [], inside_text: "", inside: [] }, versions: [],
@@ -162,13 +162,13 @@ test("discarding work that isn't in main waits for the plan's name, and what he 
 });
 
 test("a tab without the session can press nothing, Stop works while something runs, and a blocked Run says why", async () => {
-  const w = await planPage({ merge: { slug: "plan-x-v1", note: "main has changed." }, run: { name: "run", label: "Run", args: { plan: "x-v1" }, blocked: "Another plan is running.", note: "" }, stop: true });
+  const w = await planPage({ merge: { slug: "plan-x-v1", label: "Merge x", note: "main has changed." }, run: { name: "run", label: "Run", args: { plan: "x-v1" }, blocked: "Another plan is running.", note: "" }, stop: true });
   assert.equal(button(w.box, "Run").disabled, true);
   assert.match(seen(w.box), /Another plan is running\./);
   w.plans.setEnabled({ live: true, actions: false });
-  assert.deepEqual([button(w.box, "Merge").disabled, button(w.box, "Stop all").disabled], [true, false]);
+  assert.deepEqual([button(w.box, "Merge x").disabled, button(w.box, "Stop all").disabled], [true, false]);
   click(button(w.box, "Stop all"));
   assert.deepEqual(w.did, [["stop"]]);
   w.plans.setEnabled({ live: false, actions: false });
-  assert.ok(all(w.box, (e) => ["Merge", "Run", "Stop all"].includes(e._text) && !e.disabled).length === 0);
+  assert.ok(all(w.box, (e) => ["Merge x", "Run", "Stop all"].includes(e._text) && !e.disabled).length === 0);
 });

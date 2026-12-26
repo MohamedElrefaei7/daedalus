@@ -301,7 +301,8 @@ const plans = createPlans({
   openWindow: (slug, part) => openWindow(slug, part),
   waiting() {
     const box = el("div", "stack");
-    const onPlan = createDecisions({ doc: document, box, empty: "Nothing about this plan is waiting for you.", scroller: null, act: places.act, confirm, openNote: (ref) => showNote(ref) });
+    const onPlan = createDecisions({ doc: document, box, empty: "Nothing about this plan is waiting for you.", scroller: null, mover: $("plans"), act: places.act, confirm, openNote: (ref) => showNote(ref),
+      elsewhere: (id) => openWindow(ORCHESTRATOR).then(() => decisions.open(id)) });
     places.add(onPlan, () => planRef);
     return { box, answered: onPlan.answered, setAnswered: onPlan.setAnswered, openFirst: onPlan.openFirst,
       set(ref) {

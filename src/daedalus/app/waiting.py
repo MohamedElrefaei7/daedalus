@@ -14,7 +14,7 @@ from pathlib import Path
 from datetime import datetime, timezone
 from typing import Any
 
-from daedalus.core import freenotes, items, messages, notes, planruns, queue, roles
+from daedalus.core import accept, freenotes, items, messages, notes, planruns, queue, roles
 from daedalus.core.items import Item
 from daedalus.core.messages import Message
 from daedalus.core.session import Session
@@ -62,10 +62,49 @@ def _decision(session: Session, i: Item, names: dict[str, str]) -> dict[str, Any
     # ★ What Claude says is its suggestion, labelled so. Only Mohamed's click makes it the answer.
     buttons = [_button("Use Claude's answer", "answer", id=i.id, text=i.suggestion)] if i.suggestion else \
         [] if i.claude_why else [_button("Ask Claude", "ask_claude", id=i.id)]
-    return {"heading": describe.question_title([m.text for m in asked]) if asked else describe.decision_heading(who),
+    return {"heading": i.title or (describe.question_title([m.text for m in asked]) if asked else describe.decision_heading(who)),
+            "saved_as": describe.saved_as(i.title or accept.title_from(asked[0].text)) if asked else "", "after": _after(session, i),
             "source": describe.asked_by(who), "whole": len(asked), "facts": facts, "options": list(i.options), "field": True,
             "buttons": buttons, "claude": i.suggestion or "",
             "claude_note": describe.CLAUDE_ASKED if i.claude_why and not i.suggestion else ""}
+
+
+def after(session: Session, item: str) -> dict[str, Any]:
+    i = items.get(item)
+    if i.project != session.active or not i.open or i.kind != items.DECISION:
+        raise messages.MessageError(f"{item} isn't waiting for an answer in {session.active}")
+    return _after(session, i)
+
+
+def _after(session: Session, i: Item) -> dict[str, Any]:
+    """★ What happens once he answers (commit 22b): the work goes on, or exactly what's still needed for that, with a button for it.
+    ``resume``: the plan, when this answer is all it was stopped for. ``open``: another item, or "plan" for the plan's page."""
+    from daedalus.terminal import planrun
+
+    out = {"text": "", "resume": "", "both": "", "only": "", "open": "", "button": ""}
+    if i.plan_run is None:
+        return out
+    run, ref = planruns.get(i.plan_run), _plan_ref(i.plan_run)
+    if run.status == "running":
+        return {**out, "text": describe.GOES_ON}
+    if run.closed or run.status in ("done", "failed"):
+        return {**out, "text": describe.PLAN_ENDED, "open": "plan", "button": describe.OPEN_PLAN}
+    others = [j for j in items.waiting(session.active) if j.plan_run == run.id and j.id != i.id and j.kind == items.DECISION]
+    if others:
+        asked = [m.text for m in messages.in_item(others[0].id)]
+        return {**out, "text": describe.also_answer(len(others), others[0].title or (describe.question_title(asked) if asked else "")),
+                "open": others[0].id, "button": describe.OPEN_OTHER}
+    if capped(session) and (cap := next((j for j in items.waiting(session.active) if j.kind == items.CAP), None)) and not _room(session, run):
+        return {**out, "text": describe.CAP_FIRST, "open": cap.id, "button": describe.OPEN_CAP}
+    if why := planrun.refusal(session, ref, resume=True):
+        return {**out, "text": describe.sentence(why), "open": "plan", "button": describe.OPEN_PLAN}
+    held = [t.task_id for t in planruns.tasks(run.id) if t.status == "stopped" and t.stop_reason == "checkin"]
+    return {**out, "resume": ref, "both": describe.ANSWER_RESUME, "only": describe.ANSWER_ONLY,
+            "text": describe.checkin_comes_back(held) if held else ""}
+
+
+def _room(session: Session, run: planruns.PlanRun) -> bool:
+    return not any(ref == f"{run.slug}-v{run.version}" and not free for ref, free in _frees(session))
 
 
 def _button(label: str, name: str, **args: Any) -> dict[str, Any]:
@@ -109,9 +148,10 @@ def _fix(session: Session, state: dict[str, Any], names: dict[str, str]) -> dict
     again = [describe.fix_conflicts(clash)] if clash else [describe.fit_unknown(unknown)] if unknown else \
         [describe.MERGE_AGAIN] if closing.main_moved(session, fixes.as_merge(state)) else []
     code = [g for g in state["given"] if not g["vault"]]
-    return {"heading": describe.fix_title(names.get(state["agent"], state["agent"]), len(code), bool(clash)), "source": state["wt_slug"], "options": [],
+    who = names.get(state["agent"], state["agent"])
+    return {"heading": describe.fix_title(who, len(code), bool(clash)), "source": state["wt_slug"], "options": [],
             "field": False, "facts": again + fixes.facts(session, state),
-            "buttons": [] if clash else [_button("Merge", "wt_merge", slug=state["wt_slug"])]}
+            "buttons": [] if clash else [_button(describe.merge_button(f"{who}'s fix"), "wt_merge", slug=state["wt_slug"])]}
 
 
 found_lint: dict[str, Any] = {}  # app.errors.Sorted by project: the last look, which the workspace keeps fresh
@@ -150,7 +190,7 @@ def _merge(session: Session, i: Item, names: dict[str, str]) -> dict[str, Any]:
             "facts": again + first + describe.merge_facts(planruns.tasks(run.id), run.stop_text,
                                           _stat(session.active_repo, run.branch, run.updated_at),
                                           list(dict.fromkeys(written)), answered) + kept,
-            "buttons": [] if clash else [_button("Merge", "wt_merge", slug=run.wt_slug)]}
+            "buttons": [] if clash else [_button(describe.merge_button(run.slug), "wt_merge", slug=run.wt_slug)]}
 
 
 def capped(session: Session) -> list[tuple[str, str, float]]:
@@ -177,6 +217,16 @@ def _needed(session: Session, run: planruns.PlanRun, held: list[planruns.PlanTas
     return min((ROOM_TO_GO_ON if t.run_id else budgets.get(t.task_id, 0.0)) for t in held)
 
 
+def _frees(session: Session, cfg: Any = None) -> list[tuple[str, bool]]:
+    """Each plan the cap stopped, and whether there's room for it to go on now."""
+    from daedalus.terminal import ledger
+    from daedalus.terminal.config import load_config
+
+    cfg = cfg or load_config().at(session.active_repo)
+    room = cfg.cap() - ledger.spent(since_utc=ledger.start_of_day(ledger.utc_now()))
+    return [(ref, room >= needs) for _, ref, needs in capped(session) if ref]
+
+
 def _cap(session: Session, cfg: Any) -> dict[str, Any]:
     """The daily cap stopped a run (commit 22.0). ★ No button raises the cap, and no command does: it's his, in a file."""
     from daedalus.terminal import ledger
@@ -184,7 +234,7 @@ def _cap(session: Session, cfg: Any) -> dict[str, Any]:
 
     cfg = cfg or load_config().at(session.active_repo)
     cap, spent, paused = cfg.cap(), ledger.spent(since_utc=ledger.start_of_day(ledger.utc_now())), capped(session)
-    free = [_button(f"Resume {ref}", "resume", plan=ref) for _, ref, needs in paused if ref and cap - spent >= needs]
+    free = [_button(f"Resume {ref}", "resume", plan=ref) for ref, room in _frees(session, cfg) if room]
     return {"heading": describe.CAP_FREE if free else describe.CAP_HEADING, "source": "", "options": [], "field": False,
             "facts": describe.cap_facts(spent, cap, [what for what, *_ in paused], cfg.cap_file()),
             "buttons": free}
@@ -243,7 +293,7 @@ def view(session: Session, i: Item, names: dict[str, str], prompts: dict[str, An
     late = _age(i.created_at) > SUMMARY_S
     v = _checkin(i, prompts) if i.kind == items.CHECKIN else _cap(session, cfg) if i.kind == items.CAP else VIEWS[i.kind](session, i, names)
     short, more = describe.short_facts(v["facts"], v.pop("whole", 0))
-    return {"id": i.id, "kind": i.kind, "plan": _plan_ref(i.plan_run), "plan_text": describe.OPEN_PLAN, "label": describe.KIND_LABELS[i.kind], "summary": i.summary or "",
+    return {"saved_as": "", "after": {}, "id": i.id, "kind": i.kind, "plan": _plan_ref(i.plan_run), "plan_text": describe.OPEN_PLAN, "label": describe.KIND_LABELS[i.kind], "summary": i.summary or "",
             "summary_note": "" if i.summary or i.kind in (items.LINT, items.CAP) else describe.SUMMARY_NONE if late else describe.SUMMARY_WRITING,
             **v, "short": short, "more": more}
 

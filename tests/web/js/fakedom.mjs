@@ -42,4 +42,6 @@ export const byClass = (n, cls) => find(n, (e) => e.className.split(" ").include
 // What a person can see: nothing inside a hidden element or a closed <details>, except its summary.
 export const seen = (n) => (n.hidden ? "" : n._text + (n.tag === "details" && !n.open ? n.children.filter((c) => c.tag === "summary") : n.children)
   .map(seen).filter(Boolean).join("|"));
-export const click = (e, trusted = true) => e.listeners.click({ isTrusted: trusted, preventDefault() {}, stopPropagation() {} });
+// As a browser does: a disabled button, and anything inside something inert, takes no click.
+const dead = (e) => e.disabled || (() => { for (let x = e; x; x = x.parent) if (x.inert) return true; return false; })();
+export const click = (e, trusted = true) => dead(e) ? undefined : e.listeners.click({ isTrusted: trusted, preventDefault() {}, stopPropagation() {} });

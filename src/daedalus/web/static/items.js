@@ -2,28 +2,46 @@
 // the Decisions panel's cards. ★ An open card always shows the orchestrator's summary and the server's facts, each
 // labelled, and says how many lines of the facts it isn't showing. The server sends every word and every button, and it's
 // all text here. ★ A button carries its item's id, never its place. A body is changed in place, so what he types stays.
-import { button, el } from "./dom.js";
+import { button, el, grow } from "./dom.js";
 import { choiceButtons } from "./runs.js";
 
-// One field and its button: the words go with the server's id, on a real click or Enter only.
-function form(doc, { label, hint, submit }) {
+const ONE_LINE = 80; // a longer answer is read in the field before it's sent
+
+// One field and its button: the words go with the server's id, on a real click or Enter only. `only`: a second way to send it.
+function form(doc, { label, hint, submit, only = null }) {
   const row = el(doc, "form", "own");
-  const input = el(doc, "input");
+  const input = el(doc, "textarea");
   const ok = el(doc, "button", "btn", label);
-  input.type = "text";
+  input.rows = 1;
   input.setAttribute("aria-label", hint);
   input.placeholder = hint;
+  const go = (e, run) => {
+    const text = input.value.trim();
+    if (e.isTrusted && text) run(text);
+  };
+  input.addEventListener("input", () => grow(input));
+  input.addEventListener("keydown", (e) => { // Shift+Enter is a new line
+    if (e.key !== "Enter" || e.shiftKey || e.isComposing) return;
+    e.preventDefault();
+    if (!ok.disabled) go(e, submit);
+  });
   row.append(input, ok);
   row.addEventListener("submit", (e) => {
     e.preventDefault();
-    const text = input.value.trim();
-    if (e.isTrusted && text) submit(text);
+    go(e, submit);
   });
-  return { row, controls: [input, ok] };
+  const second = only ? button(doc, "", "btn", (e) => go(e, only)) : null;
+  if (second) row.append(second);
+  const put = (text) => {
+    input.value = text;
+    grow(input);
+    input.focus();
+  };
+  return { row, ok, second, put, controls: [input, ok, ...(second ? [second] : [])] };
 }
 
 // act(name, args, item): a command of Mohamed's, through the server. confirm(id, answer): his answer to a check-in.
-export function createItems(doc, act, confirm = () => {}, openPlan = null) {
+export function createItems(doc, act, confirm = () => {}, openPlan = null, openItem = null) {
   const open = new Map(); // id -> {body, parts, fixed, controls, shown, all, busy}
   let enabled = false;
 
@@ -35,12 +53,16 @@ export function createItems(doc, act, confirm = () => {}, openPlan = null) {
     const choices = el(doc, "div", "choices");
     const told = el(doc, "div", "item-told");
     body.append(says, facts, claude, choices);
-    const own = item.field ? form(doc, { label: "Send", hint: "Or write your own answer",
-      submit: (text) => go(item.id, () => act("answer", { id: item.id, text }, item.id)) }) : null;
+    const send = (name) => (text) => go(item.id, () => act(name, { id: item.id, text }, item.id));
+    const next = el(doc, "div", "item-next");
+    const own = item.field ? form(doc, { label: "Send", hint: "Or write your own answer", only: send("answer"),
+      submit: (text) => send(open.get(item.id).resume ? "answer_resume" : "answer")(text) }) : null;
     if (own) body.append(own.row);
+    body.append(next);
     body.append(told);
-    if (openPlan && item.plan) body.append(button(doc, item.plan_text, "linkish", () => openPlan(item.plan)));
-    return { body, parts: { says, facts, claude, choices, told }, fixed: own ? own.controls : [], controls: [], shown: "", all: false, busy: false };
+    const link = openPlan && item.plan ? button(doc, item.plan_text, "linkish", () => openPlan(item.plan)) : null;
+    if (link) body.append(link);
+    return { body, own, link, resume: "", parts: { says, facts, claude, choices, next, told }, fixed: own ? own.controls : [], controls: [], shown: "", all: false, busy: false };
   }
 
   const able = (v) => { for (const c of v.controls) c.disabled = !enabled || v.busy; };
@@ -75,7 +97,22 @@ export function createItems(doc, act, confirm = () => {}, openPlan = null) {
     showFacts(v, item);
     claude.replaceChildren(...(item.claude ? [el(doc, "h4", "", "Claude suggests"), el(doc, "div", "said", item.claude)] : []),
       ...(item.claude_note ? [el(doc, "div", "dim", item.claude_note)] : []));
-    const press = (label, name, args) => button(doc, label, "btn", () => go(item.id, () => act(name, args, item.id)));
+    const after = item.after || {};
+    v.resume = after.resume || "";
+    if (v.own) {
+      v.own.ok.textContent = v.resume ? after.both : "Send";
+      v.own.second.textContent = after.only || "";
+      v.own.second.hidden = !v.resume;
+    }
+    const lead = after.open === "plan" ? openPlan && (() => openPlan(item.plan)) : after.open && openItem && (() => openItem(after.open));
+    if (v.link) v.link.hidden = after.open === "plan"; // it's the button beside what's still needed
+    v.parts.next.replaceChildren(...[item.saved_as, after.text].filter(Boolean).map((t) => el(doc, "div", "dim", t)),
+      ...(lead ? [button(doc, after.button, "linkish", lead)] : []));
+    const press = (label, name, args) => button(doc, label, "btn", () => {
+      // ★ He sees exactly what will be saved: an answer of more than one line, and one that also starts the plan, go to the field first.
+      if (name === "answer" && v.own && (v.resume || args.text.includes("\n") || args.text.length > ONE_LINE)) v.own.put(args.text);
+      else go(item.id, () => act(name, args, item.id));
+    });
     const made = [...item.options.map((o) => press(o, "answer", { id: item.id, text: o })),
       ...item.buttons.map((b) => press(b.label, b.name, b.args)),
       ...(item.confirm ? choiceButtons(item.confirm.panel, item.confirm.choices) : []) // ★ exactly the check-in's choices

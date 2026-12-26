@@ -67,9 +67,12 @@ SPECS = [
     _spec("escalate", "Puts one or more agents' questions to Mohamed as one item, for a choice nothing accepted settles. "
           "Put questions that need the same answer together; his one answer goes to every agent that asked. summary is what "
           "he reads first: what has to be decided and what depends on it, at most "
-          f"{items.MAX_SUMMARY} characters. options are answers he could give. He sees the exact questions beside it. "
+          f"{items.MAX_SUMMARY} characters. title is what the decision will be called, on his list now and in the vault for good: "
+          f"what it settles, in at most {items.MAX_TITLE} characters, such as 'What stats does with an empty list'. options are answers he could "
+          "give, and the one he presses is saved word for word: each is a whole answer, with no blank for him to fill, no instruction to him and no "
+          "question. Leave out one you can't finish: he has a field for his own. He sees the exact questions beside it. "
           "To add a question to an item he already has, give that item's id.",
-          ("questions", "summary"), questions={"type": "array", "items": _STR, "description": "the questions' ids"},
+          ("questions", "title", "summary"), title=_STR, questions={"type": "array", "items": _STR, "description": "the questions' ids"},
           summary=_STR, options={"type": "array", "items": _STR, "maxItems": items.MAX_OPTIONS},
           item={**_STR, "description": "an item he already has"}),
     _spec("save_for_claude", "Keeps an agent's question for Claude, who planned this and can suggest an answer when Mohamed "
@@ -456,10 +459,10 @@ class Orchestrator:
         return {"answered": m.id, "basis": rests_on, "kind": kind,
                 "message": f"{m.asker} goes on with it. Mohamed can see and correct it."}
 
-    def _escalate(self, questions: list[str], summary: str, options: list[str] | None = None,
+    def _escalate(self, questions: list[str], title: str, summary: str, options: list[str] | None = None,
                   item: str | None = None) -> dict[str, Any]:
         project = self.app.session.active
-        made = items.escalate(project, questions, summary, options, item)
+        made = items.escalate(project, questions, summary, options, item, title)
         self.did.append(f"put {len(questions)} question{'s' if len(questions) != 1 else ''} to Mohamed (item {made.id})")
         return {"item": made.id, "questions": [m.id for m in messages.in_item(made.id)],
                 "message": "It's in Mohamed's list, with the exact questions. His answer goes to every agent that asked."}

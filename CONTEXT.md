@@ -1088,8 +1088,18 @@ Mohamed asked Claude Code to do Part E itself on scratch2, and said beforehand w
 - **Fix isn't offered** while the last one waits to be merged. A command that didn't run is never "exit None".
 - **Claude is told** Mohamed approves on the plan's page, and adds files on the graph.
 
+### 2026-12-25 — Commit 22b: decisions that are safe to press and worth keeping
+
+- **No press lands on the wrong item.** The next card takes no press for a second and is scrolled so its buttons aren't under the pointer; a short list gets room to scroll. Every Merge button names its plan.
+- **A suggested answer has to be whole.** `escalate` refuses a blank, an instruction to Mohamed or a question. What's inside quotes may say anything, since it can be a message the code prints.
+- **A decision has a title** (queue v17: `items.title`), written by the orchestrator and shown before he answers. The file, "Rejected options" and Consequences come with it. A correction and an `ask_user` answer never leave Consequences empty either.
+- **Answer and resume** runs `/answer`, then `/run`. An option that would also start the plan goes to the field first, beside "Only answer", because resuming spends money.
+- **Answers keep their lines.** The page used to put a long answer on one line.
+- **Badly named decisions, not renamed** (Mohamed decides), in scratch2: `plan-stats-cli-subcommand-v1-task-t1-open-question-not` and `should-scratch2-s-storage-layer-use-sqlite-embedded-file`, from answers; and from plans, whose names are cut from the choice: `interface-cli-lives-in-src-scratch2-mathx-py-as`, `interface-cli-parses-each-operand-as-int-when-it`, `interface-for-a-non-empty-list-stats-prints-two`, `interface-mod-a-b-returns-python-s-a-b-so`, `interface-power-a-b-raises-valueerror-in-exactly`.
+
 ## Key decisions
 
+- ★ **What he presses is what's saved, and only once** (commit 22b): options are whole answers, the next card waits a second, and nothing that spends money hides behind an answer.
 - ★ **"Clean", "ready", "done" and "nothing to do" are said only when they were checked** (commit 22a). Whether a decision was followed is the orchestrator's judgement, labelled as one: it costs an agent one try at most and never blocks a merge.
 - ★ **Agents write working notes without a click; what decides, accepts or merges stays Mohamed's** (commit 19c). A free write takes every step an approved one does, is marked unchecked, and can be undone.
 - ★ **The orchestrator answers only from what's accepted, and a question reaches Mohamed whatever happens to it** (commit 19b).
@@ -1271,7 +1281,7 @@ Mohamed asked Claude Code to do Part E itself on scratch2, and said beforehand w
 
 The overhaul (commit 17.0; direction in CLAUDE.md, "Where Daedalus is going"), in this order:
 
-1. **22: a fix-up commit** (22.0 and 22a are in; what's left below is 22b to 22f). No new features: it fixes what commit 21's live check and trials found, and what Mohamed doesn't like.
+1. **22: a fix-up commit** (22.0 to 22b are in; what's left below is 22c to 22f). No new features: it fixes what commit 21's live check and trials found, and what Mohamed doesn't like.
 
    **From Mohamed:**
    - One cap, per day, at $1, on his clock: it resets at local midnight. No session cap. When it stops a run, one item in Decisions says so, and only he can raise it.
@@ -1284,13 +1294,9 @@ The overhaul (commit 17.0; direction in CLAUDE.md, "Where Daedalus is going"), i
    - Lines curve around agents, the orchestrator is bigger, and hovering one agent quiets the rest. Agents stay in place: he tried ones that move and didn't like how it looked.
 
    **From the live check of commit 21**, worst first:
-   - After a merge in Decisions, the next card's Merge button lands where the last one was, so a second click could merge another plan.
    - A plan that conflicts with `main` only offers a revised plan or Discard, even when keeping both sides is all it takes.
    - While choosing files, the names overlap and can't be read, already with about 60 files in a window 880 px wide. The reason shown on hover is drawn over other names.
    - The message box is a few words wide at that size, and Ask's quote pushes what he types out of view.
-   - After he answers a question for a stopped plan, nothing in Decisions says he has to press Resume on the plan's page.
-   - The orchestrator's suggested answers can be placeholders ("exit 1, stderr with your own wording (give it)"), and pressing one would make it the decision.
-   - A decision made from an answer is titled and named after the cut-off question (`plan-stats-cli-subcommand-v1-task-t1-open-question-not`), says "Rejected options: (none)" though there were options, and has an empty Consequences section, which lint then warns about.
 
    **From the trials of commit 21:**
    - `pytest -q` with no `testpaths` always fails, because pytest walks into `vault/`, which the sandbox denies. So no plan can finish in such a project.

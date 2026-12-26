@@ -410,7 +410,7 @@ def version_line(n: int, here: bool, status: str, why: str) -> str:
 
 
 PLAN_ACTIONS = {"approve": "Approve", "reject": "Reject", "why_not": "Why not?", "run": "Run", "resume": "Resume", "stop": "Stop all",
-                "merge": "Merge", "discard": "Discard this plan's work", "working": "Working on it…"}
+                "discard": "Discard this plan's work", "working": "Working on it…"}
 REVISE_HINT = "Ask Claude to read this run and revise the plan."
 RUN_ELSEWHERE = "It's running from another window or a terminal, so stop it there."
 RUN_ONE_AT_A_TIME = "Another plan is running. Only one runs at a time."
@@ -880,6 +880,32 @@ CLAUDE_ASKED = "Saved for Claude. Ask it which questions are waiting."
 SUITE_PASSED = "Tests: the full suite passed when the plan finished"
 PRACTICE_HEADING = "A lesson from this work. Keep it for every project?"
 SHORT_LINES = 6  # an open card's facts show at most this many lines until "Show all" (commit 20.0)
+
+
+# What an answer does (commit 22b).
+GOES_ON = "The agent goes on as soon as you answer."
+PLAN_ENDED = "Your answer is kept as a decision, but the plan has ended, so nothing goes on by itself."
+CAP_FIRST = "After you answer, the plan still can't go on: today's cap is used up."
+ANSWER_RESUME, ANSWER_ONLY = "Answer and resume", "Only answer"
+OPEN_CAP, OPEN_OTHER = "See what the cap stopped", "Open the other question"
+
+
+def saved_as(title: str) -> str:
+    return f"Your answer is saved as the decision “{title}”."
+
+
+def also_answer(n: int, title: str) -> str:
+    more = f" and {plural(n - 1, 'more question')}" if n > 1 else ""
+    return f"After you answer, the plan still waits for your answer to “{one_line(title, 90)}”{more}."
+
+
+def checkin_comes_back(tasks: list[str]) -> str:
+    return f"Resuming also asks you again about {' and '.join(tasks)}, which stopped at a check-in."
+
+
+def merge_button(what: str) -> str:
+    """★ A merge names what it merges, on the button itself: the next card's is never taken for this one's."""
+    return f"Merge {what}"
 
 
 def merge_title(plan: str) -> str:

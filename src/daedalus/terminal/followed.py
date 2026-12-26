@@ -121,7 +121,9 @@ def applying(session: Session, view: plans.PlanView, run: PlanRun | None = None,
     def add(name: str, text: str = "") -> None:
         if name in accepted and name not in out:
             _fm, title, decided = accepted[name]
-            shown = text or (title if title.rstrip("….").casefold() in decided.casefold() else f"{title.rstrip('…')}: {decided}")
+            bare = " ".join(decided.split()).rstrip(".").casefold()
+            shown = text or (title if bare in title.casefold() else decided if title.rstrip("….").casefold() in bare else
+                             f"{title.rstrip('…')}: {decided}")
             out[name] = Applies(name, describe.one_line(shown, 400), f"{text or title}\n{decided}"[:MAX_TEXT], f"decisions/{name}")
 
     for n, d in enumerate(view.decisions, 1):

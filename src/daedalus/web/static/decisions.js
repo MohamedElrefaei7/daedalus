@@ -5,15 +5,67 @@ import { mark } from "./ask.js";
 import { arrange, el } from "./dom.js";
 import { createAnswered, createItems } from "./items.js";
 
-// `scroller`: what scrolls round the stack, or null where the browser keeps his place by itself.
+export const HOLD_MS = 1000;
+const EDGE = 12;
+
+// ★ How far to scroll so that no button is under the pointer (commit 22b). `spots`: each button's {left, right, top, bottom} on
+// the screen; `room`: how far it can scroll [up, down]. The smallest move that clears them all, or null if there's none.
+export function clearOf(at, spots, room = [Infinity, Infinity], margin = EDGE) {
+  const near = spots.filter((s) => at.x > s.left - margin && at.x < s.right + margin);
+  const free = (by) => near.every((s) => at.y < s.top - by - margin || at.y > s.bottom - by + margin);
+  const tries = [0, ...near.flatMap((s) => [s.top - at.y - margin - 1, s.bottom - at.y + margin + 1])].sort((a, b) => Math.abs(a) - Math.abs(b));
+  const found = tries.find((by) => by >= -room[0] && by <= room[1] && free(by));
+  return found === undefined ? null : found;
+}
+
+// `scroller`: what scrolls round the stack, or null where the browser keeps his place by itself. `mover`: what scrolls it then.
 // entries: [{id, small, title, body, last}]. `body` is the caller's element, one per id, kept as it is. `last`: a card
 // that's only there to skim, never opened by itself.
-export function createStack({ doc, box, empty, scroller = box }) {
+export function createStack({ doc, box, empty, scroller = box, mover = scroller, later = setTimeout }) {
   const cards = new Map(); // id -> {node, head, small, title, holder}
   const nothing = el(doc, "p", "none", empty);
   let order = [];
   let current = null;
   let shut = false; // he closed the open one himself, so nothing opens by itself
+  let pointer = null; // where it was last, on the screen
+  let held = null; // the card whose buttons don't work yet
+  const seenAt = (e) => { pointer = { x: e.clientX, y: e.clientY }; };
+  for (const name of ["pointermove", "pointerdown"]) box.addEventListener(name, seenAt);
+
+  // ★ A card that opens in place of the one he just answered takes no press for a second, and its buttons aren't where
+  // his pointer is: his second click was for the last one.
+  function hold(card) {
+    release();
+    held = card;
+    card.holder.inert = true;
+    card.node.classList.toggle("held", true);
+    later(() => { if (held === card) release(); }, HOLD_MS);
+    moveAway(card);
+  }
+
+  function release() {
+    if (!held) return;
+    held.holder.inert = false;
+    held.node.classList.toggle("held", false);
+    held = null;
+  }
+
+  function moveAway(card) {
+    if (!mover || !card.node.getBoundingClientRect) return;
+    const put = () => { mover.scrollTop += card.node.getBoundingClientRect().top - mover.getBoundingClientRect().top - EDGE; }; // from its top
+    box.classList.toggle("room", false);
+    put();
+    if (!pointer) return;
+    const spots = [...card.holder.querySelectorAll("button, textarea")].map((b) => b.getBoundingClientRect()).filter((r) => r.width);
+    const by = clearOf(pointer, spots, [mover.clientHeight - 120, EDGE]) ?? clearOf(pointer, spots); // with its title in sight, if it can be
+    if (!by) return;
+    const to = mover.scrollTop + by;
+    if (to < 0 || to > mover.scrollHeight - mover.clientHeight) { // a short list has nowhere to scroll to, so it gets some
+      box.classList.toggle("room", true);
+      put();
+    }
+    mover.scrollTop += by;
+  }
 
   function show(id) {
     current = id;
@@ -68,16 +120,24 @@ export function createStack({ doc, box, empty, scroller = box }) {
       if (gone) { // answered, or settled elsewhere: the next one opens
         const after = had.slice(had.indexOf(was) + 1).find((id) => cards.has(id));
         show(after || order[0] || null);
+        if (current) hold(cards.get(current));
         if (lost && current) cards.get(current).head.focus();
       } else if (was === null && !shut && order.length) show(order[0]);
       else show(current); // new cards start closed
     },
     openFirst() { // the window was opened
       shut = false;
+      box.classList.toggle("room", false);
       show(order[0] || null);
       if (scroller) scroller.scrollTop = 0;
     },
-    open: (id) => { if (cards.has(id)) show(id); },
+    open(id) { // false: it isn't here
+      if (!cards.has(id)) return false;
+      show(id);
+      if (scroller) scroller.scrollTop = cards.get(id).node.offsetTop;
+      else cards.get(id).node.scrollIntoView?.({ block: "nearest" });
+      return true;
+    },
     current: () => current,
     count: () => order.length,
   };
@@ -85,10 +145,10 @@ export function createStack({ doc, box, empty, scroller = box }) {
 
 // What waits for him, whole: the cards, their contents and "Answered without you". ★ The orchestrator's window and a
 // plan's page each have one of these, fed the same list from the server, so answering on either settles both.
-export function createDecisions({ doc, box, empty, scroller, act, confirm, openNote, openPlan }) {
-  const items = createItems(doc, act, confirm, openPlan);
+export function createDecisions({ doc, box, empty, scroller, mover, act, confirm, openNote, openPlan, elsewhere = () => {} }) {
+  const items = createItems(doc, act, confirm, openPlan, (id) => stack.open(id) || elsewhere(id)); // elsewhere: an item this place doesn't show
   const answered = createAnswered(doc, { act, openNote });
-  const stack = createStack({ doc, box, empty, scroller });
+  const stack = createStack({ doc, box, empty, scroller, mover });
   return {
     set({ first = [], items: waits, without_you: without }) {
       stack.set([...first, ...items.update(waits), ...(without ? answered.update(without) : [])]);

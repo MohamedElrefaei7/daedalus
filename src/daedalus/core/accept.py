@@ -28,7 +28,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import activity, gate, items, messages, notes, queue, tools
+from . import activity, gate, items, messages, notes, planruns, queue, tools
 from .apply import Change, apply, apply_changes, repo_for, vault_root
 from .errors import DraftInvalid, ProposalError
 from .policy import Op, authorize
@@ -224,14 +224,23 @@ def parse_answer(answer: str, options: list[str]) -> tuple[str, list[str]]:
 
 
 def decision_note(title: str, question_link: str, question: str, category: str, chosen: str,
-                  rejected: list[str]) -> str:
+                  rejected: list[str], consequences: str = "") -> str:
+    consequences = consequences or NO_CONSEQUENCES
     fm = "\n".join(["---", "type: decision", "status: accepted", f'created: "{_today()}"',
                     f"related: {_yaml_value([question_link])}", "shared_refs: []", "project_refs: []",
                     "source: human", "---"])
     cat = f"\n\nCategory: `{category}`" if category else ""
     rejected_md = "\n".join(f"- {o}" for o in rejected) or "- (none)"
     return (f"{fm}\n\n# {title}\n\n## Context\n\n{question}{cat}\n\nAsked in {question_link}.\n\n## Decision\n\n"
-            f"{chosen}\n\n## Rejected options\n\n{rejected_md}\n\n## Consequences\n")
+            f"{_as_text(chosen)}\n\n## Rejected options\n\n{rejected_md}\n\n## Consequences\n\n{consequences}\n")
+
+
+NO_CONSEQUENCES = "Nothing is recorded yet about which tasks or files this affects."
+
+
+def _as_text(words: str) -> str:
+    """His words are the decision, whole: a line of them that looks like a heading doesn't start a section of the note."""
+    return re.sub(r"^(\s{0,3})(#{1,6}\s)", r"\1\\\2", words, flags=re.M)
 
 
 def _fill_answer_section(body: str, text: str) -> str:
@@ -313,18 +322,77 @@ def _one_line(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[:limit - 1].rsplit(" ", 1)[0] + "…"
 
 
-def _decide(session: Session, question: str, link: str, answer: str, note: str = "") -> tuple[str, str, str]:
-    """Write one accepted decision, source human, in one commit: (its vault path, his words, the commit)."""
+_WHERE_FROM = re.compile(r"^\W*(?:(?:in )?(?:the )?plan\s+\S+(?:\s+v\d+)?\W*)?(?:(?:in )?task\s+t\d+\W*)?(?:open\s+question\W*)?", re.I)
+_LAST_WORDS = frozenset("a an and as at by for if in into is it not of on or the to when with".split())
+
+
+def title_from(question: str) -> str:
+    """★ A decision's title when the orchestrator gave none: what's asked, without where it was asked, and never cut in a word."""
+    text = question
+    while (bare := re.sub(r"\([^()]*\)", " ", text)) != text:
+        text = bare
+    text = re.sub(r"\s+(?=[?,.;:])", "", " ".join(text.split())) or " ".join(question.split())
+    text = text[_WHERE_FROM.match(text).end():] or text
+    asked = re.match(r"(.*?)\?", text)
+    words = re.split(r"(?<=[.!;:])\s", asked.group(1) if asked else text)[-1 if asked else 0].split()
+    out: list[str] = []
+    for w in words:
+        if len(" ".join([*out, w])) > items.MAX_TITLE:
+            break
+        out.append(w)
+    while len(out) > 1 and len(out) < len(words) and out[-1].strip(",;:").lower() in _LAST_WORDS:
+        out.pop()
+    said = " ".join(out).strip(" ,;:.–-") or "A question an agent asked"
+    return said[:1].upper() + said[1:]
+
+
+def consequences(session: Session, asked: list[messages.Message]) -> str:
+    """Which tasks and files an answer affected, from the plan it was asked in. "" when nothing says."""
+    from . import plans
+
+    lines = []
+    for run_id in dict.fromkeys(m.plan_run for m in asked if m.plan_run):
+        run = planruns.get(run_id)
+        rel = f"plans/{run.slug}-v{run.version}.md"
+        try:
+            tasks = plans.view((session.active_vault / rel).read_text("utf-8"), rel).tasks
+        except OSError:
+            continue
+        mine = {m.task for m in asked if m.plan_run == run_id}
+        after = set(mine)
+        while more := {t.id for t in tasks if t.id not in after and set(t.after) & after}:
+            after |= more
+        for t in tasks:
+            if t.id in after:
+                lines.append(f"- [[{rel[:-3]}]] {t.id}: {_one_line(t.summary, 120)} "
+                             f"({'asked, and went on with this answer' if t.id in mine else 'waited for it'}). "
+                             f"Files: {', '.join(f'`{f}`' for f in t.files) or 'none listed'}.")
+    known = "\n".join(lines)
+    if about := list(dict.fromkeys(a for m in asked for a in m.about if a not in known)):
+        lines.append("- The question was about " + ", ".join(f"`{a}`" for a in about) + ".")
+    return "\n".join(lines)
+
+
+def _same(a: str, b: str) -> bool:
+    return " ".join(a.split()).casefold().rstrip(".") == " ".join(b.split()).casefold().rstrip(".")
+
+
+def _decide(session: Session, title: str, question: str, link: str, answer: str, note: str = "", options: list[str] = (),
+            affected: str = "") -> tuple[str, str, str]:
+    """Write one accepted decision, source human, in one commit: (its vault path, his words, the commit). ★ It's named by its
+    ``title``, and what he was offered and didn't take is kept."""
     chosen, _ = parse_answer(answer, [])
     folder = authorize(session.active_vault / "decisions" / "x.md", Op.USER_ACTION, session).path.parent
-    rel = f"decisions/{_free_name(folder, slugify(question))}"
+    rel = f"decisions/{_free_name(folder, slugify(title))}"
     target = authorize(session.active_vault / rel, Op.USER_ACTION, session)
-    text = decision_note(_one_line(question, 90), link, question + (f"\n\n{note}" if note else ""), "", chosen, [])
+    short = "\n" not in chosen and len(chosen) <= 60
+    text = decision_note(f"{title}: {chosen.rstrip('.')}" if short else title, link, question + (f"\n\n{note}" if note else ""), "", chosen,
+                         [" ".join(o.split()) for o in options if not _same(o, chosen)], affected)
     errors = notes.draft_errors(text, target)
     if errors:
         raise DraftInvalid(f"{session.active}:{rel}", errors)
     sha = apply_changes(repo_for(session.registry, session.active), [Change(target.path, text, None)],
-                        summary=f"answer: {_one_line(question, 150)}")
+                        summary=f"answer: {_one_line(title, 150)}")
     return rel, chosen, sha
 
 
@@ -337,7 +405,10 @@ def answer_message(session: Session, wanted: str, answer: str) -> Decided:
         if item.project != session.active or not item.open or not asked:
             raise AnswerError(f"{wanted} isn't waiting for an answer in {session.active} (it's {item.status})")
         others = "\n".join(f"- {m.asker} also asked: {m.text}" for m in asked[1:])
-        rel, chosen, sha = _decide(session, asked[0].text, asked[0].origin or f"[[agents/{asked[0].asker}]]", answer, others)
+        offered = [*item.options, *([item.suggestion] if item.suggestion and not any(_same(item.suggestion, o) for o in item.options) else [])]
+        rel, chosen, sha = _decide(session, item.title or title_from(asked[0].text), asked[0].text,
+                                   asked[0].origin or f"[[agents/{asked[0].asker}]]", answer, others, offered,
+                                   consequences(session, asked))
         for m in asked:  # ★ one answer, every agent in the group
             messages.reply(session, m, chosen, messages.MOHAMED, basis=f"[[{rel[:-3]}]]", basis_kind="decision")
         items.settle(item.id)
@@ -350,8 +421,8 @@ def correct(session: Session, message_id: str, correction: str) -> Decided:
         m = messages.get(message_id)
         if m.project != session.active or m.status != messages.ANSWERED or m.answered_by == messages.MOHAMED:
             raise AnswerError(f"{message_id} isn't an answer given without you in {session.active}")
-        rel, chosen, sha = _decide(session, m.text, m.origin or f"[[agents/{m.asker}]]", correction,
-                                   f"{m.answered_by} had answered: {m.answer}")
+        rel, chosen, sha = _decide(session, title_from(m.text), m.text, m.origin or f"[[agents/{m.asker}]]", correction,
+                                   f"{m.answered_by} had answered: {m.answer}", [m.answer or ""], consequences(session, [m]))
         messages.tell_from_mohamed(m, f"I'm correcting an answer you got. You asked: {m.text}\nThe answer is: {chosen}\n"
                                       f"It's now the decision [[{rel[:-3]}]].")
         messages.set_corrected(m.id, f"[[{rel[:-3]}]]")

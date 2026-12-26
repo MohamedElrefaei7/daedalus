@@ -14,6 +14,12 @@ export function button(doc, label, cls, go) {
   return b;
 }
 
+// A field as tall as what's in it, up to `lines` lines; past that it scrolls.
+export function grow(field, lines = 6) {
+  field.rows = 1;
+  while (field.rows < lines && field.scrollHeight > field.clientHeight) field.rows += 1;
+}
+
 // Makes `box` hold exactly `nodes`, in order. ★ `keep` (the node he's reading or typing in) is never moved: the others
 // are placed round it, so its focus, its caret and its scroll stay.
 export function arrange(box, nodes, keep = null) {
