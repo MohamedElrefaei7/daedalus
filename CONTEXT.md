@@ -1056,6 +1056,19 @@ A plan's tasks run at the same time, each agent in its own copy of the plan's br
 - **Deleted:** `classic.html`, `style.css`, `app.js`, `panels.js`, `tree.js`, `lintview.js`, `pick.js`, `fold.js`, `layout.js`, `chatlines.js`; `/api/tree`, `/api/context`, `/api/picks`, `/api/reads`, `/api/lint`; the messages `usage`, `tool_call`, `said`, `reads_changed` and `picker_progress`; and the tests only they had. A reply isn't sent as HTML any more.
 - **Tried on throwaway projects, nothing fixed yet:** the list is in Up Next, 22.
 
+### 2026-12-25 — Commit 21 live check (Claude Code, at Mohamed's request)
+
+Mohamed asked Claude Code to do Part E itself on scratch2, and said beforehand which buttons it could press, up to $0.50. It cost $0.0237 over 79 calls. No console errors, and nothing in `ui.log`.
+
+- **Worked:** the token handoff and Take over; hovering an agent (Backend's three files lit while it worked); choosing files, the picker and Undo (the set came back exactly); approving, running and merging `mathx-docstrings-v1`; Fix; Ask, which sent nothing by itself; Add a file.
+- **Fix:** ruff's TRY004 said to use `TypeError`, which the tests forbid. Backend reordered the check, kept `ValueError`, and all 57 tests still passed: 1 try, 13 seconds, $0.0026.
+- **The stats question** was answered with Claude's suggestion (exit 1, `mathx: error: stats needs at least one number`). Mohamed approved that beforehand; Claude Code pressed the button.
+- **"Answered without you": one entry.** Tests asked Backend for the `ValueError` messages of `divide` and `power`; Backend answered from the code.
+- **Merged into scratch2:** pow, cli-error-paths, Backend's fix, mathx-docstrings, and stats. `power-and-mod-v1` conflicts with pow (both add `power()`), so it was refused with `main` untouched and needs a revision. **stats was merged by hand in git**, because it conflicted with pow too: both sides kept, 68 tests passing.
+- **Set up first:** ruff as a dev dependency and `lint = "ruff check"` in scratch2.
+- **Not tested:** dropping a file with the mouse (Add a file was used); an agent fixing its own lint error during a task (none made one); step 8, using it for ten minutes, which is Mohamed's.
+- **Problems found:** all in Up Next, 22. Nothing was fixed.
+
 ## Key decisions
 
 - ★ **Agents write working notes without a click; what decides, accepts or merges stays Mohamed's** (commit 19c). A free write takes every step an approved one does, is marked unchecked, and can be undone.
@@ -1238,7 +1251,26 @@ A plan's tasks run at the same time, each agent in its own copy of the plan's br
 
 The overhaul (commit 17.0; direction in CLAUDE.md, "Where Daedalus is going"), in this order:
 
-1. **22:** a real project, start to finish. What the trials of commit 21 found, to fix first:
+1. **22: a fix-up commit.** No new features: it fixes what commit 21's live check and trials found, and what Mohamed doesn't like.
+
+   **From Mohamed** (he's noting these down and will add them here):
+
+   **From the live check of commit 21**, worst first:
+   - The page says "Lint: clean" when the code was never looked at: `errors.code` returns no errors and no problem while the environment for the current `uv.lock` isn't built. After ruff was added to scratch2, two real errors were hidden this way.
+   - An accepted decision can be only partly followed, and nothing says so. The stats answer said to raise `ValueError`; Backend printed the message itself, though the orchestrator had told it. The orchestrator saw it only when asked, and its merge summary didn't mention it.
+   - After a merge in Decisions, the next card's Merge button lands where the last one was, so a second click could merge another plan.
+   - A plan that conflicts with `main` still says "Ready to merge"; only pressing Merge tells. Then the page offers only a revised plan or Discard, even when keeping both sides is all it takes.
+   - While choosing files, the names overlap and can't be read, already with about 60 files in a window 880 px wide. The reason shown on hover is drawn over other names.
+   - The message box is a few words wide at that size, and Ask's quote pushes what he types out of view.
+   - After he answers a question for a stopped plan, nothing in Decisions says he has to press Resume on the plan's page.
+   - The orchestrator's suggested answers can be placeholders ("exit 1, stderr with your own wording (give it)"), and pressing one would make it the decision.
+   - A decision made from an answer is titled and named after the cut-off question (`plan-stats-cli-subcommand-v1-task-t1-open-question-not`), says "Rejected options: (none)" though there were options, and has an empty Consequences section, which lint then warns about.
+   - An agent waiting for Mohamed says "Nothing to do right now" on its card and when hovered.
+   - Fix is still offered on an agent whose last fix is waiting to be merged.
+   - `submit_plan` tells Claude that Mohamed approves "in the terminal"; he uses the page.
+   - A fix's log says "`ruff check` → exit None".
+
+   **From the trials of commit 21:**
    - `pytest -q` with no `testpaths` always fails, because pytest walks into `vault/`, which the sandbox denies. So no plan can finish in such a project.
    - A project with no `uv.lock` is told only when a run starts, and its approved plan then needs a revision it doesn't deserve.
    - `/new` leaves `.gitignore` changed and staged when it's refused because `.gitignore` ignores `vault/`.
@@ -1246,7 +1278,8 @@ The overhaul (commit 17.0; direction in CLAUDE.md, "Where Daedalus is going"), i
    - A slow suite is run in full several times per task, one run after another.
    - With 2,000 files the names on the graph overlap, and choosing a file takes seconds.
    - A project that isn't Python can't run plans at all.
-2. **Later:** a frontend agent, which needs JavaScript support in the sandbox and in the "done" checks. Also a better graph layout, and possibly agents that move.
+2. **23:** a real project, start to finish.
+3. **Later:** a frontend agent, which needs JavaScript support in the sandbox and in the "done" checks. Also a better graph layout, and possibly agents that move.
 
 ### Carried over
 
