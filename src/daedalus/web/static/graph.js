@@ -4,14 +4,17 @@
 import { indexGraph, resolve } from "./targets.js";
 import { chosen } from "./choose.js";
 import { LINE, RANK, cut, fit, hint, wrap } from "./names.js";
-import { SHAPE, aim, createArrows, hub, move, short, sizeOf } from "./turn.js";
-import { connect } from "./wires.js";
+import { BIG, REACH, circle, createRouter, path, zoom } from "./routes.js";
+import { SHAPE, aim, createArrows, hub, move, resting, short, sizeOf } from "./turn.js";
+import { connect, pair } from "./wires.js";
 
 const NS = "http://www.w3.org/2000/svg";
 const LIT_MS = 700; // how long a skipped file stays lit
 const EDGE = 16;
 const RAD = Math.PI / 180;
-const HOLD = 62; // where a line ends at an agent
+const FADE_S = 0.1; // a third of the time the other lines take to step back
+const DIM = 0.1;
+const ORCHESTRATOR = "orchestrator"; // drawn bigger than the others
 const NAME = 13; // px, as .nl in the stylesheet
 const COLOUR = { write: "write", ask: "ask", answer: "ask" }; // everything else is a kind of reading
 
@@ -26,7 +29,7 @@ export function symbol(doc, parent) {
   for (const a of [-45, 135]) el("polygon", { class: "arr", points: SHAPE, transform: `rotate(${a})` });
 }
 
-export function createGraph({ doc, svg, still, feed, onAgent, onPress, onUnknown, onHidden = () => {}, later }) {
+export function createGraph({ doc, svg, still, feed, onAgent, onPress, onUnknown, onHidden = () => {}, later, router = createRouter() }) {
   const layers = {};
   let ix = null;
   let agents = []; // the server's cards
@@ -36,7 +39,9 @@ export function createGraph({ doc, svg, still, feed, onAgent, onPress, onUnknown
   const symbols = new Map(); // agent -> {x, y, to, drawn: arrow -> {el, last}, acts}
   const arrows = new Map(); // agent -> turn.js's state; kept over a redraw, so an arrow turns on from where it was
   let wires = new Map(); // key -> what a line runs between (wires.js)
-  const beams = new Map(); // key -> {el, age}
+  const beams = new Map(); // key -> {el, age, dim}
+  const threads = new Map(); // the faint links: key -> its path, once its way round the agents is known
+  let big = 1; // how big an agent is drawn: as big as leaves room for lines between them
   const lit = new Map(); // skipped files -> until when
   let active = new Set(); // what is lit or coloured now, to put out next time
   let called = null; // the agent whose label shows, and whose files are lit
@@ -199,6 +204,8 @@ export function createGraph({ doc, svg, still, feed, onAgent, onPress, onUnknown
     active = new Set();
     pointed = null;
     over = [];
+    threads.clear();
+    beams.clear();
     for (const name of ["links", "beams", "nodes", "agents", "tips", "call"]) layers[name] = el("g", { class: name }, svg);
     const line = (a, b) => el("line", { class: "lk", x1: a[0], y1: a[1], x2: b[0], y2: b[1] }, layers.links);
     for (const f of ix.graph.folders) {
@@ -209,26 +216,42 @@ export function createGraph({ doc, svg, still, feed, onAgent, onPress, onUnknown
         line(place(f.id), [n.x, n.y]);
       }
     }
-    for (const [a, b] of ix.graph.links) line(place(a), place(b));
     drawAgents();
     draw();
     if (focused) [...svg.querySelectorAll("[data-id]")].find((x) => x.dataset.id === focused)?.focus();
   }
 
-  const spot = (x, y) => `translate(${x} ${y}) scale(${small() ? 0.62 : 1})`;
+  const sizeIs = (slug) => big * (slug === ORCHESTRATOR ? BIG : 1);
+  const spot = (slug, x, y) => `translate(${x} ${y}) scale(${sizeIs(slug)})`;
+
+  // ★ The lines go round the agents where they'll rest, so while one slides over they don't have to be worked out again.
+  function setWorld() {
+    router.setWorld([W, H], new Map([...symbols].map(([slug, s]) => [slug, circle(s.to, sizeIs(slug))])));
+    router.setLinks(ix.graph.links.map(([a, b]) => [`${a}>${b}`, place(a), place(b)]));
+    for (const t of threads.values()) t.remove();
+    threads.clear();
+    drawThreads();
+  }
+  function drawThreads() {
+    for (const [a, b] of ix.graph.links) {
+      const key = `${a}>${b}`;
+      const way = !threads.has(key) && router.link(key);
+      if (way) threads.set(key, el("path", { class: "lk", d: way.length > 2 ? path(way) : `M${way[0]}L${way[1]}` }, layers.links));
+    }
+  }
 
   // When another agent joins, the rest move round to their new places instead of jumping there.
   function slide(dt) {
     let moved = false;
-    for (const s of symbols.values()) {
+    for (const [slug, s] of symbols) {
       const [dx, dy] = [s.to[0] - s.x, s.to[1] - s.y];
       if (!dx && !dy) continue;
       const part = still.matches || Math.hypot(dx, dy) < 0.5 ? 1 : Math.min(1, dt * 5);
       [s.x, s.y] = [s.x + dx * part, s.y + dy * part];
-      s.g.setAttribute("transform", spot(s.x, s.y));
+      s.g.setAttribute("transform", spot(slug, s.x, s.y));
       moved = true;
     }
-    if (moved) draw(); // every line's end moves with them
+    if (moved) callout(true); // every line's end moves with them, in the same frame
   }
 
   function drawAgents() {
@@ -238,13 +261,15 @@ export function createGraph({ doc, svg, still, feed, onAgent, onPress, onUnknown
     beams.clear();
     const was = new Map([...symbols].map(([slug, s]) => [slug, [s.x / W, s.y / H]]));
     symbols.clear();
+    const here = agents.filter((a) => ix.graph.agents[a.slug]);
+    big = zoom(here.map(({ slug }) => { const [x, y] = ix.graph.agents[slug]; return [x * W, y * H, slug === ORCHESTRATOR ? BIG : 1]; }), small() ? 0.62 : 1);
     for (const a of agents) {
       const at = ix.graph.agents[a.slug];
       if (!at) continue;
       const to = [at[0] * W, at[1] * H];
       const from = was.get(a.slug);
       const [x, y] = from ? [from[0] * W, from[1] * H] : to; // it slides from where it was
-      const g = el("g", { class: "ag", transform: spot(x, y), tabindex: 0, role: "button", "aria-label": `${a.name}: open its window` }, layers.agents);
+      const g = el("g", { class: "ag", transform: spot(a.slug, x, y), tabindex: 0, role: "button", "aria-label": `${a.name}: open its window` }, layers.agents);
       el("circle", { class: "hit", r: 56 }, g);
       el("circle", { class: "ring", r: 18 }, g);
       if (!arrows.has(a.slug)) arrows.set(a.slug, createArrows());
@@ -263,6 +288,7 @@ export function createGraph({ doc, svg, still, feed, onAgent, onPress, onUnknown
         onAgent(a.slug);
       });
     }
+    setWorld();
   }
 
   function mark(id, cls, now, r = 8) {
@@ -278,7 +304,7 @@ export function createGraph({ doc, svg, still, feed, onAgent, onPress, onUnknown
     for (const id of active) {
       const n = nodes.get(id);
       if (!n) continue;
-      n.g.classList.remove("on", "lit", "mem", "act-read", "act-write", "act-ask");
+      n.g.classList.remove("on", "lit", "mem", "mine", "act-read", "act-write", "act-ask");
       const f = ix.files.get(id);
       if (n.file) n.shape.setAttribute("r", 4);
       if (f && closed(ix.folders.get(f.folder))) { // it only appears while it's active
@@ -304,34 +330,62 @@ export function createGraph({ doc, svg, still, feed, onAgent, onPress, onUnknown
         const to = resolve(ix, act);
         if (to && to.unknown) onUnknown(act.target);
         if (!to || (to.agent && !symbols.has(to.agent))) continue;
-        const end = to.you ? [ix.graph.you[0] * W, ix.graph.you[1] * H] : to.agent ? [symbols.get(to.agent).x, symbols.get(to.agent).y] : place(to.file || to.folder);
+        const end = to.you ? [ix.graph.you[0] * W, ix.graph.you[1] * H] : to.agent ? null : place(to.file || to.folder);
         const colour = COLOUR[act.kind] || "read";
         own.get(slug).push({ key: act.span, colour, end, agent: to.agent });
-        if (to.file) mark(to.file, ["on", `act-${colour}`], now);
-        if (to.folder) mark(to.folder, ["on", `act-${colour}`], now);
+        const how = ["on", `act-${colour}`, ...(called === slug ? ["mine"] : [])];
+        if (to.file) mark(to.file, how, now);
+        if (to.folder) mark(to.folder, how, now);
       }
     }
     const all = connect(own);
     wires = all.wires;
-    for (const [slug, s] of symbols) {
-      s.acts = new Map(all.arrows.get(slug).map((a) => [a.key, a]));
-      const toward = (a) => (a.agent ? [symbols.get(a.agent).x, symbols.get(a.agent).y] : a.end);
-      aim(arrows.get(slug), [...s.acts.values()].map((a) => {
-        const [x, y] = toward(a);
-        return { key: a.key, angle: Math.atan2(y - s.y, x - s.x) / RAD };
-      }));
-    }
+    router.setLines(new Map([...wires].map(([key, w]) => [key, { a: w.a, b: w.b, end: w.act?.end }])));
+    for (const [slug, s] of symbols) s.acts = new Map(all.arrows.get(slug).map((a) => [a.key, a]));
+    settle();
+    quiet();
     active = now;
     callout(true);
     showSeen();
     if (lit.size) later(LIT_MS);
   }
 
+  // ★ Every arrow points the way its line sets off (routes.js), once that's known for all of an agent's lines. Then the lines
+  // whose arrows rest somewhere else now are given their new shape.
+  function settle() {
+    const key = (slug, a) => (a.agent ? pair(slug, a.agent) : `${slug}>${a.key}`);
+    for (const [slug, s] of symbols) {
+      const list = [...s.acts.values()];
+      if (router.ready(list.map((a) => key(slug, a)))) aim(arrows.get(slug), list.map((a) => ({ key: a.key, angle: router.leave(key(slug, a), slug) })));
+    }
+    const rests = new Map([...symbols].map(([slug]) => [slug, resting(arrows.get(slug))]));
+    for (const [k, w] of wires) {
+      if (!router.ready([k])) continue;
+      const end = (slug, act, other) => {
+        const r = rests.get(slug).get(act);
+        if (r) return tipAt(slug, symbols.get(slug).to, r.ang, r.half);
+        return other && !symbols.get(slug).acts.has(act) ? edge(slug, symbols.get(slug).to, router.leave(k, slug)) : null;
+      };
+      const [s, e] = [end(w.a, w.aKey, w.b), w.b ? end(w.b, w.bKey, w.a) : { p: w.act.end, u: null }];
+      if (s && e) router.rest(k, s, e);
+    }
+  }
+
+  // ★ Pointing at an agent quiets the rest: only it, its lines and files, and whoever it's talking to stay bright.
+  function quiet() {
+    const solo = called && !choosing && symbols.has(called) ? called : null;
+    svg.classList.toggle("solo", !!solo);
+    for (const [slug, s] of symbols) s.g.classList.toggle("off", !!solo && slug !== solo && !wires.has(pair(slug, solo)));
+  }
+
   // One frame: every arrow moves a little, and every line starts at its arrow's tip.
   function frame(dt) {
     if (!layers.beams) return;
     slide(dt);
-    const k = small() ? 0.62 : 1;
+    if (router.waiting() && router.work()) {
+      settle();
+      drawThreads();
+    }
     for (const [slug, s] of symbols) {
       const state = arrows.get(slug);
       move(state, dt, still.matches);
@@ -355,56 +409,54 @@ export function createGraph({ doc, svg, still, feed, onAgent, onPress, onUnknown
         if (d.el.getAttribute("class") !== cls) d.el.setAttribute("class", cls);
       }
     }
-    lines(dt, k);
+    lines(dt);
   }
 
-  // Where an agent's arrow for this ends, and which way it points; null when it has none.
-  function tip(slug, key, k) {
-    const s = symbols.get(slug);
-    const r = s && arrows.get(slug).arrows.find((x) => x.key === key);
-    if (!r) return null;
-    const [ux, uy] = [Math.cos(r.ang * RAD), Math.sin(r.ang * RAD)];
-    const far = (hub(r.half) + (55.4 - hub(r.half)) * sizeOf(r.half) + 6) * k;
-    return { at: [s.x + ux * far, s.y + uy * far], out: [ux, uy], off: Math.abs(short(r.ang, r.to)) };
+  // The end of a line at an arrow's tip: {p: where, u: which way the arrow points}.
+  function tipAt(slug, at, ang, half) {
+    const u = [Math.cos(ang * RAD), Math.sin(ang * RAD)];
+    const far = (hub(half) + (55.4 - hub(half)) * sizeOf(half) + 6) * sizeIs(slug);
+    return { p: at.map((v, d) => v + u[d] * far), u };
+  }
+  // An agent with more to do than it has arrows for: the line ends at its edge.
+  function edge(slug, at, ang) {
+    const u = [Math.cos(ang * RAD), Math.sin(ang * RAD)];
+    return { p: at.map((v, d) => v + u[d] * (REACH + 4) * sizeIs(slug)), u };
   }
 
-  // Every line, from its arrow's tip to its file, or to the tip of the other agent's arrow.
-  function lines(dt, k) {
+  // Every line, in its shape, with its ends at the arrows' tips as they are in this frame.
+  function lines(dt) {
     for (const [key, b] of beams) {
       if (wires.get(key)?.colour === b.colour) continue;
       b.el.remove();
       beams.delete(key);
     }
+    const solo = svg.classList.contains("solo");
     for (const [key, w] of wires) {
-      const from = tip(w.a, w.aKey, k) || (w.b && ringOf(w.b, w.a, k));
-      let to = w.b && (tip(w.b, w.bKey, k) || ringOf(w.a, w.b, k));
-      if (!from) continue;
-      if (!w.b) {
-        const { end } = w.act;
-        const far = Math.hypot(end[0] - symbols.get(w.a).x, end[1] - symbols.get(w.a).y) || 1;
-        to = { at: end.map((v, i) => v - ((v - [symbols.get(w.a).x, symbols.get(w.a).y][i]) / far) * 11), out: null, off: 0 };
-      }
-      if (!to) continue;
+      const L = router.line(key, dt, still.matches);
+      if (!L) continue;
       let b = beams.get(key);
+      const bright = !solo || w.a === called || w.b === called;
       if (!b) { // reading flows toward the agent, writing toward the file
-        b = { el: el("path", { class: `beam act-${w.colour}${w.colour === "read" ? " in" : ""}` }, layers.beams), age: 0, colour: w.colour };
+        b = { el: el("path", { class: `beam act-${w.colour}${w.colour === "read" ? " in" : ""}` }, layers.beams), age: 0, colour: w.colour, dim: bright ? 1 : DIM };
         beams.set(key, b);
       }
       b.age = Math.min(1, b.age + dt * 2.5);
-      const c = Math.hypot(to.at[0] - from.at[0], to.at[1] - from.at[1]) * 0.4; // it leaves along the arrow, then curves
-      const lean = (e) => e.at.map((v, i) => v + e.out[i] * c);
-      b.el.setAttribute("d", to.out ? `M${from.at}C${lean(from)} ${lean(to)} ${to.at}` : `M${from.at}Q${lean(from)} ${to.at}`);
-      b.el.setAttribute("opacity", (still.matches ? 1 : b.age * Math.max(0, 1 - Math.max(from.off, to.off) / 40)).toFixed(2));
+      b.dim = still.matches ? (bright ? 1 : DIM) : b.dim + ((bright ? 1 : DIM) - b.dim) * (1 - Math.exp(-dt / FADE_S));
+      let turning = 0;
+      const shift = [[w.a, w.aKey, L[0]], [w.b, w.bKey, L[L.length - 1]]].map(([slug, act, at]) => {
+        const r = slug && arrows.get(slug).arrows.find((x) => x.key === act);
+        if (!r) return slug ? [symbols.get(slug).x - symbols.get(slug).to[0], symbols.get(slug).y - symbols.get(slug).to[1]] : [0, 0];
+        turning = Math.max(turning, Math.abs(short(r.ang, r.to)));
+        const { p } = tipAt(slug, [symbols.get(slug).x, symbols.get(slug).y], r.ang, r.half);
+        return [p[0] - at[0], p[1] - at[1]];
+      });
+      const n = L.length - 1;
+      const d = path(L.map((p, i) => [0, 1].map((c) => p[c] + shift[0][c] * (1 - i / n) ** 3 + shift[1][c] * (i / n) ** 3)));
+      if (d !== b.d) b.el.setAttribute("d", b.d = d);
+      const opacity = ((still.matches ? 1 : b.age * Math.max(0, 1 - turning / 40)) * b.dim).toFixed(2);
+      if (opacity !== b.opacity) b.el.setAttribute("opacity", b.opacity = opacity);
     }
-  }
-
-  // An agent with more to do than it has arrows for: the line ends at its edge.
-  function ringOf(other, slug, k) {
-    const [s, o] = [symbols.get(slug), symbols.get(other)];
-    if (!s || !o) return null;
-    const far = Math.hypot(o.x - s.x, o.y - s.y) || 1;
-    const out = [(o.x - s.x) / far, (o.y - s.y) / far];
-    return { at: [s.x + out[0] * HOLD * k, s.y + out[1] * HOLD * k], out, off: 0 };
   }
 
   // The label on hover or focus: a dot, a leader line, the name in a box, the task beneath; it flips to stay on screen.
@@ -424,8 +476,8 @@ export function createGraph({ doc, svg, still, feed, onAgent, onPress, onUnknown
     const w = Math.min(W - 12, t.getComputedTextLength() + 32);
     const wide = Math.max(w, ...lines.map((x) => mono(x) + 18));
     const dir = s.x + 90 + wide > W - 8 && s.x > W / 2 ? -1 : 1;
-    const ex = s.x + dir * (small() ? 26 : 58);
-    const ey = Math.max(28, s.y - 62);
+    const ex = s.x + dir * REACH * sizeIs(called);
+    const ey = Math.max(28, s.y - (REACH + 4) * sizeIs(called));
     const hx = ex + dir * 26;
     const X = Math.max(6, Math.min(dir > 0 ? hx : hx - w, W - wide - 6));
     const under = { x: X, y: ey + 23, w: wide, h: lines.length * LINE + 8 };
@@ -451,6 +503,16 @@ export function createGraph({ doc, svg, still, feed, onAgent, onPress, onUnknown
       redraw();
     },
     index: () => ix,
+    // What's drawn, for measuring it: the lines, a line's path, and whether the arrows at its ends are still.
+    wires: () => wires,
+    beam: (key) => beams.get(key)?.d,
+    atRest: (key) => {
+      const w = wires.get(key);
+      return beams.has(key) && [[w.a, w.aKey], [w.b, w.bKey]].every(([slug, act]) => {
+        const r = slug && arrows.get(slug).arrows.find((x) => x.key === act);
+        return !r || (Math.abs(short(r.ang, r.to)) < 0.3 && Math.abs(r.v) < 1 && Math.abs(r.half - resting(arrows.get(slug)).get(act).half) < 0.5);
+      });
+    },
     setCovers(boxes) { // in the graph's own pixels
       covers = boxes;
       if (layers.nodes) names();

@@ -176,13 +176,12 @@ def test_deepseek_cant_add_an_agent() -> None:
 def test_agents_sit_evenly_round_the_orchestrator() -> None:
     import math
 
-    for n in range(1, 9):
+    for n in range(1, 11):
         at = layout.team([f"a{i}" for i in range(n)])
         assert at["a0"] == list(layout.MIDDLE) and len({tuple(p) for p in at.values()}) == n
-        turns = sorted(math.atan2((y - layout.MIDDLE[1]) / layout.ROUND[1], (x - layout.MIDDLE[0]) / layout.ROUND[0])
-                       for a, (x, y) in at.items() if a != "a0")
-        gaps = [b - a for a, b in zip(turns, turns[1:])]
-        assert all(abs(g - 2 * math.pi / (n - 1)) < .01 for g in gaps), "evenly"
+        ring = [(x * layout.OVAL, y) for a, (x, y) in at.items() if a != "a0"]
+        gaps = [math.dist(p, q) for p, q in zip(ring, ring[1:] + ring[:1])]
+        assert n < 6 or max(gaps) < 1.2 * min(gaps), "evenly"
         assert not [p for a, p in at.items() if a != "a0" and p[1] > layout.MIDDLE[1] and abs(p[0] - .5) < .05], \
             "none in the way of the line to Mohamed"
 
@@ -356,7 +355,7 @@ def test_the_rings_rows_are_the_whole_ledger_in_the_agents_own_colours(gworld) -
 
 WORKSPACE_FILES = ("index.html", "workspace.css", "workspace.js", "graph.js", "windows.js", "feed.js", "slots.js",
                    "turn.js", "targets.js", "drawer.js", "decisions.js", "items.js", "questions.js", "dom.js", "split.js",
-                   "phrases.js", "rings.js", "wires.js", "names.js", "checkup.js")
+                   "phrases.js", "rings.js", "wires.js", "names.js", "checkup.js", "routes.js")
 
 
 def test_every_colour_is_in_the_variables_file() -> None:

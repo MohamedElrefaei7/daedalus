@@ -9,11 +9,13 @@ A place is a fraction of the stage (0 to 1); a file is an offset in pixels from 
 
 from __future__ import annotations
 
+import bisect
 import math
 from typing import Any, Mapping, Sequence
 
 MIDDLE = (.5, .46)  # the orchestrator; every other agent sits evenly round it
-ROUND = (.2, .24)  # how far, across and down: the stage is wider than it's tall
+ROUND = (.27, .3)  # how far, across and down: the stage is wider than it's tall, and lines pass between the agents (22f)
+OVAL = 1.5  # how much wider the stage is taken to be when the agents are spaced: more on a wide one, less on a phone's
 GOLDEN = (math.sqrt(5) - 1) / 2
 FAN = (math.radians(-20), math.radians(200))  # files hang beside and below their folder; its name is above
 
@@ -27,14 +29,18 @@ def _on_edge(i: int, n: int) -> tuple[float, float]:
 
 
 def team(agents: Sequence[str]) -> dict[str, list[float]]:
-    """Where each agent sits: the first in the middle, the rest evenly round it, never straight below, where the line
-    to Mohamed runs. Another agent moves the others round; the page slides them there."""
+    """Where each agent sits: the first in the middle, the rest round it on an oval, never straight below, where the line
+    to Mohamed runs. They're as far apart along the oval as each other, not in angle: that would crowd them at its two
+    ends, with no room for a line between them. Another agent moves the others round; the page slides them there."""
     out = {a: list(MIDDLE) for a in agents[:1]}
     others = agents[1:]
-    start = math.pi / 2 + math.pi / max(1, len(others))
+    oval = [(ROUND[0] * math.cos(t), ROUND[1] * math.sin(t)) for t in (math.pi / 2 + math.pi * i / 360 for i in range(721))]
+    far = [0.0]  # along the oval, from straight below
+    for (x, y), (u, v) in zip(oval, oval[1:]):
+        far.append(far[-1] + math.hypot((u - x) * OVAL, v - y))
     for i, a in enumerate(others):
-        t = start + 2 * math.pi * i / len(others)
-        out[a] = [round(MIDDLE[0] + ROUND[0] * math.cos(t), 4), round(MIDDLE[1] + ROUND[1] * math.sin(t), 4)]
+        x, y = oval[bisect.bisect_left(far, far[-1] * (i + .5) / len(others))]
+        out[a] = [round(MIDDLE[0] + x, 4), round(MIDDLE[1] + y, 4)]
     return out
 
 

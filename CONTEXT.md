@@ -1125,8 +1125,19 @@ Mohamed asked Claude Code to do Part E itself on scratch2, and said beforehand w
 - **`CLAUDE.md` went from 198,346 bytes to under 11,000.** Every section moved unchanged into `docs/spec/`, by topic; `docs/spec/README.md` is the table, and `tests/test_contract.py` checks the size, every link and the table. What this commit itself changes was written into the sections before they moved.
 - **Carried over** is tidied: 3 items were done long ago (detached processes in 18a, a red test that names a test file in 12c, Claude's "in the terminal" in 22a), "a real project" is 23 itself, and two about giving a task more tries are one.
 
+### 2026-12-26 — Commit 22f: lines go round the agents
+
+- **Lines curve round agents** (`static/routes.js`, ported from the prototype's `best`, `tight`, `arc`, `leave` and `plot`). Measured over five minutes of ten agents at work, on five stage sizes, settled lines only: lines through an agent or its arrows went from 9 to 13 at any moment to **0**. Lines are 2 to 3% longer than straight ones (1% before), and cross each other slightly more: 0.8 crossings a line against 0.6 to 0.8.
+- **An arrow points the way its line sets off.** A line keeps its side while it's there, and eases into a new shape.
+- **The work is spread over frames**: with ten agents and 2,000 files, at most 5.2 ms of one frame. In Chrome, no frame was dropped in 10 seconds (the longest gap was 21 ms).
+- **The orchestrator is 1.4 times as big.** The others sit evenly far apart along an oval, where even angles crowded them at its two ends, and all agents are drawn as big as leaves room for a line between them.
+- **Hovering an agent quiets the rest**, but never who it's talking to.
+- **Found by looking at the page:** a line could bulge off the bottom of the stage, which none of the spec's limits would have caught. It's kept on the stage now, and measured.
+- **Known:** the test's own schedule stays under 30° of turn between two points (28° at most), but in 20 more five-minute runs with other seeds, three went over: 31°, 32° and 42°, all with the same seed. An agent with five actions at once, close to a neighbour, had pushed the arrow about 70° aside, with no room for a gentler turn. None of the 20 had a line through an agent.
+
 ## Key decisions
 
+- ★ **A line never passes through an agent; everything else about a line gives way to that** (commit 22f): length, crossings, and how straight it is. Agents stay where they are.
 - ★ **A kept answer is keyed by what it depends on** (commit 22d): git's index, a file's own stamp and its folder's real path. The policy still decides; it's asked again whenever one of them changes.
 - ★ **An agent may settle a conflict, never merge it** (commit 22c): the result stays on the plan's branch, with both sides shown, until Mohamed presses Merge.
 - ★ **What he presses is what's saved, and only once** (commit 22b): options are whole answers, the next card waits a second, and nothing that spends money hides behind an answer.
@@ -1312,17 +1323,7 @@ Mohamed asked Claude Code to do Part E itself on scratch2, and said beforehand w
 
 The overhaul (commit 17.0; direction in CLAUDE.md, "Where Daedalus is going"), in this order:
 
-1. **22: a fix-up commit** (22.0 to 22e are in; what's left below is 22f). No new features: it fixes what commit 21's live check and trials found, and what Mohamed doesn't like.
-
-   **From Mohamed:**
-   - One cap, per day, at $1, on his clock: it resets at local midnight. No session cap. When it stops a run, one item in Decisions says so, and only he can raise it.
-   - The token counts are today's, and open two rings, input outside and output inside, split by agent, each agent with its own colour for good.
-   - Idle arrows white, reading `#5ce1e6`, writing `#ff914d`, asking white, the ring `#2f9e77`. The legend's lines all solid. In windows, "Read", "Wrote" and "Messaged" are normal text beside a dot of that colour.
-   - When one agent asks another, both have an arrow on the one line between them.
-   - A new arrow with no room yet stays hidden until its neighbours have shrunk.
-   - The idle spin goes from 9° to 9.7° a second.
-   - "X of Y agents chipping away" changes its phrase; "extractinating" must be one of them.
-   - Lines curve around agents, the orchestrator is bigger, and hovering one agent quiets the rest. Agents stay in place: he tried ones that move and didn't like how it looked.
+1. **22: a fix-up commit** is in (22.0 to 22f). What's left is Mohamed's own live check (Part H of its prompt).
 2. **23:** a real project, start to finish.
 3. **Later:** running plans in projects that aren't Python. A frontend agent, which needs JavaScript support in the sandbox and in the "done" checks. Also a better graph layout. (Agents that move were prototyped for commit 22 and turned down: Mohamed didn't like how it looked.)
 

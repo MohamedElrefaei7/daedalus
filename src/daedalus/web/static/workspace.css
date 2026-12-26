@@ -83,7 +83,7 @@ progress::-moz-progress-bar { background: var(--ring); }
 .key { position: absolute; right: 16px; bottom: 10px; display: flex; gap: 16px; font-size: 13px; pointer-events: none; }
 .key span::before { content: ""; display: inline-block; width: 20px; border-top: 3px solid var(--c); vertical-align: middle; margin-inline-end: 6px; }
 
-.lk { stroke: currentColor; stroke-width: 1; opacity: .1; }
+.lk { fill: none; stroke: currentColor; stroke-width: 1; opacity: .1; }
 .nd { fill: currentColor; opacity: .24; transition: opacity .4s, r .4s, fill .4s; }
 .grab { fill: transparent; }
 .note { cursor: pointer; }
@@ -140,6 +140,10 @@ progress::-moz-progress-bar { background: var(--ring); }
 .arr.act-read, .arr.act-write, .arr.act-ask { fill: var(--c); }
 .hit { fill: transparent; }
 .ag:focus-visible .hit { stroke: var(--focus); stroke-width: 2; }
+/* pointing at one agent quiets the rest (commit 22f) */
+.n, .ag { transition: opacity .3s; }
+.solo .on:not(.mine):not(.mem), .solo .lit:not(.mine):not(.mem) { opacity: .25; }
+.solo .ag.off { opacity: .3; }
 .beams { pointer-events: none; }
 .beam { fill: none; stroke: var(--c); stroke-width: 2.2; stroke-linecap: round; stroke-dasharray: 7 8; animation: go .8s linear infinite; }
 .beam.in { animation-direction: reverse; }

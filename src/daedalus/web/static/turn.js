@@ -166,6 +166,13 @@ export function aim(s, acts) {
   for (const r of left) Object.assign(r, { wanted: false, to: r.ang, key: null });
 }
 
+// Where every action's arrow will rest, and how wide: key -> {ang, half}. Its line is drawn for that place (routes.js).
+export function resting(s) {
+  const on = s.arrows.filter((r) => r.wanted);
+  const h = fit(on.map((r) => r.to ?? r.ang));
+  return new Map(on.map((r, i) => [r.key, { ang: r.to, half: h[i] }]).filter(([key]) => key !== null));
+}
+
 function step(s, dt, still) {
   s.quiet += dt;
   const want = !still && s.lead && s.quiet > QUIET_S ? SPIN : 0;
