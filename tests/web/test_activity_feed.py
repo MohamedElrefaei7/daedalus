@@ -143,7 +143,7 @@ def pw(gworld):
     write_raw(gworld.worktree, "src/mathx.py", "def add(a, b):\n    return a + b\n")
     git_commit_all(gworld.alpha_repo)
     with activity.mohamed():
-        toolset.plans.submit(gworld.session, "claude", "ready", good(), BODY, session_cap_usd=1.0)
+        toolset.plans.submit(gworld.session, "claude", "ready", good(), BODY, daily_cap=1.0)
     return gworld
 
 

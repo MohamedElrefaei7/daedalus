@@ -21,11 +21,13 @@
     <div id="project-menu" class="menu" hidden></div>
   </div>
   <nav><a id="nav-work" class="nav" href="/">Workspace</a><a id="nav-plans" class="nav" href="/plans">Plans</a></nav>
-  <span class="meter mono"><span id="up"></span> <span id="down"></span></span>
-  <span class="meter">Session <progress id="session-bar" max="1" value="0" aria-label="session spend against its cap"></progress> <span id="session"></span></span>
-  <span class="meter" id="today"></span>
+  <div class="drop" id="use">
+    <button id="tokens" type="button" class="mono" aria-expanded="false" aria-controls="by-agent" aria-label="Today's tokens, by agent"><span id="up"></span> <span id="down"></span></button>
+    <div id="by-agent" class="menu" hidden></div>
+  </div>
+  <span class="meter">Today <progress id="today-bar" max="1" value="0" aria-label="today's spend against the daily cap"></progress> <span id="today"></span></span>
   <span class="meter" id="period"></span>
-  <span id="count"></span>
+  <span id="count"><span id="count-seen" aria-hidden="true"></span><span id="count-said" class="heard" role="status"></span></span>
 </header>
 <main id="work">
   <div id="stage">
@@ -33,7 +35,7 @@
     <div id="behind" role="status" hidden></div>
     <button id="see" type="button" aria-pressed="false" hidden></button>
     <div id="pick" hidden></div>
-    <div class="key"><span class="act-read">reading</span><span class="act-write">writing</span><span class="act-ask dashed">asking</span></div>
+    <div class="key"><span class="act-read">reading</span><span class="act-write">writing</span><span class="act-ask">asking</span></div>
   </div>
   <div id="cards"></div>
 </main>

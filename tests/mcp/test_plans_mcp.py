@@ -128,13 +128,13 @@ def test_read_runs_over_daedalus_mcp(mcp, mworld) -> None:
 
     plan_world(mworld)
     with activity.mohamed():  # set-up, not a call of Claude's
-        p = plans.submit(mworld.session, "claude", "mathx", good(), BODY, session_cap_usd=1.0).proposal
+        p = plans.submit(mworld.session, "claude", "mathx", good(), BODY, daily_cap=1.0).proposal
 
     async def go():
         async with mcp:
             none = await mcp.refused("read_runs")
             with activity.mohamed():
-                plans.approve_plan(mworld.session, p.id, session_cap_usd=1.0)
+                plans.approve_plan(mworld.session, p.id, daily_cap=1.0)
             run = planruns.create(plan_change_id=p.id, project="alpha", slug="mathx", version=1,
                                   branch="agent/plan-mathx-v1", worktree_path=str(mworld.root / "wt"),
                                   wt_slug="plan-mathx-v1", task_rows=[("t1", "add multiply(a, b)"),

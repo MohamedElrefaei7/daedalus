@@ -43,7 +43,7 @@ class Hello(Message):
     projects: list[dict]  # [{"name", "active", "pulled"}]
     commands: list[str]  # the command layer's registry, for completion
     coding: str | None  # the worktree branch in coder mode
-    meter: dict  # the SessionMeter fields plus "text"
+    meter: dict  # what a Meter message holds
 
 
 @dataclass(frozen=True)
@@ -81,7 +81,7 @@ class Agents(Message):
     TYPE: ClassVar[str] = "agents"
     project: str
     agents: list[dict]  # app.workspace.agents
-    count: str  # "1 of 2 agents chipping away"
+    count: str  # "1 of 2 agents": the page adds a phrase (static/phrases.js)
     waiting: int
     waiting_text: str
     behind: str  # what to say when the feed is behind; empty when it isn't
@@ -91,23 +91,23 @@ class Agents(Message):
     without_you: list[dict] = field(default_factory=list)
     brief: str = ""
     plans_waiting: int = 0  # commit 20b: how many plans wait for his approval, on the Plans link
+    count_said: str = ""  # commit 22.0: the same count, as a screen reader says it
 
 
 @dataclass(frozen=True)
 class Meter(Message):
-    """The session meter (``meter.session_meter``): the same numbers as the REPL's, never counted here."""
+    """Today's meter (``meter.day_meter``): the same numbers as the REPL's, never counted here."""
 
     TYPE: ClassVar[str] = "meter"
     input_tokens: int
     output_tokens: int
     approx: bool
-    session_usd: float
-    session_cap: float
     today_usd: float
     daily_cap: float
     period: str
     text: str
     bar: dict = field(default_factory=dict)  # commit 17b: the same totals in pieces (terminal.meter.bar)
+    agents: list[dict] = field(default_factory=list)  # commit 22.0: the same tokens by agent: name, colour, input, output
 
 
 @dataclass(frozen=True)

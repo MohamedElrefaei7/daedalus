@@ -4,7 +4,7 @@ Before sending: estimate input tokens from the request's characters (3.0
 chars per token to start, then calibrated per session from the last call's
 billed prompt_tokens), price the worst case (every input token a cache miss,
 all of max_tokens used, at the current period's rate), and reserve it in the
-ledger. If the session or daily cap would be crossed, ledger.reserve raises
+ledger. If the daily cap would be crossed, ledger.reserve raises
 CapExceeded and nothing leaves the machine.
 
 While streaming: the line is an estimate (a leading "~"), with output
@@ -23,7 +23,7 @@ import datetime as dt
 import math
 from dataclasses import dataclass
 from decimal import Decimal
-from typing import Any, Callable
+from typing import Any, Callable, Iterable
 
 from daedalus.core import activity
 
@@ -47,6 +47,7 @@ class Reading:
     call_usd: float
     today_usd: float
     period: str
+    agent: str = ""  # who made the call
 
 
 def money(usd: float) -> str:
@@ -62,64 +63,61 @@ def render(r: Reading) -> str:
 
 
 @dataclass(frozen=True)
-class SessionMeter:
-    """The session's running totals, as a header shows them (commit 14a). ★ Computed only here, from the ledger and
-    the live call's Reading: no front end counts tokens itself."""
+class DayMeter:
+    """Today, as a header shows it. ★ Computed only here, from the ledger and the running calls' Readings: no front end
+    counts tokens itself, and the totals are the sums of what each agent used."""
 
-    input_tokens: int  # billed (or estimated, for an interrupted call) input of the calls that have settled
-    output_tokens: int  # settled output, plus the live call's streamed estimate
-    approx: bool  # the live call is still streaming: its output is counted from characters (≈)
-    session_usd: float
-    session_cap: float
+    agents: tuple[tuple[str, int, int], ...]  # (agent, input, output); "" for calls from before the ledger said who
+    approx: bool  # a call is still streaming: its output is counted from characters (≈)
     today_usd: float
     daily_cap: float
     period: str
 
+    @property
+    def input_tokens(self) -> int:
+        return sum(i for _, i, _ in self.agents)
 
-def session_meter(cfg: Config, base: "ledger.Totals", today_before: float, live: Reading | None,
-                  when: dt.datetime | None = None) -> SessionMeter:
-    """``base`` is the session's ledger totals before the live call, ``today_before`` the day's spend then. While
-    the call streams, its output is the meter's estimate and its input isn't shown yet (only an estimate exists);
-    on the final chunk both snap to the billed numbers."""
-    settled_in = base.prompt_cache_hit + base.prompt_cache_miss
-    if live is None:
-        return SessionMeter(settled_in, base.completion, False, base.cost_usd, cfg.session_cap_usd, today_before,
-                            cfg.daily_cap_usd, period(when or ledger.utc_now()))
-    return SessionMeter(settled_in + (0 if live.estimated else live.input_tokens), base.completion + live.output_tokens,
-                        live.estimated, base.cost_usd + live.call_usd, cfg.session_cap_usd, live.today_usd,
-                        cfg.daily_cap_usd, live.period)
+    @property
+    def output_tokens(self) -> int:
+        return sum(o for _, _, o in self.agents)
 
 
-def several_meter(cfg: Config, base: "ledger.Totals", today: float, live: list[Reading]) -> SessionMeter:
-    """The same meter while several agents' calls stream at once (commit 18c): ``base`` and ``today`` are what's
-    settled (``ledger.settled``), and each running call adds its estimate."""
-    if not live:
-        return session_meter(cfg, base, today, None)
-    usd = sum(r.call_usd for r in live)
-    return session_meter(cfg, base, today, Reading(True, 0, None, sum(r.output_tokens for r in live), 0, usd,
-                                                   today + usd, live[-1].period))
+def day_meter(cfg: Config, base: "ledger.Day", live: Iterable[Reading] = (), when: dt.datetime | None = None) -> DayMeter:
+    """``base`` is the day without the running calls (``ledger.day(settled=True)``). While a call streams, its output is the
+    meter's estimate and its input isn't shown yet (only an estimate exists); once it's billed, both are the billed
+    numbers, from the ledger."""
+    live = list(live)
+    by = {a or "": list(n) for a, n in base.agents.items()}
+    for r in live:
+        mine = by.setdefault(r.agent, [0, 0])
+        mine[0] += 0 if r.estimated else r.input_tokens
+        mine[1] += r.output_tokens
+    return DayMeter(tuple((a, *n) for a, n in sorted(by.items())), any(r.estimated for r in live),
+                    base.cost_usd + sum(r.call_usd for r in live), cfg.cap(), period(when or ledger.utc_now()))
 
 
-def session_snapshot(cfg: Config, session_id: str, when: dt.datetime | None = None) -> SessionMeter:
-    """The meter with nothing streaming: the session's and the day's totals, straight from the ledger."""
+def snapshot(cfg: Config, when: dt.datetime | None = None) -> DayMeter:
+    """The day with nothing streaming, straight from the ledger."""
     now = when or ledger.utc_now()
-    return session_meter(cfg, ledger.totals(session_id=session_id), ledger.spent(since_utc=ledger.start_of_day(now)),
-                         None, now)
+    return day_meter(cfg, ledger.day(now), when=now)
 
 
-def bar(m: SessionMeter) -> dict[str, Any]:
-    """The workspace's top bar (commit 17b): the same totals as ``render_session``, one piece at a time."""
+def dollars(usd: float) -> str:
+    """A cap as he'd write it: $1, $2.50."""
+    return f"${usd:,.0f}" if usd == int(usd) else f"${usd:,.2f}"
+
+
+def bar(m: DayMeter) -> dict[str, Any]:
+    """The top bar (commit 17b): the same totals as ``render_day``, one piece at a time."""
     return {"up": f"↑ {m.input_tokens:,}", "down": f"↓ {'≈' if m.approx else ''}{m.output_tokens:,}",
-            "session": f"{money(m.session_usd)} of ${m.session_cap:.2f}",
-            "share": min(1.0, m.session_usd / m.session_cap) if m.session_cap else 1.0,
-            "today": f"Today {money(m.today_usd)} of ${m.daily_cap:.2f}", "period": m.period.capitalize()}
+            "share": min(1.0, m.today_usd / m.daily_cap) if m.daily_cap else 1.0,
+            "today": f"{money(m.today_usd)} of {dollars(m.daily_cap)}", "period": m.period.capitalize()}
 
 
-def render_session(m: SessionMeter) -> str:
-    """The header line: ↑ 12,480   ↓ ≈312   $0.0021 of $1.00 this session   $0.21 of $3.00 today   off-peak"""
+def render_day(m: DayMeter) -> str:
+    """The header line: ↑ 12,480   ↓ ≈312   $0.21 of $1 today   off-peak"""
     down = f"≈{m.output_tokens:,}" if m.approx else f"{m.output_tokens:,}"
-    return (f"↑ {m.input_tokens:,}   ↓ {down}   {money(m.session_usd)} of ${m.session_cap:.2f} this session   "
-            f"{money(m.today_usd)} of ${m.daily_cap:.2f} today   {m.period}")
+    return f"↑ {m.input_tokens:,}   ↓ {down}   {money(m.today_usd)} of {dollars(m.daily_cap)} today   {m.period}"
 
 
 class Meter:
@@ -181,7 +179,7 @@ def _metered_call(
     run_cap: float | None = None,
 ) -> tuple[Reply, Reading]:
     """One capped, metered, ledgered streaming call. Raises CapExceeded, DeepSeekError, or Interrupted."""
-    when = now()
+    when, who = now(), activity.who() or activity.UNKNOWN
     peak = is_peak(when)
     chars = request_chars(messages, tools)
     input_tokens = meter.tokens(chars)
@@ -191,7 +189,7 @@ def _metered_call(
     # The cap check and the reservation, before any network I/O.
     row_id = ledger.reserve(
         session_id=session_id, model=cfg.model, when=when, peak=peak, input_tokens=input_tokens,
-        max_tokens=cfg.max_tokens, worst_case=worst, session_cap=cfg.session_cap_usd, daily_cap=cfg.daily_cap_usd,
+        max_tokens=cfg.max_tokens, worst_case=worst, daily_cap=cfg.cap(),
         run_id=run_id, run_cap=run_cap,
     )
 
@@ -199,7 +197,7 @@ def _metered_call(
         usage = _streamed_usage(meter, input_tokens, reply)
         c = cost(usage, cfg.model, when)
         return usage, c, Reading(True, input_tokens, None, usage.completion, usage.reasoning, float(c),
-                                 today_before + float(c), period(when))
+                                 today_before + float(c), period(when), who)
 
     try:
         ledger.sending(row_id)
@@ -232,10 +230,10 @@ def _metered_call(
     ledger.settle(row_id, usage, billed, estimated=False)
     meter.calibrate(chars, reply.prompt_tokens)
     reading = Reading(False, usage.prompt, usage.prompt_cache_hit, usage.completion, usage.reasoning, float(billed),
-                      ledger.spent(since_utc=ledger.start_of_day(when)), period(when))
+                      ledger.spent(since_utc=ledger.start_of_day(when)), period(when), who)
     on_reading(reading)
     return reply, reading
 
 
-__all__ = ["Interrupted", "Meter", "Reading", "DeepSeekError", "SessionMeter", "metered_call", "render",
-           "render_session", "session_meter", "several_meter", "session_snapshot"]
+__all__ = ["DayMeter", "DeepSeekError", "Interrupted", "Meter", "Reading", "day_meter", "metered_call", "render", "render_day",
+           "snapshot"]

@@ -179,7 +179,7 @@ def test_the_plan_part_e_asks_for_is_accepted(pw) -> None:  # noqa: F811
                                  red_test=["tests/test_power.py::test_power"], done_when="pytest -q tests/test_power.py"),
                     t("t3", files=["src/mod.py", "tests/test_mod.py"], red_test=["tests/test_mod.py"],
                       done_when="pytest -q tests/test_mod.py"))
-    plans.submit(pw.session, "claude", "mathx", fm, BODY, session_cap_usd=CAP)
+    plans.submit(pw.session, "claude", "mathx", fm, BODY, daily_cap=CAP)
 
 
 @pytest.mark.parametrize("change, words", [
@@ -203,7 +203,7 @@ def test_a_file_outside_what_the_role_owns_is_refused(pw) -> None:  # noqa: F811
     e = only_error(pw, with_tasks(t("t1", files=["src/a.py", "tests/test_other.py"])))
     assert "'tests/test_other.py' isn't backend's" in e
     plans.submit(pw.session, "claude", "mathx", with_tasks(t("t1", files=["src/a.py", "tests/test_mathx.py"])), BODY,
-                 session_cap_usd=CAP)
+                 daily_cap=CAP)
 
 
 def test_a_program_the_role_cant_run_is_refused(pw) -> None:  # noqa: F811
@@ -220,7 +220,7 @@ def test_two_tasks_that_could_run_at_once_never_share_a_file(pw) -> None:  # noq
     e = only_error(pw, with_tasks(t("t1", files=["src/pkg/"]), t("t2", files=["src/pkg/deep/a.py"])))
     assert "is also in t1's files" in e, "a folder holds the files below it"
     plans.submit(pw.session, "claude", "mathx", with_tasks(t("t1", **shared), t("t2", after=["t1"]),
-                                                             t("t3", after=["t2"], **shared)), BODY, session_cap_usd=CAP)
+                                                             t("t3", after=["t2"], **shared)), BODY, daily_cap=CAP)
 
 
 def test_a_cycle_is_refused(pw) -> None:  # noqa: F811
@@ -234,7 +234,7 @@ def test_a_path_counts_as_created_only_by_a_task_this_one_waits_for(pw) -> None:
     e = only_error(pw, with_tasks(maker, t("t2", protected=["tests/test_new.py"])))
     assert e.startswith("tasks[t2].protected:") and "no task this one waits for" in e
     plans.submit(pw.session, "claude", "mathx", with_tasks(maker, t("t2", after=["t1"], protected=["tests/test_new.py"])),
-                 BODY, session_cap_usd=CAP)
+                 BODY, daily_cap=CAP)
 
 
 def test_a_red_task_needs_a_green_one_after_it_that_protects_its_tests(pw) -> None:  # noqa: F811
@@ -261,7 +261,7 @@ def test_a_green_task_doesnt_wait_on_a_red_test_nobody_has_fixed(pw) -> None:  #
 
 def test_claude_is_told_who_there_is(pw) -> None:  # noqa: F811
     role_note(pw, "docs")
-    p = plans.submit(pw.session, "claude", "mathx", with_tasks(t("t1")), BODY, session_cap_usd=CAP).proposal
+    p = plans.submit(pw.session, "claude", "mathx", with_tasks(t("t1")), BODY, daily_cap=CAP).proposal
     who = {r["agent"]: r for r in plans.status(pw.session, p.id)["agents"]}
     assert set(who) == {"backend", "docs", "tests"} and who["docs"]["owns"] == ["docs/**"]
     assert who["backend"] == {"agent": "backend", "name": "Backend", "specialty": "API and storage", "owns": ["src/**"],

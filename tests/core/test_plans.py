@@ -59,7 +59,7 @@ BODY = "multiply goes beside add; the CLI is argparse-free on purpose."
 def submit_errors(w, fm, slug="mathx") -> list[str]:
     before = queue.statuses()
     with pytest.raises(PlanInvalid) as exc:
-        plans.submit(w.session, "claude", slug, fm, BODY, session_cap_usd=CAP)
+        plans.submit(w.session, "claude", slug, fm, BODY, daily_cap=CAP)
     assert queue.statuses() == before, "an invalid plan was queued"
     return exc.value.errors
 
@@ -79,11 +79,11 @@ def edit(change):
 # The valid plan -------------------------------------------------------------------------------
 
 def test_a_good_plan_validates_and_is_queued_as_v1(pw) -> None:
-    r = plans.submit(pw.session, "claude", "mathx", good(), BODY, session_cap_usd=CAP)
+    r = plans.submit(pw.session, "claude", "mathx", good(), BODY, daily_cap=CAP)
     p = queue.get(r.proposal.id)
     assert (p.vault, p.rel_path, p.kind, p.source, p.status) == ("alpha", "plans/mathx-v1.md", "create", "claude",
                                                                  "pending")
-    assert validate_plan(pw.session, p.content, session_cap_usd=CAP) == []
+    assert validate_plan(pw.session, p.content, daily_cap=CAP) == []
     fm = plans._fm_of(p.content)
     assert (fm["type"], fm["status"], fm["source"]) == ("plan", "proposed", "claude")
     assert fm["related"] == ["[[mathx-cli-spec]]"]  # the spec is linked, so the plan shows in its backlinks
@@ -162,9 +162,9 @@ def test_max_iterations_of_11(pw) -> None:
     assert e.startswith("tasks[t2].max_iterations:") and "1 to 10" in e
 
 
-def test_a_budget_above_the_session_cap(pw) -> None:
+def test_a_budget_above_the_daily_cap(pw) -> None:
     e = only_error(pw, edit(lambda fm: fm["tasks"][0].update(budget_usd=1.5)))
-    assert e.startswith("tasks[t1].budget_usd:") and "session cap ($1.00)" in e
+    assert e.startswith("tasks[t1].budget_usd:") and "daily cap ($1.00)" in e
 
 
 def test_a_missing_spec_note(pw) -> None:
@@ -190,7 +190,7 @@ def test_a_later_task_may_protect_a_file_an_earlier_task_lists(pw) -> None:
         fm["tasks"][0]["files"].append("tests/test_multiply.py")
         fm["tasks"][0]["red_test"].append("tests/test_multiply.py")
         fm["tasks"][1].update(protected=["tests/test_mathx.py", "tests/test_multiply.py"])
-    plans.submit(pw.session, "claude", "mathx", edit(change), BODY, session_cap_usd=CAP)
+    plans.submit(pw.session, "claude", "mathx", edit(change), BODY, daily_cap=CAP)
 
 
 def test_an_earlier_task_may_not_protect_a_file_a_later_task_lists(pw) -> None:
@@ -242,7 +242,7 @@ def test_task_shape_errors_name_the_task(pw) -> None:
 
 def test_the_body_needs_context(pw) -> None:
     with pytest.raises(PlanInvalid) as exc:
-        plans.submit(pw.session, "claude", "mathx", good(), "   ", session_cap_usd=CAP)
+        plans.submit(pw.session, "claude", "mathx", good(), "   ", daily_cap=CAP)
     assert exc.value.errors == [f"body: '{plans.BODY_HEADING}' is empty; say what Mohamed needs to know to approve "
                                 "the plan"]
 
@@ -272,7 +272,7 @@ def test_one_call_returns_every_error(pw) -> None:
 
 def test_validate_plan_takes_any_plan_text(pw) -> None:
     text = plans.build(pw.session, "mathx", 1, good(), BODY, "human")
-    assert validate_plan(pw.session, text, session_cap_usd=CAP) == []
+    assert validate_plan(pw.session, text, daily_cap=CAP) == []
     assert validate_plan(pw.session, "no frontmatter\n") == [
         "frontmatter: no '---'-delimited frontmatter block at the top of the plan"]
 
@@ -280,9 +280,9 @@ def test_validate_plan_takes_any_plan_text(pw) -> None:
 # 3. Revisions supersede -------------------------------------------------------------------------
 
 def test_a_revision_supersedes_a_pending_v1_and_keeps_it(pw) -> None:
-    v1 = plans.submit(pw.session, "claude", "mathx", good(), BODY, session_cap_usd=CAP).proposal
+    v1 = plans.submit(pw.session, "claude", "mathx", good(), BODY, daily_cap=CAP).proposal
     fm = edit(lambda fm: fm["tasks"][0].update(max_iterations=5))
-    v2 = plans.revise(pw.session, "claude", "mathx", fm, "Now with five iterations.", session_cap_usd=CAP)
+    v2 = plans.revise(pw.session, "claude", "mathx", fm, "Now with five iterations.", daily_cap=CAP)
     assert v2.superseded == v1.id and v2.version == 2
     assert v2.proposal.rel_path == "plans/mathx-v2.md"
     assert plans._fm_of(v2.proposal.content)["supersedes"] == "[[mathx-v1]]"
@@ -298,32 +298,32 @@ def test_a_revision_supersedes_a_pending_v1_and_keeps_it(pw) -> None:
 
 
 def test_revising_a_rejected_plan_leaves_it_rejected(pw) -> None:
-    v1 = plans.submit(pw.session, "claude", "mathx", good(), BODY, session_cap_usd=CAP).proposal
+    v1 = plans.submit(pw.session, "claude", "mathx", good(), BODY, daily_cap=CAP).proposal
     reject(v1.id, "protect the CLI test")
-    v2 = plans.revise(pw.session, "claude", v1.id, good(), BODY, session_cap_usd=CAP)
+    v2 = plans.revise(pw.session, "claude", v1.id, good(), BODY, daily_cap=CAP)
     assert v2.superseded is None and queue.get(v1.id).status == "rejected"
     assert [c["status"] for c in plans.status(pw.session, "mathx")["chain"]] == ["rejected", "pending"]
 
 
 def test_only_the_latest_version_can_be_revised(pw) -> None:
-    plans.submit(pw.session, "claude", "mathx", good(), BODY, session_cap_usd=CAP)
-    plans.revise(pw.session, "claude", "mathx", good(), BODY, session_cap_usd=CAP)
+    plans.submit(pw.session, "claude", "mathx", good(), BODY, daily_cap=CAP)
+    plans.revise(pw.session, "claude", "mathx", good(), BODY, daily_cap=CAP)
     with pytest.raises(PlanError, match="isn't the latest version; revise v2"):
-        plans.revise(pw.session, "claude", "mathx-v1", good(), BODY, session_cap_usd=CAP)
+        plans.revise(pw.session, "claude", "mathx-v1", good(), BODY, daily_cap=CAP)
     with pytest.raises(PlanError, match="no plan 'nope'"):
-        plans.revise(pw.session, "claude", "nope", good(), BODY, session_cap_usd=CAP)
+        plans.revise(pw.session, "claude", "nope", good(), BODY, daily_cap=CAP)
 
 
 def test_an_invalid_revision_leaves_v1_pending(pw) -> None:
-    v1 = plans.submit(pw.session, "claude", "mathx", good(), BODY, session_cap_usd=CAP).proposal
+    v1 = plans.submit(pw.session, "claude", "mathx", good(), BODY, daily_cap=CAP).proposal
     with pytest.raises(PlanInvalid):
         plans.revise(pw.session, "claude", "mathx", edit(lambda fm: fm["tasks"][0].update(max_iterations=0)), BODY,
-                     session_cap_usd=CAP)
+                     daily_cap=CAP)
     assert queue.statuses() == {v1.id: "pending"}
 
 
 def test_a_second_submit_of_the_same_slug_is_refused(pw) -> None:
-    plans.submit(pw.session, "claude", "mathx", good(), BODY, session_cap_usd=CAP)
+    plans.submit(pw.session, "claude", "mathx", good(), BODY, daily_cap=CAP)
     e = submit_errors(pw, good())
     assert e == ["slug: plan 'mathx' already exists (v1 is pending); change it with revise_plan, or pick another slug"]
 
@@ -331,7 +331,7 @@ def test_a_second_submit_of_the_same_slug_is_refused(pw) -> None:
 # 6. No generic apply ------------------------------------------------------------------------------
 
 def test_apply_refuses_a_plan_and_writes_nothing(pw) -> None:
-    v1 = plans.submit(pw.session, "claude", "mathx", good(), BODY, session_cap_usd=CAP).proposal
+    v1 = plans.submit(pw.session, "claude", "mathx", good(), BODY, daily_cap=CAP).proposal
     before = pw.snapshot()
     with pytest.raises(PlanApprovalOnly, match="a plan is approved only by plan approval"):
         apply(pw.session, v1.id)
@@ -342,9 +342,9 @@ def test_apply_refuses_a_plan_and_writes_nothing(pw) -> None:
 # Listing -----------------------------------------------------------------------------------------
 
 def test_list_plans_marks_decisions_and_shows_chains(pw) -> None:
-    plans.submit(pw.session, "claude", "mathx", good(), BODY, session_cap_usd=CAP)
-    v2 = plans.revise(pw.session, "claude", "mathx", good(), BODY, session_cap_usd=CAP).proposal
-    other = plans.submit(pw.session, "claude", "other", good(), BODY, session_cap_usd=CAP).proposal
+    plans.submit(pw.session, "claude", "mathx", good(), BODY, daily_cap=CAP)
+    v2 = plans.revise(pw.session, "claude", "mathx", good(), BODY, daily_cap=CAP).proposal
+    other = plans.submit(pw.session, "claude", "other", good(), BODY, daily_cap=CAP).proposal
     reject(other.id, "not now")
     write_note(pw.alpha, "plans/done-v1.md", "plan", "# Done\n", spec="[[mathx-cli-spec]]",
                related=["[[mathx-cli-spec]]"])
@@ -420,4 +420,4 @@ def test_a_red_test_an_earlier_task_creates_is_allowed_and_a_note_is_prose(pw) -
                               red_test_note="reads [tool.pytest.ini_options] and nothing.py")
     e = only_error(pw, edit(lambda fm: fm["tasks"][0].update(red_test_note="  ")))
     assert e == "tasks[t1].red_test_note: must be non-empty text, or left out"
-    plans.submit(pw.session, "claude", "mathx", edit(change), BODY, session_cap_usd=CAP)
+    plans.submit(pw.session, "claude", "mathx", edit(change), BODY, daily_cap=CAP)

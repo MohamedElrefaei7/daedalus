@@ -1,18 +1,32 @@
 /* ★ Every colour of the workspace, and the only file that may name one (commit 17b; a test scans the rest).
-   Placeholders from docs/design/workspace-prototype.html. ~/.config/daedalus/ui.css is linked after this and overrides
+   Mohamed's choice since commit 22.0 (docs/design/workspace-prototype.html). ~/.config/daedalus/ui.css is linked after this and overrides
    any of them. */
 :root {
   color-scheme: light dark;
 
   /* the agents and what they do */
-  --ring: #4fc3ca;
-  --arrow: #bf9a68;
-  --read: #2f9e77;
-  --write: #e0643a;
-  --ask: #8877e0;
+  --ring: #2f9e77;
+  --arrow: light-dark(#17181a, #ffffff); /* with nothing happening */
+  --read: light-dark(#0b8f96, #5ce1e6);
+  --write: #ff914d;
+  --ask: light-dark(#17181a, #ffffff);
   --stage: light-dark(#fafaf9, #111213);
 
+  /* an agent in the rings of today's tokens, by its number; 0 is "Other". Marble, green and sandstone first. */
+  --a0: light-dark(#c9c9c7, #56595d);
+  --a1: light-dark(#3a3c3f, #ececea);
+  --a2: #2f9e77;
+  --a3: #d2b48c;
+  --a4: #7c93ab;
+  --a5: #c26a4a;
+  --a6: #b89a2e;
+  --a7: #4c6fb5;
+  --a8: #b98a95;
+  --a9: #8a6f4d;
+  --a10: #a7b59a;
+
   /* the page */
+  --focus: light-dark(#2a62d6, #8ab4ff);
   --bg: light-dark(#ffffff, #151617);
   --panel: light-dark(#f3f3f2, #1f2022);
   --raise: light-dark(#ffffff, #27292b);

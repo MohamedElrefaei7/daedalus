@@ -151,7 +151,7 @@ def test_diff_on_a_plan_shows_context_used_with_outside_reads_highlighted(gworld
     used = [{"note": "alpha:concepts/mathx-cli-spec.md", "in_set": True},
             {"path": "src/mathx.py", "in_set": False, "reason": "t1 changes it"}]
     p = plans.submit(Session(gworld.registry, "alpha", ("beta",)), "claude", "mathx", good(), BODY,
-                     session_cap_usd=CAP, context_used=used).proposal
+                     daily_cap=CAP, context_used=used).proposal
     r, buf = make_repl(gworld, fake)
     r.command(f"/diff {p.id}")
     out = buf.getvalue()
@@ -189,7 +189,7 @@ def test_diff_shows_refused_reads_apart_from_context_used(gworld, fake) -> None:
     plan_world(gworld)
     refused = [{"path": ".env", "tool": "read_code", "refusal": "Refused by rule 8: '.env' matches the secrets list"}]
     p = plans.submit(Session(gworld.registry, "alpha", ("beta",)), "claude", "mathx", good(), BODY,
-                     session_cap_usd=CAP, context_used=[], refused_reads=refused).proposal
+                     daily_cap=CAP, context_used=[], refused_reads=refused).proposal
     r, buf = make_repl(gworld, fake)
     r.command(f"/diff {p.id}")
     out = buf.getvalue()

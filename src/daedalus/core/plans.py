@@ -91,11 +91,11 @@ class PlanInvalid(DraftInvalid):
 
 # Validation ----------------------------------------------------------------------------------
 
-def default_session_cap() -> float:
-    """The session cap from ~/.config/daedalus/config.toml, the same one the terminal enforces."""
+def default_cap(session: Session) -> float:
+    """The daily cap, as every call is checked against it (the project's daedalus.toml, else the config file)."""
     from daedalus.terminal.config import load_config  # front-end config; read only when no cap is passed
 
-    return load_config().session_cap_usd
+    return load_config().at(session.active_repo).cap()
 
 
 def _plan_auth(session: Session, rel_path: str = "plans/plan.md") -> Authorized:
@@ -304,8 +304,8 @@ def _task_errors(session: Session, tasks: Any, cap: float) -> list[str]:
             if isinstance(b, bool) or not isinstance(b, (int, float)) or not b > 0:
                 errors.append(f"{where}.budget_usd: {b!r} must be a number of dollars greater than 0")
             elif b > cap:
-                errors.append(f"{where}.budget_usd: {b!r} is above the session cap (${cap:.2f}); a task can't "
-                              "budget more than one session may spend")
+                errors.append(f"{where}.budget_usd: {b!r} is above the daily cap (${cap:.2f}); a task can't "
+                              "budget more than one day may spend")
         if "protected" in t:
             errors += _protected_errors(session, where, t["protected"], waited)
         errors += _suite_errors(where, t, tasks, order)
@@ -595,7 +595,7 @@ def _body_errors(body: str) -> list[str]:
     return []
 
 
-def validate_plan(session: Session, text: str, *, session_cap_usd: float | None = None,
+def validate_plan(session: Session, text: str, *, daily_cap: float | None = None,
                   rel_path: str = "plans/plan.md") -> list[str]:
     """Every way ``text`` fails as a plan, all at once; [] if it's valid. Each error names its field."""
     raw, body = notes.split_frontmatter(text)
@@ -604,7 +604,7 @@ def validate_plan(session: Session, text: str, *, session_cap_usd: float | None 
     fm, error = notes.load_frontmatter(raw)
     if error:
         return [f"frontmatter: {error}"]
-    cap = default_session_cap() if session_cap_usd is None else session_cap_usd
+    cap = default_cap(session) if daily_cap is None else daily_cap
     errors = notes.validate(fm, "plan", FOLDER)
     errors += _head_errors(fm)
     if "spec" in fm:
@@ -839,7 +839,7 @@ def read_before_plan_errors(session: Session, tasks: Any, read: set[str]) -> lis
 
 @activity.recorded("submit_plan", lambda s, source, slug, *a, **k: ("plan", slug))
 def submit(session: Session, source: str, slug: str, frontmatter: Any, body: Any,
-           session_cap_usd: float | None = None, *, context_used: list[dict[str, Any]] | None = None,
+           daily_cap: float | None = None, *, context_used: list[dict[str, Any]] | None = None,
            read_paths: set[str] | None = None,
            refused_reads: list[dict[str, Any]] | None = None) -> Submitted:
     """Validate a new plan in full and queue it as plans/<slug>-v1.md. Raises PlanInvalid with every error, queuing
@@ -858,7 +858,7 @@ def submit(session: Session, source: str, slug: str, frontmatter: Any, body: Any
     fm = frontmatter if isinstance(frontmatter, dict) else {}
     text = build(session, slug if isinstance(slug, str) else "plan", 1, fm, body if isinstance(body, str) else "",
                  source, context_used=context_used, refused_reads=refused_reads)
-    errors += validate_plan(session, text, session_cap_usd=session_cap_usd)
+    errors += validate_plan(session, text, daily_cap=daily_cap)
     if read_paths is not None:
         errors += read_before_plan_errors(session, fm.get("tasks"), read_paths)
     if errors:
@@ -869,7 +869,7 @@ def submit(session: Session, source: str, slug: str, frontmatter: Any, body: Any
 
 @activity.recorded("revise_plan", lambda s, source, plan_ref, *a, **k: ("plan", plan_ref))
 def revise(session: Session, source: str, plan_ref: str, frontmatter: Any, body: Any,
-           session_cap_usd: float | None = None, *, context_used: list[dict[str, Any]] | None = None,
+           daily_cap: float | None = None, *, context_used: list[dict[str, Any]] | None = None,
            read_paths: set[str] | None = None,
            refused_reads: list[dict[str, Any]] | None = None) -> Submitted:
     """Queue plans/<slug>-v<N+1>.md superseding v<N>, the latest; v<N> is marked superseded if still pending."""
@@ -889,7 +889,7 @@ def revise(session: Session, source: str, plan_ref: str, frontmatter: Any, body:
     supersedes = f"[[{slug}-v{latest.version}]]"
     text = build(session, slug, n, fm, body if isinstance(body, str) else "", source, supersedes=supersedes,
                  context_used=context_used, refused_reads=refused_reads)
-    errors += validate_plan(session, text, session_cap_usd=session_cap_usd)
+    errors += validate_plan(session, text, daily_cap=daily_cap)
     if read_paths is not None:
         errors += read_before_plan_errors(session, fm.get("tasks"), read_paths)
     if errors:
@@ -1218,14 +1218,14 @@ def _refuse_unless_approvable(session: Session, rec: queue.Proposal) -> tuple[st
     return slug, n
 
 
-def prepare_approval(session: Session, change_id: str, *, session_cap_usd: float | None = None,
+def prepare_approval(session: Session, change_id: str, *, daily_cap: float | None = None,
                      today: dt.date | None = None) -> Prepared:
     """Check the plan can be approved now and work out every note approval writes. Writes nothing."""
     rec = queue.get(change_id)
     slug, n = _refuse_unless_approvable(session, rec)
     # Re-validate against the state now: precedent may have been un-accepted, the spec moved, or the allow list
     # changed since the plan was submitted.
-    errors = validate_plan(session, rec.content, session_cap_usd=session_cap_usd, rel_path=rec.rel_path)
+    errors = validate_plan(session, rec.content, daily_cap=daily_cap, rel_path=rec.rel_path)
     if errors:
         raise PlanInvalid(f"{rec.vault}:{rec.rel_path} no longer validates, so it stays pending", errors)
     pv = view(rec.content, rec.rel_path)
@@ -1252,7 +1252,7 @@ def prepare_approval(session: Session, change_id: str, *, session_cap_usd: float
     return Prepared(rec, slug, n, pv, plan_text, tuple(new))
 
 
-def approve_plan(session: Session, change_id: str, *, session_cap_usd: float | None = None,
+def approve_plan(session: Session, change_id: str, *, daily_cap: float | None = None,
                  today: dt.date | None = None) -> Approved:
     """Write the plan note and one decision note per new decision, as one commit. Mohamed's action only.
 
@@ -1264,7 +1264,7 @@ def approve_plan(session: Session, change_id: str, *, session_cap_usd: float | N
     from .vaultio import head_or_none, write_lock
 
     with write_lock():  # held from the checks to the commit, so nothing changes in between
-        prep = prepare_approval(session, change_id, session_cap_usd=session_cap_usd, today=today)
+        prep = prepare_approval(session, change_id, daily_cap=daily_cap, today=today)
         rec = prep.proposal
         repo = repo_for(session.registry, session.active)
         plan_path = authorize(session.active_vault / rec.rel_path, Op.WRITE_PLAN, session).path

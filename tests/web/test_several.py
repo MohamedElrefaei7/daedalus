@@ -18,7 +18,7 @@ from daedalus.app import workspace
 from daedalus.core import activity, planruns
 from daedalus.terminal import ledger
 from daedalus.terminal.config import Config
-from daedalus.terminal.meter import Reading, several_meter
+from daedalus.terminal.meter import Reading, day_meter
 from daedalus.terminal.pricing import rates
 
 BEARER = {"authorization": f"Bearer {TOKEN}"}
@@ -127,25 +127,26 @@ def test_tokens_stay_out_of_the_chat_and_lines_say_whose_they_are(two) -> None: 
         finish(ws, seen)
     assert not [m for m in seen if m["type"] in ("token", "message_done")], "two agents' words never mix in the chat"
     meters = [m for m in seen if m["type"] == "meter"]
-    total = ledger.totals(session_id=srv.app.session_id).cost_usd
+    total = ledger.totals().cost_usd
     reserve = 8000 * float(rates("deepseek-flash", ledger.utc_now())["output"])  # doubled at peak hours
-    assert max(m["session_usd"] for m in meters) < reserve, "a running call's reserved worst case is never shown as spent"
-    assert meters[-1]["session_usd"] == pytest.approx(total) and not meters[-1]["approx"]
+    assert max(m["today_usd"] for m in meters) < reserve, "a running call's reserved worst case is never shown as spent"
+    assert meters[-1]["today_usd"] == pytest.approx(total) and not meters[-1]["approx"]
 
 
 def test_the_meter_adds_up_every_running_call(state_root) -> None:
     def reserve():
         return ledger.reserve(session_id="s", model="deepseek-flash", when=ledger.utc_now(), peak=False, input_tokens=10,
-                              max_tokens=10, worst_case=Decimal("0.25"), session_cap=1.0, daily_cap=3.0)
+                              max_tokens=10, worst_case=Decimal("0.25"), daily_cap=3.0)
 
     one = reserve()
     reserve()
     assert ledger.totals(session_id="s").cost_usd == pytest.approx(0.5), "the caps count both in full"
-    base, today = ledger.settled("s")
-    assert (base.cost_usd, today) == (0, 0)
-    live = [Reading(True, 0, None, n, 0, 0.001 * n, 0.0, "off-peak") for n in (10, 20)]
-    m = several_meter(Config(), base, today, live)
-    assert (m.output_tokens, m.session_usd, m.approx) == (30, pytest.approx(0.03), True)
+    base = ledger.day(settled=True)
+    assert (base.cost_usd, base.agents) == (0, {})
+    live = [Reading(True, 0, None, n, 0, 0.001 * n, 0.0, "off-peak", who) for n, who in ((10, "backend"), (20, "tests"))]
+    m = day_meter(Config(), base, live)
+    assert (m.output_tokens, m.today_usd, m.approx) == (30, pytest.approx(0.03), True)
+    assert m.agents == (("backend", 0, 10), ("tests", 0, 20))
     ledger.cancel(one)
     assert ledger.totals(session_id="s").cost_usd == pytest.approx(0.25)
 

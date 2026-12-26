@@ -23,7 +23,7 @@ def keyed(monkeypatch):
 
 def test_plans_diff_reject_and_approve_refused(gworld, fake, keyed) -> None:
     plan_world(gworld)
-    v1 = plans.submit(gworld.session, "claude", "mathx", good(), BODY, session_cap_usd=1.0).proposal
+    v1 = plans.submit(gworld.session, "claude", "mathx", good(), BODY, daily_cap=1.0).proposal
     before = gworld.snapshot()
     reason = "make the CLI task protect a CLI test I'll write"
     code, out = run_repl(gworld, fake, "/plans", f"/diff {v1.id}", f"/approve {v1.id}", "n",
@@ -54,8 +54,8 @@ def test_plans_diff_reject_and_approve_refused(gworld, fake, keyed) -> None:
 
 def test_plans_shows_v2_with_v1_superseded(gworld, fake, keyed) -> None:
     plan_world(gworld)
-    v1 = plans.submit(gworld.session, "claude", "mathx", good(), BODY, session_cap_usd=1.0).proposal
-    v2 = plans.revise(gworld.session, "claude", "mathx", good(), BODY, session_cap_usd=1.0).proposal
+    v1 = plans.submit(gworld.session, "claude", "mathx", good(), BODY, daily_cap=1.0).proposal
+    v2 = plans.revise(gworld.session, "claude", "mathx", good(), BODY, daily_cap=1.0).proposal
     code, out = run_repl(gworld, fake, "/plans", f"/diff {v1.id}", f"/diff {v2.id}")
     assert f"{v2.id}  mathx v2  2 tasks" in out
     assert f"    v1 superseded  ({v1.id})" in out
@@ -69,7 +69,7 @@ def test_plans_shows_v2_with_v1_superseded(gworld, fake, keyed) -> None:
 def test_approve_writes_nothing_without_an_explicit_y(gworld, fake, keyed, monkeypatch) -> None:
     """Break 5 target: approval without y must write nothing."""
     plan_world(gworld)
-    v1 = plans.submit(gworld.session, "claude", "mathx", good(), BODY, session_cap_usd=1.0).proposal
+    v1 = plans.submit(gworld.session, "claude", "mathx", good(), BODY, daily_cap=1.0).proposal
     before = gworld.snapshot()
     asked = []
     import test_repl
@@ -102,7 +102,7 @@ def test_a_plan_with_no_new_decisions_asks_plainly(gworld, fake, keyed, monkeypa
     plan_world(gworld)
     fm = good()
     fm["decisions"] = fm["decisions"][:1]
-    v1 = plans.submit(gworld.session, "claude", "mathx", fm, BODY, session_cap_usd=1.0).proposal
+    v1 = plans.submit(gworld.session, "claude", "mathx", fm, BODY, daily_cap=1.0).proposal
     asked = []
     import test_repl
 
@@ -117,7 +117,7 @@ def test_a_plan_with_no_new_decisions_asks_plainly(gworld, fake, keyed, monkeypa
 
 def test_approve_shows_every_revalidation_error(gworld, fake, keyed) -> None:
     plan_world(gworld)
-    v1 = plans.submit(gworld.session, "claude", "mathx", good(), BODY, session_cap_usd=1.0).proposal
+    v1 = plans.submit(gworld.session, "claude", "mathx", good(), BODY, daily_cap=1.0).proposal
     (gworld.alpha / "decisions" / "storage-engine.md").unlink()
     code, out = run_repl(gworld, fake, f"/approve {v1.id}")  # refused before any question is asked
     assert "no longer validates, so it stays pending" in out and "decisions[1].basis:" in out
@@ -128,7 +128,7 @@ def test_queue_cli_needs_accept_decisions_for_a_plan(gworld, capsys) -> None:
     from daedalus import queue_cli
 
     plan_world(gworld)
-    v1 = plans.submit(gworld.session, "claude", "mathx", good(), BODY, session_cap_usd=1.0).proposal
+    v1 = plans.submit(gworld.session, "claude", "mathx", good(), BODY, daily_cap=1.0).proposal
     before = gworld.snapshot()
     argv = ["--vault", "alpha", "--registry", str(gworld.registry_path), "apply", v1.id]
     assert queue_cli.main(argv) == 1
@@ -136,12 +136,12 @@ def test_queue_cli_needs_accept_decisions_for_a_plan(gworld, capsys) -> None:
     assert gworld.snapshot() == before
     import daedalus.core.plans as core_plans
 
-    monkeypatch_cap = core_plans.default_session_cap
-    core_plans.default_session_cap = lambda: 1.0
+    monkeypatch_cap = core_plans.default_cap
+    core_plans.default_cap = lambda session: 1.0
     try:
         assert queue_cli.main([*argv, "--accept-decisions"]) == 0
     finally:
-        core_plans.default_session_cap = monkeypatch_cap
+        core_plans.default_cap = monkeypatch_cap
     assert "approved plan mathx v1" in capsys.readouterr().out
     assert queue.get(v1.id).status == "applied"
 
@@ -152,7 +152,7 @@ def test_end_review_never_approves_a_plan(gworld, fake, keyed) -> None:
     plan_world(gworld)
     gworld.state_path = gworld.root / "state.json"
     gworld.state_path.write_text('{"active": "alpha", "pulled": ["beta"]}')
-    v1 = plans.submit(gworld.session, "claude", "mathx", good(), BODY, session_cap_usd=1.0).proposal
+    v1 = plans.submit(gworld.session, "claude", "mathx", good(), BODY, daily_cap=1.0).proposal
     repl, buf = make_repl(gworld, fake)
     repl.read_line = lambda prompt="": "a"  # approve everything it offers
     repl.review([v1.id])

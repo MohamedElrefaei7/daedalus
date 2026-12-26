@@ -784,7 +784,18 @@ def project_note(active: bool, pulled: bool) -> str:
 
 
 def chipping(working: int, total: int) -> str:
-    return f"{working} of {plural(total, 'agent')} chipping away"
+    """The count. The page adds what they're doing: a phrase of its own to see (``web/static/phrases.js``), and
+    ``CHIPPING`` to hear."""
+    return f"{working} of {plural(total, 'agent')}"
+
+
+CHIPPING = "working"
+
+
+def token_name(agent: str, name: str | None) -> str:
+    """Who used the tokens, in the top bar's table. An agent of another project has no note here."""
+    return name or {"": "Not recorded", "picker": "Context picker", "unknown": "Unknown"}.get(agent) or \
+        agent.replace("-", " ").capitalize()
 
 
 def waiting_for_you(n: int) -> str:
@@ -802,7 +813,7 @@ ORCHESTRATOR_SILENT = "The orchestrator didn't settle it, so this comes straight
 ORCHESTRATOR_OUT = "Out of its budget for this plan: questions come straight to you"
 SUMMARY_WRITING = "The orchestrator is writing a summary"
 SUMMARY_NONE = "No summary"
-KIND_LABELS = {"decision": "Decision", "practice": "Shared practice", "merge": "Merge", "checkin": "Check-in", "lint": "Lint"}
+KIND_LABELS = {"decision": "Decision", "practice": "Shared practice", "merge": "Merge", "checkin": "Check-in", "lint": "Lint", "cap": "Daily cap"}
 
 
 # What an answer given without Mohamed rests on. "fact": a file shows it, and nothing was chosen.
@@ -1034,6 +1045,30 @@ def fix_facts(given: list[dict[str, Any]], stat: str, tests: list[str], notes: l
 
 def lint_item_heading(n: int) -> str:
     return f"{plural(n, 'lint error')} only you can fix"
+
+
+# The daily cap stopped work (commit 22.0).
+CAP_HEADING = "Work is paused: it reached today's cap"
+CAP_FREE = "Work was paused by the daily cap, and can go on now"
+
+
+def cap_paused_plan(title: str, tasks: list[str]) -> str:
+    return f"the plan “{title}” ({', '.join(tasks)})"
+
+
+def cap_paused_run(slug: str, agent: str, fix: bool) -> str:
+    return f"{agent}'s fix of its lint errors: press Fix to go on" if fix else f"the goal {slug}"
+
+
+def cap_facts(spent: float, cap: float, paused: list[str], where: tuple[Any, bool]) -> list[str]:
+    """How much was spent, what's paused, when it starts again, and how he raises it."""
+    from daedalus.terminal.meter import dollars
+
+    path, own = where
+    return [f"Spent today: ${spent:.2f} of {dollars(cap)}", *(f"Paused: {p}" for p in paused),
+            "The cap starts again at midnight, your time",
+            f"To raise it, set daily_cap{' under [agents]' if own else ''} in {path}, for example daily_cap = {cap + 1:.2f}. "
+            f"It counts at once{'' if own else ', and the file can be made if it isn’t there'}. Only you can."]
 
 
 LINT_ITEM_SOURCE = "In decisions, plans, roles, goals or shared notes"

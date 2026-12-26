@@ -28,7 +28,7 @@ A personal knowledge graph plus agents: project knowledge lives in Obsidian vaul
 2. A design choice needs a precedent (an accepted decision or practice) or my answer.
 3. A plan's new decisions become binding only when I approve the plan, and approval writes them in one commit.
 4. Agents write code only in their own worktree. Only I merge.
-5. Every model call is checked against the session and daily spending caps before it's sent.
+5. Every model call is checked against the daily spending cap before it's sent.
 6. Secrets (`.env`, keys, credentials) are never readable by Claude.
 7. Every invariant has a test that fails when it's broken.
 

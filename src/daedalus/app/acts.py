@@ -266,10 +266,9 @@ def card_hash(act: Act, args: dict[str, Any], app: "App") -> str:
 # Money: a run's worst case against the caps -----------------------------------------------------------
 
 def room(app: "App") -> tuple[float, float]:
-    """(left of the session cap, left of today's daily cap), from the ledger."""
-    session_left = app.cfg.session_cap_usd - ledger.spent(session_id=app.session_id)
-    day_left = app.cfg.daily_cap_usd - ledger.spent(since_utc=ledger.start_of_day(ledger.utc_now()))
-    return max(0.0, session_left), max(0.0, day_left)
+    """(left of today's cap, the cap), from the ledger."""
+    cap = app.cfg.cap()
+    return max(0.0, cap - ledger.spent(since_utc=ledger.start_of_day(ledger.utc_now()))), cap
 
 
 def run_cost(app: "App", plan_ref: str) -> str:
@@ -278,10 +277,9 @@ def run_cost(app: "App", plan_ref: str) -> str:
 
 
 def worst_case_line(worst: float, app: "App", what: str) -> str:
-    session_left, day_left = room(app)
-    over = worst > day_left
-    return (f"Worst case: ${worst:.2f} ({what}). Room left: ${session_left:.2f} of the ${app.cfg.session_cap_usd:.2f} "
-            f"session cap, ${day_left:.2f} of the ${app.cfg.daily_cap_usd:.2f} daily cap."
+    left, cap = room(app)
+    over = worst > left
+    return (f"Worst case: ${worst:.2f} ({what}). Left today: ${left:.2f} of the ${cap:.2f} daily cap."
             + (" That's more than today's room: the run stops at the daily cap." if over else ""))
 
 

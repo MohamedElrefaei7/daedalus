@@ -21,7 +21,7 @@ Each iteration n:
   5. Log: logs/<goal-slug>-<NN>.md, create-only, committed (tools.write_log).
   6. Commit the worktree's changes onto agent/<goal-slug>: "iter <NN>: <summary>".
   7. Stop at the first of: done, max_iterations, the goal's budget (every
-     ledger row carries the run_id; the budget, session, and daily caps are all
+     ledger row carries the run_id; the budget and the daily cap are both
      checked before each call), or a stop at a check-in.
 
 Check-ins every checkin_every iterations, and ★ immediately after any change to a
@@ -155,6 +155,8 @@ def _capped(text: str, limit: int) -> str:
 
 
 # Run state -----------------------------------------------------------------------------------
+
+DAILY_CAP = "the daily cap"  # a stop reason: what's left goes on after midnight, or with a higher cap
 
 def runs_dir() -> Path:
     return queue.STATE_ROOT / "runs"
@@ -1059,7 +1061,7 @@ class Loop:
                                                           ", nothing to commit"), "dim")
 
     def _finish_capped(self, state: dict, e: CapExceeded) -> str:
-        self.finish(state, {"goal": "budget_usd", "session": "the session cap", "daily": "the daily cap"}[e.cap])
+        self.finish(state, "budget_usd" if e.cap == "goal" else DAILY_CAP)
         return "finished"
 
     # Check-ins --------------------------------------------------------------------------
@@ -1132,7 +1134,7 @@ class Loop:
         state["status"], state["pause"], state["stop_reason"] = "stopped", None, reason
         last = state["iterations"][-1] if state["iterations"] else None
         state["done"] = bool(last and last["done"]) and reason == "done"
-        if state.get("asking") and reason not in ("the session cap", "the daily cap"):
+        if state.get("asking") and reason != DAILY_CAP:
             messages.close_run(state["run_id"])  # it won't go on, so nobody waits for the answer
             state["asking"] = None
         state["report"] = self.report(state)

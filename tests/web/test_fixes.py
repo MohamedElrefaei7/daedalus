@@ -13,7 +13,7 @@ from web_helpers import action, client, idle_after_job, make_server, spy_registr
 from daedalus.app import acts, errors, waiting
 from daedalus.core import freenotes, items, messages, policy, worktree
 from daedalus.core.policy import PolicyError
-from daedalus.terminal import closing
+from daedalus.terminal import ledger, closing
 from daedalus.terminal import loop as goal_loop
 
 CLEAN = "X = 1\n"
@@ -85,6 +85,7 @@ def test_fix_comes_back_as_a_merge_item_and_merges(owned) -> None:
     assert git(owned.alpha_repo, "show", "HEAD:src/old.py") == CLEAN
     assert not worktree.records("alpha") and not waiting.listed(srv.app.session)
     assert not errors.look(srv.app.session, srv.app.runner).agents
+    assert "backend" in ledger.day().agents and None not in ledger.day().agents, "a fix's tokens are its agent's"
 
 
 def test_a_note_is_fixed_in_place_with_nothing_to_merge(owned) -> None:

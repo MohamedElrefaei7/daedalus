@@ -1,8 +1,9 @@
 """The spend ledger: one row per DeepSeek call, in ~/.local/state/daedalus/ledger.sqlite.
 
-The ledger is the single source of truth for spend caps. Every terminal
-writes the same file (WAL mode, short transactions, the queue's pattern), so
-two terminals running at once share the daily cap.
+The ledger is the single source of truth for spend, and for the one cap on it, which is per day (commit 22.0). Every
+terminal writes the same file (WAL mode, short transactions, the queue's pattern), so two terminals running at once share
+the cap. ★ The day is Mohamed's: it starts at his local midnight. Times are stored in UTC, and prices follow DeepSeek's UTC
+hours.
 
 A call's row is written *before* the request leaves, as a reservation priced
 at the worst case, in the same transaction that checks the caps. Two
@@ -20,18 +21,21 @@ from __future__ import annotations
 
 import datetime as dt
 import sqlite3
+import time
 from contextlib import closing
 from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
+from typing import Iterable
 
-from daedalus.core import alive, queue
+from daedalus.core import activity, alive, queue
 from daedalus.core.queue import _ensure_wal
 
 from .pricing import Usage
 
 # v2 (commit 10c): run_id, so a goal's calls can be summed against its budget. v3 (commit 18a): process and sent.
-SCHEMA_VERSION = 3
+# v4 (commit 22.0): the agent that made each call, and the colour each agent keeps.
+SCHEMA_VERSION = 4
 
 _DDL = """
 CREATE TABLE IF NOT EXISTS calls (
@@ -48,11 +52,15 @@ CREATE TABLE IF NOT EXISTS calls (
     session_id        TEXT    NOT NULL,
     run_id            TEXT,               -- the goal run this call belongs to, or NULL
     process           TEXT,               -- the daedalus process that made the call (core.alive)
-    sent              INTEGER NOT NULL DEFAULT 1  -- 0 until the request is about to leave
+    sent              INTEGER NOT NULL DEFAULT 1, -- 0 until the request is about to leave
+    agent             TEXT                -- who made the call (core.activity.who), NULL from before v4
 );
 CREATE INDEX IF NOT EXISTS calls_ts ON calls (ts_utc);
 CREATE INDEX IF NOT EXISTS calls_session ON calls (session_id);
 CREATE INDEX IF NOT EXISTS calls_run ON calls (run_id);
+"""
+_COLOURS = """
+CREATE TABLE IF NOT EXISTS agent_colours (agent TEXT PRIMARY KEY, slot INTEGER NOT NULL UNIQUE);
 """
 _V1_TO_V2 = """
 ALTER TABLE calls ADD COLUMN run_id TEXT;
@@ -62,6 +70,7 @@ _V2_TO_V3 = """
 ALTER TABLE calls ADD COLUMN process TEXT;
 ALTER TABLE calls ADD COLUMN sent INTEGER NOT NULL DEFAULT 1;
 """
+_V3_TO_V4 = "ALTER TABLE calls ADD COLUMN agent TEXT;" + _COLOURS
 
 
 # This process's calls still running, as (ledger file, row): their rows hold the worst case, not the cost.
@@ -70,7 +79,7 @@ _in_flight: set[tuple[Path, int]] = set()
 
 class CapExceeded(Exception):
     def __init__(self, cap: str, limit: float, spent: float, worst_case: float) -> None:
-        self.cap = cap  # "session", "daily", or "goal"
+        self.cap = cap  # "daily" or "goal"
         self.limit = limit
         self.spent = spent
         self.worst_case = worst_case
@@ -79,14 +88,10 @@ class CapExceeded(Exception):
                 f"Not sent: the goal's budget would be crossed. This call could cost up to ${worst_case:.4f}, "
                 f"${spent:.4f} is already spent in this run, and budget_usd is ${limit:.2f}.")
             return
-        key = f"{cap}_cap_usd"
-        when = "this session" if cap == "session" else "today (UTC)"
         super().__init__(
-            f"Not sent: the {cap} cap would be crossed. This call could cost up to ${worst_case:.4f}, "
-            f"${spent:.4f} is already spent {when}, and the {cap} cap is ${limit:.2f}. "
-            f"Raise {key} in ~/.config/daedalus/config.toml"
-            + (", or start a new session." if cap == "session" else ", or wait for 00:00 UTC.")
-        )
+            f"Not sent: the daily cap would be crossed. This call could cost up to ${worst_case:.4f}, "
+            f"${spent:.4f} is already spent today, and the daily cap is ${limit:.2f}. It starts again at midnight. "
+            "Only Mohamed can raise it: daily_cap, in ~/.config/daedalus/config.toml or the project's daedalus.toml.")
 
 
 @dataclass(frozen=True)
@@ -98,6 +103,23 @@ class Totals:
     reasoning: int
     cost_usd: float
     estimated_calls: int
+
+
+@dataclass(frozen=True)
+class Day:
+    """One day, by the agent that made each call (None: from before v4). ★ Its totals are the sums of its rows, so what's
+    shown by agent and what's shown in total can't differ."""
+
+    agents: dict[str | None, tuple[int, int]]  # (input, output)
+    cost_usd: float
+
+    @property
+    def input(self) -> int:
+        return sum(i for i, _ in self.agents.values())
+
+    @property
+    def output(self) -> int:
+        return sum(o for _, o in self.agents.values())
 
 
 def path() -> Path:
@@ -114,8 +136,9 @@ def connect() -> sqlite3.Connection:
         con.execute("BEGIN IMMEDIATE")
         try:
             version = con.execute("PRAGMA user_version").fetchone()[0]  # re-read: another process may have won
-            steps = {0: _DDL, 1: _V1_TO_V2 + _V2_TO_V3, 2: _V2_TO_V3}.get(version, "")
-            if version not in (0, 1, 2, SCHEMA_VERSION):
+            steps = {0: _DDL + _COLOURS, 1: _V1_TO_V2 + _V2_TO_V3 + _V3_TO_V4, 2: _V2_TO_V3 + _V3_TO_V4,
+                     3: _V3_TO_V4}.get(version, "")
+            if version not in (0, 1, 2, 3, SCHEMA_VERSION):
                 raise RuntimeError(f"{p}: ledger schema version {version} is newer than this daedalus understands")
             for statement in steps.split(";"):  # not executescript(): it would commit the open transaction
                 if statement.strip():
@@ -132,10 +155,19 @@ def utc_now() -> dt.datetime:
     return dt.datetime.now(dt.timezone.utc)
 
 
+def _midnight(day: dt.date) -> dt.datetime:
+    # A naive time is the system's local time, with the offset in force on that date, so a day of 23 or 25 hours is right.
+    return dt.datetime.combine(day, dt.time()).astimezone(dt.timezone.utc)
+
+
+def _local_date(when: dt.datetime) -> dt.date:
+    time.tzset()  # ★ the zone this machine is in now, not the one it was in when daedalus started
+    return when.astimezone().date()
+
+
 def start_of_day(when: dt.datetime) -> dt.datetime:
-    """00:00 UTC of ``when``'s UTC date: the daily cap resets then."""
-    t = when.astimezone(dt.timezone.utc)
-    return t.replace(hour=0, minute=0, second=0, microsecond=0)
+    """★ Local midnight before ``when``, in UTC: the day is Mohamed's, not UTC's (commit 22.0)."""
+    return _midnight(_local_date(when))
 
 
 def _iso(when: dt.datetime) -> str:
@@ -182,24 +214,34 @@ def totals(since_utc: dt.datetime | None = None, session_id: str | None = None,
     return Totals(*row[:5], float(row[5]), row[6])
 
 
-def settled(session_id: str) -> tuple[Totals, float]:
-    """(the session's totals, today's spend), for showing beside calls that are running: their reservations left out.
-    ★ Only for the meter. The caps count every row (``_spent``)."""
-    here, before = path(), _in_flight.copy()
+def day(when: dt.datetime | None = None, *, settled: bool = False) -> Day:
+    """The day so far, by agent. ``settled``: without this process's running calls, whose rows hold the worst case, for
+    showing beside them. ★ Only for the meter. The caps count every row (``_spent``)."""
+    since, here, before = _iso(start_of_day(when or utc_now())), path(), _in_flight.copy()
     with closing(connect()) as con:
         con.execute("BEGIN")  # one view of the rows, taken by the next line
         con.execute("SELECT MAX(id) FROM calls").fetchone()
         # ★ Running just before that view or just after it: other threads reserve and settle meanwhile.
-        running = sorted(i for p, i in before | _in_flight.copy() if p == here)
+        running = sorted(i for p, i in before | _in_flight.copy() if p == here) if settled else []
         skip = f" AND id NOT IN ({', '.join('?' * len(running))})" if running else ""
-        row = con.execute(
-            "SELECT COUNT(*), COALESCE(SUM(prompt_cache_hit),0), COALESCE(SUM(prompt_cache_miss),0), "
-            "COALESCE(SUM(completion),0), COALESCE(SUM(reasoning),0), COALESCE(SUM(cost_usd),0), "
-            f"COALESCE(SUM(estimated),0) FROM calls WHERE session_id = ?{skip}", (session_id, *running)).fetchone()
-        today = con.execute(f"SELECT COALESCE(SUM(cost_usd),0) FROM calls WHERE ts_utc >= ?{skip}",
-                            (_iso(start_of_day(utc_now())), *running)).fetchone()[0]
+        rows = con.execute("SELECT agent, SUM(prompt_cache_hit + prompt_cache_miss), SUM(completion), SUM(cost_usd) FROM calls "
+                           f"WHERE ts_utc >= ?{skip} GROUP BY agent ORDER BY agent", (since, *running)).fetchall()
         con.execute("COMMIT")
-    return Totals(*row[:5], float(row[5]), row[6]), float(today)
+    return Day({a: (int(i), int(o)) for a, i, o, _ in rows}, float(sum(c for *_, c in rows)))
+
+
+def colours(agents: Iterable[str]) -> dict[str, int]:
+    """★ Each agent's colour, by number, given the first time it's seen and never changed: the next free number."""
+    with closing(connect()) as con:
+        had = dict(con.execute("SELECT agent, slot FROM agent_colours"))
+        new = [a for a in dict.fromkeys(agents) if a not in had]
+        if new:
+            con.execute("BEGIN IMMEDIATE")
+            for a in new:
+                con.execute("INSERT OR IGNORE INTO agent_colours SELECT ?, COALESCE(MAX(slot), 0) + 1 FROM agent_colours", (a,))
+            con.execute("COMMIT")
+            had = dict(con.execute("SELECT agent, slot FROM agent_colours"))
+    return had
 
 
 def _over(spent_usd: float, worst: float, cap: float) -> bool:
@@ -209,21 +251,19 @@ def _over(spent_usd: float, worst: float, cap: float) -> bool:
 
 
 def reserve(*, session_id: str, model: str, when: dt.datetime, peak: bool, input_tokens: int, max_tokens: int,
-            worst_case: Decimal, session_cap: float, daily_cap: float, run_id: str | None = None,
+            worst_case: Decimal, daily_cap: float, run_id: str | None = None,
             run_cap: float | None = None) -> int:
     """Check every cap against the worst case and, in the same transaction, write the reservation row.
 
-    The caps are the session's, the day's, and, for a call in a goal run, the
-    goal's budget (``run_cap``, summed over rows tagged ``run_id``). Raises
-    CapExceeded (and writes nothing) if any would be crossed.
+    The caps are the day's and, for a call in a goal run, the goal's budget
+    (``run_cap``, summed over rows tagged ``run_id``). Raises CapExceeded (and
+    writes nothing) if either would be crossed. ★ The row says which agent is
+    acting: the one that makes the call, not the one it works for.
     """
     worst, me = float(worst_case), alive.me()
     with closing(connect()) as con:
         con.execute("BEGIN IMMEDIATE")
         try:
-            in_session = _spent(con, None, session_id)
-            if _over(in_session, worst, session_cap):
-                raise CapExceeded("session", session_cap, in_session, worst)
             today = _spent(con, start_of_day(when), None)
             if _over(today, worst, daily_cap):
                 raise CapExceeded("daily", daily_cap, today, worst)
@@ -233,8 +273,9 @@ def reserve(*, session_id: str, model: str, when: dt.datetime, peak: bool, input
                     raise CapExceeded("goal", run_cap, in_run, worst)
             cur = con.execute(
                 "INSERT INTO calls (ts_utc, model, peak, prompt_cache_hit, prompt_cache_miss, completion, reasoning, "
-                "cost_usd, estimated, session_id, run_id, process, sent) VALUES (?, ?, ?, 0, ?, ?, 0, ?, 1, ?, ?, ?, 0)",
-                (_iso(when), model, int(peak), input_tokens, max_tokens, worst, session_id, run_id, me),
+                "cost_usd, estimated, session_id, run_id, process, sent, agent) VALUES (?, ?, ?, 0, ?, ?, 0, ?, 1, ?, ?, ?, 0, ?)",
+                (_iso(when), model, int(peak), input_tokens, max_tokens, worst, session_id, run_id, me,
+                 activity.who() or activity.UNKNOWN),
             )
             _in_flight.add((path(), int(cur.lastrowid)))
             con.execute("COMMIT")

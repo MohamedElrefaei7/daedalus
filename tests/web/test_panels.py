@@ -143,7 +143,7 @@ def test_plans_from_claude_reach_the_panel(gworld, fake) -> None:
     srv = make_server(gworld, fake, watch_interval=0.05)
     with client(srv) as c, tab(c) as (ws, _):
         time.sleep(0.3)
-        v1 = plans.submit(gworld.session, "claude", "mathx", good(), BODY, session_cap_usd=1.0).proposal
+        v1 = plans.submit(gworld.session, "claude", "mathx", good(), BODY, daily_cap=1.0).proposal
         m = until(ws, "plans_changed", timeout=5)
         assert m["pending"] == [v1.id]
 

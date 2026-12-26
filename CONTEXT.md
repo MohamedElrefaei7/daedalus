@@ -1069,6 +1069,15 @@ Mohamed asked Claude Code to do Part E itself on scratch2, and said beforehand w
 - **Not tested:** dropping a file with the mouse (Add a file was used); an agent fixing its own lint error during a task (none made one); step 8, using it for ten minutes, which is Mohamed's.
 - **Problems found:** all in Up Next, 22. Nothing was fixed.
 
+### 2026-12-25 — Commit 22.0: Mohamed's changes
+
+- **One daily cap of $1, on his clock.** The session cap is gone from the config, the checks, the page and the REPL. His machine had no `config.toml`, so there was no $3 to change; a config with the old keys is still read, and says what it did. `daily_cap` in `daedalus.toml` goes under `[agents]`, and is read from his checkout only. A task's `budget_usd` is now bounded by the daily cap.
+- **The ledger says who made each call** (v4). An answering call is the answerer's; its cost still counts toward the asker's run. Older rows show as "Not recorded".
+- **A cap that stops a run is one item** (queue v16), with no button that raises it.
+- **Tokens by agent**, two rings and a table. Colour numbers are kept in the ledger; past ten agents the tones repeat, and the names carry it. Marble, green and sandstone were checked as a set for three kinds of colour blindness (closest pair 14 CIELAB, the test's limit 12).
+- **Asking lines** go tip to tip with an arrow at each end. A `tell` gets a brief arrow back too.
+- **A bug found and fixed, older than this commit:** `waiting.sync` read every run first and judged merge items by that old copy, so an item another thread added in between was settled as "gone" for good, and the plan never showed as ready to merge. It reads the run again before settling.
+
 ## Key decisions
 
 - ★ **Agents write working notes without a click; what decides, accepts or merges stays Mohamed's** (commit 19c). A free write takes every step an approved one does, is marked unchecked, and can be undone.
@@ -1253,7 +1262,15 @@ The overhaul (commit 17.0; direction in CLAUDE.md, "Where Daedalus is going"), i
 
 1. **22: a fix-up commit.** No new features: it fixes what commit 21's live check and trials found, and what Mohamed doesn't like.
 
-   **From Mohamed** (he's noting these down and will add them here):
+   **From Mohamed:**
+   - One cap, per day, at $1, on his clock: it resets at local midnight. No session cap. When it stops a run, one item in Decisions says so, and only he can raise it.
+   - The token counts are today's, and open two rings, input outside and output inside, split by agent, each agent with its own colour for good.
+   - Idle arrows white, reading `#5ce1e6`, writing `#ff914d`, asking white, the ring `#2f9e77`. The legend's lines all solid. In windows, "Read", "Wrote" and "Messaged" are normal text beside a dot of that colour.
+   - When one agent asks another, both have an arrow on the one line between them.
+   - A new arrow with no room yet stays hidden until its neighbours have shrunk.
+   - The idle spin goes from 9° to 9.7° a second.
+   - "X of Y agents chipping away" changes its phrase; "extractinating" must be one of them.
+   - Lines curve around agents, the orchestrator is bigger, and hovering one agent quiets the rest. Agents stay in place: he tried ones that move and didn't like how it looked.
 
    **From the live check of commit 21**, worst first:
    - The page says "Lint: clean" when the code was never looked at: `errors.code` returns no errors and no problem while the environment for the current `uv.lock` isn't built. After ruff was added to scratch2, two real errors were hidden this way.
@@ -1277,9 +1294,8 @@ The overhaul (commit 17.0; direction in CLAUDE.md, "Where Daedalus is going"), i
    - The package's role notes assume `src/` and `tests/`; another layout needs `owns` edited first, and nothing says so before a plan is refused.
    - A slow suite is run in full several times per task, one run after another.
    - With 2,000 files the names on the graph overlap, and choosing a file takes seconds.
-   - A project that isn't Python can't run plans at all.
 2. **23:** a real project, start to finish.
-3. **Later:** a frontend agent, which needs JavaScript support in the sandbox and in the "done" checks. Also a better graph layout, and possibly agents that move.
+3. **Later:** running plans in projects that aren't Python. A frontend agent, which needs JavaScript support in the sandbox and in the "done" checks. Also a better graph layout. (Agents that move were prototyped for commit 22 and turned down: Mohamed didn't like how it looked.)
 
 ### Carried over
 

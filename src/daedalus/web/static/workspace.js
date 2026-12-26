@@ -19,6 +19,8 @@ import { createDecisions, createPlaces } from "./decisions.js";
 import { createPlans } from "./plans.js";
 import { planPath, route } from "./route.js";
 import { initSplit } from "./split.js";
+import { createCount } from "./phrases.js";
+import { createRings } from "./rings.js";
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => {
@@ -168,11 +170,14 @@ document.fonts.load("16px Michroma", "CODER").catch(() => {});
 symbol(document, $("logo"));
 
 // The top bar and the cards ----------------------------------------------------------------------------------
-function onMeter(bar) {
+const rings = createRings({ doc: document, box: $("use"), button: $("tokens"), panel: $("by-agent") });
+const count = createCount({ show: (text) => { $("count-seen").textContent = text; }, hear: (text) => { $("count-said").textContent = text; } });
+
+function onMeter({ bar, agents: used }) {
+  rings.set(used);
   $("up").textContent = bar.up;
   $("down").textContent = bar.down;
-  $("session").textContent = bar.session;
-  $("session-bar").value = bar.share;
+  $("today-bar").value = bar.share;
   $("today").textContent = bar.today;
   $("period").textContent = bar.period;
 }
@@ -251,7 +256,8 @@ function onAgents(m) { // at most a few times a second: an agent between two ste
 function showAgents(m) {
   const was = agents.map((a) => a.slug).join();
   agents = m.agents;
-  $("count").textContent = m.count;
+  count.set(m.count, m.count_said);
+  count.working(busy || talk || agents.some((a) => a.working));
   $("behind").textContent = m.behind;
   $("behind").hidden = !m.behind;
   if (was !== agents.map((a) => a.slug).join()) {
@@ -570,7 +576,7 @@ function onHello(m) {
   $("project-name").textContent = m.project;
   document.title = `daedalus · ${m.project}`;
   renderProjects(m.projects);
-  onMeter(m.meter.bar);
+  onMeter(m.meter);
   if (role === "readonly") showBanner("Another tab has this session. This tab is read-only until you take over.");
   else $("banner").hidden = true;
   setEnabled();
@@ -589,9 +595,10 @@ const handlers = {
   context_changed: () => chooser.refresh(), // changed here, in another window or in the terminal
   picker_done: (m) => chooser.found(m),
   hello: onHello,
-  meter: (m) => onMeter(m.bar),
+  meter: onMeter,
   status: (m) => {
     if (!m.talk) log.endOutput();
+    if (m.busy && !busy) count.start();
     busy = m.busy;
     talk = m.talk;
     replaying = false;

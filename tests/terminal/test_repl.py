@@ -158,9 +158,9 @@ def test_answer_tool_lines_and_meter(gworld, fake, keyed) -> None:
 
 def test_cap_message_in_repl(gworld, fake, keyed) -> None:
     fake.responses.append(reply_chunks("never"))
-    code, out = run_repl(gworld, fake, "hello", config_text="session_cap_usd = 0.0001\n")
+    code, out = run_repl(gworld, fake, "hello", config_text="daily_cap = 0.0001\n")
     assert code == 0 and fake.requests == []
-    assert "session cap" in out and "Not sent" in out
+    assert "daily cap" in out and "Not sent" in out
 
 
 def test_schema_errors_shown_in_terminal(gworld, fake, keyed) -> None:
@@ -197,9 +197,9 @@ def test_cost_shows_session_today_and_balance(gworld, fake, keyed) -> None:
     fake.responses.append(reply_chunks("hi", use=usage(prompt_hit=10, prompt_miss=90, completion=5)))
     code, out = run_repl(gworld, fake, "hi", "/cost")
     assert "this session  1 call(s)   ↑ 100 (10 cached)   ↓ 5 (reasoning 0)" in out
-    assert "today (UTC)   1 call(s)" in out
+    assert "today         1 call(s)" in out
     assert "balance       4.98 USD" in out
-    assert "caps          $1.00 per session, $3.00 per UTC day" in out
+    assert "cap           $1.00 a day, from midnight to midnight" in out
 
 
 

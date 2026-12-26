@@ -4,6 +4,7 @@
 import { indexGraph, resolve } from "./targets.js";
 import { chosen } from "./choose.js";
 import { SHAPE, aim, createArrows, hub, move, short, sizeOf } from "./turn.js";
+import { connect } from "./wires.js";
 
 const NS = "http://www.w3.org/2000/svg";
 const LIT_MS = 700; // how long a skipped file stays lit
@@ -30,8 +31,10 @@ export function createGraph({ doc, svg, still, feed, onAgent, onPress, onUnknown
   let W = 0;
   let H = 0;
   const nodes = new Map(); // file or folder id -> {g, shape, label, x, y}
-  const symbols = new Map(); // agent -> {x, y, ring, drawn: arrow -> {el, beam, …}}
+  const symbols = new Map(); // agent -> {x, y, to, drawn: arrow -> {el, last}, acts}
   const arrows = new Map(); // agent -> turn.js's state; kept over a redraw, so an arrow turns on from where it was
+  let wires = new Map(); // key -> what a line runs between (wires.js)
+  const beams = new Map(); // key -> {el, age}
   const lit = new Map(); // skipped files -> until when
   let active = new Set(); // what is lit or coloured now, to put out next time
   let called = null; // the agent whose label shows, and whose files are lit
@@ -186,6 +189,7 @@ export function createGraph({ doc, svg, still, feed, onAgent, onPress, onUnknown
     if (!layers.agents) return;
     layers.agents.replaceChildren();
     layers.beams.replaceChildren();
+    beams.clear();
     const was = new Map([...symbols].map(([slug, s]) => [slug, [s.x / W, s.y / H]]));
     symbols.clear();
     for (const a of agents) {
@@ -246,8 +250,9 @@ export function createGraph({ doc, svg, still, feed, onAgent, onPress, onUnknown
     // ★ The files the agent he points at is working from: exactly the server's list, whatever it's doing this second.
     const from = called && !choosing ? agents.find((a) => a.slug === called)?.from.files || [] : [];
     for (const id of from) if (ix.files.has(id)) mark(id, ["mem"], now, 6);
+    const own = new Map();
     for (const [slug, s] of symbols) {
-      s.acts = new Map();
+      own.set(slug, []);
       const card = agents.find((a) => a.slug === slug);
       const acts = card && card.asking ? [{ span: "you", kind: "ask", target: "mohamed", target_kind: "agent" }] : feed.of(slug).view();
       for (const act of acts) {
@@ -256,11 +261,20 @@ export function createGraph({ doc, svg, still, feed, onAgent, onPress, onUnknown
         if (!to || (to.agent && !symbols.has(to.agent))) continue;
         const end = to.you ? [ix.graph.you[0] * W, ix.graph.you[1] * H] : to.agent ? [symbols.get(to.agent).x, symbols.get(to.agent).y] : place(to.file || to.folder);
         const colour = COLOUR[act.kind] || "read";
-        s.acts.set(act.span, { colour, end, stop: to.agent ? HOLD : 11, angle: Math.atan2(end[1] - s.y, end[0] - s.x) / RAD });
+        own.get(slug).push({ key: act.span, colour, end, agent: to.agent });
         if (to.file) mark(to.file, ["on", `act-${colour}`], now);
         if (to.folder) mark(to.folder, ["on", `act-${colour}`], now);
       }
-      aim(arrows.get(slug), [...s.acts].map(([key, a]) => ({ key, angle: a.angle })));
+    }
+    const all = connect(own);
+    wires = all.wires;
+    for (const [slug, s] of symbols) {
+      s.acts = new Map(all.arrows.get(slug).map((a) => [a.key, a]));
+      const toward = (a) => (a.agent ? [symbols.get(a.agent).x, symbols.get(a.agent).y] : a.end);
+      aim(arrows.get(slug), [...s.acts.values()].map((a) => {
+        const [x, y] = toward(a);
+        return { key: a.key, angle: Math.atan2(y - s.y, x - s.x) / RAD };
+      }));
     }
     active = now;
     showSeen();
@@ -279,13 +293,12 @@ export function createGraph({ doc, svg, still, feed, onAgent, onPress, onUnknown
       for (const [r, d] of s.drawn) {
         if (state.arrows.includes(r)) continue;
         d.el.remove();
-        if (d.beam) d.beam.remove();
         s.drawn.delete(r);
       }
       for (const r of state.arrows) {
         let d = s.drawn.get(r);
         if (!d) {
-          d = { el: el("polygon", { points: SHAPE }, s.g), beam: null, key: null, age: 0, last: "" };
+          d = { el: el("polygon", { points: SHAPE }, s.g), last: "" };
           s.drawn.set(r, d);
         }
         const a = r.key === null ? null : s.acts.get(r.key);
@@ -295,27 +308,58 @@ export function createGraph({ doc, svg, still, feed, onAgent, onPress, onUnknown
         if (placed !== d.last) d.el.setAttribute("transform", d.last = placed);
         const cls = `arr${a ? ` act-${a.colour}` : ""}`;
         if (d.el.getAttribute("class") !== cls) d.el.setAttribute("class", cls);
-        if (d.beam && (!a || d.key !== r.key)) {
-          d.beam.remove();
-          d.beam = null;
-        }
-        if (!a) continue;
-        if (!d.beam) { // reading flows toward the agent, writing toward the file
-          Object.assign(d, { key: r.key, age: 0, beam: el("path", { class: `beam act-${a.colour}${a.colour === "read" ? " in" : ""}` }, layers.beams) });
-        }
-        d.age = Math.min(1, d.age + dt * 2.5);
-        const [ux, uy] = [Math.cos(r.ang * RAD), Math.sin(r.ang * RAD)];
-        const tip = (H0 + (55.4 - H0) * size + 6) * k;
-        const A = [s.x + ux * tip, s.y + uy * tip];
-        const far = Math.hypot(a.end[0] - s.x, a.end[1] - s.y) || 1;
-        const stop = a.stop === HOLD ? HOLD * k : a.stop;
-        const Z = a.end.map((v, i) => v - ((v - [s.x, s.y][i]) / far) * stop);
-        const c = Math.hypot(Z[0] - A[0], Z[1] - A[1]) * 0.4; // it leaves along the arrow, then curves to its target
-        d.beam.setAttribute("d", `M${A}Q${A[0] + ux * c},${A[1] + uy * c} ${Z}`);
-        const seen = still.matches ? 1 : d.age * Math.max(0, 1 - Math.abs(short(r.ang, r.to)) / 40);
-        d.beam.setAttribute("opacity", seen.toFixed(2));
       }
     }
+    lines(dt, k);
+  }
+
+  // Where an agent's arrow for this ends, and which way it points; null when it has none.
+  function tip(slug, key, k) {
+    const s = symbols.get(slug);
+    const r = s && arrows.get(slug).arrows.find((x) => x.key === key);
+    if (!r) return null;
+    const [ux, uy] = [Math.cos(r.ang * RAD), Math.sin(r.ang * RAD)];
+    const far = (hub(r.half) + (55.4 - hub(r.half)) * sizeOf(r.half) + 6) * k;
+    return { at: [s.x + ux * far, s.y + uy * far], out: [ux, uy], off: Math.abs(short(r.ang, r.to)) };
+  }
+
+  // Every line, from its arrow's tip to its file, or to the tip of the other agent's arrow.
+  function lines(dt, k) {
+    for (const [key, b] of beams) {
+      if (wires.get(key)?.colour === b.colour) continue;
+      b.el.remove();
+      beams.delete(key);
+    }
+    for (const [key, w] of wires) {
+      const from = tip(w.a, w.aKey, k) || (w.b && ringOf(w.b, w.a, k));
+      let to = w.b && (tip(w.b, w.bKey, k) || ringOf(w.a, w.b, k));
+      if (!from) continue;
+      if (!w.b) {
+        const { end } = w.act;
+        const far = Math.hypot(end[0] - symbols.get(w.a).x, end[1] - symbols.get(w.a).y) || 1;
+        to = { at: end.map((v, i) => v - ((v - [symbols.get(w.a).x, symbols.get(w.a).y][i]) / far) * 11), out: null, off: 0 };
+      }
+      if (!to) continue;
+      let b = beams.get(key);
+      if (!b) { // reading flows toward the agent, writing toward the file
+        b = { el: el("path", { class: `beam act-${w.colour}${w.colour === "read" ? " in" : ""}` }, layers.beams), age: 0, colour: w.colour };
+        beams.set(key, b);
+      }
+      b.age = Math.min(1, b.age + dt * 2.5);
+      const c = Math.hypot(to.at[0] - from.at[0], to.at[1] - from.at[1]) * 0.4; // it leaves along the arrow, then curves
+      const lean = (e) => e.at.map((v, i) => v + e.out[i] * c);
+      b.el.setAttribute("d", to.out ? `M${from.at}C${lean(from)} ${lean(to)} ${to.at}` : `M${from.at}Q${lean(from)} ${to.at}`);
+      b.el.setAttribute("opacity", (still.matches ? 1 : b.age * Math.max(0, 1 - Math.max(from.off, to.off) / 40)).toFixed(2));
+    }
+  }
+
+  // An agent with more to do than it has arrows for: the line ends at its edge.
+  function ringOf(other, slug, k) {
+    const [s, o] = [symbols.get(slug), symbols.get(other)];
+    if (!s || !o) return null;
+    const far = Math.hypot(o.x - s.x, o.y - s.y) || 1;
+    const out = [(o.x - s.x) / far, (o.y - s.y) / far];
+    return { at: [s.x + out[0] * HOLD * k, s.y + out[1] * HOLD * k], out, off: 0 };
   }
 
   // The label on hover or focus: a dot, a leader line, the name in a box, the task beneath; it flips to stay on screen.

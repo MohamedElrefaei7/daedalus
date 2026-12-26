@@ -240,6 +240,19 @@ def test_an_answer_is_paid_by_the_asker(two) -> None:  # noqa: F811
     assert m.cost_usd > 0 and t1.cost_usd == pytest.approx(ledger.spent(run_id=t1.run_id))
 
 
+def test_an_answers_tokens_are_the_answering_agents(two) -> None:  # noqa: F811
+    """Commit 22.0, break 4 target: Backend pays, and Tests made the call. Together they're the whole ledger."""
+    plan(two)
+    fake = ByTask({"t1": [ask("tests", "What does B become?"), *turn(*writes(a="A = 0"))], "t2": turn(*writes(b="B = 0")),
+                   "answer backend": [reply("0")]})
+    run_plan(two, fake)
+    with ledger.closing(ledger.connect()) as con:
+        calls = dict(con.execute("SELECT agent, COUNT(*) FROM calls GROUP BY agent"))
+    assert calls == {"backend": 3, "tests": 3}, "Tests' own two calls, and its answer"
+    day, all_of_it = ledger.day(), ledger.totals()
+    assert (day.input, day.output) == (all_of_it.prompt_cache_hit + all_of_it.prompt_cache_miss, all_of_it.completion)
+
+
 def test_a_budget_with_no_room_for_an_answer_stops_the_asker(two) -> None:  # noqa: F811
     peak = 2 if is_peak(ledger.utc_now()) else 1  # prices double at peak hours
     plan(two, t1={"budget_usd": 0.0068 * peak})  # room for one call's worst case, not for a second

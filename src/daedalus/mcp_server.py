@@ -131,8 +131,8 @@ def build_server(registry_path: str | os.PathLike[str] | None = None,
     def describe(name: str) -> str:
         return toolset.description(name, SOURCE) + toolset.MCP_EXTRA.get(name, "")
 
-    def session_cap() -> float:
-        return load_config(config_path).session_cap_usd  # every call, like the session
+    def daily_cap(s: Any) -> float:
+        return load_config(config_path).at(s.active_repo).cap()  # every call, like the session
 
     @mcp.tool(name="get_scope", description=describe("get_scope") + (
         " The scope follows the user's current project, so it can change between calls."))
@@ -199,14 +199,16 @@ def build_server(registry_path: str | os.PathLike[str] | None = None,
     @mcp.tool(name="submit_plan", description=describe("submit_plan"))
     @_tool_errors("submit_plan", session)
     def submit_plan(slug: str, frontmatter: dict[str, Any], body: str) -> dict[str, Any]:
-        result = toolset.submit_plan(session(), SOURCE, slug, frontmatter, body, session_cap(), reader)
+        s = session()
+        result = toolset.submit_plan(s, SOURCE, slug, frontmatter, body, daily_cap(s), reader)
         log.info("submit_plan %s: %s", slug, result.get("id") or f"invalid, {len(result.get('errors', []))} errors")
         return result
 
     @mcp.tool(name="revise_plan", description=describe("revise_plan"))
     @_tool_errors("revise_plan", session)
     def revise_plan(plan_ref: str, frontmatter: dict[str, Any], body: str) -> dict[str, Any]:
-        result = toolset.revise_plan(session(), SOURCE, plan_ref, frontmatter, body, session_cap(), reader)
+        s = session()
+        result = toolset.revise_plan(s, SOURCE, plan_ref, frontmatter, body, daily_cap(s), reader)
         log.info("revise_plan %s: %s", plan_ref, result.get("id") or f"invalid, {len(result.get('errors', []))} errors")
         return result
 

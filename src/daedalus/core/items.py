@@ -16,7 +16,7 @@ from typing import Any, Iterable
 from . import activity, messages, queue
 from .messages import OPEN, PASSED, WAITING, Message, MessageError
 
-DECISION, PRACTICE, MERGE, CHECKIN, LINT = queue.ITEM_KINDS
+DECISION, PRACTICE, MERGE, CHECKIN, LINT, CAP = queue.ITEM_KINDS
 MAX_SUMMARY = 400
 MAX_OPTIONS = 4
 MAX_BRIEF = 1_200
@@ -209,8 +209,8 @@ def add(project: str, kind: str, ref: str, plan_run: str | None = None, task: st
 
 
 def standing(project: str, kind: str, needed: bool) -> None:
-    """An item for something that comes and goes (commit 21a: lint errors only he can fix): one per project, open exactly
-    while it's ``needed``."""
+    """An item for something that comes and goes (lint errors only he can fix; what the daily cap paused): one per
+    project, open exactly while it's ``needed``."""
     had = _rows("project = ? AND kind = ?", (project, kind))
     if needed and not had:
         add(project, kind, kind)

@@ -25,7 +25,7 @@ REFUSED = [{"path": "config/.env", "tool": "read_code", "refusal": "refused by r
 
 def submitted(w):
     plan_world(w)
-    return plans.submit(w.session, "claude", "mathx", good(), BODY, session_cap_usd=1.0, context_used=USED,
+    return plans.submit(w.session, "claude", "mathx", good(), BODY, daily_cap=1.0, context_used=USED,
                         refused_reads=REFUSED).proposal
 
 
@@ -38,7 +38,7 @@ def test_the_details_and_the_version_diff(gworld, fake) -> None:
     fm = good()
     fm["tasks"][0]["max_iterations"] = 5
     fm["decisions"][1]["consequences"] = "the CLI stays argparse-free"
-    v2 = plans.revise(gworld.session, "claude", "mathx", fm, BODY, session_cap_usd=1.0, context_used=USED).proposal
+    v2 = plans.revise(gworld.session, "claude", "mathx", fm, BODY, daily_cap=1.0, context_used=USED).proposal
     srv = make_server(gworld, fake)
     with client(srv) as c:
         page = c.get("/api/plan_page?plan=mathx-v2", headers=BEARER).json()

@@ -33,8 +33,8 @@ def finished(w, slug: str, letter: str) -> planruns.PlanRun:
                      f"test_{slug}": f'def test_{slug}():\n    assert src("{letter}").{letter.upper()} == 2'})
     fm = {"title": f"{slug} plan", "summary": f"What {slug} changes.", "spec": "[[spec]]", "decisions": [],
           "tasks": [task("t1", **t)]}
-    p = plans.submit(plain(w), "claude", slug, fm, "Why.", session_cap_usd=1.0).proposal
-    plans.approve_plan(plain(w), p.id, session_cap_usd=1.0)
+    p = plans.submit(plain(w), "claude", slug, fm, "Why.", daily_cap=1.0).proposal
+    plans.approve_plan(plain(w), p.id, daily_cap=1.0)
     run = runner_for(w, ByTask({"t1": turn(*edit)}), Several(), Truth()).run(slug)
     assert run.status == "done", run
     return run
@@ -271,7 +271,7 @@ def test_every_action_on_the_page_runs_its_command_through_the_registry(pair) ->
     """Break 6 target."""
     w, _one, _other = pair
     p = plans.submit(plain(w), "claude", "third", {"title": "Third", "summary": "x", "spec": "[[spec]]", "decisions": [],
-                                                  "tasks": [task("t1", after=[])]}, "Why.", session_cap_usd=1.0).proposal
+                                                  "tasks": [task("t1", after=[])]}, "Why.", daily_cap=1.0).proposal
     ready = act_of(w, "one-v1")
     waits = act_of(w, "third-v1")
     assert waits["approve"] == {"id": p.id, "new": 0, "tick": describe.approval_tick(0)}

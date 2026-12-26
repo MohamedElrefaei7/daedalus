@@ -10,6 +10,11 @@
     context_soft_cap = 60000     # /context warns above this many characters
     exploration_budget = 40000   # outside reads past this many characters in a window start with a warning
 
+    [agents]                     # optional
+    max_agents = 3               # tasks of a plan that run at once
+    orchestrator_budget = 0.25   # dollars the orchestrator may spend on its own turns in one plan run
+    daily_cap = 1.00             # dollars a day while you work in this project, instead of config.toml's
+
 It's read from the project repo root (your checkout), never from a worktree,
 so code an agent edits can't widen what it may run. No file means the project
 can't run commands. Unknown keys are errors, like config.toml's.
@@ -97,17 +102,27 @@ def load_context_config(repo: str | os.PathLike[str]) -> ContextConfig:
 MAX_AGENTS = 3  # how many tasks of a plan run at once, unless daedalus.toml says
 MOST_AGENTS = 8
 ORCHESTRATOR_BUDGET = 0.25  # USD the orchestrator may spend on its own turns in one plan run
-AGENTS_KEYS = ("max_agents", "orchestrator_budget")
+AGENTS_KEYS = ("max_agents", "orchestrator_budget", "daily_cap")
 
 
 @dataclass(frozen=True)
 class AgentsConfig:
     max_agents: int = MAX_AGENTS
     orchestrator_budget: float = ORCHESTRATOR_BUDGET
+    daily_cap: float | None = None  # None: the one in ~/.config/daedalus/config.toml
+
+
+def _dollars(table: dict, key: str, default: float | None, where: object) -> float | None:
+    usd = table.get(key, default)
+    if usd is None:
+        return None
+    if isinstance(usd, bool) or not isinstance(usd, (int, float)) or not 0 <= usd < float("inf"):
+        raise SandboxConfigError(f"{where}: agents.{key} must be an amount in dollars, 0 or more")
+    return float(usd)
 
 
 def parse_agents(data: dict, where: object = FILENAME) -> AgentsConfig:
-    """[agents]: max_agents (commit 18c) and orchestrator_budget (commit 19b)."""
+    """[agents]: max_agents (commit 18c), orchestrator_budget (commit 19b) and daily_cap (commit 22.0)."""
     table = data.get("agents", {})
     if not isinstance(table, dict):
         raise SandboxConfigError(f"{where}: [agents] must be a table")
@@ -118,10 +133,8 @@ def parse_agents(data: dict, where: object = FILENAME) -> AgentsConfig:
     n = table.get("max_agents", MAX_AGENTS)
     if isinstance(n, bool) or not isinstance(n, int) or not 1 <= n <= MOST_AGENTS:
         raise SandboxConfigError(f"{where}: agents.max_agents must be a whole number from 1 to {MOST_AGENTS}")
-    usd = table.get("orchestrator_budget", ORCHESTRATOR_BUDGET)
-    if isinstance(usd, bool) or not isinstance(usd, (int, float)) or not 0 <= usd < float("inf"):
-        raise SandboxConfigError(f"{where}: agents.orchestrator_budget must be an amount in dollars, 0 or more")
-    return AgentsConfig(n, float(usd))
+    return AgentsConfig(n, _dollars(table, "orchestrator_budget", ORCHESTRATOR_BUDGET, where),
+                        _dollars(table, "daily_cap", None, where))
 
 
 def agents_config(repo: str | os.PathLike[str]) -> AgentsConfig:
@@ -145,6 +158,8 @@ def orchestrator_budget(repo: str | os.PathLike[str]) -> float:
 
 def parse(data: dict, where: object = FILENAME) -> ProjectConfig:
     extra = sorted(set(data) - {"sandbox", "context", "agents"})
+    if extra == ["daily_cap"]:
+        raise SandboxConfigError(f"{where}: daily_cap goes under [agents]")
     if extra:
         raise SandboxConfigError(f"{where}: unknown table or key {', '.join(extra)}; only [sandbox], [context] "
                                  "and [agents] are allowed")

@@ -37,7 +37,7 @@ def test_a_plan_needs_a_title_and_a_summary(pw) -> None:
     (e,) = submit_errors(pw, {**good(), "summary": "y" * 401})
     assert e == "summary: 401 characters; at most 400"
     assert plans.submit(pw.session, "claude", "mathx", {**good(), "title": "t" * 80, "summary": "s" * 400}, BODY,
-                        session_cap_usd=CAP).proposal
+                        daily_cap=CAP).proposal
 
 
 def test_a_plan_without_a_title_or_summary_is_never_approved(pw) -> None:

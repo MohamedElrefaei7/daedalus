@@ -68,7 +68,7 @@ class App:
         # The browser's chat (commit 16a) runs act through an actor (web.server's cards): its agents use the ui
         # profile. The REPL has none and keeps the chat profile and its slash commands.
         self.actor = None
-        self.agent = Agent(session, ds, cfg, self.session_id)
+        self.agent = Agent(session, ds, self.cfg, self.session_id)
         self.bridge = bridge or obsidian.Bridge()
         # /here's note, waiting for your next message. Never the system prompt: that would break the stable
         # prefix DeepSeek caches. One at a time: a second /here replaces it.
@@ -87,6 +87,15 @@ class App:
         self.orchestrator: Any = None  # app.orchestrator.Orchestrator, where the front end shows several agents
         self.event_notes: list[str] = []
         self.running_changed: Callable[[], None] = lambda: None  # a plan started or ended running here
+
+    @property
+    def cfg(self) -> Config:
+        """The settings, in the active project: its daedalus.toml may set the daily cap (commit 22.0)."""
+        return self._cfg.at(self.session.active_repo)
+
+    @cfg.setter
+    def cfg(self, cfg: Config) -> None:
+        self._cfg = cfg
 
     @property
     def ui(self) -> Frontend:

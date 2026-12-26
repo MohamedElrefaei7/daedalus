@@ -27,7 +27,7 @@ def test_plans_from_before_16c_get_derived_titles(gworld, fake) -> None:
     plan_world(gworld)
     write_raw(gworld.alpha, "plans/ruff-line-length-v1.md", OLD_PLAN)
     git_commit_all(gworld.alpha_repo)
-    p = plans.submit(gworld.session, "claude", "mathx", good(), BODY, session_cap_usd=1.0).proposal
+    p = plans.submit(gworld.session, "claude", "mathx", good(), BODY, daily_cap=1.0).proposal
     old = re.sub(r"^(title|summary): .*\n", "", p.content, flags=re.M)
     with queue.connect() as con:
         con.execute("UPDATE proposals SET content = ? WHERE id = ?", (old, p.id))
@@ -48,7 +48,7 @@ def test_a_title_is_text_everywhere(gworld, fake) -> None:
     """Break 2 target (the server's half; plans.test.mjs holds the page's): a title with markup in it."""
     plan_world(gworld)
     plans.submit(gworld.session, "claude", "mathx", {**good(), "title": EVIL, "summary": f"{EVIL} too"}, BODY,
-                 session_cap_usd=1.0)
+                 daily_cap=1.0)
     srv = make_server(gworld, fake)
     with client(srv) as c:
         (row,) = c.get("/api/plan_cards", headers=BEARER).json()["cards"]

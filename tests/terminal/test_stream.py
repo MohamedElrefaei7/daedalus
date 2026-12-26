@@ -86,19 +86,19 @@ def test_every_request_sets_its_limits(fake, cfg) -> None:
 
 # 3. The cap is checked before sending ---------------------------------------------------
 
-def test_session_cap_blocks_before_any_request(fake) -> None:
-    cfg = Config(session_cap_usd=0.001)  # below one worst case (8,000 output tokens is $0.0048)
+def test_the_cap_blocks_before_any_request(fake) -> None:
+    cfg = Config(daily_cap=0.001)  # below one worst case (8,000 output tokens is $0.0048)
     fake.responses.append(reply_chunks("never sent"))
     with pytest.raises(CapExceeded) as exc:
         call(fake, cfg)
     assert fake.requests == []
-    assert exc.value.cap == "session" and "session cap" in str(exc.value)
+    assert exc.value.cap == "daily" and "daily cap" in str(exc.value)
     assert ledger.rows() == []
 
 
 def test_daily_cap_blocks_when_another_session_filled_it(fake, cfg) -> None:
     other = ledger.reserve(session_id="other-terminal", model="deepseek-flash", when=WED_OFF, peak=False,
-                           input_tokens=0, max_tokens=0, worst_case=Decimal("2.999"), session_cap=10, daily_cap=10)
+                           input_tokens=0, max_tokens=0, worst_case=Decimal("2.999"), daily_cap=10)
     ledger.settle(other, Usage(), Decimal("2.999"), estimated=False)
     fake.responses.append(reply_chunks("never sent"))
     with pytest.raises(CapExceeded) as exc:
@@ -109,13 +109,13 @@ def test_daily_cap_blocks_when_another_session_filled_it(fake, cfg) -> None:
 
 def test_worst_case_counts_full_max_tokens(fake) -> None:
     """A call that will certainly be cheap is still refused if its worst case crosses the cap."""
-    cfg = Config(session_cap_usd=0.0045, max_tokens=8000)
+    cfg = Config(daily_cap=0.0045, max_tokens=8000)
     fake.responses.append(reply_chunks("tiny"))
     with pytest.raises(CapExceeded):
         call(fake, cfg)
     assert fake.requests == []
     fake.responses[:] = [reply_chunks("tiny")]
-    call(fake, Config(session_cap_usd=0.0045, max_tokens=1000))
+    call(fake, Config(daily_cap=0.0045, max_tokens=1000))
     assert len(fake.requests) == 1
 
 

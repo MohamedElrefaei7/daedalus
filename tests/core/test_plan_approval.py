@@ -26,11 +26,11 @@ def two_new() -> dict:
 
 
 def submit(w, fm=None, slug="mathx"):
-    return plans.submit(w.session, "claude", slug, fm or two_new(), BODY, session_cap_usd=CAP).proposal
+    return plans.submit(w.session, "claude", slug, fm or two_new(), BODY, daily_cap=CAP).proposal
 
 
 def approve(w, pid):
-    return plans.approve_plan(w.session, pid, session_cap_usd=CAP, today=DAY)
+    return plans.approve_plan(w.session, pid, daily_cap=CAP, today=DAY)
 
 
 def fm_of(path):
@@ -181,14 +181,14 @@ def test_only_the_latest_pending_plan_can_be_approved(pw, how) -> None:
     v1 = submit(pw)
     target = v1.id
     if how == "superseded":
-        plans.revise(pw.session, "claude", "mathx", two_new(), BODY, session_cap_usd=CAP)
+        plans.revise(pw.session, "claude", "mathx", two_new(), BODY, daily_cap=CAP)
         error, words = queue.NotPending, "superseded, not pending"
     elif how == "rejected":
         reject(v1.id, "not this way")
         error, words = queue.NotPending, r"rejected \(not this way\)"
     elif how == "older":
         reject(v1.id, "redo")
-        plans.revise(pw.session, "claude", "mathx", two_new(), BODY, session_cap_usd=CAP)
+        plans.revise(pw.session, "claude", "mathx", two_new(), BODY, daily_cap=CAP)
         queue.transition(v1.id, "rejected", "pending")  # a hand-made oddity: an older version still pending
         error, words = PlanError, "isn't the latest version"
     elif how == "applied":

@@ -202,8 +202,7 @@ class Repl(App):
         self.read_line = read_line
         self.console.print(Text(
             f"daedalus · {self.session.active} · {self.cfg.model} (reasoning {self.cfg.reasoning_effort}, "
-            f"max {self.cfg.max_tokens:,} tokens) · caps ${self.cfg.session_cap_usd:.2f}/session "
-            f"${self.cfg.daily_cap_usd:.2f}/day · /help", style="bold"))
+            f"max {self.cfg.max_tokens:,} tokens) · cap ${self.cfg.cap():.2f}/day · /help", style="bold"))
         while True:
             try:
                 line = read_line(self.prompt())
@@ -333,6 +332,8 @@ def main(argv: list[str] | None = None, *, transport=None, read_line: Callable[.
     try:
         repl = Repl(session, cfg, ds, out, registry_path=args.registry, state_path=args.state)
         repl.reconcile_plan_runs()
+        for note in cfg.notes:
+            repl.say(note, "yellow")
         log.info("session %s started: project %s, model %s", repl.session_id, session.active, cfg.model)
         code = repl.run(read_line or _prompt_reader(repl))
         log.info("session %s ended", repl.session_id)

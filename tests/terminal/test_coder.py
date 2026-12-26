@@ -218,7 +218,7 @@ def test_the_commit_message_call_is_ledgered_and_capped(gworld, fake, runs) -> N
     assert len(rows) == before + 1 and rows[-1]["estimated"] == 0, "a settled ledger row for the call"
 
     sent = len(fake.bodies())
-    repl.agent.cfg = Config(session_cap_usd=0.0001)  # below any call's worst case
+    repl.agent.cfg = Config(daily_cap=0.0001)  # below any call's worst case
     assert repl.commit_message(["?? a.py"]).startswith("agent: "), "refused: the edit log's fallback is used"
     assert len(fake.bodies()) == sent, "nothing was sent"
     assert len(ledger.rows(repl.session_id)) == before + 1, "a refused call writes no row"

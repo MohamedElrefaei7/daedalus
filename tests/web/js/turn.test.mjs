@@ -81,10 +81,12 @@ test("no two arrows overlap in any frame", () => {
 test("sizes change gradually: at most a quarter of full size in a frame", () => {
   let worst = 0;
   let where = 0;
-  for (const { f, s, before } of frames(7)) {
-    for (const r of s.arrows) {
-      const step = Math.abs(sizeOf(r.half) - sizeOf(before.get(r).half));
-      if (step > worst) [worst, where] = [step, f];
+  for (const seed of [7, 22, 41, 60]) {
+    for (const { f, s, before } of frames(seed)) {
+      for (const r of s.arrows) {
+        const step = Math.abs(sizeOf(r.half) - sizeOf(before.get(r).half));
+        if (step > worst) [worst, where] = [step, f];
+      }
     }
   }
   assert.ok(worst <= 0.25, `frame ${where}: an arrow's size jumped by ${worst.toFixed(2)} of full size`);
@@ -160,7 +162,7 @@ test("an idle agent turns slowly, its two arrows opposite each other, after 1.2 
   const at = s.lead.ang;
   run(s, 10);
   const turned = s.lead.ang - at;
-  assert.ok(turned > 80 && turned < 100, `it turned ${turned.toFixed(1)} degrees in 10 s, not about 90`);
+  assert.ok(Math.abs(turned - 97) < 1, `it turned ${turned.toFixed(1)} degrees in 10 s, not 97`);
   assert.equal(s.arrows.length, 2);
   assert.ok(Math.abs(gap(s.lead.ang, s.mate.ang) - 180) < 0.5, `${gap(s.lead.ang, s.mate.ang)}`);
   for (const r of s.arrows) assert.ok(r.half > FULL - 0.5);
@@ -177,6 +179,24 @@ test("with reduced motion, arrows go straight to their places and nothing turns"
   move(s, FRAME, true);
   assert.deepEqual(s.arrows.map((r) => Math.round(r.ang)).sort((a, b) => a - b), [100, 250]);
   for (const r of s.arrows) assert.ok(r.half > FULL - 0.5);
+});
+
+test("a new arrow with no room yet has no size until its neighbours have shrunk", () => {
+  const s = createArrows();
+  aim(s, acts(0, 180));
+  run(s, 3);
+  const old = s.arrows.find((r) => r.key === "k0");
+  aim(s, acts(0, 180, 1)); // it starts right beside a full-size one
+  let seen = 0;
+  let was = sizeOf(old.half);
+  for (let t = 0; t < 2; t += FRAME) {
+    move(s, FRAME);
+    assert.ok(Math.abs(sizeOf(old.half) - was) <= 0.25, `a neighbour jumped from ${was.toFixed(2)} to ${sizeOf(old.half).toFixed(2)}`);
+    was = sizeOf(old.half);
+    for (const r of s.arrows) if (r !== old && r.half) seen += 1;
+  }
+  assert.ok(seen, "it never came");
+  for (const r of s.arrows) assert.ok(r.half >= LEAST - 0.5, `${r.half}`);
 });
 
 test("when two would touch, the newer arrow gives way", () => {

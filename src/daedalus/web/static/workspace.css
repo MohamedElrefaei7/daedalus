@@ -6,7 +6,7 @@ html, body { height: 100%; }
 body { margin: 0; display: flex; flex-direction: column; overflow-x: clip; background: var(--bg); color: var(--ink); font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
 button, .nav { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; text-align: start; text-decoration: none; }
 button:disabled { opacity: .5; cursor: default; }
-:focus-visible { outline: 2px solid var(--ask); outline-offset: 2px; }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 [hidden] { display: none !important; }
 .mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
 .dim { color: var(--dim); }
@@ -45,6 +45,36 @@ progress::-webkit-progress-bar { background: var(--line); }
 progress::-webkit-progress-value { background: var(--ring); transition: width .6s; }
 progress::-moz-progress-bar { background: var(--ring); }
 #count { margin-inline-start: auto; font-weight: 600; }
+.heard { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; } /* a screen reader's */
+
+/* today's tokens by agent (commit 22.0) */
+#tokens { min-height: 40px; padding: 8px 10px; border-radius: 8px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+#tokens:hover { background: var(--raise); }
+#by-agent { width: min(470px, calc(100vw - 32px)); max-height: calc(100dvh - 80px); overflow: auto; padding: 16px; }
+.rings { display: flex; flex-wrap: wrap; gap: 14px 20px; align-items: center; }
+.rings svg { width: 148px; height: 148px; flex: none; }
+.rings table { flex: 1 1 230px; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.rings th, .rings td { padding: 5px 0 5px 12px; font-weight: 400; text-align: end; white-space: nowrap; }
+.rings th { color: var(--dim); }
+.rings th:first-child, .rings td:first-child { padding-inline-start: 0; text-align: start; white-space: normal; overflow-wrap: break-word; }
+.rings i { display: inline-block; width: 10px; height: 10px; margin-inline-end: 8px; border: 1px solid var(--dim); border-radius: 3px; background: var(--tone); }
+.slice { fill: var(--tone); stroke: var(--raise); stroke-width: 2; }
+#by-agent p { margin: 12px 0 0; font-size: 13px; }
+.tone-0 { --tone: var(--a0); }
+.tone-1 { --tone: var(--a1); }
+.tone-2 { --tone: var(--a2); }
+.tone-3 { --tone: var(--a3); }
+.tone-4 { --tone: var(--a4); }
+.tone-5 { --tone: var(--a5); }
+.tone-6 { --tone: var(--a6); }
+.tone-7 { --tone: var(--a7); }
+.tone-8 { --tone: var(--a8); }
+.tone-9 { --tone: var(--a9); }
+.tone-10 { --tone: var(--a10); }
+@media (max-width: 640px) {
+  #use { position: static; }
+  #by-agent { inset-inline: 16px; top: auto; width: auto; }
+}
 
 #work { flex: 1; display: flex; flex-direction: column; }
 #stage { flex: 1; min-height: 440px; position: relative; background: var(--stage); }
@@ -52,7 +82,6 @@ progress::-moz-progress-bar { background: var(--ring); }
 #behind { position: absolute; left: 16px; top: 12px; padding: 4px 12px; border: 1px solid var(--warn); border-radius: 8px; color: var(--warn); background: var(--stage); font-size: 14px; }
 .key { position: absolute; right: 16px; bottom: 10px; display: flex; gap: 16px; font-size: 13px; pointer-events: none; }
 .key span::before { content: ""; display: inline-block; width: 20px; border-top: 3px solid var(--c); vertical-align: middle; margin-inline-end: 6px; }
-.key .dashed::before { border-top-style: dashed; }
 
 .lk { stroke: currentColor; stroke-width: 1; opacity: .1; }
 .nd { fill: currentColor; opacity: .24; transition: opacity .4s, r .4s, fill .4s; }
@@ -83,9 +112,9 @@ progress::-moz-progress-bar { background: var(--ring); }
 .see .some .nd { opacity: .7; stroke: var(--ring); stroke-width: 2; }
 .see .set .nd { opacity: 1; fill: var(--ring); }
 .see .set .nl { opacity: 1; font-weight: 600; }
-.see .n:focus-visible .grab { stroke: var(--ask); stroke-width: 2; }
+.see .n:focus-visible .grab { stroke: var(--focus); stroke-width: 2; }
 .all { font-size: 13px; fill: currentColor; text-decoration: underline; paint-order: stroke; stroke: var(--stage); stroke-width: 5px; stroke-linejoin: round; }
-.all:focus-visible { fill: var(--ask); }
+.all:focus-visible { fill: var(--focus); }
 .why { font-size: 13px; fill: var(--dim); paint-order: stroke; stroke: var(--stage); stroke-width: 5px; stroke-linejoin: round; pointer-events: none; }
 #pick { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(560px, calc(100% - 32px)); max-height: calc(100% - 32px); overflow: auto; padding: 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--raise); box-shadow: 0 12px 36px var(--shadow); }
 #pick form { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -104,11 +133,10 @@ progress::-moz-progress-bar { background: var(--ring); }
 .arr { fill: var(--arrow); transition: fill .4s; }
 .arr.act-read, .arr.act-write, .arr.act-ask { fill: var(--c); }
 .hit { fill: transparent; }
-.ag:focus-visible .hit { stroke: var(--ask); stroke-width: 2; }
+.ag:focus-visible .hit { stroke: var(--focus); stroke-width: 2; }
 .beams { pointer-events: none; }
 .beam { fill: none; stroke: var(--c); stroke-width: 2.2; stroke-linecap: round; stroke-dasharray: 7 8; animation: go .8s linear infinite; }
 .beam.in { animation-direction: reverse; }
-.beam.act-ask { stroke-dasharray: 3 12; }
 @keyframes go { to { stroke-dashoffset: -15; } }
 
 .callout { pointer-events: none; }
@@ -208,8 +236,8 @@ dialog:not(.duo) #log { padding-top: 18px; }
 .steps.bare > summary::-webkit-details-marker { display: none; }
 .steps[open] > summary { margin-bottom: 6px; }
 .st { padding: 5px 0 5px 14px; border-inline-start: 2px solid var(--line); color: var(--ink); }
-.st b { font-weight: 600; color: var(--c); }
-.st.act-say b { color: inherit; }
+.st b { font-weight: inherit; }
+.st:not(.act-say) b::before { content: ""; display: inline-block; width: 9px; height: 9px; margin-inline-end: 8px; border-radius: 50%; background: var(--c); }
 .st .result, .st .more { color: var(--dim); }
 .st.bad .result { color: var(--warn); }
 .st .code, .steps > .code { max-height: 320px; overflow: auto; margin-top: 4px; font-size: 13px; line-height: 1.5; white-space: pre-wrap; }
@@ -242,7 +270,7 @@ input[type="text"], textarea { flex: 1; width: 100%; font: 16px/1.4 inherit; fon
 #drawer-unchecked[hidden] { display: none; }
 #drawer-unchecked p { margin: 0; flex: 1; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 30vh; overflow: auto; }
 #drawer-body { flex: 1; overflow: auto; padding: 16px; }
-.md a { color: var(--ask); }
+.md a { color: var(--focus); }
 .md pre, .md code { background: var(--panel); border-radius: 4px; }
 .md pre { padding: 8px; overflow: auto; }
 .md table { border-collapse: collapse; font-size: 13px; }

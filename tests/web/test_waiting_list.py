@@ -12,6 +12,7 @@ from parallel import writes
 from test_loop import LESSON, plain, proj, turn  # noqa: F401  (proj is a fixture)
 from test_orchestrator import open_question, tool
 from test_parallel import CONF, plan, two  # noqa: F401  (two is a fixture)
+from test_planrun import RED, UI, Runner, make_plan, pytest_out, runner_for, task
 from test_several import BEARER, finish, run_it, several, waiting_items
 from fakes import FakeDeepSeek
 from web_helpers import action, client, make_server, spy_registry, tab, until
@@ -173,6 +174,51 @@ def test_a_merge_waits_for_him_only_when_its_plan_is_done(two, status) -> None: 
     run = a_run(two, status)
     items.add("alpha", items.MERGE, run.id, run.id)  # even one that was added too early
     assert not [i for i in waiting.listed(plain(two)) if i["kind"] == "merge"], f"a plan that's {status} asks to be merged"
+
+
+def test_a_merge_item_added_while_the_list_is_read_stays(two, monkeypatch) -> None:  # noqa: F811
+    """The plan ends, and another thread adds its item, after this one read the runs. An item that's settled never comes
+    back, so it judges by the run as it is now (found while building commit 22.0)."""
+    run, real = a_run(two, "running"), items.standing
+
+    def meanwhile(*a):
+        planruns.set_run(run.id, "done")
+        items.add("alpha", items.MERGE, run.id, run.id)
+        return real(*a)
+
+    with monkeypatch.context() as m:
+        m.setattr(items, "standing", meanwhile)
+        waiting.sync(plain(two))
+    assert [i["kind"] for i in waiting.listed(plain(two))] == ["merge"], "the plan's merge item is gone for good"
+
+
+# The daily cap (commit 22.0) ---------------------------------------------------------------------------------------------
+
+def test_the_cap_that_stops_a_run_is_one_item_and_only_he_raises_it(proj, fake) -> None:
+    from daedalus.app import acts
+    from daedalus.terminal import ledger
+    from daedalus.terminal.config import load_config
+
+    make_plan(proj, task("t1", budget_usd=0.5))
+    path = proj.root / "config.toml"
+    path.write_text("daily_cap = 0.30\n")
+    cfg = load_config(path).at(proj.alpha_repo)
+    run = runner_for(proj, fake, UI(), Runner(), cfg=cfg).run("mathx")
+    assert (run.status, run.stop_reason) == ("stopped", "daily_cap")
+    (item,) = waiting.listed(plain(proj), cfg=cfg)
+    facts = "\n".join(item["facts"])
+    assert (item["kind"], item["heading"], item["buttons"]) == ("cap", describe.CAP_HEADING, []), "nothing here raises the cap"
+    for said in ("Spent today: $0.00 of $0.30", "the plan “mathx plan” (t1)", "midnight, your time", str(path), "daily_cap ="):
+        assert said in facts, said
+    path.write_text("daily_cap = 0.90\n")  # he raises it
+    (item,) = waiting.listed(plain(proj), cfg=cfg)
+    assert item["heading"] == describe.CAP_FREE
+    assert [(b["name"], b["args"]) for b in item["buttons"]] == [("resume", {"plan": "mathx-v1"})]
+    fake.responses += [*turn(("write_code", {"rel_path": "tests/test_x.py", "content": "def test_x():\n    pass\n"}))]
+    runner_for(proj, fake, UI(), Runner(RED, RED, pytest_out(passed=2), pytest_out(passed=2)), cfg=cfg).run("mathx")
+    assert [i["kind"] for i in waiting.listed(plain(proj), cfg=cfg)] == ["merge"], "it went on, so the cap's item is gone"
+    assert not [a for a in acts.ACTS if "cap" in a.split("_")], "DeepSeek can't raise it"
+    assert ledger.CapExceeded("daily", 1.0, 1.0, 0.01).cap == "daily"
 
 
 def test_a_finished_plan_is_merged_from_the_list(two) -> None:  # noqa: F811

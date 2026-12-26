@@ -164,5 +164,6 @@ def test_the_picker_has_only_read_tools_and_is_metered(gworld, fake) -> None:
     assert [t["function"]["name"] for t in body["tools"]] == list(p.names())
     assert body["messages"][0]["content"].startswith("You pick what Claude should see.")
     assert ledger.totals(session_id=srv.app.session_id).calls == 1, "metered like any chat"
-    assert any(m["type"] == "meter" for m in seen)
+    (row,) = [m for m in seen if m["type"] == "meter"][-1]["agents"]
+    assert (row["agent"], row["name"]) == ("picker", "Context picker") and row["input"] > 0
     assert srv.app.agent.history == [], "the picker's turn isn't in the chat's conversation"

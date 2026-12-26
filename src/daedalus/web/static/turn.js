@@ -12,9 +12,8 @@ export const LEAST = 18;
 export const PAD = 4; // degrees between neighbours
 export const MAX = 6;
 export const TOP_SPEED = 240; // degrees a second
-export const SPIN = 9; // an idle agent, degrees a second
+export const SPIN = 9.7; // an idle agent, degrees a second
 export const QUIET_S = 1.2; // with nothing open for this long, it starts to turn
-const GENTLE = 5; // the most degrees of width a neighbour may take from an arrow in one step
 const STEP = 0.017; // seconds: a long frame is several small ones
 
 const mod = (x) => ((x % 360) + 360) % 360;
@@ -88,7 +87,8 @@ export function spread(targets) {
   return a;
 }
 
-// Ease every width toward its fair share, then cut any pair that would touch. ★ The newer arrow gives way first.
+// Ease every width toward its fair share, then cut any pair that would touch. ★ A new arrow gives way whole: with no room
+// yet it has no size, and waits, unseen, until its neighbours have shrunk. Taking the room at once would make them jump.
 export function ease(arrows, dt) {
   const on = arrows.filter((r) => r.wanted);
   const now = fit(on.map((r) => r.ang));
@@ -106,16 +106,12 @@ export function ease(arrows, dt) {
       const room = Math.abs(short(p.ang, q.ang)) - PAD * Math.min(1, p.half / 9, q.half / 9);
       const over = p.half + q.half - Math.max(0, room);
       if (over <= 0) continue;
-      const u = p.half * (1.02 - p.age);
-      const v = q.half * (1.02 - q.age);
-      const a = Math.min(p.half, Math.max((over * u) / (u + v || 1), over - q.half));
-      const b = Math.min(q.half, over - a);
-      // An arrow that starts inside another's space has no size until the other has eased aside: taking the room at
-      // once would make the older one jump. (The prototype did.)
-      if (Math.max(a, b) > GENTLE && Math.min(p.half, q.half) <= GENTLE) (p.half < q.half ? p : q).half = 0;
+      if (p.age < 1 && p.age < q.age) p.half = Math.max(0, p.half - over);
+      else if (q.age < 1 && q.age < p.age) q.half = Math.max(0, q.half - over);
       else {
+        const a = (over * p.half) / (p.half + q.half);
         p.half -= a;
-        q.half -= b;
+        q.half -= over - a;
       }
     }
   }

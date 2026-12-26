@@ -802,12 +802,12 @@ def lint_(app: App, a: Args) -> None:
 def cost(app: App, a: Args) -> None:
     now = ledger.utc_now()
     for label, t in (("this session", ledger.totals(session_id=app.session_id)),
-                     ("today (UTC)", ledger.totals(since_utc=ledger.start_of_day(now)))):
+                     ("today", ledger.totals(since_utc=ledger.start_of_day(now)))):
         est = f", {t.estimated_calls} estimated" if t.estimated_calls else ""
         app.plain(f"{label:13} {t.calls} call(s){est}   ↑ {t.prompt_cache_hit + t.prompt_cache_miss:,} "
                   f"({t.prompt_cache_hit:,} cached)   ↓ {t.completion:,} (reasoning {t.reasoning:,})   "
                   f"${t.cost_usd:.4f}")
-    app.plain(f"caps          ${app.cfg.session_cap_usd:.2f} per session, ${app.cfg.daily_cap_usd:.2f} per UTC day")
+    app.plain(f"cap           ${app.cfg.cap():.2f} a day, from midnight to midnight")
     try:
         b = app.ds.balance()
         infos = ", ".join(f"{i.get('total_balance')} {i.get('currency')}" for i in b.get("balance_infos", []))
@@ -960,7 +960,7 @@ def approve_plan(app: App, change_id: str) -> None:
     """/approve on a plan: re-check it, show the decisions again, and write nothing without an explicit y."""
     app.check_commands()
     try:
-        prep = plans.prepare_approval(app.session, change_id, session_cap_usd=app.cfg.session_cap_usd)
+        prep = plans.prepare_approval(app.session, change_id, daily_cap=app.cfg.cap())
     except plans.PlanInvalid as e:
         app.say(f"error: {e.target}", "red")
         for err in e.errors:
@@ -975,7 +975,7 @@ def approve_plan(app: App, change_id: str) -> None:
     if answer != "y":
         app.plain(f"not approved; {change_id} stays pending. Nothing was written.")
         return
-    done = plans.approve_plan(app.session, change_id, session_cap_usd=app.cfg.session_cap_usd)
+    done = plans.approve_plan(app.session, change_id, daily_cap=app.cfg.cap())
     app.say(f"approved plan {done.slug} v{done.version} in commit {done.commit_sha[:7]}:")
     for ref in (done.plan_ref, *done.decision_refs):
         app.say_path("  ", ref)

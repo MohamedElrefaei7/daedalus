@@ -13,6 +13,7 @@ from daedalus.core import activity, context, freenotes, index, lint as linting, 
 from daedalus.core.policy import secret_match
 from daedalus.core.registry import SHARED_NAME
 from daedalus.core.session import Session
+from daedalus.terminal import ledger
 
 from . import describe, errors, layout, panels
 
@@ -209,7 +210,27 @@ def agents(session: Session, *, cards: int = 0, questions: tuple[str | None, ...
                     "tone": "good" if acts else "dim", "lint": {"text": "", "lines": [], "fix": ""}, "about": describe.about("claude", specialty),
                     "at": at["claude"], "from": _claudes(session)})
     return {"project": project, "agents": out, "waiting": waiting, "waiting_text": describe.waiting_for_you(waiting),
-            "count": count}
+            "count": count, "count_said": f"{count} {describe.CHIPPING}"}
+
+
+# Tokens by agent (commit 22.0) ------------------------------------------------------------------------
+
+_named: dict[str, Any] = {}
+
+
+def tokens(session: Session, used: tuple[tuple[str, int, int], ...]) -> list[dict[str, Any]]:
+    """Today's tokens by the agent whose call it was, most first: its name, its colour's number (0: from before the ledger
+    said who), and its input and output. ★ Every row of ``used`` is here, so they add up to the meter's totals."""
+    # Looked up again at most every 2 seconds: while a reply streams, this is asked for at every token.
+    who = (session.active, tuple(a for a, *_ in used))
+    at, was, names, slots = _named.get("last", (0.0, None, {}, {}))
+    if was != who or time.monotonic() - at > 2:
+        names = {r.slug: r.name for r in roles.load(session)}
+        slots = ledger.colours([*names, *(a for a in who[1] if a and a not in names)])
+        _named["last"] = (time.monotonic(), who, names, slots)
+    rows = [{"agent": a, "name": describe.token_name(a, names.get(a)), "colour": slots.get(a, 0), "input": i, "output": o}
+            for a, i, o in used if i or o]
+    return sorted(rows, key=lambda r: (-r["input"] - r["output"], r["name"]))
 
 
 # What Claude sees, and what each agent is working from (commit 21b) -----------------------------------

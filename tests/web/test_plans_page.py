@@ -217,7 +217,7 @@ def test_the_whole_plan_is_rendered_as_untrusted_text(gworld, fake) -> None:
     from test_plans_panel import BODY, good, plan_world
 
     plan_world(gworld)
-    plans.submit(gworld.session, "claude", "mathx", good(), BODY + "\n<img src=x onerror=alert(1)> [x](javascript:alert(1))\n", session_cap_usd=1.0)
+    plans.submit(gworld.session, "claude", "mathx", good(), BODY + "\n<img src=x onerror=alert(1)> [x](javascript:alert(1))\n", daily_cap=1.0)
     with client(make_server(gworld, fake)) as c:
         html = c.get("/api/plan_text?plan=mathx-v1", headers=BEARER).json()["html"]
     assert "<img" not in html and "&lt;img" in html and 'href="javascript' not in html
@@ -229,7 +229,7 @@ def test_an_earlier_version_stays_while_its_work_does(two) -> None:  # noqa: F81
 
     v1 = planpage.find(plain(two), "mathx-v1")[1]
     fm = plans._fm_of(queue.get(v1.id).content)
-    plans.revise(plain(two), "claude", "mathx", {k: fm[k] for k in ("title", "summary", "spec", "decisions", "tasks")}, "Again.", session_cap_usd=1.0)
+    plans.revise(plain(two), "claude", "mathx", {k: fm[k] for k in ("title", "summary", "spec", "decisions", "tasks")}, "Again.", daily_cap=1.0)
     got = {c["ref"]: c["status"] for c in planpage.cards(plain(two))["cards"]}
     assert got == {"mathx-v2": "pending", "mathx-v1": "ready"}
     page = planpage.detail(plain(two), "mathx-v1")

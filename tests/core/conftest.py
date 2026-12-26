@@ -16,6 +16,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -35,6 +36,10 @@ from daedalus.core.session import Session
 REAL_STATE = queue.STATE_ROOT
 queue.STATE_ROOT = Path(tempfile.mkdtemp(prefix="daedalus-tests-"))
 atexit.register(shutil.rmtree, queue.STATE_ROOT, ignore_errors=True)
+
+# The daily cap follows the machine's own midnight (commit 22.0), so the tests' machine is in UTC wherever they run.
+os.environ["TZ"] = "UTC"
+time.tzset()
 
 REPO = Path(__file__).resolve().parents[2]
 TEMPLATES = REPO / "templates"

@@ -359,17 +359,17 @@ def _reads(s: Session, reader: context.Reader | None) -> dict[str, Any]:
 
 
 def submit_plan(s: Session, source: str, slug: str, frontmatter: dict[str, Any], body: str,
-                session_cap_usd: float | None = None, reader: context.Reader | None = None) -> dict[str, Any]:
+                daily_cap: float | None = None, reader: context.Reader | None = None) -> dict[str, Any]:
     try:
-        return _submitted(s, plans.submit(s, source, slug, frontmatter, body, session_cap_usd, **_reads(s, reader)))
+        return _submitted(s, plans.submit(s, source, slug, frontmatter, body, daily_cap, **_reads(s, reader)))
     except plans.PlanInvalid as e:  # every error, as data: one round trip gives Claude all it must fix
         return _invalid(e, "submit_plan")
 
 
 def revise_plan(s: Session, source: str, plan_ref: str, frontmatter: dict[str, Any], body: str,
-                session_cap_usd: float | None = None, reader: context.Reader | None = None) -> dict[str, Any]:
+                daily_cap: float | None = None, reader: context.Reader | None = None) -> dict[str, Any]:
     try:
-        return _submitted(s, plans.revise(s, source, plan_ref, frontmatter, body, session_cap_usd, **_reads(s, reader)))
+        return _submitted(s, plans.revise(s, source, plan_ref, frontmatter, body, daily_cap, **_reads(s, reader)))
     except plans.PlanInvalid as e:
         return _invalid(e, "revise_plan")
 
@@ -654,7 +654,7 @@ DESCRIPTIONS = {
         "it waits for; red_test_note (optional) any prose about them; done_when the command that proves it (split like a shell, e.g. \"pytest -q "
         "tests/test_x.py\"; its program must be in the project's daedalus.toml allow list; if another task's red test is still failing "
         "then, name this task's own tests rather than the whole suite); max_iterations 1 to "
-        "10; budget_usd above 0 and at most the session cap; protected (optional) a list of repo paths the "
+        "10; budget_usd above 0 and at most the daily cap; protected (optional) a list of repo paths the "
         "task may not change, each there already or created by a task it waits for. related, shared_refs, project_refs are optional lists of quoted "
         "wikilinks; the spec is added to related for you. Before submitting, read every file a task's files names that "
         "already exists (read_context covers the set's own files): the server refuses a task that changes an existing "

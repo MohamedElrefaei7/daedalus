@@ -18,7 +18,7 @@ from daedalus.core.session import Session
 from daedalus.core.state import load_session
 from daedalus.terminal import ledger
 from daedalus.terminal.config import Config
-from daedalus.terminal.meter import render, session_snapshot
+from daedalus.terminal.meter import render, snapshot
 from daedalus.terminal.pricing import Usage
 from daedalus.terminal.repl import Repl
 
@@ -35,11 +35,11 @@ def test_a_reply_streams_its_words_then_settles(gworld, fake) -> None:
     assert "".join(t["text"] for t in tokens) == "Hello **there**.", "the reply as it's written, never its reasoning"
     assert len(any_of(msgs, "message_done")) == 1
     meters = any_of(msgs, "meter")
-    assert meters[0]["approx"] and not meters[-1]["approx"] and meters[-1]["output_tokens"] == 40
+    assert any(m["approx"] for m in meters) and not meters[-1]["approx"] and meters[-1]["output_tokens"] == 40
 
 
 def repl_totals(gworld, fake, reply) -> tuple[int, int, float]:
-    """The REPL's session totals after one call."""
+    """Today's totals after one call in the REPL."""
     fake.responses.append(reply)
     state = gworld.root / "state.json"
     state.write_text(json.dumps({"active": "alpha", "pulled": ["beta"]}))
@@ -47,16 +47,17 @@ def repl_totals(gworld, fake, reply) -> tuple[int, int, float]:
              Console(file=io.StringIO(), width=300, force_terminal=False, color_system=None),
              registry_path=gworld.registry_path, state_path=state)
     r.ask("hi")
-    snap = session_snapshot(Config(), r.session_id)
-    return snap.input_tokens, snap.output_tokens, snap.session_usd
+    snap = snapshot(Config())
+    return snap.input_tokens, snap.output_tokens, snap.today_usd
 
 
 def test_one_meter_for_both_front_ends(gworld, fake) -> None:
-    """Break 8 target. The top bar is the ledger plus the live call's Reading (meter.session_meter), the same as the
+    """Break 8 target. The top bar is the ledger plus the live call's Reading (meter.day_meter), the same as the
     REPL's, never a count of its own."""
     use = usage(prompt_hit=9100, prompt_miss=3380, completion=312, reasoning=180)
     reply = lambda: reply_chunks("The meter is shared.", reasoning="Count nothing twice." * 20, use=use, pieces=6)  # noqa: E731
     in_the_repl = repl_totals(gworld, fake, reply())
+    ledger.path().unlink()  # the browser's day starts from nothing too
     fake.responses.append(reply())
     srv = make_server(gworld, fake)
     with client(srv) as c, tab(c) as (ws, hello):
@@ -71,24 +72,24 @@ def test_one_meter_for_both_front_ends(gworld, fake) -> None:
     for m in streaming:
         assert m["input_tokens"] == 0 and m["text"].startswith(f"↑ 0   ↓ ≈{m['output_tokens']:,}   ")
     final = meters[-1]
-    snap = session_snapshot(Config(), srv.app.session_id)
+    snap = snapshot(Config())
     assert not final["approx"] and "≈" not in final["text"]
     assert (final["input_tokens"], final["output_tokens"]) == (snap.input_tokens, snap.output_tokens) == (12480, 312)
-    assert final["session_usd"] == snap.session_usd == ledger.totals(session_id=srv.app.session_id).cost_usd
-    assert (final["input_tokens"], final["output_tokens"], final["session_usd"]) == in_the_repl
+    assert final["today_usd"] == snap.today_usd == ledger.totals().cost_usd
+    assert (final["input_tokens"], final["output_tokens"], final["today_usd"]) == in_the_repl
 
 
 def test_the_cap_is_checked_before_sending_on_the_web_path_too(gworld, fake) -> None:
-    """Break 9 target: test_cap_message_in_repl and test_session_cap_blocks_before_any_request, through the socket."""
+    """Break 9 target: test_cap_message_in_repl and test_the_cap_blocks_before_any_request, through the socket."""
     fake.responses.append(reply_chunks("never sent"))
-    srv = make_server(gworld, fake, cfg=Config(session_cap_usd=0.0001))
+    srv = make_server(gworld, fake, cfg=Config(daily_cap=0.0001))
     with client(srv) as c, tab(c) as (ws, _):
         say(ws, "hello")
         msgs = idle_after_job(ws)
     assert fake.requests == [] and ledger.rows() == []
-    assert "session cap" in text_of(msgs) and "Not sent" in text_of(msgs)
+    assert "daily cap" in text_of(msgs) and "Not sent" in text_of(msgs)
     other = ledger.reserve(session_id="other-terminal", model="deepseek-flash", when=ledger.utc_now(), peak=False,
-                           input_tokens=0, max_tokens=0, worst_case=Decimal("2.999"), session_cap=10, daily_cap=10)
+                           input_tokens=0, max_tokens=0, worst_case=Decimal("2.999"), daily_cap=10)
     ledger.settle(other, Usage(), Decimal("2.999"), estimated=False)
     srv = make_server(gworld, fake)
     with client(srv) as c, tab(c) as (ws, _):
@@ -136,7 +137,7 @@ def test_a_cancelled_reply_is_still_metered(gworld, fake) -> None:
     assert row["estimated"] == 1 and row["cost_usd"] > 0 and row["completion"] > 0
     assert any_of(again, "message_done"), "the next message works: the cancel was for that reply only"
     final = any_of(again, "meter")[-1]
-    assert abs(final["session_usd"] - (row["cost_usd"] + second["cost_usd"])) < 1e-12
+    assert abs(final["today_usd"] - (row["cost_usd"] + second["cost_usd"])) < 1e-12
 
 
 def test_input_waits_while_a_reply_runs(gworld, fake) -> None:
@@ -271,7 +272,7 @@ def test_a_tab_without_the_session_can_change_nothing(gworld, fake) -> None:
     from daedalus.core import plans, queue
 
     plan_world(gworld)
-    v1 = plans.submit(gworld.session, "claude", "mathx", good(), BODY, session_cap_usd=1.0).proposal
+    v1 = plans.submit(gworld.session, "claude", "mathx", good(), BODY, daily_cap=1.0).proposal
     srv = make_server(gworld, fake)
     with client(srv) as c, tab(c) as (live, _):
         command(live, f"/approve {v1.id}")

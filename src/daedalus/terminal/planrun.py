@@ -59,9 +59,8 @@ COUNTERFACTUAL_PREFIX = "cf-"
 # terminal adds the command to type (_say_stop).
 STOP_TEXTS = {
     "daily_cap_before": ("today's remaining room under the daily cap (${room:.2f} of ${cap:.2f}) is less than "
-                         "{tid}'s budget (${budget:.2f}); it can start after 00:00 UTC, or with a higher daily_cap_usd"),
-    "daily_cap_during": "the daily cap stopped it mid-task; it can resume after 00:00 UTC",
-    "session_cap": "the session cap stopped it; it resumes in a new terminal session",
+                         "{tid}'s budget (${budget:.2f}); it can start after midnight, or with a higher daily cap"),
+    "daily_cap_during": "the daily cap stopped it mid-task; it can resume after midnight, or with a higher daily cap",
     "checkin_stop": "Mohamed stopped it at",
 }
 
@@ -560,11 +559,11 @@ class PlanRunner:
         return worktree.create(self.session, slug, start=run.branch).record
 
     def _start_task(self, run: PlanRun, goal: Goal, t: PlanTask, f: dict, earlier: set[str], lo: goal_loop.Loop) -> tuple[str, str | None, str | None]:
-        now = ledger.utc_now()
-        room = self.cfg.daily_cap_usd - ledger.spent(since_utc=ledger.start_of_day(now))
+        now, cap = ledger.utc_now(), self.cfg.cap()
+        room = cap - ledger.spent(since_utc=ledger.start_of_day(now))
         if room < goal.budget_usd:
             return self._stop(run, t, "stopped", "daily_cap", STOP_TEXTS["daily_cap_before"].format(
-                room=max(room, 0), cap=self.cfg.daily_cap_usd, tid=t.task_id, budget=goal.budget_usd))
+                room=max(room, 0), cap=cap, tid=t.task_id, budget=goal.budget_usd))
         self.header(goal, t, run, lo.ui)
         rec = self._own_copy(run, t.task_id)
         base = rec.base
@@ -869,10 +868,8 @@ def outcome(state: dict) -> tuple[str, str | None, str | None]:
     last = checked[-1] if checked else None
     if reason == "stopped at a check-in":
         return "stopped", "checkin", f"{STOP_TEXTS['checkin_stop']}: " + _checkin_text(state)
-    if reason == "the daily cap":
+    if reason == goal_loop.DAILY_CAP:
         return "stopped", "daily_cap", STOP_TEXTS["daily_cap_during"]
-    if reason == "the session cap":
-        return "stopped", "interrupted", STOP_TEXTS["session_cap"]
     if reason == "integration":
         return "failed", "integration", last["join_failed"] if last else "its work conflicts with the plan's branch"
     if last is not None and last.get("join_failed"):

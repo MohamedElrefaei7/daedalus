@@ -113,7 +113,7 @@ def test_two_thousand_files_are_one_shape_with_a_count(gworld) -> None:
 def test_who_is_here_and_what_each_is_doing(gworld) -> None:
     idle = workspace.agents(gworld.session, lint=errors.Sorted("alpha"))
     assert [a["slug"] for a in idle["agents"]] == ["orchestrator", "backend", "tests"]
-    assert idle["count"] == "0 of 3 agents chipping away"
+    assert idle["count"] == "0 of 3 agents"
     assert {a["doing"] for a in idle["agents"]} == {"Nothing to do right now"}
     assert [a["lint"]["text"] for a in idle["agents"]] == ["", "Lint: clean", "Lint: clean"]
     act("claude", "read_code", "file", "src/a.py")
@@ -124,7 +124,7 @@ def test_who_is_here_and_what_each_is_doing(gworld) -> None:
         ("orchestrator", False, "Nothing to do right now"), ("backend", True, "Editing src/a.py"),
         ("tests", False, "Nothing to do right now"),
         ("claude", False, "Nothing to do right now")]
-    assert now["count"] == "1 of 3 agents chipping away", "the roster; Claude isn't in it"
+    assert now["count"] == "1 of 3 agents", "the roster; Claude isn't in it"
     assert now["agents"][3]["state"] == "Active just now" and "View only" in now["agents"][1]["about"]
     assert now["agents"][3]["about"].endswith("talk to it in the Claude app"), "the orchestrator can't message Claude"
 
@@ -144,7 +144,7 @@ def test_a_new_agent_shows_without_a_restart_and_a_wrong_one_says_why(gworld, fa
         assert "docs" in [a["slug"] for a in srv.agents_now()["agents"]], "it needs a restart"
         m = until(ws, lambda m: m["type"] == "agents" and len(m["agents"]) == 4)
         docs = next(a for a in m["agents"] if a["slug"] == "docs")
-        assert (docs["name"], docs["state"], m["count"]) == ("Docs", "Idle", "0 of 4 agents chipping away")
+        assert (docs["name"], docs["state"], m["count"]) == ("Docs", "Idle", "0 of 4 agents")
         new_role(gworld, "docs", lambda t: t.replace('owns: ["src/**"]', "owns: []"))
         m = until(ws, lambda m: m["type"] == "agents" and "fixing" in m["agents"][2]["state"])
         assert m["agents"][2]["doing"] == "owns is empty: list the files it may write, e.g. src/**"
@@ -204,12 +204,12 @@ def test_an_agent_waiting_on_mohamed_isnt_chipping_away(gworld) -> None:
     who, doing = did("backend", "run", "command", "pytest -q")
     with who, doing:
         waits = workspace.agents(gworld.session, questions=("backend",))
-        assert waits["count"] == "0 of 3 agents chipping away"
+        assert waits["count"] == "0 of 3 agents"
         backend = waits["agents"][1]
         assert (backend["working"], backend["state"], backend["tone"]) == (False, "Waiting for you", "warn")
         assert waits["agents"][0]["state"] == waits["waiting_text"] == "1 waiting for you"
         assert [a["asking"] for a in waits["agents"]] == [False, True, False], "its arrow points at Mohamed"
-        assert workspace.agents(gworld.session)["count"] == "1 of 3 agents chipping away"
+        assert workspace.agents(gworld.session)["count"] == "1 of 3 agents"
 
 
 def test_a_real_run_and_its_check_in_reach_the_workspace(proj, fake) -> None:
@@ -225,7 +225,7 @@ def test_a_real_run_and_its_check_in_reach_the_workspace(proj, fake) -> None:
         assert asked["facts"][0] == "Why now: config changed: tests/conftest.py"
         assert asked["facts"][1].startswith("Try 1 of 2") and any("+# a config edit" in f for f in asked["facts"])
         waits = until(ws, lambda m: m["type"] == "agents" and m["waiting"] == 1
-                      and m["count"] == "0 of 3 agents chipping away")  # once the orchestrator has heard of it
+                      and m["count"] == "0 of 3 agents")  # once the orchestrator has heard of it
         assert waits["agents"][1]["state"] == "Waiting for you"
         got = c.get("/api/transcript?agent=backend", headers=BEARER).json()
         ws.send_json({"v": 1, "type": "confirm_response", "id": asked["id"], "answer": "s"})
@@ -255,9 +255,9 @@ def test_the_cards_come_over_the_socket_with_lint_and_the_meter_in_pieces(gworld
         c.get("/api/graph", headers=BEARER)
         m = until(ws, lambda m: m["type"] == "agents" and "error" in m["agents"][0]["lint"]["text"])
     assert m["agents"][0]["lint"]["text"] == "1 lint error no agent owns" and "concepts/bad.md" in m["agents"][0]["lint"]["lines"][0]
-    assert m["count"] == "0 of 3 agents chipping away" and m["behind"] == ""
+    assert (m["count"], m["count_said"], m["behind"]) == ("0 of 3 agents", "0 of 3 agents working", "")
     bar = hello["meter"]["bar"]
-    assert bar["session"] == "$0.0000 of $1.00" and bar["share"] == 0 and bar["up"] == "↑ 0"
+    assert bar["today"] == "$0.0000 of $1" and bar["share"] == 0 and bar["up"] == "↑ 0"
     assert [p["note"] for p in hello["projects"] if p["active"]] == ["Open now"]
 
 
@@ -324,10 +324,38 @@ def test_a_message_to_the_orchestrator_is_the_chat(gworld, fake) -> None:
     assert got[0]["label"] == ""
 
 
+# Tokens by agent (commit 22.0) ----------------------------------------------------------------------------
+
+def test_the_rings_rows_are_the_whole_ledger_in_the_agents_own_colours(gworld) -> None:
+    """Break 3 target: every row of the day, by the agent that made the call, whoever it is."""
+    from decimal import Decimal
+
+    from daedalus.terminal import ledger, meter
+    from daedalus.terminal.config import Config
+    from daedalus.terminal.pricing import Usage
+
+    for agent, n in (("backend", 100), ("tests", 50), ("orchestrator", 400), ("picker", 7), ("somebody-elses", 3)):
+        with activity.acting(agent):
+            row = ledger.reserve(session_id="s", model="deepseek-flash", when=ledger.utc_now(), peak=False, input_tokens=1,
+                                 max_tokens=1, worst_case=Decimal("0.01"), daily_cap=9.0)
+        ledger.settle(row, Usage(n, n, n, 0), Decimal("0.001"), estimated=False)
+    with ledger.closing(ledger.connect()) as con:
+        con.execute("UPDATE calls SET agent = NULL WHERE agent = 'somebody-elses'")  # from before the ledger said who
+        con.commit()
+    m = meter.snapshot(Config())
+    rows = workspace.tokens(gworld.session, m.agents)
+    assert [(r["name"], r["colour"]) for r in rows] == [
+        ("Orchestrator", 1), ("Backend", 2), ("Tests", 3), ("Context picker", 4), ("Not recorded", 0)]
+    t = ledger.totals()
+    assert (sum(r["input"] for r in rows), sum(r["output"] for r in rows)) == (
+        t.prompt_cache_hit + t.prompt_cache_miss, t.completion) == (m.input_tokens, m.output_tokens) == (1120, 560)
+
+
 # The page -------------------------------------------------------------------------------------------
 
 WORKSPACE_FILES = ("index.html", "workspace.css", "workspace.js", "graph.js", "windows.js", "feed.js", "slots.js",
-                   "turn.js", "targets.js", "drawer.js", "decisions.js", "items.js", "questions.js", "dom.js", "split.js")
+                   "turn.js", "targets.js", "drawer.js", "decisions.js", "items.js", "questions.js", "dom.js", "split.js",
+                   "phrases.js", "rings.js", "wires.js")
 
 
 def test_every_colour_is_in_the_variables_file() -> None:
@@ -339,10 +367,58 @@ def test_every_colour_is_in_the_variables_file() -> None:
         text = (srv_mod.STATIC / name).read_text()
         assert not literal.findall(text), f"{name} names a colour"
     colors = (srv_mod.STATIC / "colors.css").read_text()
-    defined = set(re.findall(r"^\s*(--[a-z]+):", colors, re.M))
+    defined = set(re.findall(r"^\s*(--[a-z]+\d*):", colors, re.M))
     assert {"--ring", "--arrow", "--read", "--write", "--ask", "--stage"} <= defined
-    used = set(re.findall(r"var\((--[a-z]+)\)", (srv_mod.STATIC / "workspace.css").read_text())) - {"--c"}
+    used = set(re.findall(r"var\((--[a-z]+\d*)\)", (srv_mod.STATIC / "workspace.css").read_text())) - {"--c", "--tone"}
     assert used <= defined, f"undefined: {used - defined}"
+
+
+def _colour(name: str, dark: bool) -> tuple[float, float, float]:
+    """A variable's colour, in linear light."""
+    text = re.search(rf"--{name}:\s*(.*?);", (srv_mod.STATIC / "colors.css").read_text()).group(1)
+    code = re.findall(r"#([0-9a-f]{6})", text)[-1 if dark else 0]
+    parts = [int(code[i:i + 2], 16) / 255 for i in (0, 2, 4)]
+    return tuple(x / 12.92 if x <= 0.04045 else ((x + 0.055) / 1.055) ** 2.4 for x in parts)
+
+
+# How each kind of colour blindness sees linear light (Machado, Oliveira and Fernandes, 2009, at full strength).
+SIGHT = {
+    "full colour": ((1, 0, 0), (0, 1, 0), (0, 0, 1)),
+    "protanopia": ((0.152286, 1.052583, -0.204868), (0.114503, 0.786281, 0.099216), (-0.003882, -0.048116, 1.051998)),
+    "deuteranopia": ((0.367322, 0.860646, -0.227968), (0.280085, 0.672501, 0.047413), (-0.011820, 0.042940, 0.968881)),
+    "tritanopia": ((1.255528, -0.076749, -0.178779), (-0.078411, 0.930809, 0.147602), (0.004733, 0.691367, 0.303900)),
+}
+
+
+def _lab(rgb: tuple[float, float, float]) -> tuple[float, float, float]:
+    r, g, b = (min(1.0, max(0.0, x)) for x in rgb)
+    xyz = ((0.4124 * r + 0.3576 * g + 0.1805 * b) / 0.95047, 0.2126 * r + 0.7152 * g + 0.0722 * b,
+           (0.0193 * r + 0.1192 * g + 0.9505 * b) / 1.08883)
+    x, y, z = (v ** (1 / 3) if v > 0.008856 else 7.787 * v + 16 / 116 for v in xyz)
+    return 116 * y - 16, 500 * (x - y), 200 * (y - z)
+
+
+def test_the_first_three_agents_are_told_apart_by_everyone() -> None:
+    """Commit 22.0: marble, green and sandstone as a set, for each kind of colour blindness, on a light and a dark page.
+    2 is about the least a person sees. The closest pair is green and sandstone with protanopia, at 14."""
+    for dark in (False, True):
+        three = [_colour(f"a{i}", dark) for i in (1, 2, 3)]
+        for sight, m in SIGHT.items():
+            seen = [_lab(tuple(sum(k * v for k, v in zip(row, c, strict=True)) for row in m)) for c in three]
+            for i, j in ((0, 1), (0, 2), (1, 2)):
+                apart = sum((a - b) ** 2 for a, b in zip(seen[i], seen[j], strict=True)) ** 0.5
+                assert apart > 12, f"agents {i + 1} and {j + 1} look alike with {sight}, dark={dark}: {apart:.0f}"
+
+
+def test_the_colours_mohamed_chose() -> None:
+    """Commit 22.0: what an arrow says, on a dark page and on a light one."""
+    colors = (srv_mod.STATIC / "colors.css").read_text()
+    for name, value in {"ring": "#2f9e77", "write": "#ff914d", "read": "light-dark(#0b8f96, #5ce1e6)",
+                        "ask": "light-dark(#17181a, #ffffff)", "arrow": "light-dark(#17181a, #ffffff)"}.items():
+        assert f"--{name}: {value};" in colors, name
+    css, page = (srv_mod.STATIC / "workspace.css").read_text(), (srv_mod.STATIC / "index.html").read_text()
+    assert "dashed" not in re.search(r'<div class="key">.*', page).group(0) and ".key .dashed" not in css
+    assert ".beam.act-ask" not in css, "an asking line is dashed and moves like the others"
 
 
 def test_the_page_never_parses_html() -> None:

@@ -60,7 +60,7 @@ def pending_plan(w, slug="other"):
     fm = {"title": f"{slug} plan", "summary": f"The {slug} CLI.", "spec": "[[spec]]",
           "decisions": [{"category": "interface", "choice": f"{slug} CLI", "basis": "new"}],
           "tasks": [task("t1")]}
-    return plans.submit(plain(w), "claude", slug, fm, "Why.", session_cap_usd=1.0).proposal
+    return plans.submit(plain(w), "claude", slug, fm, "Why.", daily_cap=1.0).proposal
 
 
 def worktree_with_a_commit(w, slug="tidy"):
@@ -234,7 +234,7 @@ def test_a_card_refuses_if_its_target_changed(proj, fake) -> None:  # noqa: F811
         fm = {"title": "other plan", "summary": "A smaller other CLI.", "spec": "[[spec]]",
               "decisions": [{"category": "interface", "choice": "other CLI, smaller",
                                                  "basis": "new"}], "tasks": [task("t1")]}
-        plans.revise(plain(proj), "claude", plan.id, fm, "Smaller.", session_cap_usd=1.0)
+        plans.revise(plain(proj), "claude", plan.id, fm, "Smaller.", daily_cap=1.0)
         ws.send_json({"v": 1, "type": "card_response", "id": card["id"], "choice": "do", "tick": True})
         done = until(ws, "card_done", timeout=20)
         # The same for a worktree whose branch moved after its merge card was made.
@@ -369,10 +369,11 @@ def test_a_run_card_shows_the_worst_case_cost(proj, fake) -> None:  # noqa: F811
     srv = make_server(proj, fake)
     with client(srv) as c, tab(c) as (ws, _):
         (card,) = of(ask(fake, ws, "run it", act_call("run_plan", {"plan": "mathx"})), "card")
-    s_left, d_left = acts.room(srv.app)
+    left, cap = acts.room(srv.app)
     assert card["heading"].startswith("Run plan mathx v1: DeepSeek works its 2 tasks, several at once")
-    assert card["facts"][0] == (f"Worst case: $0.65 (every unfinished task spends its whole budget). Room left: "
-                                f"${s_left:.2f} of the $1.00 session cap, ${d_left:.2f} of the $3.00 daily cap.")
+    assert card["facts"][0] == (f"Worst case: $0.65 (every unfinished task spends its whole budget). Left today: "
+                                f"${left:.2f} of the $1.00 daily cap.")
+    assert cap == 1.0
     assert card["facts"][1:] == ["Task t1: task t1 — at most 2 iterations and $0.40; not started.",
                                  "Task t2: task t2 — at most 3 iterations and $0.25; not started."]
 

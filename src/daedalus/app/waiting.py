@@ -21,6 +21,7 @@ from daedalus.core.session import Session
 
 from . import describe
 
+ROOM_TO_GO_ON = 0.02  # a task that's under way needs room for a call or two
 SUMMARY_S = 60  # an item with no summary by then says so
 _LINK = re.compile(r"\[\[([^\]|#]+)\]\]")
 
@@ -144,6 +145,43 @@ def _merge(session: Session, i: Item, names: dict[str, str]) -> dict[str, Any]:
             "buttons": [_button("Merge", "wt_merge", slug=run.wt_slug)]}
 
 
+def capped(session: Session) -> list[tuple[str, str, float]]:
+    """What the daily cap stopped and hasn't gone on since: (what it is, the plan's ref or "", what it needs to go on)."""
+    from daedalus.terminal import loop
+
+    out = []
+    for r in planruns.runs(session.active):
+        held = [t for t in planruns.tasks(r.id) if t.status == "stopped" and t.stop_reason == "daily_cap"]
+        if held and r.status == "stopped" and not r.closed:
+            out.append((describe.cap_paused_plan(plan_title(session, r), [t.task_id for t in held]), f"{r.slug}-v{r.version}",
+                        _needed(session, r, held)))
+    for s in loop.all_runs(session.active):
+        if s["stop_reason"] == loop.DAILY_CAP and s["status"] == "stopped" and not s.get("plan_run") and Path(s["wt_path"]).is_dir():
+            out.append((describe.cap_paused_run(s["goal_slug"], s["agent"], s.get("goal") == "fix"), "", 0.0))
+    return out
+
+
+def _needed(session: Session, run: planruns.PlanRun, held: list[planruns.PlanTask]) -> float:
+    """The least that has to be free for one of ``held`` to go on. One that never started needs its whole budget free."""
+    from daedalus.terminal import planrun
+
+    budgets = {str(f.get("id")): float(f.get("budget_usd") or 0) for f in planrun._task_fields(session, queue.get(run.plan_change_id))}
+    return min((ROOM_TO_GO_ON if t.run_id else budgets.get(t.task_id, 0.0)) for t in held)
+
+
+def _cap(session: Session, cfg: Any) -> dict[str, Any]:
+    """The daily cap stopped a run (commit 22.0). ★ No button raises the cap, and no command does: it's his, in a file."""
+    from daedalus.terminal import ledger
+    from daedalus.terminal.config import load_config
+
+    cfg = cfg or load_config().at(session.active_repo)
+    cap, spent, paused = cfg.cap(), ledger.spent(since_utc=ledger.start_of_day(ledger.utc_now())), capped(session)
+    free = [_button(f"Resume {ref}", "resume", plan=ref) for _, ref, needs in paused if ref and cap - spent >= needs]
+    return {"heading": describe.CAP_FREE if free else describe.CAP_HEADING, "source": "", "options": [], "field": False,
+            "facts": describe.cap_facts(spent, cap, [what for what, *_ in paused], cfg.cap_file()),
+            "buttons": free}
+
+
 VIEWS = {items.DECISION: _decision, items.PRACTICE: _practice, items.MERGE: _merge, items.LINT: _lint}
 
 
@@ -157,8 +195,7 @@ def _checkin(i: Item, prompts: dict[str, Any]) -> dict[str, Any]:
 def sync(session: Session) -> None:
     """★ The list follows the records, whatever any model did: a finished plan that isn't merged has its item, and an
     item whose record is settled goes."""
-    runs = {r.id: r for r in planruns.runs(session.active)}
-    for r in runs.values():
+    for r in planruns.runs(session.active):
         if mergeable(r):
             items.add(session.active, items.MERGE, r.id, r.id)
     from daedalus.terminal import fixes
@@ -166,12 +203,16 @@ def sync(session: Session) -> None:
     for state in fixes.all_open(session.active):
         if fixes.mergeable(session, state):
             items.add(session.active, items.MERGE, state["run_id"])
+    items.standing(session.active, items.CAP, bool(capped(session)))
     for i in items.waiting(session.active):
         if i.kind == items.MERGE and (state := fixes.of_item(i.ref)) is not None:
             if not fixes.mergeable(session, state):
                 items.settle(i.id)
-        elif i.kind == items.MERGE and not ((r := runs.get(i.ref)) and mergeable(r)):
-            items.settle(i.id, "done" if r is not None and r.closed else "gone")
+        elif i.kind == items.MERGE:
+            # ★ The run as it is now: another thread may have added this item since the runs above were read, and an item
+            # that was settled never comes back.
+            if not mergeable(r := planruns.get(i.ref)):
+                items.settle(i.id, "done" if r.closed else "gone")
         elif i.kind == items.PRACTICE:
             p = queue.get(i.ref)
             if p.status != "pending" and not (p.status == "applied" and (session.registry.shared / p.rel_path).exists()):
@@ -190,12 +231,12 @@ def _plan_ref(plan_run: str | None) -> str:
     return f"{run.slug}-v{run.version}"
 
 
-def view(session: Session, i: Item, names: dict[str, str], prompts: dict[str, Any]) -> dict[str, Any]:
+def view(session: Session, i: Item, names: dict[str, str], prompts: dict[str, Any], cfg: Any = None) -> dict[str, Any]:
     late = _age(i.created_at) > SUMMARY_S
-    v = _checkin(i, prompts) if i.kind == items.CHECKIN else VIEWS[i.kind](session, i, names)
+    v = _checkin(i, prompts) if i.kind == items.CHECKIN else _cap(session, cfg) if i.kind == items.CAP else VIEWS[i.kind](session, i, names)
     short, more = describe.short_facts(v["facts"], v.pop("whole", 0))
     return {"id": i.id, "kind": i.kind, "plan": _plan_ref(i.plan_run), "plan_text": describe.OPEN_PLAN, "label": describe.KIND_LABELS[i.kind], "summary": i.summary or "",
-            "summary_note": "" if i.summary or i.kind == items.LINT else describe.SUMMARY_NONE if late else describe.SUMMARY_WRITING,
+            "summary_note": "" if i.summary or i.kind in (items.LINT, items.CAP) else describe.SUMMARY_NONE if late else describe.SUMMARY_WRITING,
             **v, "short": short, "more": more}
 
 
@@ -203,11 +244,11 @@ def _names(session: Session) -> dict[str, str]:
     return {r.slug: r.name for r in roles.load(session)}
 
 
-def listed(session: Session, prompts: dict[str, Any] | None = None) -> list[dict[str, Any]]:
-    """``prompts``: the check-ins open in this process, by id."""
+def listed(session: Session, prompts: dict[str, Any] | None = None, cfg: Any = None) -> list[dict[str, Any]]:
+    """``prompts``: the check-ins open in this process, by id. ``cfg``: the settings it runs with (the daily cap)."""
     sync(session)
     names, prompts = _names(session), prompts or {}
-    return [view(session, i, names, prompts) for i in items.waiting(session.active)
+    return [view(session, i, names, prompts, cfg) for i in items.waiting(session.active)
             if (i.kind != items.CHECKIN or i.ref in prompts) and (i.kind != items.LINT or session.active in found_lint)]
 
 
@@ -234,5 +275,5 @@ def brief(session: Session) -> str:
     return items.brief(run.id) if run is not None else ""
 
 
-def everything(session: Session, prompts: dict[str, Any] | None = None) -> dict[str, Any]:
-    return {"items": listed(session, prompts), "without_you": without_you(session), "brief": brief(session)}
+def everything(session: Session, prompts: dict[str, Any] | None = None, cfg: Any = None) -> dict[str, Any]:
+    return {"items": listed(session, prompts, cfg), "without_you": without_you(session), "brief": brief(session)}

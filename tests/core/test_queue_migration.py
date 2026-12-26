@@ -632,7 +632,7 @@ def test_v14_to_v15_adds_the_lint_item_and_changes_no_table(v14) -> None:
     with queue.connect() as con:
         assert con.execute("PRAGMA foreign_key_check").fetchall() == []
         assert con.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
-    assert all_table_sql(v14) == ddl and _kinds(v14) == (kinds | {"lint"}, checks)
+    assert all_table_sql(v14) == ddl and _kinds(v14) == (kinds | {"lint", "cap"}, checks)
     assert (_plan_rows(v14), _context_rows(v14), _picks(v14), _messages(v14)) == rows
     assert dump(v14) == {**before, "user_version": queue.SCHEMA_VERSION}
 
@@ -652,3 +652,21 @@ def test_a_failed_v15_migration_leaves_the_file_at_v14(v14, monkeypatch) -> None
         queue.connect()
     monkeypatch.setattr(queue.sqlite3, "connect", real_connect)
     assert dump(v14) == before and all_table_sql(v14) == ddl and _kinds(v14) == kinds
+
+
+# v15 → v16 (commit 22.0): the item for work the daily cap stopped. A row in a reference table, nothing else. ---------
+
+def test_v15_to_v16_adds_the_cap_item_and_changes_no_table(state_root, monkeypatch) -> None:
+    monkeypatch.setattr(queue, "_reconciling", True)
+    build_queue(queue.queue_path(), 15, proposals=sample_proposals((*V3_STATUSES, "superseded")), extra_sql=(
+        "INSERT INTO items VALUES ('i9', 'alpha', 'lint', 'lint', NULL, NULL, 'x', '[]', 1, 'open', NULL, NULL, NULL, 'x', 'x')",))
+    v15 = queue.queue_path()
+    before, ddl, (kinds, _) = dump(v15), all_table_sql(v15), _kinds(v15)
+    rows = (_plan_rows(v15), _context_rows(v15), _picks(v15), _messages(v15))
+    assert "lint" in kinds and "cap" not in kinds
+    with queue.connect() as con:
+        assert con.execute("PRAGMA foreign_key_check").fetchall() == []
+        assert con.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+    assert all_table_sql(v15) == ddl and _kinds(v15)[0] == kinds | {"cap"}
+    assert (_plan_rows(v15), _context_rows(v15), _picks(v15), _messages(v15)) == rows
+    assert dump(v15) == {**before, "user_version": queue.SCHEMA_VERSION}

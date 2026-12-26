@@ -438,7 +438,7 @@ def _plan(w, **task_changes):
 
 
 def _submit(w, fm):
-    return lambda: plans.submit(w.session, "claude", "mathx", fm, "Why.", session_cap_usd=1.0)
+    return lambda: plans.submit(w.session, "claude", "mathx", fm, "Why.", daily_cap=1.0)
 
 
 def plan_invalid(w):
@@ -450,7 +450,7 @@ def plan_unread_file(w):
     fm = _plan(w)
     git(w.alpha_repo, "add", "-A")
     git(w.alpha_repo, "commit", "-q", "-m", "plan world")
-    return Case(lambda: plans.submit(w.session, "claude", "mathx", fm, "Why.", session_cap_usd=1.0,
+    return Case(lambda: plans.submit(w.session, "claude", "mathx", fm, "Why.", daily_cap=1.0,
                                      context_used=[], read_paths=set()), plans.PlanInvalid)
 
 
@@ -467,29 +467,29 @@ def plan_basis_not_precedent(w):
 
 def plan_invalid_revision(w):
     fm = _plan(w)
-    plans.submit(w.session, "claude", "mathx", fm, "Why.", session_cap_usd=1.0)
+    plans.submit(w.session, "claude", "mathx", fm, "Why.", daily_cap=1.0)
     bad = {**fm, "tasks": "t1"}
-    return Case(lambda: plans.revise(w.session, "claude", "mathx", bad, "Why.", session_cap_usd=1.0),
+    return Case(lambda: plans.revise(w.session, "claude", "mathx", bad, "Why.", daily_cap=1.0),
                 plans.PlanInvalid)
 
 
 def plan_approve(w):
     fm = _plan(w)
-    pid = plans.submit(w.session, "claude", "mathx", fm, "Why.", session_cap_usd=1.0).proposal.id
+    pid = plans.submit(w.session, "claude", "mathx", fm, "Why.", daily_cap=1.0).proposal.id
     return Case(lambda: apply(w.session, pid), PlanApprovalOnly)
 
 
 def _pid(w, fm=None):
-    return plans.submit(w.session, "claude", "mathx", fm or _plan(w), "Why.", session_cap_usd=1.0).proposal.id
+    return plans.submit(w.session, "claude", "mathx", fm or _plan(w), "Why.", daily_cap=1.0).proposal.id
 
 
 def _approve(w, pid):
-    return lambda: plans.approve_plan(w.session, pid, session_cap_usd=1.0)
+    return lambda: plans.approve_plan(w.session, pid, daily_cap=1.0)
 
 
 def plan_approve_superseded(w):
     pid = _pid(w)
-    plans.revise(w.session, "claude", "mathx", _plan(w), "Again.", session_cap_usd=1.0)
+    plans.revise(w.session, "claude", "mathx", _plan(w), "Again.", daily_cap=1.0)
     return Case(_approve(w, pid), NotPending)
 
 
@@ -502,7 +502,7 @@ def plan_approve_rejected(w):
 def plan_approve_older_version(w):
     pid = _pid(w)
     reject(pid, "redo")
-    plans.revise(w.session, "claude", "mathx", _plan(w), "Again.", session_cap_usd=1.0)
+    plans.revise(w.session, "claude", "mathx", _plan(w), "Again.", daily_cap=1.0)
     queue.transition(pid, "rejected", "pending")
     return Case(_approve(w, pid), plans.PlanError)
 

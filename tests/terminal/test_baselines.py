@@ -254,7 +254,7 @@ def test_approve_never_cuts_a_file_name_at_80_columns(proj, fake) -> None:
     fm = plans._fm_of(p.content)
     fm["decisions"] = [{"category": "interface", "choice": LONG, "basis": "new"}]
     fm = {k: fm[k] for k in ("title", "summary", "spec", "decisions", "tasks")}
-    v2 = plans.revise(plain(proj), "claude", "mathx", fm, "Why.", session_cap_usd=1.0).proposal
+    v2 = plans.revise(plain(proj), "claude", "mathx", fm, "Why.", daily_cap=1.0).proposal
     state_file = proj.root / "state.json"
     state_file.write_text(json.dumps({"active": "alpha", "pulled": []}))
     buf = io.StringIO()
@@ -288,12 +288,12 @@ def test_consequences_are_written_or_said_to_be_missing(proj) -> None:
                        {"category": "schema", "choice": "results are JSON lines", "basis": "new"},
                        {"category": "schema", "choice": "nothing", "basis": "new", "consequences": "  "}]
     with pytest.raises(plans.PlanInvalid) as exc:
-        plans.revise(plain(proj), "claude", "mathx", fm, "Why.", session_cap_usd=1.0)
+        plans.revise(plain(proj), "claude", "mathx", fm, "Why.", daily_cap=1.0)
     assert exc.value.errors == ["decisions[3].consequences: must be non-empty text saying what follows from the "
                                 "choice, or left out"]
     fm["decisions"].pop()
-    v2 = plans.revise(plain(proj), "claude", "mathx", fm, "Why.", session_cap_usd=1.0).proposal
-    plans.approve_plan(plain(proj), v2.id, session_cap_usd=1.0)
+    v2 = plans.revise(plain(proj), "claude", "mathx", fm, "Why.", daily_cap=1.0).proposal
+    plans.approve_plan(plain(proj), v2.id, daily_cap=1.0)
     with_c = (proj.alpha / "decisions" / "interface-a-tiny-cli.md").read_text()
     without = (proj.alpha / "decisions" / "schema-results-are-json-lines.md").read_text()
     assert with_c.rstrip().endswith("## Consequences\n\nEvery subcommand is another argparse parser.")

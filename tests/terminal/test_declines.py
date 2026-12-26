@@ -202,7 +202,7 @@ def decline_adopt(request):
 def decline_approve(request):
     w, fake = request.getfixturevalue("gworld"), request.getfixturevalue("fake")
     plan_world(w)
-    v1 = plans.submit(w.session, "claude", "mathx", good(), BODY, session_cap_usd=1.0).proposal
+    v1 = plans.submit(w.session, "claude", "mathx", good(), BODY, daily_cap=1.0).proposal
     before = w.snapshot()
     repl, buf = context_repl(w, fake)
     script = repl.read_line = Decline("new decision")

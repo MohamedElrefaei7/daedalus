@@ -414,6 +414,8 @@ V14_TABLES = (
     )""",
     "CREATE INDEX note_checks_by_note ON note_checks (project, rel_path)",
 )
+# v15 (commit 21a), frozen: v14 plus the item kind for lint errors.
+V15_TABLES = (*V14_TABLES, "INSERT INTO item_kinds VALUES ('lint')")
 SAMPLE_MESSAGE_ROWS_V13 = (
     "INSERT INTO items VALUES ('i1', 'alpha', 'decision', NULL, 't1', NULL, 'Which one?', '[]', 1, 'open', NULL, NULL, NULL, 'x', 'x')",
     "INSERT INTO briefs VALUES ('r1', 'Going well.', 'x')",
@@ -424,7 +426,7 @@ SAMPLE_MESSAGE_ROWS_V13 = (
 DDL = {3: (V3_PROPOSALS, *CHANGESETS, INDEX), 4: (V4_PROPOSALS, *CHANGESETS, INDEX),
        5: (V4_PROPOSALS, *CHANGESETS, INDEX, *V5_PLAN_RUNS), 6: (V4_PROPOSALS, *CHANGESETS, INDEX, *V6_PLAN_RUNS),
        7: (V4_PROPOSALS, *CHANGESETS, INDEX, *V7_PLAN_RUNS), 8: V8_TABLES, 9: V9_TABLES, 10: V10_TABLES,
-       11: V11_TABLES, 12: V12_TABLES, 13: V13_TABLES, 14: V14_TABLES}
+       11: V11_TABLES, 12: V12_TABLES, 13: V13_TABLES, 14: V14_TABLES, 15: V15_TABLES}
 SAMPLE_ROWS = {5: SAMPLE_PLAN_ROWS, 6: SAMPLE_PLAN_ROWS_V6, 7: SAMPLE_PLAN_ROWS_V7, 8: SAMPLE_PLAN_ROWS_V7,
                9: (*SAMPLE_PLAN_ROWS_V7, *SAMPLE_CONTEXT_ROWS_V9),
                10: (*SAMPLE_PLAN_ROWS_V7, *SAMPLE_CONTEXT_ROWS_V10),
@@ -432,6 +434,7 @@ SAMPLE_ROWS = {5: SAMPLE_PLAN_ROWS, 6: SAMPLE_PLAN_ROWS_V6, 7: SAMPLE_PLAN_ROWS_
 SAMPLE_ROWS[12] = SAMPLE_ROWS[11]
 SAMPLE_ROWS[13] = (*SAMPLE_ROWS[12], *SAMPLE_MESSAGE_ROWS_V13)
 SAMPLE_ROWS[14] = SAMPLE_ROWS[13]
+SAMPLE_ROWS[15] = SAMPLE_ROWS[14]
 
 COLUMNS = ("id", "vault", "rel_path", "kind", "content", "base_sha256", "base_content", "source", "summary",
            "created_at", "updated_at", "status", "status_reason", "commit_sha", "target_path", "repo_path",

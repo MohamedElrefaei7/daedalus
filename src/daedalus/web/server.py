@@ -75,8 +75,7 @@ from daedalus.terminal.ledger import CapExceeded
 from daedalus.terminal.meter import Interrupted
 from daedalus.terminal.config import Config, ConfigError, load_config
 from daedalus.terminal.deepseek import DeepSeek, Reply
-from daedalus.terminal.meter import (Reading, bar, render_session, session_meter, session_snapshot,
-                                     several_meter)
+from daedalus.terminal.meter import DayMeter, Reading, bar, day_meter, render_day, snapshot
 
 from . import cards
 from . import protocol as p
@@ -123,16 +122,13 @@ class WebEvents(Events):
     """A model call, streamed to the page: tokens as they come, the call's meter, the session meter, tool calls,
     and the settled reply as server-rendered HTML."""
 
+    task = "chat"
+
     def __init__(self, ui: "WebUI") -> None:
         self.ui = ui
-        self.base = ledger.totals(session_id=ui.server.app.session_id)
-        self.today_before = ledger.spent(since_utc=ledger.start_of_day(ledger.utc_now()))
 
     def call_start(self) -> None:
-        # The session's totals before this call: the live call is added on top (meter.session_meter), never
-        # counted twice and never counted here.
-        self.base = ledger.totals(session_id=self.ui.server.app.session_id)
-        self.today_before = ledger.spent(since_utc=ledger.start_of_day(ledger.utc_now()))
+        self.ui.live_reading(self.task, None)
 
     def delta(self, kind: str, text: str) -> None:
         self.ui.check_cancel()  # ★ raised inside the stream: the call is still metered, as an estimate
@@ -140,13 +136,15 @@ class WebEvents(Events):
             self.ui.send(p.Token(text))
 
     def reading(self, reading: Reading) -> None:
-        if self.ui.server.app.plan_runner is not None:  # agents are calling beside it: one meter for all of them
-            self.ui.live_reading("chat", reading if reading.estimated else None)
-            return
-        self.ui.send_meter(session_meter(self.ui.server.app.cfg, self.base, self.today_before, reading))
+        # ★ One meter for every call, alone or beside others: what's settled today, plus each running call's estimate.
+        self.ui.live_reading(self.task, reading if reading.estimated else None)
 
     def call_done(self, reply: Reply, reading: Reading) -> None:
+        self.ui.live_reading(self.task, None)
         self.ui.send(p.MessageDone())
+
+    def end(self) -> None:
+        self.ui.live_reading(self.task, None)
 
     def tool(self, outcome: ToolOutcome) -> None:
         pass  # the agent's window has every step, from the activity feed
@@ -168,24 +166,15 @@ class WebEvents(Events):
 
 class TaskEvents(WebEvents):
     """One agent's calls while others run beside it (commit 18c). Its tokens and replies stay out of the chat, where
-    two agents' words would mix; its window has them. The session meter counts every running call."""
+    two agents' words would mix; its window has them. The meter counts every running call."""
 
     def __init__(self, ui: "WebUI", task: str) -> None:
         self.ui, self.task = ui, task
 
-    def call_start(self) -> None:
-        self.ui.live_reading(self.task, None)
-
     def delta(self, kind: str, text: str) -> None:
         self.ui.check_cancel()
 
-    def reading(self, reading: Reading) -> None:
-        self.ui.live_reading(self.task, reading if reading.estimated else None)
-
     def call_done(self, reply: Reply, reading: Reading) -> None:
-        self.ui.live_reading(self.task, None)
-
-    def end(self) -> None:
         self.ui.live_reading(self.task, None)
 
 
@@ -242,7 +231,8 @@ class WebUI:
         self.open: dict[str, dict[str, Any]] = {}
         self.parallel = True  # a plan's tasks may run at once: the page shows each agent on its own
         self._live: dict[str, Reading] = {}  # the calls running now, by task (TaskEvents)
-        self._settled = None  # the ledger's totals beside them
+        self._settled: ledger.Day | None = None  # the day so far beside them
+        self._shown: p.Meter | None = None  # the meter as it was last sent
         self.capture: Capture | None = None  # the job's output, for a panel or a card rather than the chat
         self.held_count = 0  # agents waiting for an answer from Mohamed's list
         # The loop's last progress of each kind: a check-in's facts. ★ By thread, so one agent's check-in never shows
@@ -284,9 +274,18 @@ class WebUI:
     def send(self, msg: p.Message) -> None:
         self.server.post(msg.to_json())
 
-    def send_meter(self, m) -> None:
-        self.send(p.Meter(m.input_tokens, m.output_tokens, m.approx, m.session_usd, m.session_cap, m.today_usd,
-                          m.daily_cap, m.period, render_session(m), bar(m)))
+    def meter(self, m: DayMeter) -> p.Meter:
+        return p.Meter(m.input_tokens, m.output_tokens, m.approx, m.today_usd, m.daily_cap, m.period, render_day(m), bar(m),
+                       workspace.tokens(self.server.app.session, m.agents))
+
+    def send_meter(self, m: DayMeter) -> None:
+        self._shown = self.meter(m)
+        self.send(self._shown)
+
+    def meter_moved(self) -> None:
+        """★ With nothing running here: midnight, a cap he just raised, or another process's calls."""
+        if not self._live and self._shown is not None and self.meter(m := snapshot(self.server.app.cfg)) != self._shown:
+            self.send_meter(m)
 
     def notice(self, text: str, level: str = "info") -> None:
         self.send(p.Notice(html_render.text(text, {"warn": "yellow"}.get(level, "")), level))
@@ -356,7 +355,7 @@ class WebUI:
             self._settled = None
 
     def live_reading(self, task: str, reading: Reading | None) -> None:
-        """The session meter while agents' calls run at once: what's settled, plus each one's estimate."""
+        """Today's meter while calls run: what's settled, plus each one's estimate."""
         app = self.server.app
         with self._lock:
             had = self._live.pop(task, None)
@@ -365,8 +364,8 @@ class WebUI:
             elif had is None and self._settled is not None:
                 return
             if reading is None or self._settled is None:  # a call began or ended: the ledger has moved
-                self._settled = ledger.settled(app.session_id)
-            m = several_meter(app.cfg, *self._settled, list(self._live.values()))
+                self._settled = ledger.day(settled=True)
+            m = day_meter(app.cfg, self._settled, self._live.values())
         self.send_meter(m)
 
     # From the socket
@@ -528,10 +527,8 @@ class Server:
             names = [s.active]
         projects = [{"name": n, "active": n == s.active, "pulled": n in s.pulled,
                      "note": describe.project_note(n == s.active, n in s.pulled)} for n in names]
-        m = session_snapshot(self.app.cfg, self.app.session_id)
-        meter = {**{k: getattr(m, k) for k in ("input_tokens", "output_tokens", "approx", "session_usd",
-                                               "session_cap", "today_usd", "daily_cap", "period")},
-                 "text": render_session(m), "bar": bar(m)}
+        self.ui._shown = self.ui.meter(snapshot(self.app.cfg))
+        meter = {k: v for k, v in self.ui._shown.to_json().items() if k not in ("v", "type")}
         return p.Hello(role, s.active, SHARED_NAME, projects, list(commands.names(self.registry)),
                        self.app.coding.branch if self.app.coding is not None else None, meter).to_json()
 
@@ -581,7 +578,7 @@ class Server:
                 self.ui.send(p.Error(f"{type(e).__name__}: {e}"))
             finally:
                 try:
-                    self.ui.send_meter(session_snapshot(self.app.cfg, self.app.session_id))
+                    self.ui.send_meter(snapshot(self.app.cfg))
                     self.post(self.hello("live"))
                     self.check_changes()
                 finally:
@@ -858,14 +855,15 @@ class Server:
     def agents_now(self) -> dict[str, Any]:
         cards_open = len(self.desk.open_cards()) + len(self.desk.waiting)
         found_here = self.lint_found if self.lint_project == self.app.session.active else None
-        shown = html_render.clean_data(waiting.everything(self.app.session, self.ui.listed()))
+        shown = html_render.clean_data(waiting.everything(self.app.session, self.ui.listed(), self.app.cfg))
         found = workspace.agents(self.app.session, cards=cards_open, questions=self.ui.asking(),
                                  items=len(shown["items"]) - sum(i["kind"] == items.CHECKIN for i in shown["items"]),
                                  lint=found_here, spent=self.orchestrator.out_of_budget())
         return p.Agents(found["project"], found["agents"], found["count"], found["waiting"], found["waiting_text"],
                         describe.BEHIND if activity.behind() is not None else "", shown["items"], shown["without_you"],
                         shown["brief"], sum(p.status == "pending" and plans._parse_rel(p.rel_path) is not None
-                                            for p in queue.select(vault=self.app.session.active))).to_json()
+                                            for p in queue.select(vault=self.app.session.active)),
+                        found["count_said"]).to_json()
 
     def agent_name(self, slug: str | None) -> str:
         if slug == "claude":
@@ -1241,6 +1239,7 @@ async def _change_watch(server: Server) -> None:
         try:
             server.desk.expire_due()
             await loop.run_in_executor(None, server.check_changes)
+            await loop.run_in_executor(None, server.ui.meter_moved)
         except Exception:  # noqa: BLE001 - never stop watching over one bad look
             log.exception("change watch failed")
 
@@ -1691,6 +1690,8 @@ def main(argv: list[str] | None = None, *, transport=None, open_browser: Callabl
         server = Server(lambda ui: App(session, cfg, ds, ui, registry_path=args.registry, state_path=args.state),
                         token=token, port=port, idle_minutes=args.idle_minutes or cfg.ui_idle_minutes)
         server.app.reconcile_plan_runs()
+        for note in cfg.notes:
+            server.ui.notice(note, "warn")
         log.info("ui session %s started on %s:%s, project %s", server.app.session_id, HOST, port, session.active)
         out(f"daedalus ui · {session.active} · {url}")
         out("Ctrl-C stops it; it also stops after "

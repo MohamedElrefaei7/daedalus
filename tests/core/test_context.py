@@ -298,11 +298,11 @@ def pcw(gworld):
 def test_plans_must_read_what_they_change(pcw) -> None:
     """Break 5 target: a task changes a file that exists on main and wasn't read in the window."""
     with pytest.raises(plans.PlanInvalid) as e:
-        plans.submit(pcw.plain, "claude", "mathx", good(), BODY, session_cap_usd=CAP, context_used=[],
+        plans.submit(pcw.plain, "claude", "mathx", good(), BODY, daily_cap=CAP, context_used=[],
                      read_paths={"tests/test_mathx.py"})
     assert e.value.errors == ["tasks[t1].files[0]: src/mathx.py exists and hasn't been read in this session — read it "
                               "before planning"], "t2's files don't exist on main: they're the task's to create"
-    ok = plans.submit(pcw.plain, "claude", "mathx", good(), BODY, session_cap_usd=CAP, context_used=[],
+    ok = plans.submit(pcw.plain, "claude", "mathx", good(), BODY, daily_cap=CAP, context_used=[],
                       read_paths={"src/mathx.py", "tests/test_mathx.py"})
     assert ok.version == 1
 
@@ -312,7 +312,7 @@ def test_a_directory_entry_counts_for_its_files(pcw) -> None:
     context.add(pcw.plain, ["src", "tests"])
     reader = context.Reader()
     context.read_context(pcw.plain, reader)
-    ok = plans.submit(pcw.plain, "claude", "mathx", good(), BODY, session_cap_usd=CAP, context_used=reader.used(pcw.plain),
+    ok = plans.submit(pcw.plain, "claude", "mathx", good(), BODY, daily_cap=CAP, context_used=reader.used(pcw.plain),
                       read_paths=reader.read_paths(pcw.plain))
     assert ok.version == 1
 
@@ -321,7 +321,7 @@ def test_a_directory_in_files_needs_its_existing_files_read(pcw) -> None:
     fm = good()
     fm["tasks"][0]["files"] = ["src", "tests/test_mathx.py"]
     with pytest.raises(plans.PlanInvalid) as e:
-        plans.submit(pcw.plain, "claude", "mathx", fm, BODY, session_cap_usd=CAP, read_paths={"tests/test_mathx.py"})
+        plans.submit(pcw.plain, "claude", "mathx", fm, BODY, daily_cap=CAP, read_paths={"tests/test_mathx.py"})
     assert "tasks[t1].files[0]: src/ exists, and 1 of its files haven't been read in this session (src/mathx.py)" \
         in e.value.errors[0]
 
@@ -330,7 +330,7 @@ def test_context_used_from_claude_is_refused(pcw) -> None:
     """Break 4 target: context_used is a server-set key."""
     fm = {**good(), "context_used": [{"path": "src/mathx.py", "in_set": True}]}
     with pytest.raises(plans.PlanInvalid) as e:
-        plans.submit(pcw.plain, "claude", "mathx", fm, BODY, session_cap_usd=CAP)
+        plans.submit(pcw.plain, "claude", "mathx", fm, BODY, daily_cap=CAP)
     assert "frontmatter.context_used: set by the server, never by you; leave it out" in e.value.errors
 
 
@@ -340,10 +340,10 @@ def test_approval_links_the_notes_the_plan_was_built_from(pcw) -> None:
             {"note": "alpha:CONTEXT.md", "in_set": False, "reason": "orientation"},
             {"note": "shared:practices/red-test-first.md", "in_set": False, "reason": "how tests go"},
             {"path": "src/mathx.py", "in_set": False, "reason": "the task changes it"}]
-    p = plans.submit(pcw.plain, "claude", "mathx", good(), BODY, session_cap_usd=CAP, context_used=used,
+    p = plans.submit(pcw.plain, "claude", "mathx", good(), BODY, daily_cap=CAP, context_used=used,
                      read_paths={"src/mathx.py", "tests/test_mathx.py"}).proposal
     assert plans._fm_of(queue.get(p.id).content)["context_used"] == used
-    done = plans.approve_plan(pcw.plain, p.id, session_cap_usd=CAP)
+    done = plans.approve_plan(pcw.plain, p.id, daily_cap=CAP)
     fm = plans._fm_of((pcw.alpha / "plans" / "mathx-v1.md").read_text())
     assert "[[decisions/cache]]" in fm["related"] and "[[concepts/mathx-cli-spec]]" not in fm["related"], \
         "the spec is linked once, by its own link"
@@ -354,7 +354,7 @@ def test_approval_links_the_notes_the_plan_was_built_from(pcw) -> None:
 
 def test_core_submit_without_a_read_log_has_no_read_rule(pcw) -> None:
     """Only daedalus-mcp has a read log; it always passes it (tests/mcp/test_context_mcp.py)."""
-    assert plans.submit(pcw.plain, "claude", "mathx", good(), BODY, session_cap_usd=CAP).version == 1
+    assert plans.submit(pcw.plain, "claude", "mathx", good(), BODY, daily_cap=CAP).version == 1
     assert "context_used" not in plans._fm_of(queue.select()[-1].content)
 
 
@@ -365,7 +365,7 @@ def test_the_manifest_and_plan_status_list_exactly_the_daedalus_toml_commands(pc
     out = context.read_context(pcw.plain, context.Reader())
     assert out["manifest"]["allowed_commands"]["programs"] == ["pytest", "ruff", "mypy"]
     assert "sandbox refuses" in out["manifest"]["allowed_commands"]["note"]
-    p = plans.submit(pcw.plain, "claude", "mathx", good(), BODY, session_cap_usd=CAP).proposal
+    p = plans.submit(pcw.plain, "claude", "mathx", good(), BODY, daily_cap=CAP).proposal
     assert plans.status(pcw.plain, p.id)["allowed_commands"]["programs"] == ["pytest", "ruff", "mypy"]
     (pcw.alpha_repo / "daedalus.toml").unlink()
     none = context.allowed_commands(pcw.plain)
@@ -428,7 +428,7 @@ def test_refused_reads_never_count_toward_the_budget_context_used_or_the_plan_ru
     assert context.outside_totals("alpha", r.window("alpha")) == []
     assert context.budget_warning(claude, r.window("alpha")) is None
     with pytest.raises(plans.PlanInvalid, match="src/mathx.py exists and hasn't been read"):
-        plans.submit(claude, "claude", "mathx", good(), BODY, session_cap_usd=CAP,
+        plans.submit(claude, "claude", "mathx", good(), BODY, daily_cap=CAP,
                      **toolset._reads(claude, r))
     out = toolset.read_code(claude, "tests/test_mathx.py", reason="the red test", reader=r)
     assert next(iter(out)) == "warning", "the first read that happened is the one past the budget"
@@ -441,11 +441,11 @@ def test_a_plan_records_the_refused_reads_apart_from_context_used(pcw) -> None:
         toolset.read_code(claude, ".env", reason="config", reader=r)
     for path in ("src/mathx.py", "tests/test_mathx.py"):
         toolset.read_code(claude, path, reason="t1 changes it", reader=r)
-    p = plans.submit(claude, "claude", "mathx", good(), BODY, session_cap_usd=CAP, **toolset._reads(claude, r))
+    p = plans.submit(claude, "claude", "mathx", good(), BODY, daily_cap=CAP, **toolset._reads(claude, r))
     fm = plans._fm_of(p.proposal.content)
     assert [u["path"] for u in fm["context_used"]] == ["src/mathx.py", "tests/test_mathx.py"]
     assert fm["refused_reads"] == [{"path": ".env", "tool": "read_code", "reason": "config",
                                     "refusal": fm["refused_reads"][0]["refusal"]}]
     assert fm["refused_reads"][0]["refusal"].startswith("Refused by rule 8")
     with pytest.raises(plans.PlanInvalid, match="refused_reads: set by the server"):
-        plans.submit(claude, "claude", "other", {**good(), "refused_reads": []}, BODY, session_cap_usd=CAP)
+        plans.submit(claude, "claude", "other", {**good(), "refused_reads": []}, BODY, daily_cap=CAP)
