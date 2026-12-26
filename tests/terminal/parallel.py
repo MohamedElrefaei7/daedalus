@@ -32,11 +32,15 @@ class Truth:
         named = [a for a in argv[1:] if not a.startswith("-")]
         if missing := [a for a in named if not (wt / a.split("::")[0]).is_file()]:
             return RunResult(4, f"ERROR: file or directory not found: {missing[0]}\n\nno tests ran in 0.01s\n", "", 0.1, False)
-        ok, bad = [], []
+        ok, bad, broken = [], [], []
         for f in sorted({wt / a.split("::")[0] for a in named} or set((wt / "tests").rglob("test_*.py"))):
             rel = f.relative_to(wt).as_posix()
             names: dict[str, Any] = {"src": lambda n: _names(wt / f"src/{n}.py")}
-            exec(compile(f.read_text(), rel, "exec"), names)  # noqa: S102 - the test's own files
+            try:
+                exec(compile(f.read_text(), rel, "exec"), names)  # noqa: S102 - the test's own files
+            except SyntaxError:
+                broken.append(rel)
+                continue
             for n in (n for n in list(names) if n.startswith("test_")):
                 tid = f"{rel}::{n}"
                 if named and rel not in named and tid not in named:
@@ -47,12 +51,14 @@ class Truth:
                     ok.append(tid)
                 except Exception:  # noqa: BLE001 - a failing test
                     bad.append(tid)
+        errors = "".join(f"ERROR {f}\n" for f in broken)
         if "--collect-only" in argv:
-            return RunResult(0, "\n".join(ok) + f"\n\n{len(ok)} tests collected in 0.01s\n", "", 0.1, False)
+            return RunResult(2 if broken else 0, "\n".join(ok) + f"\n\n{errors}{len(ok)} tests collected"
+                             + (f", {len(broken)} errors" if broken else "") + " in 0.01s\n", "", 0.1, False)
         listed = "".join(f"PASSED {i}\n" for i in ok) if tuple(argv) == goals.PASSING_ARGV else \
             "".join(f"FAILED {i}\n" for i in bad)
-        summary = ", ".join(f"{len(x)} {w}" for x, w in ((bad, "failed"), (ok, "passed")) if x) or "no tests ran"
-        return RunResult(1 if bad else 0 if ok else 5, f"{listed}{summary} in 0.01s\n", "", 0.1, False)
+        summary = ", ".join(f"{len(x)} {w}" for x, w in ((bad, "failed"), (ok, "passed"), (broken, "errors")) if x) or "no tests ran"
+        return RunResult(1 if bad or broken else 0 if ok else 5, f"{listed}{errors}{summary} in 0.01s\n", "", 0.1, False)
 
 
 class _Names:
@@ -91,7 +97,7 @@ class ByTask(FakeDeepSeek):
                 return _stream(reply_chunks('{"lessons": []}'))
             said = "\n".join(str(m["content"]) for m in body["messages"][1:])
             asker = re.match(r"([a-z-]+) asks you:", said)
-            tid = f"answer {asker.group(1)}" if asker else re.search(r"# Task (t\d+) of plan", said).group(1)
+            tid = f"answer {asker.group(1)}" if asker else "update" if "bringing a finished plan up to date" in said else re.search(r"# Task (t\d+) of plan", said).group(1)
             self.asked.append((tid, said))
             if not self.scripts.get(tid):
                 raise AssertionError(f"{tid} made a call its script doesn't have")

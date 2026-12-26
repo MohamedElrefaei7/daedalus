@@ -22,7 +22,7 @@ from daedalus.core.planruns import PlanRun, RunError
 from daedalus.core.session import Session
 from daedalus.sandbox.runner import run as sandbox_run
 
-from . import fixes
+from . import fixes, uptodate
 from .linting import LINT_PREFIX
 from .planrun import COUNTERFACTUAL_PREFIX, FINAL_OUTPUT_CHARS, FINAL_SUITE
 
@@ -70,8 +70,9 @@ def merge(session: Session, run: "PlanRun | fixes.Fix", runner: Any = None, say:
             raise RunError(describe.MERGE_BUSY)
         worktree.check_merge(registry, session.active, run.wt_slug)
         main, mine = worktree.checkout_head(repo), worktree.head_of(repo, run.branch)
-        if worktree.code_commits(repo, mine, main):
-            say(describe.MERGE_TESTING)
+        settled = not isinstance(run, fixes.Fix) and uptodate.landed(run, mine) is not None  # ★ an agent settled its conflicts
+        if worktree.code_commits(repo, mine, main) or settled:
+            say(describe.MERGE_SETTLED if settled else describe.MERGE_TESTING)
             if not isinstance(run, fixes.Fix) or fixes.has_tests(session):
                 _test_together(session, run, main, mine, runner or sandbox_run)
         return worktree.merge(registry, session.active, run.wt_slug, since=main, head=mine)

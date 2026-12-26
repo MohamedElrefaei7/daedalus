@@ -191,7 +191,7 @@ def all_runs(project: str | None = None) -> list[dict]:
 
 def resumable(project: str) -> list[dict]:
     """Goal runs /goal resume may continue. A plan task's run is /run's to resume, never /goal's."""
-    return [s for s in all_runs(project) if not s.get("plan_run") and s.get("goal") != "fix"
+    return [s for s in all_runs(project) if not s.get("plan_run") and s.get("goal") not in ON_A_CLICK
             and (s["status"] == "paused" or (s["status"] == "stopped" and not s.get("done")))]
 
 
@@ -329,6 +329,23 @@ DONE: <one line, at most 60 characters: what you changed>
 NEXT: <what the next try should do, or "nothing" if they're gone>"""
 
 
+UPDATE_ITERATION = """\
+You are bringing a finished plan up to date with main, in try {n} of at most {max}. Each try starts with a fresh conversation: \
+what earlier tries did is in their logs below, and the worktree holds their committed work.
+
+The worktree is the plan's work with main merged in. The files below conflict: they hold both sides, between conflict markers. \
+Read each one, and write it so that it does everything both sides did. Change only those files. It's done when no marker is left, \
+every test from both sides is still there and passes, no test checks less than it did, and lint finds nothing that neither side \
+had. If the two sides can't both be kept, don't pick one: ask the orchestrator, and say what each side wants.
+
+End your reply with exactly these three lines:
+PLAN: <what you planned this try>
+DONE: <one line, at most 60 characters: what you changed>
+NEXT: <what the next try should do, or "nothing" if it's done>"""
+
+ON_A_CLICK = ("fix", "update")  # runs that only their own button starts and goes on with, judged by their own checks
+
+
 def _as_agent(fn: Callable) -> Callable:
     """A Loop method whose first argument is the run's state (or, for ``start``, a goal): the run's agent does it, in
     the state's plan run and task, and while it iterates, in that iteration (``core.activity``)."""
@@ -388,6 +405,8 @@ class Loop:
         self.verify_satisfied: Callable[[dict], list[goals.Guard]] | None = None
         # A red task's whole check (commit 18b): (its guards, whether the red test passed, the run's result). /run sets it.
         self.check_red: Callable[[dict], tuple[list[goals.Guard], bool, Any]] | None = None
+        # What counts as a new lint error, when it isn't "since the start" (commit 22c). terminal.uptodate sets it.
+        self.lint_of: Callable[[dict], linting.Result] | None = None
         # A finished plan task joins the plan's branch (commit 18c): None once it has, or why not. /run sets it.
         self.join: Callable[[dict], NotJoined | None] | None = None
         # What was decided that this task has to follow, and whether its finished change does (commit 22a, terminal.followed).
@@ -794,7 +813,8 @@ class Loop:
                    "goal, with tests that cover it." if base["exit_code"] == 0 else "")
         head = RED_ITERATION.format(n=n, max=state["limit_iterations"], check=" ".join(state["argv"]), protected=(
             f" (never {', '.join(state['protected'])})" if state["protected"] else "")) if state.get("goal") == "red" \
-            else FIX_ITERATION.format(n=n, max=state["limit_iterations"]) if state.get("goal") == "fix" else ITERATION.format(n=n, max=state["limit_iterations"], check=" ".join(state["argv"]), counts=counts,
+            else {"fix": FIX_ITERATION, "update": UPDATE_ITERATION}[state["goal"]].format(n=n, max=state["limit_iterations"]) \
+            if state.get("goal") in ON_A_CLICK else ITERATION.format(n=n, max=state["limit_iterations"], check=" ".join(state["argv"]), counts=counts,
                                 protected=protected, already=already)
         goal_text = state.get("goal_text") or tools.authorize(
             self.session.active_vault / state["goal_ref"].split(":", 1)[1], tools.Op.READ,
@@ -1001,7 +1021,7 @@ class Loop:
         counts = goals.parse_pytest(out)
         record.update(exit_code=None if result is None else result.exit_code, not_run=why, counts=counts.__dict__ if counts else None,
                       guards=[g.__dict__ for g in guards], done=not failed,
-                      verdict=("the errors are gone" if state["goal"] == "fix" else "the test fails, for the right reason") if not failed else "; and ".join(failed),
+                      verdict=({"fix": "the errors are gone", "update": "both sides are kept"}.get(state["goal"], "the test fails, for the right reason")) if not failed else "; and ".join(failed),
                       timed_out=bool(result and result.timed_out), output_tail=_tail_lines(out, LOG_TAIL_LINES),
                       missing_node_ids=None,
                       protected_changed=goals.protected_changes(state["wt_path"], state["base"],
@@ -1009,6 +1029,8 @@ class Loop:
 
     def lint(self, state: dict) -> linting.Result:
         """★ What this task's changes add, against its start: never what was there before (commit 21a)."""
+        if self.lint_of is not None:
+            return self.lint_of(state)
         return linting.check(self.session, Path(state["wt_path"]), state["base"], self.runner, asks=state.get("asks") or "",
                              files=state.get("files"), run_id=state["run_id"], notes_before=state.get("note_errors"))
 
@@ -1022,7 +1044,7 @@ class Loop:
         return guard
 
     def _check(self, state: dict, record: dict, claim: bool = False) -> None:
-        if state.get("goal") in ("red", "fix"):  # neither is judged by its done_when
+        if state.get("goal") in ("red", *ON_A_CLICK):  # neither is judged by its done_when
             return self._check_red(state, record)
         s = self.run_session(state)
         result = self.runner(s, list(state["argv"]), Path(state["wt_path"]))
@@ -1196,7 +1218,7 @@ class Loop:
         state["report"] = self.report(state)
         save(state)
         self.ui.say(state["report"], "bold" if state["done"] else None)
-        if state.get("goal") != "fix":
+        if state.get("goal") not in ON_A_CLICK:
             self.lessons(state)
         return state
 
@@ -1227,7 +1249,7 @@ class Loop:
             lines.append("  Next: " + ("the plan goes on." if state["done"] else
                                        f"{_resume(state)} (/runs shows the plan's run)."))
             return "\n".join(lines)
-        if state.get("goal") == "fix":
+        if state.get("goal") in ON_A_CLICK:
             return "\n".join(lines)
         lines.append(f"  Next: /wt diff {slug}, then /wt merge {slug}" if state["done"] else
                      f"  Next: /wt diff {slug} to look; /goal resume <guidance> to go on (another "

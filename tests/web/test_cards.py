@@ -116,7 +116,8 @@ def test_the_tiers_hold_end_to_end(proj, fake, tmp_path) -> None:  # noqa: F811
         "wt_merge": {"slug": "tidy"}, "wt_drop": {"slug": "tidy"}, "wt_new": {"slug": "fresh"},
         "answer_question": {"id": world["idea"], "answer": "1"}, "promote_draft": {"note": "inbox/idea.md"},
         "add_source": {"path": str(doc)}, "new_project": {"name": "gamma", "repo": str(tmp_path / "gamma")},
-        "goal_run": {"note": "goals/none"}, "goal_resume": {}, "fix": {"agent": "backend"}, "end_session": {}, "quit": {},
+        "goal_run": {"note": "goals/none"}, "goal_resume": {}, "fix": {"agent": "backend"},
+        "bring_up_to_date": {"plan": "mathx-v1"}, "end_session": {}, "quit": {},
         "code_start": {"slug": "tidy"}, "code_off": {}, "review_lessons": {},
     }
     assert set(samples) == set(acts.ACTS), "every act is walked"

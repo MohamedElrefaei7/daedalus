@@ -24,7 +24,7 @@ from daedalus.sandbox import venv as venvs
 from daedalus.sandbox.errors import SandboxError
 from daedalus.sandbox.exec import spawn, stop_asked
 from daedalus.terminal import loop as goal_loop
-from daedalus.terminal import asking, closing, fixes, linting, obsidian, planrun, prompts
+from daedalus.terminal import asking, closing, fixes, linting, obsidian, planrun, prompts, uptodate
 from daedalus.terminal.agent import Agent
 from daedalus.terminal.config import Config
 from daedalus.terminal.deepseek import DeepSeek, DeepSeekError
@@ -423,6 +423,19 @@ class App:
             self.carried_proposals += lo.proposals
         self.say(describe.fix_said(done["status"], done["done"], done.get("stop_reason"),
                                    fixes.mergeable(self.session, done)), "bold")
+
+    def run_update(self, ref: str) -> None:
+        """/update <plan>: an agent settles its conflicts with main (commit 22c)."""
+        if self.coding is not None:
+            raise ValueError("leave coder mode (/code off) before bringing a plan up to date")
+        lo = goal_loop.Loop(self.session, self.ds, self.cfg, self.session_id, LoopView(self), meter=self.agent.meter, runner=self.runner)
+        if self.orchestrator is not None:
+            lo.orchestrate = lambda m: self.orchestrator.settle(m, stop_asked)
+        try:
+            done = uptodate.run(lo, self.session, ref)
+        finally:
+            self.carried_proposals += lo.proposals
+        self.say(describe.update_said(done["status"], bool(done.get("landed")), "" if done["done"] else uptodate.why_failed(done)), "bold")
 
     def others_working(self) -> bool:
         """Whether a plan's task is running now, beside any that waits for an answer (commit 18c)."""

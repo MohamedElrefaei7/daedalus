@@ -382,6 +382,32 @@ def catch_up(task_wt: Path | str, slug: str, head: str) -> None:
             raise MergeConflict(slug, files)
 
 
+def create_conflicted(session: Session, slug: str, head: str, main: str) -> tuple[Record, tuple[str, ...]]:
+    """★ A new worktree on ``head`` with ``main`` merged in, and the files that conflict committed as git left them, markers and
+    all, so an agent can settle them (commit 22c). Neither ``head``'s branch nor main moves."""
+    with write_lock():
+        rec = create(session, slug, start=head).record
+        try:
+            proc = _git(rec.path, "merge", "--no-ff", "--no-commit", main, check=False)
+            files = tuple(dict.fromkeys(ln.split("\t", 1)[1] for ln in _out(rec.path, "ls-files", "-u", "-z").split("\0") if ln))
+            if not files:
+                raise WorktreeError(f"merging main into {rec.branch} didn't conflict: {proc.stderr.strip()[:300]}")
+            if any(_under_vault(f) for f in files):
+                raise WorktreeError(f"{', '.join(files)} conflict, and agents never write {VAULT}/ in a worktree")
+            _git(rec.path, "add", "-A")
+            _git(rec.path, "commit", "-q", "--no-verify", "-m", f"to settle: {rec.branch}", "-m", f"{TRAILER}: {slug}")
+        except BaseException:
+            drop(session.registry, session.active, slug, force=True)
+            raise
+    return rec, files
+
+
+def join_sides(repo: Path, settled: str, mine: str, main: str, slug: str) -> str:
+    """★ One merge commit of ``mine`` and ``main`` with ``settled``'s files. No branch moves."""
+    return _out(repo, "commit-tree", f"{settled}^{{tree}}", "-p", mine, "-p", main, "-m", f"up to date: {BRANCH_PREFIX}{slug} with main",
+                "-m", f"{TRAILER}: {slug}").strip()
+
+
 # merge, drop --------------------------------------------------------------------------------
 
 def code_commits(repo: Path, old: str, new: str) -> int:

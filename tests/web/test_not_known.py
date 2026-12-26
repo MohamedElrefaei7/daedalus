@@ -3,6 +3,8 @@ missing. (Ready to merge is in test_plan_actions.py; decisions are in test_follo
 
 from __future__ import annotations
 
+import time
+
 import pytest
 from core_conftest import git_commit_all, write_raw
 from parallel import writes
@@ -147,7 +149,9 @@ def test_an_agent_that_waits_says_what_for(two) -> None:  # noqa: F811
         c.get("/api/graph", headers=BEARER)
         run_it(ws)
         (item,) = waiting_items(ws)
-        now = {a["slug"]: a for a in srv.agents_now()["agents"]}
+        deadline = time.monotonic() + 10
+        while (now := {a["slug"]: a for a in srv.agents_now()["agents"]})["orchestrator"]["working"] and time.monotonic() < deadline:
+            time.sleep(0.02)  # the turn that put it in the list may still be ending
         assert now["backend"]["doing"] == "Waiting for you: What does an empty list give?"
         assert now["orchestrator"]["doing"] == f"Waiting for you: {item['heading'].rstrip('.')}"
         assert action(ws, "answer", {"id": item["id"], "text": "ValueError"}, aid="a")["ok"]

@@ -64,6 +64,7 @@ HELP = """\
 /goal <note> [agent]   an agent (backend, if you don't say) works on a goal note you wrote, in a fresh worktree
 /goal resume [text]    continue a paused or stopped run; text is guidance for the next iteration
 /goal list             goal runs and their state
+/update <plan>         an agent settles a finished plan's conflicts with main, in a copy (at most $0.05); you still merge it
 /fix <agent>           the agent fixes the lint errors in the files it owns and the notes it wrote (at most $0.05)
 /agent new <name>      add an agent: its note in agents/, from the template, opened in Obsidian for you to fill in
 /review lessons        walk pending lessons in the shared inbox: approve, reject, or skip
@@ -498,6 +499,12 @@ def goal(app: App, a: Args) -> None:
 def fix(app: App, a: Args) -> None:
     """★ An agent fixes its own lint errors (commit 21a). Nothing starts it but Mohamed: here, his Fix, or a card he clicked."""
     app.run_fix(_id(a.rest, "/fix <agent>"))
+
+
+@command("/update")
+def update(app: App, a: Args) -> None:
+    """★ An agent settles a finished plan's conflicts with main (commit 22c). It ends on the plan's branch, never on main."""
+    app.run_update(_id(a.rest, "/update <plan>"))
 
 
 @command("/agent")

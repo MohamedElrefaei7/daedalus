@@ -178,19 +178,23 @@ def _merge(session: Session, i: Item, names: dict[str, str]) -> dict[str, Any]:
     run = planruns.get(i.ref)
     written = [w.rel_path for w in freenotes.in_plan(run.id) if not w.undone_at]
     answered = len(messages.without_mohamed(session.active, plan_run=run.id))
-    from daedalus.terminal import closing, followed
+    from daedalus.terminal import closing, followed, uptodate
 
     clash, unknown = closing.fits_main(session, run)
     again = [describe.conflicts_with_main(clash)] if clash else [describe.fit_unknown(unknown)] if unknown else \
         [describe.MERGE_AGAIN] if closing.main_moved(session, run) else []
-    title = plan_title(session, run)
+    title, ref = plan_title(session, run), f"{run.slug}-v{run.version}"
+    can, said = uptodate.offer(session, run) if clash else (False, "")
+    again += [said] if said else []
+    again += [describe.REVISE_HINT] if clash and not can else []
+    settled = [] if clash else uptodate.facts(session, run)
     first, kept = describe.decision_facts(followed.of_plan(session, run))
-    return {"whole": len(again) + len(first),  # ★ a decision nothing says was followed is never behind "Show all"
+    return {"whole": len(again) + len(settled[:1]) + len(first),  # ★ a decision nothing says was followed is never behind "Show all"
             "heading": describe.conflict_title(title) if clash else describe.merge_title(title), "source": f"Plan {run.slug}-v{run.version}", "options": [], "field": False,
-            "facts": again + first + describe.merge_facts(planruns.tasks(run.id), run.stop_text,
+            "facts": again + settled[:1] + first + settled[1:] + describe.merge_facts(planruns.tasks(run.id), run.stop_text,
                                           _stat(session.active_repo, run.branch, run.updated_at),
                                           list(dict.fromkeys(written)), answered) + kept,
-            "buttons": [] if clash else [_button(describe.merge_button(run.slug), "wt_merge", slug=run.wt_slug)]}
+            "buttons": ([_button(describe.UPDATE, "update", plan=ref)] if can else []) if clash else [_button(describe.merge_button(run.slug), "wt_merge", slug=run.wt_slug)]}
 
 
 def capped(session: Session) -> list[tuple[str, str, float]]:
@@ -205,7 +209,7 @@ def capped(session: Session) -> list[tuple[str, str, float]]:
                         _needed(session, r, held)))
     for s in loop.all_runs(session.active):
         if s["stop_reason"] == loop.DAILY_CAP and s["status"] == "stopped" and not s.get("plan_run") and Path(s["wt_path"]).is_dir():
-            out.append((describe.cap_paused_run(s["goal_slug"], s["agent"], s.get("goal") == "fix"), "", 0.0))
+            out.append((describe.cap_paused_run(s["goal_slug"], s["agent"], s.get("goal") or ""), "", 0.0))
     return out
 
 

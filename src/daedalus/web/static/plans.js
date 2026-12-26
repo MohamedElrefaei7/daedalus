@@ -203,7 +203,7 @@ export function createPlans({ doc, box, api, act, stop, go, openNote, openPlan, 
   };
 
   function actions(d) {
-    const { words, approve, run, merge, discard, stop: stops, note } = d.actions;
+    const { words, approve, run, merge, update, discard, stop: stops, note } = d.actions;
     const out = [];
     controls = [];
     if (stops !== undefined && ["run", "resume"].includes(working)) { // it began: the page now follows it
@@ -231,6 +231,7 @@ export function createPlans({ doc, box, api, act, stop, go, openNote, openPlan, 
       out.push(row(press(run.label, "btn go", () => can.actions && !run.blocked, run.name, () => run.args), el(doc, "span", run.blocked ? "warn" : "dim", run.blocked || run.note)));
     }
     if (merge) out.push(row(press(merge.label, "btn go", () => can.actions, "wt_merge", () => ({ slug: merge.slug })), el(doc, "span", "dim", merge.note)));
+    if (update) out.push(row(press(update.label, "btn go", () => can.actions, "update", () => ({ plan: update.plan })), el(doc, "span", "dim", update.note)));
     if (note) out.push(el(doc, "p", "dim", note));
     if (discard) {
       out.push(fold("discard", "discard", [words.discard], () => {

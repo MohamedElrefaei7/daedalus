@@ -99,6 +99,7 @@ daedalus/
 │   │   ├── linting.py        # commit 21a: what a try's changes add: the project's linter (sandboxed), suppressions, settings, its notes
 │   │   ├── followed.py       # commit 22a: whether a finished task did what was decided: what applied, the orchestrator's verdicts, the quoted lines checked
 │   │   ├── fixes.py          # commit 21a: Fix: an idle agent fixes the errors in its own files, on his click
+│   │   ├── uptodate.py       # commit 22c: Bring up to date: an agent settles a finished plan's conflicts with main, in a copy
 │   │   ├── schedule.py       # commit 18c: which of a plan's tasks runs when; it knows only names and states
 │   │   └── config.py         # ~/.config/daedalus/config.toml: model, effort, max_tokens, caps
 │   └── core/                 # the safety core
@@ -276,7 +277,7 @@ The desktop app's entry, merged into `~/Library/Application Support/Claude/claud
 - `/answer <question-id> <option-number | "free text">`, `/promote <inbox-note> [folder]`;
 - `/wt new <slug>`, `/wt list`, `/wt diff <slug>`, `/wt merge <slug>`, `/wt drop <slug> [--force]`, `/code <slug> [agent]`, `/code off`;
 - `/agent new <name>` (commit 18b); `/correct <id> <answer>` (commit 19b); `/claude <item>`, `/undo <id>` (commit 19c); `/checked <note>` (commit 21);
-- `/fix <agent>` (commit 21a); `/goal <note> [agent]`, `/goal resume [guidance]`, `/goal list`, `/review lessons`;
+- `/fix <agent>` (commit 21a); `/update <plan>` (commit 22c); `/goal <note> [agent]`, `/goal resume [guidance]`, `/goal list`, `/review lessons`;
 - `/context`, `/context add <entry>… [--with-code]`, `/context rm <entry>…`, `/context clear`, `/context save <name>`, `/context use <name>`, `/context delete <name>`, `/context list`, `/context log`, `/context adopt` (commit 13; below);
 - `/cost`, `/pending`, `/plans`, `/diff <id>`, `/approve <id>`, `/reject <id> <reason>`, `/run <plan>`, `/runs [plan]`, `/lint [project] [--all]`, `/help`, `/quit`.
 
@@ -979,7 +980,7 @@ While a plan runs, Mohamed can talk to the orchestrator, answer and correct (`st
 | shared practice | the run and log it comes from, the whole text to be saved | Keep it (`/promote <proposal>`: applies and accepts it), Don't keep it |
 | lint (commit 21a) | each error in what only he changes, with its suggested fix | none: he fixes it in Obsidian |
 | cap (commit 22.0) | what's spent, what's paused, when it starts again, how to raise it | Resume, only once there's room; none raises the cap |
-| merge | tasks done, the final suite's own numbers, files changed, notes written, answers given without him | Merge, naming the plan: "Merge login" (`/wt merge`). A finished Fix has one too, with its own facts |
+| merge | tasks done, the final suite's own numbers, files changed, notes written, answers given without him | Merge, naming the plan: "Merge login" (`/wt merge`), or Bring up to date while it conflicts with `main`. A finished Fix has one too, with its own facts |
 | check-in | as the check-in's panel | exactly its choices, answered by its id |
 
 - ★ **No press lands on the wrong item** (commit 22b, `static/decisions.js`). A card that opens in place of the one he just answered takes no press for 1 second (`HOLD_MS`), and the page scrolls so none of its buttons is under the pointer.
@@ -1059,6 +1060,13 @@ Then the commit 10c loop runs the task with a goal built from it (the summary, `
 ★ **main only takes what was tested with it** (commit 20b, `terminal/closing.py`). If `main` has code commits the plan's branch doesn't (`worktree.code_commits`; one that only touches `vault/` isn't code), a merge first puts the two together in a temporary copy (`merge-*`) and runs the whole suite there, sandboxed. `main` moves only if it passes, and ★ only if no code landed on `main`, and the branch didn't move, since the check began (`worktree.merge(since=, head=)`, inside the write lock). A failing test leaves `main` as it was and makes the plan `needs_revision`, naming the tests; a conflict leaves `main` as it was and the run `done`, naming the files. A check that couldn't finish (a timeout, no sandbox, Stop) changes nothing, and it can be merged again. One merge is tested at a time (`merge.lock`). This is for plans; `/wt merge` of another worktree is a plain merge.
 
 ★ **"Ready to merge" is checked, not assumed** (commit 22a, `closing.fits_main`). Every time a finished plan or fix is shown, git tries the merge in memory (`worktree.conflicts`: no model, no tests, kept per pair of commits), and the watcher looks again when `main` moves, by hand too. One that conflicts says "Conflicts with main", names the files and has no Merge button; one git couldn't try says "Not checked against main".
+
+★ **Bring up to date** (commit 22c, `terminal/uptodate.py`, `/update <plan>`) settles a finished plan's conflicts with `main`, on his click or on the card `act bring_up_to_date` puts up. It's the coding loop with a narrower rule, like Fix: 2 tries, $0.05, no lessons, never `/goal resume`'s to take.
+- **Who:** of the plan's agents, in its order, the first whose role owns a conflicting file. It gets all the conflicting files, and may write only those.
+- **Where:** a fresh copy, `<plan>--update`, of the plan's branch with `main` merged in and the conflict markers committed.
+- ★ **Done means** no marker is left; only those files changed; every test from both sides is still there and passes, and none checks less (one that a side removed on purpose isn't asked for); lint finds nothing that neither side had; and nothing the plan protects changed. Both sides are measured apart before it starts.
+- The result goes on the plan's branch as one merge commit, with no marker in its history. ★ **`main` never moves**: the merge item then shows, from git, what each side changed in those files and how they are now. He still presses Merge, and the whole suite runs again even though `main` hasn't moved.
+- If it doesn't work, the plan and `main` stay as they were, and the item gives the reason, with Claude and Discard as before. It's offered again once `main`'s code or the plan's branch has moved. One that was stopped partway goes on when pressed again.
 
 ★ **Discard** (`/wt drop` on a plan's branch, any front end) removes the branch and every copy its tasks left, and is refused while the plan runs. Work that isn't in `main` needs `--force`, which the page sends only when the plan's name (`<slug>-v<N>`) was typed; the server checks it. An unmerged plan's run then ends as `needs_revision`, shown as Discarded.
 

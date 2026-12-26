@@ -147,7 +147,8 @@ def test_a_plan_that_conflicts_with_main_is_never_ready_and_names_the_files(pair
     (card,) = [c for c in planpage.cards(plain(w))["cards"] if c["ref"] == "one-v1"]
     assert card["status"] == "conflict" and "src/a.py" in card["why"]
     (item,) = [i for i in waiting.listed(plain(w)) if "one plan" in i["heading"]]
-    assert "Merge" not in item["heading"] and "src/a.py" in item["facts"][0] and not item["buttons"]
+    assert "Merge" not in item["heading"] and "src/a.py" in item["facts"][0]
+    assert [b["label"] for b in item["buttons"]] == ["Bring up to date"]
     before = head(w.alpha_repo)
     with pytest.raises(RunError, match="src/a.py"):
         closing.merge(plain(w), one, Truth())

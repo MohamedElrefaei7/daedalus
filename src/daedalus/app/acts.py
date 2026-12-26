@@ -553,6 +553,37 @@ def _bind_fix(a: dict[str, Any], app: "App") -> Any:
     return errors.digest(_fix_errors(a, app))
 
 
+def _update_of(a: dict[str, Any], app: "App") -> tuple[Any, Any, tuple[str, ...]]:
+    from daedalus.terminal import uptodate
+
+    try:
+        run = uptodate.find(app.session, a["plan"])
+        role, files = uptodate.check_can_start(app.session, run)
+    except uptodate.UpdateError as e:
+        raise ActRefused(str(e)) from None
+    return run, role, files
+
+
+def _d_update(a: dict[str, Any], app: "App") -> str:
+    _, role, files = _update_of(a, app)
+    return describe.update_heading(a["plan"], role.name, files)
+
+
+def _f_update(a: dict[str, Any], app: "App") -> list[str]:
+    from daedalus.terminal import uptodate
+
+    _, role, files = _update_of(a, app)
+    return [describe.conflicts_with_main(files), describe.update_note(role.name, uptodate.TRIES, uptodate.BUDGET_USD),
+            worst_case_line(uptodate.BUDGET_USD, app, "its whole budget")]
+
+
+def _bind_update(a: dict[str, Any], app: "App") -> Any:
+    from daedalus.terminal import uptodate
+
+    run, _, _ = _update_of(a, app)
+    return uptodate.heads(app.session, run)
+
+
 def _d_goal_resume(a: dict[str, Any], app: "App") -> str:
     g = f" with the guidance \"{a['guidance']}\"" if a.get("guidance") else ""
     return f"Resume the latest paused or stopped goal run{g}, spending real money."
@@ -707,6 +738,9 @@ _act(Act("goal_run", ("/goal",), "card", "Have an agent (backend, if you don't s
          live=True))
 _act(Act("fix", ("/fix",), "card", "Have an agent fix the lint errors in the files it owns and the notes it wrote. Spends at most "
          "$0.05.", _obj({"agent": _SLUG}, ("agent",)), lambda a: f"/fix {a['agent']}", _d_fix, _f_fix, _bind_fix, live=True))
+_act(Act("bring_up_to_date", ("/update",), "card", "Have an agent settle a finished plan's conflicts with main, in a copy. main doesn't change: "
+         "Mohamed merges the plan afterwards. Spends at most $0.05.", _obj({"plan": _PLAN}, ("plan",)), lambda a: f"/update {a['plan']}",
+         _d_update, _f_update, _bind_update, live=True))
 _act(Act("goal_resume", ("/goal",), "card", "Resume the latest paused or stopped goal run. Spends money.",
          _obj({"guidance": _LINE}), lambda a: "/goal resume" + (f" {a['guidance']}" if a.get("guidance") else ""),
          _d_goal_resume, _f_goal_resume,

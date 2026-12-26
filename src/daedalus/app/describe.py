@@ -237,6 +237,7 @@ def check_ran(exit_code: int | None, why: str | None, timed_out: bool = False) -
 
 
 FIX_JUDGED = "a fix is judged by the checks listed with it, which ran the linter on the files it was given"
+UPDATE_JUDGED = "bringing a plan up to date is judged by the checks listed with it, on both sides' tests"
 FIX_NOTES = "the errors are in notes, which Daedalus checks itself"
 
 
@@ -267,7 +268,9 @@ GUARDS: dict[str, tuple[str, str]] = {
                   "It doesn't do what was decided, as the orchestrator judges it."),
     "joined": ("Its work fits with the others'.", "Its work doesn't fit with the others' finished work."),
     "fixed": ("The errors it was given are gone.", "Some of the errors it was given are still there."),
-    "only_its_files": ("Only the files with errors changed.", "It changed files it wasn't given."),
+    "no_markers": ("No conflict marker is left.", "A conflict marker is left."),
+    "both_sides": ("Every test from both sides is still there.", "A test from one of the two sides is gone, or can't be read."),
+    "only_its_files": ("Only the files it was given changed.", "It changed files it wasn't given."),
     "tests_kept": ("No test checks less than it did.", "A test checks less than it did, or can be skipped."),
     "only_tests_changed": ("Only the red test's files changed.", "Files besides the red test's changed too."),
 }
@@ -428,6 +431,51 @@ def conflicts_with_main(files: Iterable[str]) -> str:
     return f"This plan and main both changed the same lines in {', '.join(files)}, so it can't be merged as it is."
 
 
+# Bring up to date (commit 22c).
+UPDATE = "Bring up to date"
+UPDATE_STOPPED = "Bringing it up to date was stopped partway. Press it again to go on."
+MERGE_SETTLED = "Its conflicts with main were settled by an agent, so the full test suite runs once more first."
+
+
+def update_note(agent: str, tries: int, budget: float) -> str:
+    return f"{agent} settles the conflict in a copy, in at most {tries} tries and ${budget:.2f}. main doesn't change until you merge."
+
+
+def update_heading(ref: str, agent: str, files: Iterable[str]) -> str:
+    return f"Bring {ref} up to date with main: {agent} settles the conflict in {', '.join(files)}, in a copy, spending real money"
+
+
+def update_task(title: str, files: list[tuple[str, str, str]]) -> str:
+    return (f"The plan “{title}” is finished, and main changed the same lines since. Settle these files so that both sides' work is "
+            "kept.\n\n" + "\n\n".join(f"## {f}\n\nWhat main changed:\n\n```diff\n{theirs or '(nothing)'}\n```\n\nWhat the plan changed:\n\n"
+                                    f"```diff\n{mine or '(nothing)'}\n```" for f, theirs, mine in files))
+
+
+def update_failed(guards: list[str], why: str | None) -> str:
+    said = {"max_iterations": "it used its tries", "budget_usd": "it used its budget", "plan_moved": "the plan's branch changed meanwhile"}
+    return (f"Bringing it up to date didn't work: {'; '.join(guards) or said.get(why or '', why or 'the reason was not recorded')}. "
+            "The plan and main are as they were.")
+
+
+def update_said(status: str, landed: bool, why: str) -> str:
+    if status == "paused":
+        return UPDATE_STOPPED
+    return "It's up to date with main, and waits in Decisions for you to merge it." if landed else why
+
+
+def update_suite(n: int) -> str:
+    return f"the full suite passed with main merged in ({n} passed)" if n else "it was brought up to date with main"
+
+
+def updated(agent: str, files: Iterable[str], tries: int) -> str:
+    return f"{agent} brought it up to date with main in {plural(tries, 'try', 'tries')}, changing {', '.join(files)}. It's tested again when you merge"
+
+
+def update_sides(path: str, theirs: str, mine: str, now: str) -> list[str]:
+    return [f"{path}, what main changed:\n{theirs or '(nothing)'}", f"{path}, what the plan changed:\n{mine or '(nothing)'}",
+            f"{path}, both together now:\n{now or '(as it was before either)'}"]
+
+
 def fit_unknown(why: str) -> str:
     return f"Every task is done, but whether it fits with main couldn't be checked: {why}"
 
@@ -547,7 +595,7 @@ CARD_VERBS = {  # what a card would do, in a few words: "Put up a card to …"
     "apply_proposal": "apply a change", "reject_proposal": "reject a change", "wt_merge": "merge a worktree",
     "wt_drop": "remove a worktree", "wt_new": "make a worktree", "answer_question": "answer a question",
     "promote_draft": "accept a draft", "add_source": "add a document", "new_project": "make a project",
-    "goal_run": "run a goal", "goal_resume": "resume a goal", "fix": "have an agent fix its lint errors", "end_session": "end the session", "quit": "quit",
+    "goal_run": "run a goal", "goal_resume": "resume a goal", "fix": "have an agent fix its lint errors", "bring_up_to_date": "bring a plan up to date with main", "end_session": "end the session", "quit": "quit",
     "code_start": "start coding in a worktree", "code_off": "stop coding", "review_lessons": "review the lessons",
     "approve_plan": "approve a plan", "reject_plan": "reject a plan", "run_plan": "run a plan",
 }
@@ -1214,8 +1262,10 @@ def cap_paused_plan(title: str, tasks: list[str]) -> str:
     return f"the plan “{title}” ({', '.join(tasks)})"
 
 
-def cap_paused_run(slug: str, agent: str, fix: bool) -> str:
-    return f"{agent}'s fix of its lint errors: press Fix to go on" if fix else f"the goal {slug}"
+def cap_paused_run(slug: str, agent: str, kind: str) -> str:
+    if kind == "update":
+        return f"{agent}'s work on bringing a plan up to date: press {UPDATE} to start it again"
+    return f"{agent}'s fix of its lint errors: press Fix to go on" if kind == "fix" else f"the goal {slug}"
 
 
 def cap_facts(spent: float, cap: float, paused: list[str], where: tuple[Any, bool]) -> list[str]:

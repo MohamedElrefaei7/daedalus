@@ -345,7 +345,7 @@ def _run_action(session: Session, ref: str, run: PlanRun | None, waits: set[str]
 def _actions(session: Session, v: Version, ref: str, run: PlanRun | None, status: str, waits: set[str], pv: plans.PlanView,
              live_run: str | None, cost: Any) -> dict[str, Any]:
     """What Mohamed can do about this plan now. ★ Each is checked again by the server when he clicks."""
-    from daedalus.terminal import closing
+    from daedalus.terminal import closing, uptodate
 
     out: dict[str, Any] = {"words": describe.PLAN_ACTIONS, "note": ""}
     if status == "pending" and v.status == "pending":
@@ -357,7 +357,12 @@ def _actions(session: Session, v: Version, ref: str, run: PlanRun | None, status
         return out
     if v.status == "applied" and (run is None or (run.status == "stopped" and run.stop_reason in queue.RESUMABLE and not run.closed)):
         out["run"] = _run_action(session, ref, run, waits, cost)
-    elif status in ("revise", "conflict"):
+    elif status == "conflict":
+        can, said = uptodate.offer(session, run)
+        out["note"] = "" if can else f"{said} {describe.REVISE_HINT}".strip()
+        if can:
+            out["update"] = {"plan": ref, "label": describe.UPDATE, "note": said}
+    elif status == "revise":
         out["note"] = describe.REVISE_HINT
     if status in ("ready", "unchecked"):
         out["merge"] = {"slug": run.wt_slug, "label": describe.merge_button(run.slug), "note": describe.MERGE_AGAIN if closing.main_moved(session, run) else ""}

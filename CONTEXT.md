@@ -1097,8 +1097,17 @@ Mohamed asked Claude Code to do Part E itself on scratch2, and said beforehand w
 - **Answers keep their lines.** The page used to put a long answer on one line.
 - **Badly named decisions, not renamed** (Mohamed decides), in scratch2: `plan-stats-cli-subcommand-v1-task-t1-open-question-not` and `should-scratch2-s-storage-layer-use-sqlite-embedded-file`, from answers; and from plans, whose names are cut from the choice: `interface-cli-lives-in-src-scratch2-mathx-py-as`, `interface-cli-parses-each-operand-as-int-when-it`, `interface-for-a-non-empty-list-stats-prints-two`, `interface-mod-a-b-returns-python-s-a-b-so`, `interface-power-a-b-raises-valueerror-in-exactly`.
 
+### 2026-12-25 — Commit 22c: conflicts are settled inside Daedalus
+
+- **Bring up to date** (`terminal/uptodate.py`, `/update <plan>`): an agent settles a finished plan's conflicts with `main` in a copy, in at most 2 tries and $0.05. It ends on the plan's branch; `main` moves only by Mohamed's Merge, which runs the whole suite again.
+- **Both sides are measured apart first**: tests, which pass, and lint. So a dropped test is named with whose it was, and an error that was there on either side doesn't count against the agent.
+- **The agent gets every conflicting file**, also one its role doesn't own; otherwise a conflict across two roles' files could never be settled by one task.
+- **A try's own logs are commits on `main`.** "Has it moved since the failed try" therefore counts code commits only; comparing shas offered the same hopeless try again.
+- **An agent's fix that conflicts** isn't covered: only plans are.
+
 ## Key decisions
 
+- ★ **An agent may settle a conflict, never merge it** (commit 22c): the result stays on the plan's branch, with both sides shown, until Mohamed presses Merge.
 - ★ **What he presses is what's saved, and only once** (commit 22b): options are whole answers, the next card waits a second, and nothing that spends money hides behind an answer.
 - ★ **"Clean", "ready", "done" and "nothing to do" are said only when they were checked** (commit 22a). Whether a decision was followed is the orchestrator's judgement, labelled as one: it costs an agent one try at most and never blocks a merge.
 - ★ **Agents write working notes without a click; what decides, accepts or merges stays Mohamed's** (commit 19c). A free write takes every step an approved one does, is marked unchecked, and can be undone.
@@ -1281,7 +1290,7 @@ Mohamed asked Claude Code to do Part E itself on scratch2, and said beforehand w
 
 The overhaul (commit 17.0; direction in CLAUDE.md, "Where Daedalus is going"), in this order:
 
-1. **22: a fix-up commit** (22.0 to 22b are in; what's left below is 22c to 22f). No new features: it fixes what commit 21's live check and trials found, and what Mohamed doesn't like.
+1. **22: a fix-up commit** (22.0 to 22c are in; what's left below is 22d to 22f). No new features: it fixes what commit 21's live check and trials found, and what Mohamed doesn't like.
 
    **From Mohamed:**
    - One cap, per day, at $1, on his clock: it resets at local midnight. No session cap. When it stops a run, one item in Decisions says so, and only he can raise it.
@@ -1294,7 +1303,6 @@ The overhaul (commit 17.0; direction in CLAUDE.md, "Where Daedalus is going"), i
    - Lines curve around agents, the orchestrator is bigger, and hovering one agent quiets the rest. Agents stay in place: he tried ones that move and didn't like how it looked.
 
    **From the live check of commit 21**, worst first:
-   - A plan that conflicts with `main` only offers a revised plan or Discard, even when keeping both sides is all it takes.
    - While choosing files, the names overlap and can't be read, already with about 60 files in a window 880 px wide. The reason shown on hover is drawn over other names.
    - The message box is a few words wide at that size, and Ask's quote pushes what he types out of view.
 

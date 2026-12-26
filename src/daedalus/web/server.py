@@ -69,7 +69,7 @@ from daedalus.core.registry import SHARED_NAME, RegistryError, load_registry
 from daedalus.core.state import StateError, load_session, set_active
 from daedalus.sandbox import runner as sandbox_runner
 from daedalus.sandbox.exec import stopping
-from daedalus.terminal import closing, fixes, ledger, obsidian, planrun
+from daedalus.terminal import closing, fixes, ledger, obsidian, planrun, uptodate
 from daedalus.terminal.agent import Agent, Events, ToolOutcome
 from daedalus.terminal.deepseek import DeepSeekError
 from daedalus.terminal.ledger import CapExceeded
@@ -1311,11 +1311,11 @@ _ID = re.compile(r"^[0-9a-z]{4,40}$")
 _SET = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 ACTIONS = ("context_add", "context_rm", "context_use", "context_save", "context_clear", "context_pick",
            "context_undo", "context_delete", "approve", "reject", "run", "resume", "wt_merge", "discard", "agent_new", "answer", "correct",
-           "ask_claude", "undo", "promote", "checked", "fix", "check_lint", "answer_resume")
+           "ask_claude", "undo", "promote", "checked", "fix", "check_lint", "answer_resume", "update")
 BESIDE = ("answer", "correct", "ask_claude", "undo", "promote", "reject", "checked", "context_add", "context_rm", "context_use",
           "context_save", "context_delete", "context_clear", "context_pick", "context_undo")  # these run while a plan does: an agent may be waiting for one
 BESIDE_CARDS = ("answer_question",)
-LIVE_ACTIONS = ("run", "resume", "fix")  # their output goes to the chat and the live view, as a typed /run's does
+LIVE_ACTIONS = ("run", "resume", "fix", "update")  # their output goes to the chat and the live view, as a typed /run's does
 _REF = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,90}$")
 
 
@@ -1467,6 +1467,18 @@ def action_line(server: Server, name: str, args: dict) -> tuple[str, tuple[str, 
         except fixes.FixError as e:
             raise ActionRefused(f"{str(e)[:1].upper()}{str(e)[1:]}. Nothing was started.") from None
         return f"/fix {who}", None
+    if name == "update":  # commit 22c: his click, on a finished plan that conflicts with main
+        _keys(args, {"plan"})
+        plan = args["plan"]
+        if not isinstance(plan, str) or not _REF.match(plan):
+            raise ActionRefused("plan: a plan reference like <slug>-v<N>")
+        try:  # ★ the command's own checks, here too
+            run = uptodate.find(server.app.session, plan)
+            if uptodate.paused(run) is None:
+                uptodate.check_can_start(server.app.session, run)
+        except uptodate.UpdateError as e:
+            raise ActionRefused(f"{describe.sentence(e)} Nothing was started.") from None
+        return f"/update {plan}", None
     if name == "agent_new":  # commit 18b: Mohamed adds an agent; the command makes the note and opens it in Obsidian
         _keys(args, {"name"})
         called = args["name"]
