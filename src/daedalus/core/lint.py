@@ -21,6 +21,7 @@ import os
 import re
 import subprocess
 from dataclasses import asdict, dataclass, field
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Callable, Iterator
 
@@ -30,6 +31,7 @@ from .notes import load_frontmatter, split_frontmatter
 from .policy import secret_match
 from .registry import SHARED_NAME, Registry
 from .schema import LINK_KEYS, LIST_KEYS, PROJECT_TYPED_FOLDERS, SHARED_TYPED_FOLDERS, STRING_LIST_KEYS
+from .vaultio import head_or_none
 
 SEVERITIES = ("error", "warning", "info")
 LINK_CHECKS = ("link-dangling", "link-ambiguous", "link-root")  # also run by apply on the note it writes (16.0)
@@ -150,6 +152,21 @@ def _git(repo: Path, *args: str) -> str:
     return proc.stdout if proc.returncode == 0 else ""
 
 
+@lru_cache(maxsize=16)
+def _files_at(repo: Path, sha: str) -> frozenset[str]:
+    """The files a commit has. A commit never changes, so git is asked once for each."""
+    if not (found := frozenset(p for p in _git(repo, "ls-tree", "-r", "--name-only", sha).splitlines() if p)):
+        raise LookupError(sha)  # an empty commit, or git couldn't say: never kept
+    return found
+
+
+def _head_files(repo: Path) -> set[str]:
+    try:
+        return set(_files_at(repo, sha)) if (sha := head_or_none(repo)) else set()
+    except LookupError:
+        return set()
+
+
 def _parse(vault: str, root: Path, rel: str) -> Doc | None:
     try:
         text = (root / rel).read_text(encoding="utf-8")
@@ -186,7 +203,7 @@ def context(registry: Registry, projects: list[str], shared: bool = True) -> Con
     ctx = Context(registry, vaults, docs, catalogs, template_rels)
     for v in vaults:
         if v.repo is not None:
-            ctx.head_files[v.name] = {p for p in _git(v.repo, "ls-tree", "-r", "--name-only", "HEAD").splitlines() if p}
+            ctx.head_files[v.name] = _head_files(v.repo)
     return ctx
 
 

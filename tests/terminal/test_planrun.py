@@ -42,10 +42,15 @@ def red_task(tid="t1", **kw) -> dict:
                         "red_test": ["tests/test_new.py::test_new"], "done_when": "pytest -q tests/test_new.py", **kw})
 
 
-def make_plan(w, *tasks_, slug="mathx", approve=True):
+def with_spec(w) -> None:
     write_note(w.alpha, "concepts/spec.md", "concept", "# spec\n", related=["[[usgs-fetcher]]"])
     git(w.alpha_repo, "add", "-A")
     git(w.alpha_repo, "commit", "-q", "-m", "spec")
+
+
+def make_plan(w, *tasks_, slug="mathx", approve=True):
+    if not (w.alpha / "concepts/spec.md").exists():
+        with_spec(w)
     fm = {"title": f"{slug} plan", "summary": "A tiny CLI you can run.", "spec": "[[spec]]",
           "decisions": [{"category": "interface", "choice": "a tiny CLI", "basis": "new"}],
           "tasks": list(tasks_) or [task()]}

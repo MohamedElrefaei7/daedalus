@@ -34,7 +34,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Iterator
 
-from . import queue
+from . import gitrefs, queue
 from .registry import PROJECT_NAME, Registry
 from .session import Session
 from .vaultio import write_lock
@@ -48,6 +48,14 @@ GIT_TIMEOUT_S = 60.0
 
 class WorktreeError(Exception):
     """A worktree operation was refused or failed; the message says why."""
+
+
+class _NotKnown(Exception):
+    """git couldn't say."""
+
+
+class NothingToCommit(WorktreeError):
+    """The worktree is as its last commit left it."""
 
 
 class MergeConflict(WorktreeError):
@@ -99,7 +107,22 @@ def _out(repo: Path | str, *args: str) -> str:
 
 
 def _branch_exists(repo: Path, branch: str) -> bool:
+    try:
+        return gitrefs.branch(repo, branch) is not None
+    except gitrefs.NotPlain:
+        pass
     return _git(repo, "rev-parse", "--verify", "-q", f"refs/heads/{branch}", check=False).returncode == 0
+
+
+def _commit_at(repo: Path, start: str) -> str:
+    """The commit ``start`` names (HEAD, a branch or a commit), or "" if there's none."""
+    try:
+        sha = gitrefs.head(repo) if start == "HEAD" else gitrefs.branch(repo, start) if start.startswith(BRANCH_PREFIX) else None
+        if sha:
+            return sha
+    except gitrefs.NotPlain:
+        pass
+    return _git(repo, "rev-parse", "--verify", "-q", f"{start}^{{commit}}", check=False).stdout.strip()
 
 
 def _dirty(repo: Path | str) -> list[str]:
@@ -174,7 +197,7 @@ def create(session: Session, slug: str, start: str = "HEAD") -> Created:
             raise WorktreeError(f"{project} already has a worktree {slug!r} ({records(project)[slug].path})")
         if _branch_exists(repo, branch):
             raise WorktreeError(f"branch {branch} already exists in {repo}; pick another slug")
-        head = _git(repo, "rev-parse", "--verify", "-q", f"{start}^{{commit}}", check=False).stdout.strip()
+        head = _commit_at(repo, start)
         if not head:
             raise WorktreeError(f"{repo} has no commits yet, so there's nothing to start a worktree from"
                                 if start == "HEAD" else f"there's no {start} in {repo} to start from")
@@ -281,9 +304,9 @@ def commit(session: Session, message: str) -> str:
         raise WorktreeError(f"refusing to commit: {', '.join(bad)} under {VAULT}/ were staged. The worktree's "
                             f"{VAULT}/ is off limits (rule 4); nothing was committed")
     if not staged:
-        raise WorktreeError(f"nothing to commit in {rec.branch}")
+        raise NothingToCommit(f"nothing to commit in {rec.branch}")
     _git(wt, "commit", "-q", "-m", message, "-m", f"{TRAILER}: {rec.slug}")
-    return _out(wt, "rev-parse", "HEAD").strip()
+    return checkout_head(wt)
 
 
 # A plan's tasks join its branch (commit 18c) ----------------------------------------------------
@@ -300,16 +323,40 @@ class Trial:
 
 
 def head_of(repo: Path, branch: str) -> str:
+    try:
+        if (sha := gitrefs.branch(repo, branch)) is not None:
+            return sha
+    except gitrefs.NotPlain:
+        pass
     return _out(repo, "rev-parse", "--verify", f"refs/heads/{branch}").strip()
 
 
-def checkout_head(repo: Path) -> str:
-    """The commit your checkout is at."""
+def checkout_head(repo: Path | str) -> str:
+    """The commit your checkout, or a worktree, is at."""
+    try:
+        if (sha := gitrefs.head(repo)) is not None:
+            return sha
+    except gitrefs.NotPlain:
+        pass
     return _out(repo, "rev-parse", "--verify", "HEAD").strip()
 
 
 def contains(repo: Path, branch_head: str, sha: str) -> bool:
+    if gitrefs.SHA.fullmatch(branch_head) and gitrefs.SHA.fullmatch(sha):
+        try:
+            return branch_head == sha or _is_ancestor(repo, branch_head, sha)
+        except _NotKnown:
+            return False
     return _git(repo, "merge-base", "--is-ancestor", sha, branch_head, check=False).returncode == 0
+
+
+@lru_cache(maxsize=1024)
+def _is_ancestor(repo: Path, branch_head: str, sha: str) -> bool:
+    """Of two commits, so the answer never changes. An error isn't an answer, and is never kept."""
+    proc = _git(repo, "merge-base", "--is-ancestor", sha, branch_head, check=False)
+    if proc.returncode not in (0, 1):
+        raise _NotKnown
+    return proc.returncode == 0
 
 
 @lru_cache(maxsize=256)
@@ -339,18 +386,19 @@ def trial_merge(repo: Path, project: str, head: str, task: str, slug: str, prefi
             if files:
                 raise MergeConflict(slug, files)
             raise WorktreeError(f"merging {BRANCH_PREFIX}{slug} failed: {proc.stderr.strip() or proc.stdout.strip()}")
-        sha = _out(tmp, "rev-parse", "HEAD").strip()
-        tree = lambda c: _out(repo, "rev-parse", f"{c}^{{tree}}").strip()  # noqa: E731
-        yield Trial(tmp, sha, tree(sha) == tree(task))
+        sha = checkout_head(tmp)
+        joined, own = _out(repo, "rev-parse", f"{sha}^{{tree}}", f"{task}^{{tree}}").split()
+        yield Trial(tmp, sha, joined == own)
     finally:
         _remove_temporary(repo, tmp)
 
 
 def _remove_temporary(repo: Path, tmp: Path) -> None:
     with write_lock():
-        _git(repo, "worktree", "remove", "--force", str(tmp), check=False)
+        gone = _git(repo, "worktree", "remove", "--force", str(tmp), check=False).returncode == 0
         shutil.rmtree(tmp, ignore_errors=True)
-        _git(repo, "worktree", "prune", check=False)
+        if not gone:  # git still lists it
+            _git(repo, "worktree", "prune", check=False)
 
 
 def sweep_temporary(repo: Path, project: str, prefixes: tuple[str, ...]) -> None:
@@ -365,7 +413,7 @@ def advance(plan_wt: Path | str, before: str, sha: str) -> bool:
     """Move the branch checked out in ``plan_wt`` from ``before`` to ``sha``, its files with it. False, and nothing
     moves, if it isn't at ``before`` any more."""
     with write_lock():
-        if _out(plan_wt, "rev-parse", "HEAD").strip() != before:
+        if checkout_head(plan_wt) != before:
             return False
         _git(plan_wt, "merge", "-q", "--ff-only", sha)
         return True
@@ -450,19 +498,19 @@ def merge(registry: Registry, project: str, slug: str, since: str | None = None,
         if (since is not None and code_commits(repo, since, "HEAD")) or (head is not None and head_of(repo, rec.branch) != head):
             raise WorktreeError("main changed while this was being tested, so nothing was merged. Merge it again to test it "
                                 "with main as it is now")
-        before = _out(repo, "rev-parse", "HEAD").strip()
+        before = checkout_head(repo)
         proc = _git(repo, "merge", "--no-ff", "--no-edit", "-m", f"merge: {rec.branch}", "-m", f"{TRAILER}: {slug}",
                     rec.branch, check=False)
         if proc.returncode != 0:
             files = [p for p in _out(repo, "diff", "--name-only", "--diff-filter=U").splitlines() if p]
             _git(repo, "merge", "--abort", check=False)
-            if _out(repo, "rev-parse", "HEAD").strip() != before or _dirty(repo):
+            if checkout_head(repo) != before or _dirty(repo):
                 raise WorktreeError(f"merging {rec.branch} failed and the abort didn't restore {repo}; check "
                                     f"`git status` there.\n{proc.stderr.strip()}")
             if files:
                 raise MergeConflict(slug, files)
             raise WorktreeError(f"merging {rec.branch} failed; your checkout is as it was.\n{proc.stderr.strip()}")
-        return _out(repo, "rev-parse", "HEAD").strip()
+        return checkout_head(repo)
 
 
 def drop(registry: Registry, project: str, slug: str, force: bool = False) -> Record:
@@ -481,7 +529,8 @@ def drop(registry: Registry, project: str, slug: str, force: bool = False) -> Re
                                     f"/code off) or /wt drop {slug} --force to throw them away")
         if exists:
             _git(repo, "worktree", "remove", *(["--force"] if force else []), rec.path)
-        _git(repo, "worktree", "prune")
+        else:
+            _git(repo, "worktree", "prune")
         if _branch_exists(repo, rec.branch):
             _git(repo, "branch", "-D", rec.branch)
         with _records() as data:

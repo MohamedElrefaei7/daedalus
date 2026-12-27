@@ -13,6 +13,8 @@ from daedalus.core import index, queue
 from daedalus.core.apply import apply
 from daedalus.core.tools import propose_edit, propose_note
 
+pytestmark = pytest.mark.new_state  # how the file itself is made is part of what they test
+
 HELLO = "# Hello\n\nA draft.\n"
 
 

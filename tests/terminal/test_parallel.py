@@ -13,8 +13,8 @@ import time
 import pytest
 from core_conftest import git, head, own
 from parallel import ByTask, Several, Truth, small_repo, writes
-from test_loop import goal, plain, proj, turn  # noqa: F401  (proj is a fixture)
-from test_planrun import make_plan, runner_for, statuses, task
+from test_loop import goal, plain, proj, project, turn  # noqa: F401  (proj is a fixture)
+from test_planrun import make_plan, runner_for, statuses, task, with_spec
 
 from daedalus.core import activity, planruns, worktree
 from daedalus.core.planruns import RunError
@@ -27,11 +27,9 @@ B = {"files": ["src/b.py"], "red_test": ["tests/test_b.py::test_b"], "done_when"
 
 
 @pytest.fixture
-def two(proj):  # noqa: F811
+def two(tmp_path, monkeypatch, _golden_git_world):
     """Two tasks that need nothing from each other: backend's t1 changes src/a.py, tests' t2 changes src/b.py."""
-    small_repo(proj)
-    own(proj, "tests", ["**"])
-    return proj
+    return project(tmp_path, monkeypatch, "two", lambda w: (small_repo(w), own(w, "tests", ["**"]), with_spec(w)))
 
 
 def plan(w, *more, t1=(), t2=(), slug="mathx"):

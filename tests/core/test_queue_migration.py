@@ -12,6 +12,8 @@ from queue_fixtures import (V3_STATUSES, all_table_sql, build_queue, dump, sampl
 from daedalus.core import queue
 from daedalus.terminal import ledger
 
+pytestmark = pytest.mark.new_state  # how the file itself is made is part of what they test
+
 
 @pytest.fixture
 def v3(state_root, monkeypatch):

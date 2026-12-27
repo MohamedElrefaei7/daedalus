@@ -87,10 +87,10 @@ def _merged_heads(session: Session, run: PlanRun) -> list[str]:
     """What must be in main for the plan to count as merged: its branch's head, or, once the branch is dropped, the
     last commit of every task that joined it. A task that never joined was never on the branch."""
     repo = session.active_repo
-    found = subprocess.run(["git", "-C", str(repo), "rev-parse", "--verify", "-q", f"refs/heads/{run.branch}"],
-                           capture_output=True, text=True).stdout.strip()
-    if found:
-        return [found]
+    try:
+        return [worktree.head_of(repo, run.branch)]
+    except worktree.WorktreeError:
+        pass  # dropped
     heads = []
     for t in planruns.tasks(run.id):
         if t.run_id and t.finished:
@@ -781,9 +781,9 @@ class PlanRunner:
             return None  # not a plan task, or a run from before commit 12b
         wt, base = Path(state["wt_path"]), state["base"]
         files = list(red["files"])
-        changed = {p for p in _git(wt, "diff", "--name-only", "--no-renames", base, "--", *files).splitlines() if p}
-        changed |= {p for p in _git(wt, "ls-files", "--others", "--exclude-standard", "--", *files).splitlines() if p}
-        if red["status"] != "created_by_task" and not changed:
+        if red["status"] != "created_by_task" and not (  # one the task made is always checked, whatever git says of it
+                _git(wt, "diff", "--name-only", "--no-renames", base, "--", *files).strip()
+                or _git(wt, "ls-files", "--others", "--exclude-standard", "--", *files).strip()):
             return goals.Guard("counterfactual", True, "not needed: the red test was red at the start, and the task "
                                                        "didn't change it")
         gone = [f for f in files if not (wt / f).is_file()]
@@ -833,8 +833,9 @@ class PlanRunner:
             return goals.Guard("counterfactual", False, f"the red test couldn't be run against the code before your "
                                                         f"change: {e}")
         finally:
-            subprocess.run(["git", "-C", str(repo), "worktree", "remove", "--force", str(tmp)], capture_output=True)
-            subprocess.run(["git", "-C", str(repo), "worktree", "prune"], capture_output=True)
+            gone = subprocess.run(["git", "-C", str(repo), "worktree", "remove", "--force", str(tmp)], capture_output=True)
+            if gone.returncode != 0:  # git still lists it
+                subprocess.run(["git", "-C", str(repo), "worktree", "prune"], capture_output=True)
             shutil.rmtree(tmp, ignore_errors=True)
         where = f"`{' '.join(argv)}` at {base[:7]} with only {', '.join(copied)} copied in"
         return goals.classify_run(result.exit_code, result.stdout_tail, result.stderr_tail), result, where
@@ -1060,9 +1061,9 @@ def read_runs(session: Session, plan_ref: str | None = None) -> dict[str, Any]:
     except (queue.UnknownProposal, OSError):
         pass
     try:
-        head = _git(repo, "rev-parse", run.branch).strip()
+        head = worktree.head_of(repo, run.branch)
         stat = _git(repo, "diff", "--stat", f"HEAD...{run.branch}").rstrip()
-    except subprocess.CalledProcessError:
+    except (worktree.WorktreeError, subprocess.CalledProcessError):
         head, stat = None, f"(branch {run.branch} is gone)"
     out: dict[str, Any] = {
         "plan": f"{run.slug}-v{run.version}", "slug": run.slug, "version": run.version, "run_id": run.id,

@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import pytest
+import yaml
 from conftest import DROP, TEMPLATES, write_note, write_raw
 
+from daedalus.core import notes
 from daedalus.core.notes import NoteSchemaError, read_note
 from daedalus.core.policy import PolicyError
 from daedalus.core.schema import PROJECT_TYPED_FOLDERS, SCHEMA, SHARED_TYPED_FOLDERS
@@ -180,3 +182,23 @@ def test_a_real_list_passes() -> None:
     assert _errors(_goal("protected:\n  - tests/test_divide.py\n"), "goal") == []
     text = _goal("protected: []\n").replace("related: []", 'related: ["[[storage-engine]]"]')
     assert _errors(text, "goal") == [], "a wikilink item is a list item, not a typed-in list"
+
+
+def test_what_a_text_means_is_kept_and_never_shared(monkeypatch) -> None:
+    """Break target: a caller that changes what it got would change what the next one reads."""
+    raw = "type: concept\nrelated: ['[[a]]']\nspec: {on: 2026-11-25, deep: [1, [2.5, null]]}\n"
+    first, error = notes.load_frontmatter(raw)
+    assert error is None and first == yaml.safe_load(raw)
+    first["related"].append("[[b]]")
+    first["spec"]["deep"][1].clear()
+    del first["type"]
+    asked = []
+    monkeypatch.setattr(notes.yaml, "safe_load", lambda text: asked.append(text))
+    assert notes.load_frontmatter(raw) == (yaml.load(raw, yaml.SafeLoader), None) and not asked
+
+
+@pytest.mark.parametrize("raw", ["a: &x [1]\nb: *x\n", "a: !!set {x, y}\n", "- a\n", "", "a: [\n", "a: 1\na: 2\n", "&a [*a]"])
+def test_odd_texts_mean_what_they_did(raw) -> None:
+    for _ in range(2):
+        fm, error = notes.load_frontmatter(raw)
+        assert (fm, error) == notes._parsed(raw) if "*a" not in raw else error.startswith("frontmatter must be")

@@ -10,6 +10,7 @@ the socket is closed.
 from __future__ import annotations
 
 import dataclasses
+import functools
 import types
 import typing
 from dataclasses import dataclass, field
@@ -351,6 +352,11 @@ def _ok(value: Any, hint: Any) -> bool:
     return isinstance(value, hint)
 
 
+@functools.lru_cache(maxsize=None)  # one for each kind of message there is
+def _shape(cls: type[Message]) -> tuple[dict[str, Any], dict[str, dataclasses.Field]]:
+    return typing.get_type_hints(cls), {f.name: f for f in dataclasses.fields(cls)}
+
+
 def validate(msg: Any, kinds: dict[str, type[Message]]) -> type[Message]:
     """Check one message against the protocol; returns its class. Raises ProtocolError saying what's wrong."""
     if not isinstance(msg, dict):
@@ -360,8 +366,7 @@ def validate(msg: Any, kinds: dict[str, type[Message]]) -> type[Message]:
     cls = kinds.get(msg.get("type"))  # type: ignore[arg-type]
     if cls is None:
         raise ProtocolError(f"unknown message type {msg.get('type')!r}")
-    hints = typing.get_type_hints(cls)
-    fields = {f.name: f for f in dataclasses.fields(cls)}
+    hints, fields = _shape(cls)
     extra = sorted(set(msg) - set(fields) - {"v", "type"})
     if extra:
         raise ProtocolError(f"{cls.TYPE}: unknown field(s) {', '.join(extra)}")

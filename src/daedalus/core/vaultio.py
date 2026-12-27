@@ -16,6 +16,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator
 
+from . import gitrefs
 from .errors import CommitFailed, LockBusy
 from .policy import PolicyError
 
@@ -183,9 +184,23 @@ def git(repo: Path, *args: str) -> str:
 
 def head_or_none(repo: Path) -> str | None:
     try:
+        return gitrefs.head(repo)
+    except gitrefs.NotPlain:
+        pass
+    try:
         return git(repo, "rev-parse", "--verify", "-q", "HEAD").strip() or None
     except CommitFailed:
         return None  # a repo with no commits yet
+
+
+def head_of(repo: Path | str) -> str:
+    """The commit the checkout at ``repo`` is at; CommitFailed if it has none."""
+    try:
+        if (sha := gitrefs.head(repo)) is not None:
+            return sha
+    except gitrefs.NotPlain:
+        pass
+    return git(Path(repo), "rev-parse", "HEAD").strip()
 
 
 def commit_path(repo: Path, rel: str, message: list[str], add: bool) -> str:
@@ -200,7 +215,7 @@ def commit_path(repo: Path, rel: str, message: list[str], add: bool) -> str:
     for paragraph in message:
         args += ["-m", paragraph]
     git(repo, *args, "--", rel)
-    return git(repo, "rev-parse", "HEAD").strip()
+    return head_of(repo)
 
 
 def commit_paths(repo: Path, rels: list[str], message: list[str], add: list[str]) -> str:
@@ -218,7 +233,7 @@ def commit_paths(repo: Path, rels: list[str], message: list[str], add: list[str]
     for paragraph in message:
         args += ["-m", paragraph]
     git(repo, *args, "--", *rels)
-    return git(repo, "rev-parse", "HEAD").strip()
+    return head_of(repo)
 
 
 def commit_files(repo: Path, sha: str) -> list[str]:

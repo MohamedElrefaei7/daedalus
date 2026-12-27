@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Literal, overload
 
@@ -53,7 +54,29 @@ def split_frontmatter(text: str) -> tuple[str | None, str]:
 
 
 def load_frontmatter(raw: str) -> tuple[dict[str, Any], str | None]:
-    """(mapping, None) for a raw frontmatter block, or ({}, error) if it isn't a YAML mapping."""
+    """(mapping, None) for a raw frontmatter block, or ({}, error) if it isn't a YAML mapping.
+
+    The same text always means the same thing, and a note's is read many times for each change to it, so what a text means is
+    kept. ★ Every caller gets its own copy: one that changes it can't change what the next one reads.
+    """
+    if "&" in raw or "!" in raw:  # an anchor or a tag can make something that isn't plain lists and mappings
+        return _parsed(raw)
+    fm, error = _known(raw)
+    return _own_copy(fm), error
+
+
+def _own_copy(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {k: _own_copy(v) for k, v in value.items()}
+    return [_own_copy(v) for v in value] if isinstance(value, list) else value
+
+
+@lru_cache(maxsize=4096)
+def _known(raw: str) -> tuple[dict[str, Any], str | None]:
+    return _parsed(raw)
+
+
+def _parsed(raw: str) -> tuple[dict[str, Any], str | None]:
     try:
         loaded = yaml.safe_load(raw)
     except yaml.YAMLError as e:

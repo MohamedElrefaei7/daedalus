@@ -18,6 +18,8 @@ from daedalus.core.policy import PolicyError
 from daedalus.core.queue import DraftInvalid, NotPending, ProposalError, ProposalTooLarge
 from daedalus.core.tools import propose_edit, propose_lesson, propose_note
 
+pytestmark = pytest.mark.new_state  # how the file itself is made is part of what they test
+
 HELLO = "# Hello\n\nA draft.\n"
 
 

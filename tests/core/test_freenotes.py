@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import replace
 
 import pytest
-from conftest import draft_text, git, git_commit_all, head, own, write_note, write_raw
+from conftest import draft_text, git, git_commit_all, head, own, staged, write_note, write_raw
 
 from daedalus import toolset
 from daedalus.core import context, freenotes, gate, messages, queue
@@ -24,11 +24,14 @@ def note(link: str = "storage-engine", status: str = "draft") -> str:
 
 
 @pytest.fixture
-def w(gworld):
-    own(gworld, "backend", ["src/**"])
-    write_note(gworld.alpha, "concepts/operands.md", "concept", "# Operands\n\nTwo numbers.\n", related=["[[storage-engine]]"])
-    git_commit_all(gworld.alpha_repo)
-    return gworld
+def w(tmp_path, _golden_git_world):
+    return staged(tmp_path / "w", "operands", _operands)
+
+
+def _operands(w) -> None:
+    own(w, "backend", ["src/**"])
+    write_note(w.alpha, "concepts/operands.md", "concept", "# Operands\n\nTwo numbers.\n", related=["[[storage-engine]]"])
+    git_commit_all(w.alpha_repo)
 
 
 def write(w, rel="concepts/rows.md", content=None, place=PLACE):

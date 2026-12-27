@@ -31,6 +31,7 @@ import re
 import shlex
 import subprocess
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 
 from . import roles, tools
@@ -309,7 +310,9 @@ def parse_collect(output: str) -> Collected:
     return Collected(tuple(dict.fromkeys(ids)), tuple(dict.fromkeys(errors)))
 
 
+@lru_cache(maxsize=64)
 def base_test_files(wt: Path | str, base: str) -> tuple[str, ...]:
+    """``base`` is a commit, so what's in it never changes."""
     return tuple(p for p in _git(wt, "ls-tree", "-r", "--name-only", base).splitlines() if TEST_FILE.search(p))
 
 

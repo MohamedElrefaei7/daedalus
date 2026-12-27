@@ -51,7 +51,7 @@ export function createGraph({ doc, svg, still, feed, onAgent, onPress, onUnknown
   let pointed = null; // the file or folder under the pointer, or with the focus
   let over = []; // the boxes of what shows on hover: no name shows beneath them
   let covers = []; // and the boxes of what the page puts over the graph
-  const widths = new Map();
+  const widths = new Map(); // font -> text -> px
   let pen = null;
 
   const el = (tag, attrs, parent) => {
@@ -74,13 +74,15 @@ export function createGraph({ doc, svg, still, feed, onAgent, onPress, onUnknown
 
   // How wide a text is, without laying the page out: 2,000 names are measured once each.
   function measure(text, font = `600 ${NAME}px system-ui, -apple-system, "Segoe UI", sans-serif`) {
-    const key = `${font}|${text}`;
-    if (!widths.has(key)) {
+    let known = widths.get(font);
+    if (!known) widths.set(font, known = new Map());
+    let wide = known.get(text);
+    if (wide === undefined) {
       pen = pen || doc.createElement("canvas").getContext("2d");
       pen.font = font;
-      widths.set(key, Math.ceil(pen.measureText(text).width) + 1);
+      known.set(text, wide = Math.ceil(pen.measureText(text).width) + 1);
     }
-    return widths.get(key);
+    return wide;
   }
 
   // ★ Which names show, worked out afresh whenever something is lit, chosen or pointed at (names.js).
@@ -451,9 +453,17 @@ export function createGraph({ doc, svg, still, feed, onAgent, onPress, onUnknown
         const { p } = tipAt(slug, [symbols.get(slug).x, symbols.get(slug).y], r.ang, r.half);
         return [p[0] - at[0], p[1] - at[1]];
       });
-      const n = L.length - 1;
-      const d = path(L.map((p, i) => [0, 1].map((c) => p[c] + shift[0][c] * (1 - i / n) ** 3 + shift[1][c] * (i / n) ** 3)));
-      if (d !== b.d) b.el.setAttribute("d", b.d = d);
+      const [[sx, sy], [ex, ey]] = shift;
+      if (L !== b.L || sx !== b.sx || sy !== b.sy || ex !== b.ex || ey !== b.ey) { // ★ a line at rest isn't written out again every frame
+        Object.assign(b, { L, sx, sy, ex, ey });
+        const n = L.length - 1;
+        const d = path(L.map((p, i) => {
+          const s = (1 - i / n) ** 3;
+          const e = (i / n) ** 3;
+          return [p[0] + sx * s + ex * e, p[1] + sy * s + ey * e];
+        }));
+        if (d !== b.d) b.el.setAttribute("d", b.d = d);
+      }
       const opacity = ((still.matches ? 1 : b.age * Math.max(0, 1 - turning / 40)) * b.dim).toFixed(2);
       if (opacity !== b.opacity) b.el.setAttribute("opacity", b.opacity = opacity);
     }

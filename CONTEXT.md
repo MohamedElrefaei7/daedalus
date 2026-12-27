@@ -1175,6 +1175,16 @@ Mohamed started it on scratch2 and asked Claude Code to run it. Claude Code pres
 - **Run and Resume are off, with why, while the cap would stop the plan at once.** The server refuses too.
 - **Left for 23:** a plan's page lists every earlier decision about the same file, nine for `mathx.py`. A real project would have many more.
 
+### 2026-12-27 — A faster test suite (asked for: 10 times; got: about 1.5 times)
+
+- **From about 123 s to about 80 to 90 s**, 2,123 tests then and 2,135 now. No test was dropped, skipped or made to check less, but two time limits are measured differently (below).
+- **Why not 10 times:** the eight cores are busy all the way through. 10 times means about 12 s, and the 1,725 quickest tests alone take 33 s. Most of the rest is real git in real repos: a plan run starts dozens of gits, at 5 to 40 ms each.
+- **What helped, by CPU time** (744 s to about 455 s, without the sweeper's): test worlds built once per run instead of per test; one sweeper process that deletes them (20 ms a world alone, 75 ms with eight at it); the graph checkers' fake page and the page's own router; a database that's already made.
+- **What didn't:** no flushing to disk, a folder Spotlight skips, more workers, a RAM disk (with and without file events). Measured, and not used, but for git's own flushing, which is off in tests.
+- **The app gets some of it too.** Branches and HEAD are read from git's files (`core/gitrefs.py`), with git asked about anything unusual. Answers about two fixed commits, a commit's files and a note's frontmatter are kept. A joined copy is no longer pruned after git removed it, a finished try no longer asks for `git status` before a commit that looks for itself, and a line at rest isn't written out again every frame.
+- **Two time limits are measured differently, not raised.** A press with 2,000 files is timed by the process's own CPU instead of the clock (the programs it starts are counted, as before). A frame's 8 ms may be measured three times.
+- **Still open:** four tests fail now and then under full load, and the cause isn't known. Before these changes: `test_a_real_run_and_its_check_in_reach_the_workspace`, `test_merging_on_the_page_settles_the_item_and_leaves_no_copies` and `test_coder_mode_end_to_end`. While they were made: `test_do_it_commits_one_file_and_nothing_else[uv.lock-lock]`, twice. All four passed the last ten full runs.
+
 ## Key decisions
 
 - ★ **The daily cap is held by checking each call, not by keeping a task's whole budget free** (commit 22g).

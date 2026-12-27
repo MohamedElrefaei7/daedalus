@@ -9,12 +9,17 @@ makes real git repos with a test user, for tests that write and commit.
 from __future__ import annotations
 
 import atexit
+import contextlib
+import fcntl
 import hashlib
 import json
 import os
 import re
+import secrets
 import shutil
+import sqlite3
 import subprocess
+import sys
 import tempfile
 import time
 from collections.abc import Iterator
@@ -24,6 +29,7 @@ from typing import Any
 
 import pytest
 import yaml
+from _pytest.tmpdir import tmppath_result_key
 
 from daedalus.core import activity, index, lifecycle, queue
 from daedalus.core.lifecycle import obsidian_types_json
@@ -76,7 +82,7 @@ DEFAULTS: dict[str, Any] = {
 # conftest re-exports exactly this list (`export_helpers`), never a hand-kept subset.
 HELPERS = ("DROP", "TEMPLATES", "REPO", "frontmatter", "note_text", "draft_text", "write_note", "write_raw", "spawn",
            "git", "git_init", "git_commit_all", "make_project", "make_shared", "write_registry", "tree_hash",
-           "vault_digest", "head", "build_world", "open_world", "World", "clone_tree", "own")
+           "vault_digest", "head", "build_world", "open_world", "World", "clone_tree", "own", "golden", "staged")
 
 
 def export_helpers(namespace: dict) -> None:
@@ -101,14 +107,37 @@ def _hermetic_git(tmp_path_factory: pytest.TempPathFactory):
     sample hooks and `description`: about 16 files per repo that no test needs, and
     tens of thousands across a run to create, copy and delete.
     Child processes inherit this through os.environ.
+
+    ``GIT_SPEED`` changes no result: no flush to disk for a repo that's deleted a second later, no `git maintenance` started
+    after every commit, and a cloned file isn't read again only because its inode is new (its time and size still count).
     """
     template = tmp_path_factory.mktemp("git-template")
+    base = tmp_path_factory.getbasetemp()
+    config = template.parent / "gitconfig"
+    config.write_text(GIT_SPEED)
     with pytest.MonkeyPatch.context() as mp:
-        mp.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+        mp.setattr(_RUN, "root", base.parent if os.environ.get("PYTEST_XDIST_WORKER") else base)
+        mp.setenv("GIT_CONFIG_GLOBAL", str(config))
         mp.setenv("GIT_CONFIG_NOSYSTEM", "1")
         mp.setenv("GIT_TEMPLATE_DIR", str(template))
         mp.setattr(subprocess.Popen, "__init__", _spawned_git(subprocess.Popen.__init__))
         yield
+
+
+GIT_SPEED = """\
+[core]
+\tfsync = none
+\tcheckStat = minimal
+\ttrustctime = false
+[gc]
+\tauto = 0
+[maintenance]
+\tauto = false
+"""
+
+
+class _RUN:
+    root = Path()  # this run's temp folder, the same one for every worker
 
 
 _GIT: dict[str, str | None] = {}
@@ -141,23 +170,89 @@ def _spawned_git(init):
     return wrapped
 
 
+def _new_state(root: Path) -> None:
+    """The queue and the ledger as a first start makes them, instead of making them again for every test."""
+    from daedalus.terminal import ledger
+
+    root.mkdir()
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(queue, "STATE_ROOT", root)
+        for connect in (queue.connect, ledger.connect):
+            connect().close()
+
+
 def unknown_events() -> list[str]:
     with activity._reading() as con:
         return [] if con is None else [r[0] for r in con.execute(
             "SELECT kind || ': ' || label FROM events WHERE agent = ? AND phase = 'start'", (activity.UNKNOWN,))]
 
 
+SWEEP = """
+import os, shutil, sys, time
+trash, run = sys.argv[1], int(sys.argv[2])
+while True:
+    left = os.listdir(trash)
+    for name in left:
+        shutil.rmtree(os.path.join(trash, name), ignore_errors=True)
+    if not left:
+        try:
+            os.kill(run, 0)
+        except ProcessLookupError:
+            os.rmdir(trash)
+            break
+        time.sleep(0.05)
+"""
+
+
+def throw_away(path: Path) -> None:
+    """Delete a passed test's folder, in the run's one sweeper process instead of here. ★ APFS deletes about 300 files a world,
+    one at a time: 20 ms for one worker, and 75 ms each when eight do it at once, with every clone waiting for them. The sweeper
+    starts with the first folder, works beside the tests, and ends once the run has and nothing is left."""
+    trash = _RUN.root.with_name(f"{_RUN.root.name}-done")
+    if not trash.is_dir():
+        with open(_RUN.root / "sweeper.lock", "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            if not trash.is_dir():
+                trash.mkdir()
+                run = os.getppid() if os.environ.get("PYTEST_XDIST_WORKER") else os.getpid()
+                subprocess.Popen([sys.executable, "-I", "-c", SWEEP, str(trash), str(run)], start_new_session=True,
+                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    with contextlib.suppress(FileNotFoundError):
+        os.rename(path, trash / secrets.token_hex(8))
+
+
+@pytest.fixture
+def tmp_path(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory) -> Iterator[Path]:
+    """pytest's own, but a passed test's folder goes to the sweeper. A failed test's stays, as pytest would keep it."""
+    path = tmp_path_factory.mktemp(re.sub(r"\W", "_", request.node.name)[:30])
+    yield path
+    if request.node.stash.get(tmppath_result_key, {}).get("call", True):
+        throw_away(path)
+
+
 @pytest.fixture(autouse=True)
-def state_root(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
-    """A fresh queue (and write lock) per test, so tests never touch ~/.local/state."""
-    root = tmp_path_factory.mktemp("state")
+def state_root(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch, _hermetic_git) -> Iterator[Path]:
+    """A fresh queue (and write lock) per test, so tests never touch ~/.local/state. ★ A test of how the queue or the ledger is
+    made, by a first start or from an older version, is marked ``new_state`` and gets an empty folder."""
+    root = tmp_path_factory.mktemp("state") / "s"
+    if request.node.get_closest_marker("new_state"):
+        root.mkdir()
+    else:
+        clone_tree(golden("state", _new_state), root)
     monkeypatch.setattr(queue, "STATE_ROOT", root)
+    # SQLite sets up and tears down its shared files with the first and the last connection to a database, and the code opens
+    # one for every look. As in the app, where the server, the REPL and Claude's server share it, somebody has it open.
+    held = [sqlite3.connect(p, check_same_thread=False) for p in root.glob("*.sqlite")]
+    for con in held:
+        con.execute("SELECT 1 FROM sqlite_master").fetchone()
     yield root
+    for con in held:
+        con.close()
     # ★ Commit 17a: through a front end, somebody is always acting. Core tests call the core directly, so no one is.
     lost = unknown_events() if request.node.path.parent.name in ("web", "mcp") else []
     activity.close()
     assert not lost, f"actions ran with no agent set: {lost}"
-    shutil.rmtree(root, ignore_errors=True)  # here, in this worker, not in one long pass when the run ends
+    throw_away(root.parent)
 
 
 def frontmatter(note_type: str, **overrides: Any) -> dict[str, Any]:
@@ -221,9 +316,8 @@ def git(repo: Path, *args: str) -> str:
 
 def git_init(repo: Path) -> None:
     git(repo, "init", "-q", "-b", "main")
-    git(repo, "config", "user.name", "Daedalus Test")
-    git(repo, "config", "user.email", "test@daedalus.invalid")
-    git(repo, "config", "commit.gpgsign", "false")
+    with open(repo / ".git" / "config", "a") as f:
+        f.write("[user]\n\tname = Daedalus Test\n\temail = test@daedalus.invalid\n[commit]\n\tgpgsign = false\n")
 
 
 def git_commit_all(repo: Path, message: str = "fixture") -> None:
@@ -323,12 +417,41 @@ class World:
         }
 
 
+_LISTED: dict[str, bytes] = {}
+
+
+def _listed(vault: Path) -> bytes:
+    """`git ls-files` of what's tracked or could be. What it says depends on the names there are, git's index and the ignore
+    files, and nothing else, so for a tree where all of those are the same as in one before, git isn't asked again."""
+    repo = vault if (vault / ".git").is_dir() else vault.parent
+    if not (repo / ".git").is_dir():
+        key = None
+    else:
+        h = hashlib.sha256(str(vault.relative_to(repo)).encode())
+        for at in (".git/index", ".git/info/exclude", ".git/config"):
+            h.update(at.encode() + ((repo / at).read_bytes() if (repo / at).is_file() else b"-"))
+        for dirpath, dirnames, filenames in os.walk(repo):
+            if dirpath == str(repo):
+                dirnames.remove(".git")
+            dirnames.sort()
+            h.update(b"\0D" + os.fsencode(os.path.relpath(dirpath, repo)))
+            for name in sorted(filenames) + [d for d in dirnames if os.path.islink(os.path.join(dirpath, d))]:
+                h.update(b"\0" + os.fsencode(name))
+                if name == ".gitignore":
+                    h.update(Path(dirpath, name).read_bytes())
+        key = h.hexdigest()
+    if key is None or key not in _LISTED:
+        out = subprocess.run(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+                             cwd=vault, check=True, capture_output=True).stdout
+        if key is None:
+            return out
+        _LISTED[key] = out
+    return _LISTED[key]
+
+
 def vault_digest(vault: Path) -> str:
     """Hash every file in ``vault`` except .git/ and git-ignored files (needs a real repo)."""
-    out = subprocess.run(
-        ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
-        cwd=vault, check=True, capture_output=True,
-    ).stdout
+    out = _listed(vault)
     h = hashlib.sha256()
     for rel in sorted({p for p in out.split(b"\0") if p}):
         path = vault / os.fsdecode(rel)
@@ -397,12 +520,49 @@ def clone_tree(src: Path, dst: Path) -> None:
     shutil.copytree(src, dst, symlinks=True)
 
 
+def golden(name: str, build: Any) -> Path:
+    """A world every test starts from, built once in a run and shared by every worker; a test only ever gets a clone.
+
+    ``build(root)`` fills an empty folder. ★ Nothing in it may depend on where it is, since each test's clone is elsewhere.
+    The first worker that needs it builds it, and the others wait for that.
+    """
+    done = _RUN.root / f"golden-{name}"
+    if not done.is_dir():
+        with open(_RUN.root / f"golden-{name}.lock", "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            if not done.is_dir():
+                making = Path(tempfile.mkdtemp(prefix=f"making-{name}-", dir=_RUN.root)) / "w"
+                build(making)
+                for repo in (p.parent for p in making.glob("*/.git") if (p / "objects").is_dir()):
+                    git(repo, "gc", "-q", "--prune=now")  # one pack instead of a file per object: far fewer files to clone
+                os.rename(making, done)
+    return done
+
+
+def staged(root: Path, name: str, change: Any) -> World:
+    """The git world after ``change(world)``, at ``root``: for a fixture many tests start from. It's done once in a run, and
+    cloned (``golden``), so ``change`` may only write files and commit: nothing it does outside the world is there."""
+    def build(at: Path) -> None:
+        clone_tree(golden("git", _git_world), at)
+        change(open_world(at))
+
+    clone_tree(golden(name, build), root)
+    return open_world(root)
+
+
+def _plain_world(at: Path) -> None:
+    at.mkdir()
+    build_world(at, real_git=False)
+
+
+def _git_world(at: Path) -> None:
+    at.mkdir()
+    build_world(at, real_git=True)
+
+
 @pytest.fixture(scope="session")
-def _golden_world(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    root = tmp_path_factory.mktemp("golden-plain") / "w"
-    root.mkdir()
-    build_world(root, real_git=False)
-    return root
+def _golden_world(_hermetic_git) -> Path:
+    return golden("plain", _plain_world)
 
 
 @pytest.fixture
@@ -417,20 +577,15 @@ def world(tmp_path: Path, _golden_world: Path) -> World:
 
 
 @pytest.fixture(scope="session")
-def _golden_git_world(tmp_path_factory: pytest.TempPathFactory, _hermetic_git) -> Path:
-    root = tmp_path_factory.mktemp("golden") / "w"
-    root.mkdir()
-    world = build_world(root, real_git=True)
-    for repo in world.repos.values():  # one pack instead of a loose file per object: far fewer files to copy
-        git(repo, "gc", "-q", "--prune=now")
-    return root
+def _golden_git_world(_hermetic_git) -> Path:
+    return golden("git", _git_world)
 
 
 @pytest.fixture
 def gworld(tmp_path: Path, _golden_git_world: Path) -> World:
     """Like ``world``, but every repo is a real git repo with one commit holding everything.
 
-    Built once per session and copied per test: a copied repo is a full repo,
+    Built once in a run and copied per test: a copied repo is a full repo,
     and cloning is far faster than four git inits and commits.
     """
     root = tmp_path / "w"

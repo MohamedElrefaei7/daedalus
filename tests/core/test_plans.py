@@ -359,6 +359,7 @@ def test_list_plans_marks_decisions_and_shows_chains(pw) -> None:
 
 # Queue schema v4 ------------------------------------------------------------------------------------
 
+@pytest.mark.new_state
 def test_migrates_a_version_3_queue_keeping_rows(state_root) -> None:
     import sqlite3
 

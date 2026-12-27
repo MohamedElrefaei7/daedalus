@@ -16,6 +16,8 @@ from daedalus.terminal import ledger
 from daedalus.terminal.ledger import CapExceeded
 from daedalus.terminal.pricing import Usage
 
+pytestmark = pytest.mark.new_state  # how the file itself is made is part of what they test
+
 
 def reserve(session="s1", when=WED_OFF, worst="0.01", daily_cap=3.0):
     return ledger.reserve(session_id=session, model="deepseek-flash", when=when, peak=False, input_tokens=100,

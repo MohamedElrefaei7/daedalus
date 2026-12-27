@@ -217,7 +217,7 @@ def change_range(session: Session, run: PlanRun | None) -> str | None:
     repo = session.active_repo
     try:
         if not run.closed:
-            _git(repo, "rev-parse", "--verify", "-q", f"refs/heads/{run.branch}")
+            worktree.head_of(repo, run.branch)
             return f"HEAD...{run.branch}"
         parents = _git(repo, "rev-list", "--parents", "-n1", str(run.merged_sha)).split()[1:]
         if len(parents) == 2:
@@ -225,7 +225,7 @@ def change_range(session: Session, run: PlanRun | None) -> str | None:
         bases = [t.base for t in planruns.tasks(run.id) if t.base]  # merged by hand, with no merge commit
         heads = planrun._merged_heads(session, run)
         return f"{bases[0]}...{heads[-1]}" if bases and heads else None
-    except subprocess.CalledProcessError:
+    except (worktree.WorktreeError, subprocess.CalledProcessError):
         return None
 
 

@@ -6,7 +6,7 @@ import os
 import shutil
 
 import pytest
-from conftest import git, git_init, head, write_raw
+from conftest import git, git_init, head, staged, write_raw
 
 from daedalus.core import lifecycle
 from daedalus.core import registry as registry_mod
@@ -15,9 +15,15 @@ from daedalus.core.registry import load_registry
 
 
 @pytest.fixture
-def proj(gworld):
+def proj(tmp_path, _golden_git_world):
     """A fresh project repo with one commit, plus unrelated staged and modified work."""
-    repo = gworld.root / "delta"
+    w = staged(tmp_path / "w", "delta", _delta)
+    w.extra["repo"] = w.root / "delta"
+    return w
+
+
+def _delta(w) -> None:
+    repo = w.root / "delta"
     repo.mkdir()
     git_init(repo)
     write_raw(repo, "README.md", "# delta\n")
@@ -27,8 +33,6 @@ def proj(gworld):
     write_raw(repo, "staged.txt", "staged, not committed\n")
     git(repo, "add", "staged.txt")
     write_raw(repo, "notes.txt", "v2, modified and unstaged\n")
-    gworld.extra["repo"] = repo
-    return gworld
 
 
 def status(repo) -> str:

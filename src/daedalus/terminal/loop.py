@@ -34,6 +34,7 @@ after a restart. Merging stays your command (/wt merge).
 
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
 import functools
 import json
@@ -633,7 +634,7 @@ class Loop:
         tries come to nothing, this one stands (``_keep``)."""
         if self.judge is None:
             return False
-        head = _git(state["wt_path"], "rev-parse", "HEAD").strip()
+        head = worktree.checkout_head(state["wt_path"])
         got = state.get("followed")
         if got is None or got.get("at") != head:
             got = state["followed"] = {**self.judge(state), "at": head}
@@ -660,7 +661,7 @@ class Loop:
         if worktree.uncommitted(s):
             worktree.commit(s, f"back to iter {last['nn']:02d}: nothing after it was finished")
         last.update(done=True, verdict=f"done, but {last['not_followed']}")
-        state["followed"] = {**kept["followed"], "at": _git(state["wt_path"], "rev-parse", "HEAD").strip()}
+        state["followed"] = {**kept["followed"], "at": worktree.checkout_head(state["wt_path"])}
         state["stands"] = kept["n"]
         self.ui.say(f"  iteration {kept['n']} was finished, so it stands; what it doesn't follow is said where you merge it", "yellow")
         return self.settle(state, last, "done") or self.finish(state, reason)
@@ -722,7 +723,7 @@ class Loop:
 
     def _unchanged_since(self, state: dict, last: dict) -> bool:
         wt = state["wt_path"]
-        head = _git(wt, "rev-parse", "HEAD").strip()
+        head = worktree.checkout_head(wt)
         expected = last.get("commit") or head
         return head == expected and not worktree.uncommitted(self.run_session(state))
 
@@ -984,8 +985,7 @@ class Loop:
         edits, config = record["edits"], record["config"]
         record["summary"] = record["summary"] or _one_line(", ".join(edits) or "no changes", 60)
         self._log(state, record, reply, capped)
-        changes = worktree.uncommitted(s)
-        if changes:
+        with contextlib.suppress(worktree.NothingToCommit):  # it looks for itself, so nothing asks git twice
             record["commit"] = worktree.commit(s, f"iter {nn:02d}: {_one_line(record['summary'], 60)}")
         record["at"] = activity.now()
         state["iterations"].append(record)

@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from core_conftest import git, git_commit_all
 from fakes import reply_chunks
-from test_loop import UI, Runner, goal, make_loop, plain, proj, pytest_out, turn  # noqa: F401  (proj is a fixture)
+from test_loop import UI, Runner, goal, make_loop, plain, proj, project, pytest_out, turn  # noqa: F401  (proj is a fixture)
 from test_planrun import RED, make_plan, runner_for, statuses, task
 
 from daedalus.core import codelint, freenotes, messages, planruns, worktree
@@ -25,14 +25,16 @@ NOTE = ("---\ntype: concept\nstatus: draft\nrelated: [\"[[storage-engine]]\"]\ns
 
 
 @pytest.fixture
-def ruffed(proj):  # noqa: F811
+def ruffed(tmp_path, monkeypatch, _golden_git_world):
     """The project names ruff as its linter, and has one lint error already."""
-    repo = proj.alpha_repo
-    (repo / "daedalus.toml").write_text('[sandbox]\nallow = ["pytest", "ruff"]\nlint = "ruff check"\n')
-    (repo / "src").mkdir(exist_ok=True)
-    (repo / "src/old.py").write_text("import os\n\nX = 1\n")
-    git_commit_all(repo)
-    ruff = venv.venv_path("alpha", repo) / "bin" / "ruff"
+    def linted(w) -> None:
+        (w.alpha_repo / "daedalus.toml").write_text('[sandbox]\nallow = ["pytest", "ruff"]\nlint = "ruff check"\n')
+        (w.alpha_repo / "src").mkdir(exist_ok=True)
+        (w.alpha_repo / "src/old.py").write_text("import os\n\nX = 1\n")
+        git_commit_all(w.alpha_repo)
+
+    proj = project(tmp_path, monkeypatch, "ruffed", linted)
+    ruff = venv.venv_path("alpha", proj.alpha_repo) / "bin" / "ruff"
     ruff.write_text("#!/bin/sh\n")
     ruff.chmod(0o755)
     return proj

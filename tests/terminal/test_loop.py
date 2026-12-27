@@ -12,7 +12,7 @@ import json
 from pathlib import Path
 
 import pytest
-from core_conftest import git, head, own, write_note, write_raw
+from core_conftest import git, head, own, staged, write_note, write_raw
 from fakes import reply_chunks, usage
 from rich.console import Console
 
@@ -149,24 +149,33 @@ LESSON = {"file": "red-before-green.md", "title": "Write the module after the fa
 
 # The project ----------------------------------------------------------------------------------
 
-@pytest.fixture
-def proj(gworld, tmp_path, monkeypatch):
-    monkeypatch.setattr(worktree, "WORKTREE_ROOT", tmp_path / "worktrees")
-    monkeypatch.setattr(venv, "VENV_ROOT", tmp_path / "venvs")
-    repo = gworld.alpha_repo
+def with_tests(w) -> None:
+    repo = w.alpha_repo
     (repo / "daedalus.toml").write_text('[sandbox]\nallow = ["pytest", "ruff"]\n')
     (repo / "uv.lock").write_text("version = 1\n")
     write_raw(repo, "tests/test_x.py", FAILING)
     write_raw(repo, "tests/test_y.py", "def test_y():\n    assert True\n")
-    own(gworld, "backend", ["**"])  # these tests are the loop's; what a role may write has its own (test_roles)
+    own(w, "backend", ["**"])  # these tests are the loop's; what a role may write has its own (test_roles)
     git(repo, "add", "-A")
     git(repo, "commit", "-q", "-m", "a project with tests")
-    built = venv.venv_path("alpha", repo)
+
+
+def project(tmp_path, monkeypatch, name="proj", more=lambda w: None):
+    """A project with tests and an environment; ``more(world)`` is what a fixture named ``name`` adds to it."""
+    monkeypatch.setattr(worktree, "WORKTREE_ROOT", tmp_path / "worktrees")
+    monkeypatch.setattr(venv, "VENV_ROOT", tmp_path / "venvs")
+    w = staged(tmp_path / "w", name, lambda w: (with_tests(w), more(w)))
+    built = venv.venv_path("alpha", w.alpha_repo)
     (built / "bin").mkdir(parents=True)
     (built / "bin" / "pytest").write_text("#!/bin/sh\n")
     (built / "bin" / "pytest").chmod(0o755)
     (built / venv.READY).write_text("x\n")
-    return gworld
+    return w
+
+
+@pytest.fixture
+def proj(tmp_path, monkeypatch, _golden_git_world):
+    return project(tmp_path, monkeypatch)
 
 
 def goal(w, slug="hello", commit=True, **fm) -> str:

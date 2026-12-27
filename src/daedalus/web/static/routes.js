@@ -63,14 +63,19 @@ export function spaced(L, n = STEPS) {
 
 const EDGE = 6; // px a line keeps from the edge of the stage
 const push = (q, O, size) => { // onto the stage, and out of every circle
-  if (size) for (const d of [0, 1]) q[d] = Math.max(EDGE, Math.min(size[d] - EDGE, q[d]));
-  for (const o of O) {
-    const x = q[0] - o.c[0];
-    const y = q[1] - o.c[1];
+  if (size) {
+    q[0] = Math.max(EDGE, Math.min(size[0] - EDGE, q[0]));
+    q[1] = Math.max(EDGE, Math.min(size[1] - EDGE, q[1]));
+  }
+  for (let k = 0; k < O.length; k += 1) { // the innermost loop of all: nothing here makes an array
+    const { c, r } = O[k];
+    const x = q[0] - c[0];
+    const y = q[1] - c[1];
+    if (x >= r || -x >= r || y >= r || -y >= r) continue; // it can't be inside, so there's no root to take
     const d = Math.hypot(x, y) || 1;
-    if (d < o.r) {
-      q[0] = o.c[0] + (x / d) * o.r;
-      q[1] = o.c[1] + (y / d) * o.r;
+    if (d < r) {
+      q[0] = c[0] + (x / d) * r;
+      q[1] = c[1] + (y / d) * r;
     }
   }
 };
@@ -89,7 +94,8 @@ export function* tighten(L, O, u, w, springy = true, size = null) {
   for (let round = 0; round < 90; round += 1) {
     if (round % 30 === 29) p = spaced(p);
     for (let i = 1; i < n - 1; i += 1) {
-      p[i] = [0, 1].map((d) => p[i][d] + ((p[i - 1][d] + p[i + 1][d]) / 2 - p[i][d]) * 0.7);
+      const [a, c, b] = [p[i - 1], p[i], p[i + 1]];
+      p[i] = [c[0] + ((a[0] + b[0]) / 2 - c[0]) * 0.7, c[1] + ((a[1] + b[1]) / 2 - c[1]) * 0.7];
       push(p[i], O, size);
     }
     hold();
@@ -105,13 +111,18 @@ export function* tighten(L, O, u, w, springy = true, size = null) {
     if (round >= 260 && round % 40 === 20 && bend(spaced(p)) < STRAIGHT) break;
     const pull = PULL[round < 260 ? 0 : 1];
     const q = p;
-    const at = (k) => q[k] || (k < 0 ? [0, 1].map((d) => 2 * q[0][d] - q[-k][d]) : [0, 1].map((d) => 2 * q[n - 1][d] - q[2 * n - 2 - k][d]));
-    p = q.map((c, i) => {
-      if (i < first || i > last) return c;
-      const [a, b, e, f] = [at(i - 2), at(i - 1), at(i + 1), at(i + 2)];
-      return [0, 1].map((d) => c[d] + 0.055 * (-a[d] + 4 * b[d] - 6 * c[d] + 4 * e[d] - f[d]) + pull * (b[d] + e[d] - 2 * c[d]));
-    });
-    for (let i = first; i <= last; i += 1) push(p[i], O, size);
+    const past = (end, k) => [2 * end[0] - q[k][0], 2 * end[1] - q[k][1]]; // the point beyond an end mirrors the one before it
+    p = q.slice();
+    for (let i = first; i <= last; i += 1) {
+      const a = i < 2 ? past(q[0], 2 - i) : q[i - 2];
+      const b = q[i - 1];
+      const c = q[i];
+      const e = q[i + 1];
+      const f = i > n - 3 ? past(q[n - 1], 2 * n - 4 - i) : q[i + 2];
+      p[i] = [c[0] + 0.055 * (-a[0] + 4 * b[0] - 6 * c[0] + 4 * e[0] - f[0]) + pull * (b[0] + e[0] - 2 * c[0]),
+        c[1] + 0.055 * (-a[1] + 4 * b[1] - 6 * c[1] + 4 * e[1] - f[1]) + pull * (b[1] + e[1] - 2 * c[1])];
+      push(p[i], O, size);
+    }
     if (round % 40 === 39) yield;
   }
   return p;
@@ -131,7 +142,10 @@ export function bend(L) {
   return most;
 }
 function corner(p, q, r) {
-  const [ax, ay, bx, by] = [q[0] - p[0], q[1] - p[1], r[0] - q[0], r[1] - q[1]];
+  const ax = q[0] - p[0];
+  const ay = q[1] - p[1];
+  const bx = r[0] - q[0];
+  const by = r[1] - q[1];
   return (Math.abs(Math.atan2(ax * by - ay * bx, ax * bx + ay * by)) * 180) / Math.PI;
 }
 export function meets(A, B) {
@@ -269,10 +283,14 @@ export function leave(way, own) {
 }
 
 export function path(L) {
-  const at = (p) => `${p[0].toFixed(2)} ${p[1].toFixed(2)}`;
-  let d = `M${at(L[0])}`;
-  for (let i = 1; i < L.length - 1; i += 1) d += `Q${at(L[i])} ${at([(L[i][0] + L[i + 1][0]) / 2, (L[i][1] + L[i + 1][1]) / 2])}`;
-  return `${d}L${at(L[L.length - 1])}`;
+  const at = (x, y) => `${Math.round(x * 100) / 100} ${Math.round(y * 100) / 100}`; // toFixed was a fifth of a frame's work
+  let d = `M${at(L[0][0], L[0][1])}`;
+  for (let i = 1; i < L.length - 1; i += 1) {
+    const [x, y] = L[i];
+    const [X, Y] = L[i + 1];
+    d += `Q${at(x, y)} ${at((x + X) / 2, (y + Y) / 2)}`;
+  }
+  return `${d}L${at(L[L.length - 1][0], L[L.length - 1][1])}`;
 }
 
 // Every line's way and shape, and the work still to do.
