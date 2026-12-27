@@ -141,6 +141,7 @@ def _working_on(session: Session) -> tuple[planruns.PlanRun | None, dict[str, Mi
 
 def _worker_state(run: planruns.PlanRun | None, mine: Mine | None, waiting: str | None,
                   working: bool) -> tuple[str, str]:
+    """The card's last line, when there's something to say."""
     if waiting:
         return describe.waiting_for(waiting), "warn"
     if run is not None and mine is not None:
@@ -149,7 +150,7 @@ def _worker_state(run: planruns.PlanRun | None, mine: Mine | None, waiting: str 
             return describe.try_count(t.task_id, min(t.iterations + 1, of or t.iterations + 1), of), "good"
         if not working:
             return describe.stopped_run(t.task_id, t.stop_reason), "warn"
-    return ("Working", "good") if working else ("Idle", "dim")
+    return "", "dim"  # its dot says it
 
 
 def _not_working(run: planruns.PlanRun | None, mine: Mine | None, then: tuple[str, list[str]] | None, fix: str) -> str:
@@ -180,11 +181,12 @@ def _claude_age(project: str) -> timedelta | None:
 
 def agents(session: Session, *, cards: int = 0, questions: tuple[str | None, ...] = (), items: int = 0,
            lint: errors.Sorted | None = None, spent: bool = False, about: dict[str, str] | None = None,
-           first: str = "") -> dict[str, Any]:
+           first: str = "", fixing: str = "") -> dict[str, Any]:
     """Who is here, and what each is doing. ★ The roles are read from their notes every time, so a new one appears
     without a restart, and one that's wrong says why. ``cards``: action cards nobody has answered. ``questions``: who
     asked each open question (None: not an agent's). ``lint``: whose errors are whose, None until looked at.
     ``about``: what each open question is about, by who asked it. ``first``: the first thing that waits for Mohamed.
+    ``fixing``: the agent whose Fix is running.
     ★ An agent waiting for an answer isn't working, and its card says what it waits for."""
     from daedalus.terminal import fixes
 
@@ -239,7 +241,11 @@ def agents(session: Session, *, cards: int = 0, questions: tuple[str | None, ...
             state, tone = _worker_state(run, tasks.get(r.slug), whom, bool(acts))
         # ★ The orchestrator counts only while its chat is answering: a plan's own checks are recorded as its work too.
         busy = any(e["plan_run"] is None for e in acts) if r.slug == ORCHESTRATOR else bool(acts) and not whom
+        wrong = len(lint.of(r.slug)) if lint is not None else 0
+        if tone != "warn" and (problem := describe.lint_problem(wrong, fixing == r.slug, r.slug == ORCHESTRATOR)):
+            state, tone = problem, "warn"
         out.append({"slug": r.slug, "name": r.name, "specialty": r.specialty, "working": busy, "asking": asking,
+                    "dot": describe.WORKING if busy else describe.IDLE,
                     "doing": now, "state": state, "tone": tone, "lint": errors.card(lint, r.slug, free and not acts and r.active and not r.problems, to_merge.get(r.slug, "")),
                     "about": describe.about(r.slug, r.specialty), "from": _listed(held.get(r.slug, []))})
     count = describe.chipping(sum(a["working"] for a in out), len(out))
@@ -247,6 +253,7 @@ def agents(session: Session, *, cards: int = 0, questions: tuple[str | None, ...
         name, specialty = describe.CLAUDE
         acts = doing("claude")
         out.append({"slug": "claude", "name": name, "specialty": specialty, "working": bool(acts), "asking": False,
+                    "dot": describe.WORKING if acts else describe.IDLE,
                     "doing": acts[-1]["label"] if acts else describe.CLAUDE_QUIET, "state": describe.ago(age.total_seconds()),
                     "tone": "good" if acts else "dim", "lint": {"text": "", "lines": [], "fix": "", "check": "", "merge": "", "item": ""}, "about": describe.about("claude", specialty),
                     "from": _claudes(session)})

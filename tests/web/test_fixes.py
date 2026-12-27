@@ -74,7 +74,15 @@ def failed(state, n=-1) -> set[str]:
 # The whole way ---------------------------------------------------------------------------------------------
 
 def test_fix_comes_back_as_a_merge_item_and_merges(owned) -> None:
-    srv, fake = server(owned, [rewrite("src/old.py", CLEAN)])
+    says: list = []
+
+    class Looks(Runner):
+        def __call__(self, session, argv, wt, **kw):
+            if wt.name.startswith("fix-"):
+                says.append(srv.agents_now()["agents"][1]["state"])
+            return super().__call__(session, argv, wt, **kw)
+
+    srv, fake = server(owned, [rewrite("src/old.py", CLEAN)], runner=Looks())
     before = git(owned.alpha_repo, "rev-parse", "HEAD:src").strip()
 
     def then(ws) -> None:
@@ -86,7 +94,10 @@ def test_fix_comes_back_as_a_merge_item_and_merges(owned) -> None:
         assert item["heading"] == "Merge Backend's fix of 1 lint error into main" and any("src/old.py:1" in f for f in item["facts"])
         assert action(ws, item["buttons"][0]["name"], item["buttons"][0]["args"], aid="m")["ok"]
 
+    srv.lint_now()  # as the page's cards had it
     assert press(srv, then=then)[0]["ok"]
+    srv.lint_now()
+    assert says and set(says) == {"Fixing 1 lint error"} and not srv.agents_now()["agents"][1]["state"], says
     assert git(owned.alpha_repo, "show", "HEAD:src/old.py") == CLEAN
     assert not worktree.records("alpha") and not waiting.listed(srv.app.session)
     assert not errors.look(srv.app.session, srv.app.runner).agents

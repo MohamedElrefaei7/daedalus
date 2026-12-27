@@ -79,6 +79,7 @@ class App:
         self.carried_proposals: list[str] = []
         self.runner = None  # the goal loop's check runner; None is the real sandbox (tests inject a fake)
         self.plan_runner: planrun.PlanRunner | None = None  # the one running now
+        self.fixing = ""  # the agent whose Fix is running now
         self.live_run: str | None = None  # the plan run this front end is running now (its page's Stop, and its orchestrator's budget)
         # Action cards settled since DeepSeek's last turn (commit 16a): what Mohamed's click did, or that he
         # cancelled, or that one expired or went stale. DeepSeek gets them at the top of its next message.
@@ -411,8 +412,10 @@ class App:
         if self.orchestrator is not None:
             lo.orchestrate = lambda m: self.orchestrator.settle(m, stop_asked)
         try:
+            self.fixing = who  # its card says so
             done = fixes.run(lo, self.session, who, found.of(who), found.not_checked(who))
         finally:
+            self.fixing = ""
             self.carried_proposals += lo.proposals
         self.say(describe.fix_said(done["status"], done["done"], done.get("stop_reason"),
                                    fixes.mergeable(self.session, done)), "bold")

@@ -1206,6 +1206,13 @@ Mohamed started it on scratch2 and asked Claude Code to run it. Claude Code pres
 - **Files join through their folders.** At rest there's one faint line per pair of linked folders. Pointing at a file or a folder lights its real links with the names at both ends.
 - Two agents too close made a line turn 33°, so agents now sit 108 px apart where there's room, then 82, then 58.
 
+### 2026-12-27 — Commit 23b: the agents' cards
+
+- **Three rows at most, and he decides how high.** A handle on the panel's top edge, remembered; the graph keeps 340 px.
+- **A dot instead of words.** Green while something runs for that agent right now, red otherwise, none without a connection. "Working", "Idle" and "Lint: clean" are gone from the cards, and "Working on t1, try 2 of 4" is "t1, try 2 of 4".
+- **Lint is on a card only as a problem.** The errors, Fix and Check now moved into the agent's window, since a card is one button now and can be 72 px high.
+- **Pointing at a card shows its agent on the graph.** A card that's there isn't touched when another agent joins: before, all of them were made again, and the keyboard's focus was lost.
+
 ## Key decisions
 
 - ★ **The page decides places, since only it knows the stage's size** (commit 23a). The server says what each agent is for; the same input always gives the same places. (17b had the server decide.)

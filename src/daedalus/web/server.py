@@ -890,7 +890,7 @@ class Server:
                                  items=len(shown["items"]) - sum(i["kind"] == items.CHECKIN for i in shown["items"]),
                                  lint=found_here, spent=self.orchestrator.out_of_budget(), about=self.ui.about(),
                                  first=next((c.heading for c in self.desk.open_cards()), "") or
-                                 next((i["heading"] for i in shown["items"]), ""))
+                                 next((i["heading"] for i in shown["items"]), ""), fixing=self.app.fixing)
         return p.Agents(found["project"], found["agents"], found["count"], found["waiting"], found["waiting_text"],
                         describe.BEHIND if activity.behind() is not None else "", shown["items"], shown["without_you"],
                         shown["brief"], sum(p.status == "pending" and plans._parse_rel(p.rel_path) is not None

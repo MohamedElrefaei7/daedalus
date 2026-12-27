@@ -35,6 +35,9 @@
   --line: light-dark(#d9d9d7, #3a3c3f);
   --good: light-dark(#1b7a55, #5cc79c);
   --warn: light-dark(#a34a12, #f0a26f);
+  /* an agent's dot: working, idle */
+  --on: #00bf63;
+  --off: #ff3a3a;
   --shade: rgb(0 0 0 / 45%);
   --shadow: rgb(0 0 0 / 20%);
 }

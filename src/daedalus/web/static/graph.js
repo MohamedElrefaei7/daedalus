@@ -315,6 +315,14 @@ export function createGraph({ doc, svg, still, feed, onAgent, onPress, onUnknown
     if (moved) callout(true); // every line's end moves with them, in the same frame
   }
 
+  // An agent's nametag, with the others quieted: from the graph, or from its card (commit 23b).
+  function call(slug, on) {
+    if (on ? called === slug || !agents.some((a) => a.slug === slug) : called !== slug) return;
+    called = on ? slug : null;
+    draw();
+    if (on) callout(); // again, drawing itself in
+  }
+
   function drawAgents() {
     if (!layers.agents) return;
     layers.agents.replaceChildren();
@@ -334,8 +342,8 @@ export function createGraph({ doc, svg, still, feed, onAgent, onPress, onUnknown
       if (!arrows.has(a.slug)) arrows.set(a.slug, createArrows());
       symbols.set(a.slug, { g, x, y, to, drawn: new Map(), acts: new Map() });
       g.dataset.id = `agent ${a.slug}`;
-      const show = () => { if (called !== a.slug) { called = a.slug; draw(); callout(); } }; // callout: again, drawing itself in
-      const hide = () => { if (called === a.slug) { called = null; draw(); } };
+      const show = () => call(a.slug, true);
+      const hide = () => call(a.slug, false);
       g.addEventListener("pointerenter", show);
       g.addEventListener("focus", show);
       g.addEventListener("pointerleave", hide);
@@ -570,6 +578,7 @@ export function createGraph({ doc, svg, still, feed, onAgent, onPress, onUnknown
       redraw();
     },
     index: () => ix,
+    call,
     seated: () => seated,
     // What's drawn, for measuring it: the lines, a line's path, and whether the arrows at its ends are still.
     wires: () => wires,

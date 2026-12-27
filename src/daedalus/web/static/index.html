@@ -38,6 +38,7 @@
     <div id="pick" hidden></div>
     <div class="key"><span class="act-read">reading</span><span class="act-write">writing</span><span class="act-ask">asking</span></div>
   </div>
+  <button id="sash" type="button" role="separator" aria-orientation="horizontal" aria-label="Resize the agents' cards"></button>
   <div id="cards"></div>
 </main>
 <main id="plans" hidden></main>
@@ -58,6 +59,7 @@
       <h2 id="activity-title">Activity</h2>
       <details id="brief" hidden><summary>Where the plan stands</summary><p id="brief-text"></p></details>
       <details id="from" hidden><summary></summary><ul></ul></details>
+      <div id="lint"></div>
       <div id="log" tabindex="0"></div>
       <details id="chip" hidden><summary><span id="chip-text"></span><button id="chip-remove" type="button" aria-label="Take the quote out">×</button></summary><div id="chip-whole"></div></details>
       <form id="composer" autocomplete="off">

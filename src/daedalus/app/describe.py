@@ -1024,7 +1024,18 @@ def waiting_for_you(n: int) -> str:
 
 
 def try_count(task: str, n: int, of: int | None) -> str:
-    return f"Working on {task}, try {n}" + (f" of {of}" if of else "")
+    return f"{task}, try {n}" + (f" of {of}" if of else "")
+
+
+# An agent's dot (commit 23b): working is a call, a tool or a command running for it right now, and nothing else is.
+WORKING, IDLE = "Working", "Idle"
+
+
+def lint_problem(errors: int, fixing: bool, nobodys: bool = False) -> str:
+    """The card's line about lint: ★ only when there's an error."""
+    if not errors:
+        return ""
+    return f"Fixing {plural(errors, 'lint error')}" if fixing else plural(errors, "lint error") + (" no agent owns" if nobodys else "")
 
 
 # The orchestrator's event turns (commit 19b).

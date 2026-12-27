@@ -58,12 +58,12 @@ Three import-order errors reached a project's `main` although every task was cle
 
 | Where the error is | Where it shows |
 |---|---|
-| A file a role `owns`, or a note in `concepts/` or `components/` that role wrote last | That agent's card, with **Fix** while it's idle and no plan runs |
+| A file a role `owns`, or a note in `concepts/` or `components/` that role wrote last | That agent's window, with **Fix** while it's idle and no plan runs; its card says how many there are (commit 23b) |
 | Decisions, plans, roles, goals, shared notes, and anything else only Mohamed changes | One `lint` item in Decisions, each error with its suggested fix. No button: he fixes it in Obsidian. It's there exactly while an error is |
-| Anything else | The orchestrator's card |
+| Anything else | The orchestrator's window, and its card |
 
 The look runs in the background after something is written. It never builds a project's environment, so code is looked at once a plan was approved there. A file with uncommitted changes is left out.
 
 ★ **Nothing starts by itself.** `/fix <agent>` runs on his click, or on the card the orchestrator's `act fix` puts up. `terminal/fixes.py` is the coding loop with a narrower rule: 2 tries, $0.05, its own copy (`fix-<agent>`), at most 20 errors, whole files at a time. It writes only the files with the errors, and with no click only the notes it was given (`Session.notes`). Done means: those errors are gone and none was added or silenced; nothing else changed; every test is still there and still passes; and no test checks less (`fixes.weakened` counts each test's checks and skips).
-- Code comes back as a merge item, and Merge tests it with main first, as for a plan. While it waits, Fix isn't offered again: the card links to the item. A note is fixed in place, with Undo in the agent's window.
+- Code comes back as a merge item, and Merge tests it with main first, as for a plan. While it waits, Fix isn't offered again: the agent's window links to the item. A note is fixed in place, with Undo in the agent's window.
 - An unfinished fix keeps its copy, and `/plans` names it. One that was stopped goes on when Fix is pressed again; `/goal resume` never takes it.

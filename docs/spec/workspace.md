@@ -45,7 +45,6 @@ Part of the build contract ([CLAUDE.md](../../CLAUDE.md)). A section named here 
   - ★ **A way is worked out when a line appears, and a shape when an arrow's resting place changes: never on every frame.** The work is cut into small steps, about 4 ms of them a frame, and a test allows 8.
 - ★ **The orchestrator is 1.4 times the size of the others** (commit 22f): ring, arrows, its label's anchor and the circle lines avoid. `seats.js` draws all agents as big as fits, so ten on a low stage are smaller than three.
 - ★ **Pointing at an agent, or focusing it, quiets the rest** (commit 22f): the other agents, their lines and their files fade over about 0.3 seconds. That agent, its lines and files, and whoever it's talking to stay bright.
-- **A card's lint line** is what "Fix" below says: the errors that are that agent's to fix.
 - ★ **An agent that isn't working says why** (commit 22a): "Waiting for you: empty list", the task it waits for, or that its plan is stopped. "Nothing to do right now" is said only when nothing holds it up.
 - ★ **Two names never overlap** (commit 22d, `static/names.js`). They're placed in order: active, chosen, folders, everything else (files' names show only while choosing), and none beneath the page's own panels. One that doesn't fit waits until its file is pointed at or focused; while choosing, the bar says how many don't fit. ★ What shows on hover (a whole name, why it's in the set, an agent's label) sits on its own background, above everything, wrapped and kept on the stage.
 - **The label font** is Michroma (SIL OFL), vendored with its license.
@@ -60,6 +59,16 @@ Part of the build contract ([CLAUDE.md](../../CLAUDE.md)). A section named here 
 - **Files join through their folders.** Two kinds of line are drawn at rest: a file to its folder, and one faint line between two folders when any file in one links to any file in the other. ★ The links themselves are unchanged, in the index and in `/api/graph`; this is only how they're drawn. Lines for reading, writing and asking still go straight to the file.
 - ★ **Pointing at a file, or focusing it, lights exactly what the index links it to**: file, folder, folder, file, with the names at both ends. For a folder, all that's in it. A name with no room beneath its file sits above or beside it.
 - From the keyboard the files and folders are one stop: left and right go along, down goes into a folder, up goes back to it.
+
+## The agents' cards (commit 23b)
+
+- **A card** (`static/agentcard.js`) is one button that opens the agent's window: its name, what it's doing, a line when there's something to say (what waits for Mohamed, the task and try, a problem), and a dot.
+- ★ **The dot** is `--on` while a call, a tool or a command is running for that agent right now, and `--off` otherwise, waiting for an answer included; the card's text says what it waits for. It blinks slowly, not at all with reduced motion, and says "Working" or "Idle" on hover and to a screen reader. ★ With no connection there's no dot, because the page doesn't know. It follows `working`, as the count at the top does.
+- ★ **Lint is on a card only when there's an error**: "1 lint error", or "Fixing 1 lint error" while that agent's Fix runs. That a check couldn't run, the errors themselves, Fix and Check now are in the agent's window.
+- ★ **Three rows at most** (`static/panel.js`, `shape`): of one, two and three rows, the one whose cards come nearest to 2.9 times as wide as high, with none under 72 px while fewer rows would do.
+- **The handle** on the panel's top edge takes the mouse, touch and the up and down arrows; a double click gives back the usual 200 px. The height he chose is remembered in the browser. ★ The graph keeps at least 340 px: a small window shrinks the panel, and a bigger one gives his height back.
+- ★ **A card keeps its element** through every update, also when another agent joins or leaves, so hover and focus stay where they are.
+- ★ **Pointing at a card, or focusing it, does what pointing at the agent does**: its nametag shows on the graph and the others go quiet.
 
 ## The Plans page (commit 20a)
 

@@ -8,7 +8,7 @@ import { controls } from "./session.js";
 import { titleWithBadge } from "./runs.js";
 import { createQuestions } from "./questions.js";
 import { initDrawer } from "./drawer.js";
-import { createAgentCard } from "./agentcard.js";
+import { createCards, createLint } from "./agentcard.js";
 import { createChooser } from "./choose.js";
 import { createFeed } from "./feed.js";
 import { createGraph, symbol } from "./graph.js";
@@ -19,6 +19,7 @@ import { createUploads, postFile } from "./uploads.js";
 import { createDecisions, createPlaces } from "./decisions.js";
 import { createPlans } from "./plans.js";
 import { planPath, route } from "./route.js";
+import { createPanel } from "./panel.js";
 import { initSplit } from "./split.js";
 import { createCheckup } from "./checkup.js";
 import { createCount } from "./phrases.js";
@@ -49,7 +50,7 @@ let adding = null; // the agent being added: {id, said}
 const cards = new Map(); // unanswered action cards, by id
 const asked = new Map(); // an action's id -> the item it was for, so what the server says about it goes on that card
 let acts = 0;
-const fixing = new Map(); // a Fix's action id -> its agent, so what came of it goes on that card
+const fixing = new Map(); // a Fix's action id -> its agent, so what came of it shows by its errors
 function act(name, args, item) {
   if (!can().live) return null;
   const id = `w${acts += 1}-${Date.now()}`;
@@ -257,7 +258,18 @@ $("project").addEventListener("click", (e) => {
 document.addEventListener("click", closeMenu);
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeMenu(); });
 
-const agentCards = new Map();
+const agentCards = createCards(document, $("cards"), { open: (slug) => openWindow(slug), point: (slug, on) => graph.call(slug, on) });
+const panel = createPanel({ doc: document, win: globalThis, work: $("work"), cards: $("cards"), handle: $("sash") });
+new ResizeObserver(() => panel.fit()).observe($("work"));
+const connected = () => role !== null && !ended;
+const lint = createLint(document, { fix: (slug) => can().actions && act("fix", { agent: slug }),
+  check: (slug) => fixing.set(act("check_lint", {}), slug),
+  openItem: (id) => {
+    openWindow(ORCHESTRATOR);
+    decisions.open(id);
+  } });
+$("lint").append(lint.box);
+const showLint = () => lint.update(log.agent(), agents.find((a) => a.slug === log.agent())?.lint); // the window's agent's
 let agentsTimer = null;
 let lastAgents = null;
 
@@ -275,27 +287,14 @@ function onAgents(m) { // at most a few times a second: an agent between two ste
 }
 
 function showAgents(m) {
-  const was = agents.map((a) => a.slug).join();
   agents = m.agents;
   count.set(m.count, m.count_said);
   count.working(busy || talk || agents.some((a) => a.working));
   $("behind").textContent = m.behind;
   $("behind").hidden = !m.behind;
-  if (was !== agents.map((a) => a.slug).join()) {
-    agentCards.clear();
-    $("cards").replaceChildren(...agents.map((a) => {
-      const card = createAgentCard(document, { open: () => openWindow(a.slug), fix: () => can().actions && act("fix", { agent: a.slug }),
-        check: () => fixing.set(act("check_lint", {}), a.slug),
-        openItem: (id) => {
-          openWindow(ORCHESTRATOR);
-          decisions.open(id);
-        } });
-      card.setEnabled(can().actions);
-      agentCards.set(a.slug, card);
-      return card.box;
-    }));
-  }
-  for (const a of agents) agentCards.get(a.slug).update(a);
+  agentCards.set(agents);
+  panel.fit();
+  showLint();
   waits = m;
   $("setup").textContent = m.setup;
   $("setup").hidden = !m.setup;
@@ -450,6 +449,7 @@ async function openWindow(slug, part = "") {
   const loading = log.open(slug, part);
   $("from").open = false;
   showFrom();
+  showLint();
   showDecisions();
   setEnabled();
   decisions.openFirst();
@@ -501,7 +501,8 @@ function setEnabled() {
     }
   }
   questions.setEnabled(c.live);
-  for (const a of agentCards.values()) a.setEnabled(c.actions);
+  agentCards.setKnown(connected());
+  lint.setEnabled(c.actions);
   plans.setEnabled(c);
   checkup.setEnabled(c);
   planCheckup.setEnabled(c);
@@ -670,14 +671,14 @@ const handlers = {
   error: (m) => {
     if (adding) adding.said.textContent = m.message;
     adding = null;
-    for (const c of agentCards.values()) c.free(); // nothing it asked for was started
+    lint.free(); // nothing it asked for was started
     aside(m.message);
   },
   action_done: (m) => {
     if (adding && adding.id === m.id) adding.said.textContent = textOf(m.html);
     else if (chooser.done(m, textOf(m.html)) || checkup.done(m, textOf(m.html)) || planCheckup.done(m, textOf(m.html))) return;
     else if (fixing.has(m.id)) {
-      agentCards.get(fixing.get(m.id))?.say(m.ok ? "" : textOf(m.html));
+      lint.say(fixing.get(m.id), m.ok ? "" : textOf(m.html));
       fixing.delete(m.id);
     } else if (m.id === "checked") {
       if (m.ok) openNote.again();

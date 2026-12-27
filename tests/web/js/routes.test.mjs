@@ -99,6 +99,20 @@ test("★ hovering an agent quiets the rest, but never who it's talking to", () 
   assert.deepEqual([off(), lines().every((o) => o > 0.98)], [[], true]);
 });
 
+test("★ pointing at an agent's card does on the graph what pointing at the agent does", () => {
+  const { svg, graph, run, off } = page();
+  const tag = () => all(svg, (e) => e.className.startsWith("callout"))[0]?.textContent || "";
+  graph.call("backend", true);
+  assert.ok(tag().toLowerCase().includes("backend"), "no nametag");
+  assert.deepEqual(off(), ["orchestrator", "docs"]);
+  graph.call("tests", false); // another card's
+  assert.ok(tag());
+  graph.call("nobody", true);
+  graph.call("backend", false);
+  run(0.1);
+  assert.deepEqual([tag(), off()], ["", []]);
+});
+
 test("★ an arrow points the way its line sets off, not straight at the target", () => {
   const { agent, graph } = page("docs"); // the orchestrator is in between
   const at = graph.seated().agents;

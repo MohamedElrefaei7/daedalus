@@ -12,8 +12,8 @@ import pytest
 
 JS = Path(__file__).parent / "js"
 # Every case must run: a file that stops loading early would otherwise pass. A new file needs a row here.
-JS_CASES = {"agentcard": 4, "ask": 4, "boot": 4, "cards": 6, "careful": 5, "checkup": 3, "choose": 7, "drawer": 3, "feed": 5, "frontend": 6, "decisions": 6, "items": 8, "plans": 8, "questions": 2, "route": 1, "runs": 2,
-            "split": 2, "phrases": 3, "rings": 3, "routes": 6, "seats": 6, "targets": 2, "turn": 11, "uploads": 3, "windows": 8, "wires": 4}
+JS_CASES = {"agentcard": 8, "ask": 4, "boot": 4, "cards": 6, "careful": 5, "checkup": 3, "choose": 7, "drawer": 3, "feed": 5, "frontend": 6, "decisions": 6, "items": 8, "plans": 8, "questions": 2, "route": 1, "runs": 2,
+            "split": 2, "phrases": 3, "rings": 3, "routes": 7, "seats": 6, "panel": 4, "targets": 2, "turn": 11, "uploads": 3, "windows": 8, "wires": 4}
 
 
 def test_every_js_file_has_a_case_count() -> None:

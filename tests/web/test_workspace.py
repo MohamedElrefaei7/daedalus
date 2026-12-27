@@ -118,6 +118,27 @@ def test_who_is_here_and_what_each_is_doing(gworld) -> None:
     assert now["agents"][3]["about"].endswith("talk to it in the Claude app"), "the orchestrator can't message Claude"
 
 
+def test_the_dot_is_for_what_runs_now_and_lint_is_said_only_when_theres_an_error(gworld) -> None:
+    """Breaks 23b/2 and 3 targets."""
+    def card(**kw) -> dict:
+        return workspace.agents(gworld.session, **kw)["agents"][1]
+
+    assert (card()["dot"], card()["state"], card()["tone"]) == ("Idle", "", "dim")
+    who, doing = did("backend", "read_code", "file", "src/a.py")
+    with who, doing:
+        assert (card()["working"], card()["dot"]) == (True, "Working")
+        assert card(questions=("backend",))["dot"] == "Idle", "it's waiting for an answer"
+    assert (card()["working"], card()["dot"]) == (False, "Idle"), "its last call ended"
+
+    err = errors.Err(None, errors.Found("src/a.py", 1, "F401", "unused"))
+    assert card(lint=errors.Sorted("alpha"))["state"] == card(lint=errors.Sorted("alpha", problem="It couldn't run"))["state"] == "", \
+        "lint with no error"
+    found = errors.Sorted("alpha", agents={"backend": [err]})
+    assert (card(lint=found)["state"], card(lint=found)["tone"]) == ("1 lint error", "warn")
+    assert card(lint=found, fixing="backend")["state"] == "Fixing 1 lint error"
+    assert card(lint=found, questions=("backend",))["state"] == "Waiting for you", "that comes first"
+
+
 def new_role(w, slug: str, text=lambda t: t) -> None:
     note = (w.alpha / "agents/backend.md").read_text().replace("name: Backend", f"name: {slug.title()}")
     write_raw(w.alpha, f"agents/{slug}.md", text(note))
@@ -133,7 +154,7 @@ def test_a_new_agent_shows_without_a_restart_and_a_wrong_one_says_why(gworld, fa
         assert "docs" in [a["slug"] for a in srv.agents_now()["agents"]], "it needs a restart"
         m = agents_when(ws, lambda m: len(m["agents"]) == 4)
         docs = next(a for a in m["agents"] if a["slug"] == "docs")
-        assert (docs["name"], docs["state"], m["count"]) == ("Docs", "Idle", "0 of 4 agents")
+        assert (docs["name"], docs["state"], m["count"]) == ("Docs", "", "0 of 4 agents")
         new_role(gworld, "docs", lambda t: t.replace('owns: ["src/**"]', "owns: []"))
         m = agents_when(ws, lambda m: "fixing" in m["agents"][2]["state"])
         assert m["agents"][2]["doing"] == "owns is empty: list the files it may write, e.g. src/**"
@@ -220,7 +241,7 @@ def test_the_try_count_comes_from_the_plan(proj) -> None:
     with planruns.claim("alpha", run.id):
         planruns.set_run(run.id, "running")
         planruns.set_task(run.id, "t1", status="running", iterations=1)
-        assert workspace.agents(proj.session)["agents"][1]["state"] == "Working on t1, try 2 of 4"
+        assert workspace.agents(proj.session)["agents"][1]["state"] == "t1, try 2 of 4"
 
 
 def test_the_cards_come_over_the_socket_with_lint_and_the_meter_in_pieces(gworld, fake) -> None:
