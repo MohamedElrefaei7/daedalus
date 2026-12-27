@@ -1135,7 +1135,7 @@ Mohamed asked Claude Code to do Part E itself on scratch2, and said beforehand w
 - **Found by looking at the page:** a line could bulge off the bottom of the stage, which none of the spec's limits would have caught. It's kept on the stage now, and measured.
 - **Known:** the test's own schedule stays under 30° of turn between two points (28° at most), but in 20 more five-minute runs with other seeds, three went over: 31°, 32° and 42°, all with the same seed. An agent with five actions at once, close to a neighbour, had pushed the arrow about 70° aside, with no room for a gentler turn. None of the 20 had a line through an agent.
 
-### 2026-12-26 — Commit 22 live check, in progress (Mohamed, and Claude Code read-only)
+### 2026-12-26 — Commit 22 live check (Mohamed, and Claude Code read-only)
 
 Mohamed started it on scratch2 and asked Claude Code to run it. Claude Code pressed nothing, opened no second tab, and read the records. Today's spend when it looked: $0.0042.
 
@@ -1145,6 +1145,27 @@ Mohamed started it on scratch2 and asked Claude Code to run it. Claude Code pres
 - **Resume isn't blocked** on the plan's page while the cap leaves no room, though it would stop again at once. The Decisions item gets this right: no button.
 - **Step 7:** the checkup of scratch2 is all ✓ (68 tests collected). The real project isn't in `vaults.toml` yet.
 - **Not done:** 4 and 5 (they need tasks that can start), 6, 8, and what's Mohamed's to judge in 1 and 2.
+- **Step 3, finished on 22g.** Resume went on from the kept tests: t2 done in one try ($0.0023), 70 tests pass, merged as 816c08d. `stats()` raises `ValueError` itself, and `main` reports it. The merge item does say the decision was followed, with the lines it judged by.
+- **Finding: six other decisions come before it there**, each "Can't tell if it was followed" (`subtract`, `div`, `mod`, `power`, the CLI's shape). The change never touched them. "Can't tell" is put first so it isn't missed, and with every decision about the file listed, that buries the one that matters. Same cause as the nine on the plan's page: for 23.
+- **Step 4 is set up.** Claude wrote `mod-cli-subcommand-v1` and `floordiv-cli-subcommand-v1`; both edit `mathx.py` and `test_docstrings.py`. Claude's own note says to run floordiv after mod is merged, which would avoid the conflict this step is for, so both have to run before either is merged.
+- **Step 4 passed.** Both plans ran, one try a task. With mod merged (84da194), floordiv said it conflicted in `mathx.py` and `test_docstrings.py`, Merge was gone, and Bring up to date was offered. The Tests agent settled it in one go, in about ten seconds. Both commands are there, the only change to `main`'s side is what floordiv adds, no conflict markers are left, and the whole suite passed with `main` merged in (86). Merged as 0631cf0.
+- **Step 5 passed.** `sqrt-cli-subcommand-v1` left negative numbers open. The Tests agent asked, with three whole answers and no choice of its own. Mohamed answered at 21:10:40, and the agent went on about two seconds later, with nothing else pressed. The answer is an accepted decision, word for word; the test, the code and the merge item ("followed") all match it. Two tasks, one try each, $0.0058, 92 tests pass.
+- **The merge item is now ten "can't tell" lines before the three that matter.** It grows by one or two with each plan that touches `mathx.py`.
+- **Finding: the orchestrator's words outlive a merge and an update.** After both, floordiv's page still says "Mohamed has two merges waiting, mod-cli-subcommand-v1 first", and its merge item "merge mod first". Neither is marked as old: `planpage` only compares the brief with the latest try. The facts beside them are right.
+- **Finding: `ruff check src` can't work in an agent's sandbox.** It exits 2 (it can't write its cache), and with `--no-cache` it exits 1: "E902 Operation not permitted, .git:1:1", since `.git` is off limits. Naming one file with `--no-cache` works. All three code tasks today lost one or two calls to this. The `lint` tool and the loop's own check aren't affected.
+- **Finding (step 8): "Add an agent" asks for nothing but a name.** It commits an empty note and opens it in Obsidian, where four things have to be right before the agent does any work. A lint item says so, but the page doesn't say what to write or offer a form.
+- **Finding (step 8): renaming the note in Obsidian to `Docs` stops the agent**, since a role's file name must be lower case. On a Mac git doesn't show the rename (`core.ignorecase`), so it still tracks `docs.md`.
+- **Finding (step 8): lint passes an `owns` that can't match.** `README.md, docs/**` typed as one entry in Obsidian's property box is one pattern, and matches no file. Lint also says nothing about an empty `can_run`, though such an agent can't be given a check to run.
+- **Step 8, the six-agent plan** (`spread-command-six-agents-v2`, limit 6). Backend, Cli, Docs and Stats started within half a second of each other and worked together for about nine seconds; under three minutes from the first task to the last check-in, $0.0233. The command does what was decided. Whether the graph can be followed is Mohamed's to say.
+- **Step 6: an agent did fix its own lint error.** Tests' first try had three (I001); it was told, and its second try passed.
+- **Finding: that fix is undone by the rest of the plan.** ruff sorts `scratch2.parsing` as somebody else's package until the file exists, so the lint check made Tests take out a blank line that ruff wants back once Backend and Stats have written the code. The finished branch has three lint errors, and nothing reports them: each task is only linted on the files it changed. Every red test of a new module will do this.
+- **Finding: a lesson was drafted from it with a guessed cause** ("unsorted" imports, an "isort rule"), and offered as a shared practice.
+- **The plan is merged** as 802a1f5 (105 tests). `main` is clean and every copy is gone.
+- **Finding: a shared lesson can be accepted before anyone could read it.** Two were accepted into `lessons/`. The second ("Red test that passes at base proves nothing", drafted from Reviewer's foreseen check-in) appeared at 22:11:30.87, right after the first was accepted at 30.73, and was accepted at 32.56. The one-second pause of 22b doesn't stop that. Both draw the wrong conclusion, and Daedalus has no way to take a lesson back.
+- **Both lessons are gone again.** Mohamed asked for it; Claude Code removed the two files from the shared vault by hand in git (943bd4f, 2026-12-27), since Daedalus can't.
+- **Closed by Mohamed on 2026-12-27.** Not reported, so not known: 2, the file drop and the ten minutes without the terminal in 6, the real project in 7, and how the graph looked in 8.
+- **Two web tests failed once in a full run that day**, with only this file changed: `test_a_real_run_and_its_check_in_reach_the_workspace` and `test_merging_on_the_page_settles_the_item_and_leaves_no_copies`. Alone they passed three times, and the next full run passed (2,123). The error wasn't kept; a time limit on a busy Mac is a guess.
+- **Finding: a task expected to pass at once still costs a try.** Reviewer's test passed on try 1 and was called "proves nothing"; it took a second try to say so and reach the check-in the plan had foreseen.
 
 ### 2026-12-26 — Commit 22g: what the live check stopped on
 
@@ -1343,8 +1364,8 @@ Mohamed started it on scratch2 and asked Claude Code to run it. Claude Code pres
 
 The overhaul (commit 17.0; direction in CLAUDE.md, "Where Daedalus is going"), in this order:
 
-1. **22: a fix-up commit** is in (22.0 to 22g). What's left is the live check (Part H of its prompt), stopped at step 3 until `daedalus ui` runs 22g.
-2. **23:** a real project, start to finish.
+1. **22: a fix-up commit** is in (22.0 to 22g). Mohamed closed its live check on 2026-12-27: steps 3, 4 and 5 passed. No result was recorded for how the page looks (2), the file drop and ten minutes without the terminal (6), the checkup of the real project (7), or whether the six-agent graph can be followed (8), so none of those counts as checked. 7 comes up first thing in 23.
+2. **23:** a real project, start to finish. The findings of 22's live check, in its Log entry, come first or with it.
 3. **Later:** running plans in projects that aren't Python. A frontend agent, which needs JavaScript support in the sandbox and in the "done" checks. Also a better graph layout. (Agents that move were prototyped for commit 22 and turned down: Mohamed didn't like how it looked.)
 
 ### Carried over
