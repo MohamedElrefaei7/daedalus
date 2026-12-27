@@ -113,6 +113,7 @@ Every file is in [layout.md](docs/spec/layout.md).
 ```sh
 uv sync --extra dev                 # once
 uv run pytest                       # the default suite, on every core (-n0 for one process); runs the JS tests if Node is installed
+uv run pytest --quick               # while you work: without the slow tests. Never enough for a commit
 uv run pytest -m sandbox            # the live sandbox tests, on purpose; they fail, never skip
 uv run daedalus [project]           # the REPL
 uv run daedalus ui [project]        # the browser

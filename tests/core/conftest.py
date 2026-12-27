@@ -306,7 +306,15 @@ def spawn(target, args_list: list[tuple], results_timeout: float = 120.0) -> lis
 def write_raw(vault: Path, rel: str, text: str) -> Path:
     path = vault / rel
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8")
+    if path.is_symlink():
+        path.write_text(text, encoding="utf-8")
+        return path
+    # ★ Whole or not at all: a server that's watching must never see a note that's still empty.
+    fd, tmp = tempfile.mkstemp(prefix=".write-", dir=vault.parent)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(text)
+    os.chmod(tmp, path.stat().st_mode & 0o7777 if path.exists() else 0o644)
+    os.replace(tmp, path)
     return path
 
 
