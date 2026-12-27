@@ -403,7 +403,7 @@ def _f_merge(a: dict[str, Any], app: "App") -> list[str]:
             out.append(describe.fit_unknown(unknown))
         elif closing.main_moved(app.session, mine):
             out.append(describe.MERGE_AGAIN)
-        out += describe.decision_facts(followed.of_plan(app.session, mine))[0]
+        out += describe.decision_facts(followed.of_plan(app.session, mine))
     if not w["ahead"]:
         raise ActRefused(f"{w['branch']} has nothing to merge: it's no commits ahead of your checkout")
     return out
@@ -800,7 +800,7 @@ NEVER_CONTROLS = ("answering a check-in", "the acceptance tick", "typing a branc
 
 
 # ★ Commands with no act on purpose (commit 18b): roles are Mohamed's, so DeepSeek can't even prepare a card for one.
-MOHAMEDS = ("/agent", "/owns", "/correct", "/claude", "/undo", "/checked")
+MOHAMEDS = ("/agent", "/owns", "/correct", "/claude", "/undo", "/checked", "/takeback")
 
 
 def uncovered(registry: dict | None = None) -> list[str]:

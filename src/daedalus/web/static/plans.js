@@ -1,6 +1,7 @@
 // The Plans page (commit 20a): every plan as a sheet with its status, and one plan on its own page. It shows what the
 // server sends, and builds no sentence. ★ Everything here is text (textContent). A link only opens a view, and "Waiting
 // for you" is the very component the orchestrator's window uses.
+import { carefulButton, steady } from "./careful.js";
 import { arrange, button, el } from "./dom.js";
 import { mark } from "./ask.js";
 import { planPath } from "./route.js";
@@ -174,7 +175,7 @@ export function createPlans({ doc, box, api, act, stop, go, openNote, openPlan, 
   const said = el(doc, "p", "acted"); // how the last one went
   const allow = () => { for (const [node, ok, always] of controls) node.disabled = (working !== null && !always) || !ok(); };
   const press = (label, cls, ok, name, args) => {
-    const b = button(doc, label, cls, () => {
+    const b = carefulButton(doc, label, cls, () => {
       if (b.disabled) return;
       working = name;
       said.className = "acted dim";
@@ -318,6 +319,7 @@ export function createPlans({ doc, box, api, act, stop, go, openNote, openPlan, 
     settle(d);
     waitingTitle.textContent = d.words.waiting;
     answeredTitle.textContent = d.words.answered;
+    const stay = steady(page);
     const nodes = SECTIONS.map(([key, what, make]) => {
       if (!what) return own[key];
       const sig = JSON.stringify(what(d));
@@ -332,6 +334,7 @@ export function createPlans({ doc, box, api, act, stop, go, openNote, openPlan, 
     arrange(page, nodes, own.waiting);
     own.answered.hidden = !d.without_you.length;
     mine.setAnswered(d.without_you);
+    stay();
   }
 
   function failed(text) {

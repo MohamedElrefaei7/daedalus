@@ -464,6 +464,22 @@ def code_commits(repo: Path, old: str, new: str) -> int:
                     f":(exclude,icase){VAULT}").strip())
 
 
+def merge_base(repo: Path, a: str, b: str) -> str:
+    return _out(repo, "merge-base", a, b).strip()
+
+
+def code_changed_at(repo: Path) -> int | None:
+    """When main's code last changed, in seconds. ★ Only code, as in ``code_commits``: each step of main itself, so a merge counts
+    from when it was merged and not from when its work was written."""
+    return _code_changed_at(str(repo), checkout_head(repo))
+
+
+@lru_cache(maxsize=64)
+def _code_changed_at(repo: str, head: str) -> int | None:
+    out = _out(repo, "log", "-1", "--first-parent", "--format=%ct", head, "--", ".", f":(exclude,icase){VAULT}").strip()
+    return int(out) if out else None
+
+
 def unmerged(repo: Path, rec: Record) -> tuple[int, int]:
     """What a copy holds that your checkout's HEAD doesn't: ``(commits, uncommitted files)``."""
     return (_ahead(repo, rec.branch) if _branch_exists(repo, rec.branch) else 0,

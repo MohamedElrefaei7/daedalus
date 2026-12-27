@@ -258,7 +258,7 @@ def tokens(session: Session, used: tuple[tuple[str, int, int], ...]) -> list[dic
     """Today's tokens by the agent whose call it was, most first: its name, its colour's number (0: from before the ledger
     said who), and its input and output. ★ Every row of ``used`` is here, so they add up to the meter's totals."""
     # Looked up again at most every 2 seconds: while a reply streams, this is asked for at every token.
-    who = (session.active, tuple(a for a, *_ in used))
+    who = (str(session.active_vault), tuple(a for a, *_ in used))
     at, was, names, slots = _named.get("last", (0.0, None, {}, {}))
     if was != who or time.monotonic() - at > 2:
         names = {r.slug: r.name for r in roles.load(session)}
@@ -321,11 +321,11 @@ def _claudes(session: Session) -> dict[str, Any]:
             + [{"text": describe.read_group_sentence(g), "ref": g["target"] if g["kind"] == "note" else ""} for g in groups]}
 
 
-_folder_seen: dict[tuple[str, str], tuple[float, list[str]]] = {}  # the cards are made twice a second
+_folder_seen: dict[tuple[str, str, str], tuple[float, list[str]]] = {}  # the cards are made twice a second
 
 
 def _in_folder(session: Session, folder: str) -> list[str]:
-    key = (session.active, folder)
+    key = (session.active, str(session.active_repo), folder)
     at, found = _folder_seen.get(key, (0.0, []))
     if not at or time.monotonic() - at > 30:
         found = context.dir_files(session, folder)[0]

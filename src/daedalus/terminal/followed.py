@@ -18,7 +18,7 @@ import re
 import subprocess
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any, Callable, Iterable
+from typing import Any, Callable
 
 from daedalus.app import describe
 from daedalus.core import links, messages, notes, planruns, plans, worktree
@@ -90,30 +90,16 @@ def _accepted(session: Session) -> dict[str, tuple[dict[str, Any], str, str]]:
     return out
 
 
-def _plan_files(session: Session, stem: str) -> set[str]:
-    """What an earlier plan said it would change."""
-    try:
-        fm = plans._fm_of((session.active_vault / "plans" / f"{stem}.md").read_text("utf-8"))
-    except (OSError, ValueError):
-        return set()
-    return {str(f) for t in fm.get("tasks") or [] if isinstance(t, dict) for f in t.get("files") or []}
-
-
-def _overlap(a: Iterable[str], b: Iterable[str]) -> bool:
-    b = list(b)
-    return any(x.casefold() == y.casefold() or x.casefold().startswith(y.casefold().rstrip("/") + "/")
-               or y.casefold().startswith(x.casefold().rstrip("/") + "/") for x in a for y in b)
-
-
 def applying(session: Session, view: plans.PlanView, run: PlanRun | None = None, task: str | None = None,
              fm: dict[str, Any] | None = None, accepted: dict[str, tuple[dict[str, Any], str, str]] | None = None) -> list[Applies]:
     """★ What a plan's task has to follow, from the records alone:
 
     * the plan's own decisions, and the accepted ones it links;
     * decisions Mohamed made for this plan or an earlier version of it;
-    * decisions made for an earlier plan about a file this task changes, or that link one of those files (``code``);
     * his answers while it ran, and the answers this task itself got.
 
+    ★ Only what the plan was given (commit 23.0). A decision that merely mentions a file it touches isn't here: with those, ten
+    nobody could judge stood above the three that mattered.
     ``task`` None: any of the plan's tasks. ``fm``: the plan note's frontmatter."""
     accepted = _accepted(session) if accepted is None else accepted
     out: dict[str, Applies] = {}
@@ -134,14 +120,10 @@ def applying(session: Session, view: plans.PlanView, run: PlanRun | None = None,
                 out[f"{name}#{n}"] = Applies(f"{name}#{n}", describe.one_line(d.choice, 400), d.choice, f"decisions/{name}")
         else:
             out[name or f"plan#{n}"] = Applies(name or f"plan#{n}", describe.one_line(d.choice, 400), d.choice[:MAX_TEXT])
-    files = [f for t in view.tasks if task in (None, t.id) for f in t.files]
     mine = {f"{view.slug}-v{n}".casefold() for n in range(1, view.version + 1)}
     linked = _targets(fm or {}, "related")
     for name, (dfm, _title, _decided) in accepted.items():
-        to = _targets(dfm, "related")
-        code = [str(c) for c in dfm.get("code") or [] if isinstance(c, str)]
-        if name in linked or to & mine or _overlap(files, code) or any(
-                _overlap(files, _plan_files(session, t)) for t in to - mine if re.search(r"-v\d+$", t)):
+        if name in linked or _targets(dfm, "related") & mine:
             add(name)
     for m in messages.of_plan(session.active, run.id, 1_000) if run is not None else ():
         if m.status != messages.ANSWERED or m.corrected:
@@ -253,8 +235,9 @@ def broken(result: dict[str, Any] | None) -> list[dict[str, Any]]:
 # What a plan's records say --------------------------------------------------------------------------------------------------
 
 def of_plan(session: Session, run: PlanRun) -> dict[str, Any]:
-    """Every decision the plan's finished tasks were checked against: ``rows`` (each with its tasks, the worst verdict first),
-    ``left``, the ones nobody checked, with ``why``, and ``later``, the notes of those a task still to be done has to follow.
+    """Every decision the plan's finished tasks were checked against: ``rows`` (each with its tasks: not followed, followed, can't
+    tell), ``left``, the ones nobody checked, with ``why``, and ``later``, the notes of those a task still to be done has to follow.
+    ★ Only those the plan was given, whatever else an older check looked at (commit 23.0).
 
     ★ Tests that expect what was decided don't show that the code does it (commit 22g): what a task that only writes tests was
     judged counts only where no other task was. ★ And nothing is "followed" while a task it applies to isn't done."""
@@ -276,6 +259,7 @@ def of_plan(session: Session, run: PlanRun) -> dict[str, Any]:
         return n + 2 if n and tid in only_tests else n
 
     ranks: dict[str, int] = {}
+    accepted = _accepted(session)
     for t in tasks:
         if t.status != "done" or t.run_id is None:
             continue  # nothing was built for it
@@ -285,6 +269,9 @@ def of_plan(session: Session, run: PlanRun) -> dict[str, Any]:
             got = None
         if got is None:
             got = {"rows": [], "left": [asdict(a) for a in _before(session, run, t.task_id)], "problem": describe.JUDGE_BEFORE}
+        if view is not None:
+            given = {a.key for a in applying(session, view, run, t.task_id, fm, accepted)}
+            got = {**got, "rows": [r for r in got["rows"] if r["key"] in given], "left": [a for a in got["left"] if a["key"] in given]}
         for r in got["rows"]:
             n = rank(r, t.task_id)
             if r["key"] not in best or n < ranks[r["key"]]:
@@ -299,14 +286,14 @@ def of_plan(session: Session, run: PlanRun) -> dict[str, Any]:
     later: dict[str, str] = {}
     to_do = [t.task_id for t in tasks if t.status not in ("done", "satisfied_at_base")]
     if to_do and view is not None and (best or left):
-        accepted, waits = _accepted(session), []
+        waits = []
         for tid in to_do:
             for a in applying(session, view, run, tid, fm, accepted):
                 if ranks.get(a.key) != 0:
                     left[a.key], later[a.key] = a.text, a.ref
                     waits.append(tid)
         why += [describe.judge_not_done(list(dict.fromkeys(waits)))] if waits else []
-    rows = sorted((r for k, r in best.items() if k not in left), key=lambda r: {NOT_FOLLOWED: 0, CANT_TELL: 1, FOLLOWED: 2}[r["verdict"]])
+    rows = sorted((r for k, r in best.items() if k not in left), key=lambda r: {NOT_FOLLOWED: 0, FOLLOWED: 1, CANT_TELL: 2}[r["verdict"]])
     return {"rows": rows, "left": list(left.values()), "why": "; ".join(dict.fromkeys(why)) if left else "", "later": sorted(filter(None, later.values()))}
 
 

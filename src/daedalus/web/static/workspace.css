@@ -195,7 +195,7 @@ dialog:not(.duo) #decisions, dialog:not(.duo) #grip, dialog:not(.duo) .pane h2, 
 
 #stack { flex: 1; overflow: auto; overflow-anchor: none; padding: 0 24px 24px; position: relative; }
 .stack.room, #stack.room { padding-block: 100vh; } /* somewhere to scroll to, so the next card's buttons aren't under the pointer */
-.held .it-body .btn { opacity: 0.5; }
+.held .it-body .btn, button.fresh { opacity: 0.5; }
 .none { margin: 0; font-size: 16px; }
 .it { margin-bottom: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
 .it-head { display: block; width: 100%; padding: 16px 18px; border-radius: 12px; font-size: 17px; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }

@@ -47,7 +47,7 @@ from daedalus.sandbox.config import load_config, max_agents
 from daedalus.sandbox.errors import SandboxError
 from daedalus.sandbox.exec import stop_asked
 
-from . import checkup, followed, ledger, linting
+from . import checkup, followed, lastlint, ledger, linting
 from . import loop as goal_loop
 from . import schedule, suite
 
@@ -342,6 +342,13 @@ class PlanRunner:
             unfinished = [t for t in planruns.tasks(run.id) if not t.finished]
             if unfinished:
                 return self._ended_unfinished(run, jobs, before)
+            try:
+                lastlint.finish(self, run, tasks)  # ★ before the suite, which has to pass on what's really merged
+            except (SetupNeeded, SandboxError, PolicyError) as e:
+                planruns.set_lint(run.id, 0, [], str(e))
+            except BaseException:
+                planruns.set_run(run.id, "stopped", reason="interrupted", text=describe.LAST_LINT_STOPPED, ended=True)
+                raise
             # ★ A5: the plan is done only if the whole suite passes on its branch, after the last task.
             try:
                 failure = self.final_suite(run)
@@ -714,20 +721,21 @@ class PlanRunner:
         already passes (stop); 1 or 2 (failures, or a collection or import error) is genuinely red; 4 or 5 (no
         such file or test, nothing collected) is absent, which is allowed only if this task or an earlier one
         lists the file in files (recorded as created_by_task); anything else stops."""
-        refs = red_test_refs(list(f.get("red_test") or []))
+        refs, passes = red_test_refs(plans.must_fail(f)), red_test_refs([ref for ref, _ in plans.may_pass(f)])
         red: dict[str, Any] = {"status": None, "exit_code": None, "refs": [ref for _, ref in refs],
-                               "files": sorted({file for file, _ in refs}
+                               "may_pass": [ref for _, ref in passes],
+                               "files": sorted({file for file, _ in (*refs, *passes)}
                                | ({x for x in goal.files or () if roles.is_test_file(x)} if goal.red else set()))}
         missing = [p for p in goal.protected if not os.path.lexists(wt / p.rstrip("/"))]
         if missing:
             return (f"protected {', '.join(missing)} doesn't exist on {run.branch}, and a protected path must "
                     "already be there when the task starts"), red
-        if not refs:
+        if not refs and not passes:
             return ("red_test names no test file (path/test_x.py or path/test_x.py::test_name), so the red test "
                     "can't be run before the task starts"), red
         creators = {posixpath.normpath(x).casefold() for x in f.get("files") or [] if isinstance(x, str)} | set(earlier)
         created = lambda file: posixpath.normpath(file).casefold() in creators  # noqa: E731
-        absent = [file for file, _ in refs if not (wt / file).is_file()]
+        absent = [file for file, _ in (*refs, *passes) if not (wt / file).is_file()]
         stray = [file for file in absent if not created(file)]
         if stray:
             return (f"the red test's {', '.join(stray)} doesn't exist on {run.branch}, and neither this task nor one "
@@ -739,6 +747,9 @@ class PlanRunner:
             goals.authorize_check(goal, config, venv)  # rule 7 with the venv pin, which commit 11 couldn't check
         except (GoalError, SandboxError) as e:
             raise SetupNeeded(str(e)) from None
+        if not refs:  # the plan says every one of them passes from the start: there's nothing to see fail
+            red.update(status="expected_to_pass")
+            return None, red
         present = [ref for file, ref in refs if file not in absent]
         if not present:
             red.update(status="created_by_task")
@@ -780,6 +791,8 @@ class PlanRunner:
         if not red:
             return None  # not a plan task, or a run from before commit 12b
         wt, base = Path(state["wt_path"]), state["base"]
+        if (expected := self._expected(state)) is not None and (not expected.held or not red["refs"]):
+            return expected
         files = list(red["files"])
         if red["status"] != "created_by_task" and not (  # one the task made is always checked, whatever git says of it
                 _git(wt, "diff", "--name-only", "--no-renames", base, "--", *files).strip()
@@ -803,6 +816,18 @@ class PlanRunner:
                                                         f"({where}: exit 0), so it proves nothing")
         return goals.Guard("counterfactual", False, f"your red test didn't fail against the code before your change, "
                                                     f"it didn't run ({where}: exit {exit_code})")
+
+    def _expected(self, state: dict) -> goals.Guard | None:
+        """★ The tests the plan says pass from the start (commit 23.0): never said to have failed first, and they have to pass now."""
+        passes = (state.get("red") or {}).get("may_pass")
+        if not passes:
+            return None
+        argv = ["pytest", "-q", *passes]
+        result = self.loop.runner(self.loop.run_session(state), argv, Path(state["wt_path"]))
+        held = goals.classify_run(result.exit_code, result.stdout_tail, result.stderr_tail) == "pass"
+        return goals.Guard("expected_pass", held, f"{', '.join(passes)} passes, and wasn't shown failing first: the plan says it passes from "
+                           "the start" if held else f"the plan says {', '.join(passes)} passes from the start, and it doesn't pass now "
+                                                    f"(`{' '.join(argv)}` exited {result.exit_code})")
 
     def _net_changes(self, wt: Path, base: str) -> list[str]:
         """Files that differ from ``base`` now (committed, uncommitted, or new): edited-and-restored ones don't."""
@@ -870,7 +895,8 @@ class PlanRunner:
         extra = [p for p in self._net_changes(wt, base)
                  if p.casefold() not in mine and posixpath.basename(p) != "conftest.py"]
         suite = self.loop.collect_suite(s, wt)
-        return [fails,
+        expected = self._expected(state) if not missing else None
+        return [fails, *([expected] if expected is not None else []),
                 goals.Guard("red_only_tests", not extra, "only the task's test files changed" if not extra else
                             f"the task also changed {', '.join(extra)}, and a red task changes only its test files"),
                 goals.suite_guard(baseline, None if suite["suite_error"] else tuple(suite["suite_node_ids"]),
@@ -1025,7 +1051,7 @@ def task_summary(session: Session, t: PlanTask, limits: dict[str, Any] | None = 
         "protected_changed": None if last is None else last.get("protected_changed"),
         "verdict": None if last is None else last.get("verdict"),
         "whole_suite": guard("suite"),
-        "counterfactual": guard("counterfactual"),
+        "counterfactual": guard("counterfactual") or guard("expected_pass"),
     }
     if state["iterations"]:
         it = state["iterations"][-1]

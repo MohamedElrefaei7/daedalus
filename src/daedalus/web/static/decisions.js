@@ -2,8 +2,9 @@
 // orchestrator's window and the plans page show the same component.
 // ★ A card arriving, changing or moving never closes, moves or clears the open one. ★ Everything here is text.
 import { mark } from "./ask.js";
+import { steady } from "./careful.js";
 import { arrange, el } from "./dom.js";
-import { createAnswered, createItems } from "./items.js";
+import { createAnswered, createItems, createKept } from "./items.js";
 
 export const HOLD_MS = 1000;
 const EDGE = 12;
@@ -148,16 +149,20 @@ export function createStack({ doc, box, empty, scroller = box, mover = scroller,
 export function createDecisions({ doc, box, empty, scroller, mover, act, confirm, openNote, openPlan, elsewhere = () => {} }) {
   const items = createItems(doc, act, confirm, openPlan, (id) => stack.open(id) || elsewhere(id)); // elsewhere: an item this place doesn't show
   const answered = createAnswered(doc, { act, openNote });
+  const kept = createKept(doc, { act, openNote });
   const stack = createStack({ doc, box, empty, scroller, mover });
   return {
-    set({ first = [], items: waits, without_you: without }) {
-      stack.set([...first, ...items.update(waits), ...(without ? answered.update(without) : [])]);
+    set({ first = [], items: waits, without_you: without, kept: his }) {
+      const settle = steady(box); // ★ a button this moves takes no press for a second
+      stack.set([...first, ...items.update(waits), ...(without ? answered.update(without) : []), ...(his ? kept.update(his) : [])]);
+      settle();
     },
     setAnswered: (list) => answered.update(list), // on their own, outside the stack
     answered: answered.body,
     setEnabled(on) {
       items.setEnabled(on);
       answered.setEnabled(on);
+      kept.setEnabled(on);
     },
     wait: items.wait,
     done: items.done,
@@ -178,10 +183,10 @@ export function createPlaces(send) {
       send(name, args, item);
     },
     // `asks`: prompts open now, each in one place only: the plan's page while he's on it (`onPage`), else the window.
-    set({ first, asks = [], items, without_you }, onPage = false) {
+    set({ first, asks = [], items, without_you, kept = null }, onPage = false) {
       for (const { view, plan } of places) {
         const ref = plan();
-        view.set(ref === null ? { first: onPage ? first : [...asks, ...first], items, without_you }
+        view.set(ref === null ? { first: onPage ? first : [...asks, ...first], items, without_you, kept }
           : { first: onPage && ref ? asks : [], items: items.filter((i) => ref && i.plan === ref) });
       }
     },

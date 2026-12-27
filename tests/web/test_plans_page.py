@@ -3,6 +3,10 @@ opens a view and does nothing else."""
 
 from __future__ import annotations
 
+import os
+import subprocess
+import time
+
 import pytest
 from core_conftest import git, vault_digest, write_raw
 from parallel import ByTask, writes
@@ -14,7 +18,7 @@ from test_several import BEARER, several
 from test_waiting_list import a_run
 from web_helpers import client, make_server, spy_registry, tab
 
-from daedalus.app import describe, planpage
+from daedalus.app import describe, planpage, waiting
 from daedalus.core import items, planruns, queue, tools
 from daedalus.core.apply import reject
 from daedalus.terminal import planrun
@@ -64,7 +68,60 @@ def test_a_brief_from_before_the_latest_try_says_so(two, one_failed) -> None:  #
         con.execute("UPDATE briefs SET updated_at = '2026-01-02T03:04:05.000Z'")
     old = planpage.detail(plain(two), "mathx-v1")["stands"]
     assert old["stale"] and "before the latest try" in old["note"], "an old summary doesn't say it's old"
+    assert old["text"].startswith("1 of 2 tasks done."), "the old summary is still what's read"
     assert "before the latest try" in the_card(two)["stands_note"], "nor does its card"
+
+
+def test_a_summary_from_before_main_moved_is_old_everywhere(two) -> None:  # noqa: F811
+    """Break 23.0/5 target: the plan's page and card, the window's summary and the merge item's own."""
+    plan(two)
+    srv, _fake = several(two, {"t1": turn(*writes(a="A = 2")), "t2": turn(*writes(b="B = 0"))})
+    srv.app.run_plan("mathx")
+    run = planruns.latest("alpha")
+    (item,) = [i for i in waiting.listed(srv.app.session) if i["kind"] == "merge"]
+    items.set_brief(run.id, "Ready for you.")
+    items.summarize("alpha", item["id"], "Merge it.")
+
+    def shown() -> tuple[str, str, str]:
+        (i,) = [i for i in waiting.listed(srv.app.session) if i["kind"] == "merge"]
+        return planpage.detail(srv.app.session, "mathx-v1")["stands"]["text"], waiting.brief(srv.app.session), i["summary"]
+
+    assert shown() == ("Ready for you.", "Ready for you.", "Merge it.")
+    commit_later(two, "vault/logs/x.md", "a note\n")
+    assert shown() == ("Ready for you.", "Ready for you.", "Merge it."), "a note isn't code"
+    commit_later(two, "src/other.py", "X = 1\n")
+    said, window, mine = shown()
+    assert said.startswith("2 of 2 tasks done") and window == mine == "", "a summary from before main moved is shown as if it held"
+    (item,) = [i for i in waiting.listed(srv.app.session) if i["kind"] == "merge"]
+    assert "before main's code changed" in item["summary_note"] and "before main's code changed" in the_card(two)["stands_note"]
+
+
+def commit_later(w, rel: str, text: str) -> None:
+    """A commit on main in a minute's time: git keeps whole seconds."""
+    p = w.alpha_repo / rel
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(text)
+    at = f"{int(time.time()) + 60} +0000"
+    subprocess.run(["git", "-C", str(w.alpha_repo), "add", rel], check=True)
+    subprocess.run(["git", "-C", str(w.alpha_repo), "commit", "-qm", "later", "--", rel], check=True,
+                   env={**os.environ, "GIT_COMMITTER_DATE": at, "GIT_AUTHOR_DATE": at})
+
+
+def test_a_merged_plans_summary_is_old_until_its_written_again(two) -> None:  # noqa: F811
+    """Break 23.0/5 target. The orchestrator is told, so it writes a new one."""
+    plan(two)
+    srv, _fake = several(two, {"t1": turn(*writes(a="A = 2")), "t2": turn(*writes(b="B = 0"))})
+    srv.app.run_plan("mathx")
+    run = planruns.latest("alpha")
+    items.set_brief(run.id, "Waiting for your merge.")
+    told = []
+    srv.app.orchestrator.wake = lambda text, plan_run, *_a: told.append((text, plan_run))
+    srv.app.merge_worktree("alpha", run.wt_slug)
+    stands = planpage.detail(srv.app.session, "mathx-v1")["stands"]
+    assert "Waiting" not in stands["text"] and "before the plan was merged" in stands["note"]
+    assert [(p, "Write your summary" in t) for t, p in told] == [(run.id, True)], "nobody asked for a new one"
+    items.set_brief(run.id, "Merged.")
+    assert planpage.detail(srv.app.session, "mathx-v1")["stands"]["text"] == "Merged."
 
 
 def test_with_no_brief_it_says_what_the_records_hold_and_that_it_did(two, one_failed) -> None:  # noqa: F811

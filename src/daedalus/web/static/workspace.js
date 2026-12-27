@@ -388,7 +388,7 @@ function plansMoved() { // something in the records changed: at most a few times
 
 function showDecisions() { // everything that waits for him: the session's questions and cards, then the list
   places.set({ asks: questions.list(), first: [
-    ...[...cards].map(([id, v]) => ({ id: `c-${id}`, small: v.small, title: v.title, body: v.box }))], items: waits.items, without_you: waits.without_you }, planRef !== "" && !win.open);
+    ...[...cards].map(([id, v]) => ({ id: `c-${id}`, small: v.small, title: v.title, body: v.box }))], items: waits.items, without_you: waits.without_you, kept: waits.kept }, planRef !== "" && !win.open);
   const title = decisions.count() ? `Decisions (${decisions.count()})` : "Decisions";
   $("decisions-title").textContent = title;
   $("tab-decisions").textContent = title;

@@ -126,6 +126,11 @@ def task_sentence(t: dict[str, Any]) -> str:
     return f"{summary}. Done when: {done}"
 
 
+def not_shown_failing(ref: str, why: str) -> str:
+    """★ A test nobody saw fail proves less, so the plan and the merge both say so (commit 23.0)."""
+    return f"Not shown failing first: {ref}. The plan says it passes from the start: {one_line(why, 300)}"
+
+
 def task_facts(t: dict[str, Any]) -> list[str]:
     out = []
     if t.get("agent"):
@@ -137,6 +142,7 @@ def task_facts(t: dict[str, Any]) -> list[str]:
     red = list(t.get("red_test") or [])
     if red:
         out.append("Red test first: " + ", ".join(red) + ".")
+    out += [not_shown_failing(ref, why) for ref, why in t.get("may_pass") or []]
     if t.get("red_test_note"):
         out.append(f"About the red test: {one_line(t['red_test_note'], 300)}")
     limits = []
@@ -262,6 +268,8 @@ GUARDS: dict[str, tuple[str, str]] = {
               "Tests in the whole suite are gone, or no longer collect."),
     "lint": ("Lint finds nothing it added.", "It adds lint errors, or silences the linter."),
     "protected": ("Your protected files weren't touched.", "Your protected files were changed."),
+    "expected_pass": ("The tests the plan expects to pass from the start do. Nothing showed them failing first.",
+                      "A test the plan expects to pass from the start doesn't pass."),
     "counterfactual": ("The new test fails without the change.", "The new test doesn't fail without the change."),
     "red_test_exists": ("The red test exists.", "The red test doesn't exist."),
     "passes_at_base": ("The goal already held before any change.", "The goal didn't hold before any change."),
@@ -425,9 +433,43 @@ def merged_line(sha: str | None) -> str:
     return f"Merged into main as {str(sha or '')[:7]}"
 
 
-def brief_note(at: str, stale: bool) -> str:
-    """★ An old summary says it's old."""
-    return f"The orchestrator wrote this on {at}" + (", before the latest try finished" if stale else "")
+def brief_note(at: str, old: str = "") -> str:
+    """★ An old summary isn't shown (commit 23.0): this says why, beside what the records hold. ``old``: what happened since."""
+    if old:
+        return f"Made from the records. The orchestrator's summary is old: it's from {at}, before {old}."
+    return f"The orchestrator wrote this on {at}"
+
+
+OLD_TRY = "the latest try finished"
+OLD_MERGED = "the plan was merged"
+OLD_UPDATED = "the plan was brought up to date"
+OLD_MAIN = "main's code changed"
+
+
+def summary_old(why: str) -> str:
+    return f"The orchestrator's summary is old: it's from before {why}. These are the facts."
+
+
+# Lessons and practices he kept (commit 23.0)
+KEPT_NOTE = "Every agent gets it with each call."
+TAKE_BACK, OPEN_IT = "Take it back", "Open it"
+KEPT_SKIM, KEPT_NOW = "For you to skim", "You kept this"
+
+
+def kept_heading(n: int) -> str:
+    return f"Lessons and practices you kept ({n})"
+
+
+def taken_back(ref: str, sha: str) -> str:
+    return f"took back {ref} in commit {sha[:7]}: agents aren't given it from their next call on. The note stays, and says when"
+
+
+def event_merged(sha: str) -> str:
+    return f"Mohamed merged the plan into main ({sha[:7]}). Write your summary of it again: the old one is from before the merge"
+
+
+EVENT_UPDATED = ("The plan was brought up to date with main, and its branch has new code. Write your summary of it again, and the merge "
+                 "item's: the old ones are from before that")
 
 
 def task_state(status: str | None, reason: str | None) -> tuple[str, str]:
@@ -1069,11 +1111,13 @@ def short_facts(facts: list[str], whole: int = 0) -> tuple[list[str], str]:
     return out, f"Show all ({plural(hidden, 'more line')})" if hidden else ""
 
 
-def merge_facts(tasks: list[Any], suite: str | None, stat: str, notes: list[str], answered: int) -> list[str]:
+def merge_facts(tasks: list[Any], suite: str | None, stat: str, notes: list[str], answered: int,
+                may_pass: Iterable[tuple[str, str]] = ()) -> list[str]:
     """What a finished plan really holds, from the records alone."""
     done = sum(t.finished for t in tasks)
     each, _, total = stat.rpartition("\n")  # git's own last line adds the files up
     out = [f"{done} of {plural(len(tasks), 'task')} done", f"Tests: {suite}" if suite else SUITE_PASSED,
+           *(not_shown_failing(ref, why) for ref, why in may_pass),
            f"Files: {total.strip() or 'none changed'}", f"Notes agents wrote: {', '.join(notes) if notes else 'none'}",
            f"Answered without you: {answered or 'nothing'}"]
     for t in tasks:
@@ -1081,6 +1125,28 @@ def merge_facts(tasks: list[Any], suite: str | None, stat: str, notes: list[str]
         out.append(what + ("It was already true, so nothing was built for it" if t.status == "satisfied_at_base" else
                            f"Done in {plural(t.iterations, 'try', 'tries')}" if t.finished else f"Not finished ({t.status})"))
     return out + ([f"Each file:\n{each}"] if each else [])
+
+
+# Lint on the finished code (commit 23.0, terminal.lastlint)
+LAST_LINT = "Lint on everything the plan changed, now that it's finished …"
+LAST_LINT_STOPPED = "stopped during the lint of the finished code; every task is done"
+
+
+def last_lint_task(errors: list[str]) -> str:
+    return ("Every task of the plan is done, and on the finished code lint finds these errors in files you own. They weren't there while you "
+            "worked: another task's code brought them out. Fix them, and change nothing else:\n\n" + "\n".join(f"- {e}" for e in errors))
+
+
+def last_lint_facts(got: Any) -> list[str]:
+    """★ "Nothing" is said only when it was checked. ``got``: a planruns.Lint, or None."""
+    if got is None:
+        return []
+    if got.problem:
+        return [f"Lint couldn't check the finished code: {one_line(got.problem, 300)}"]
+    if got.left:
+        return [f"Lint still finds {plural(len(got.left), 'error')} the plan added:" + "".join(f"\n    {e}" for e in got.left)]
+    return ["Lint on the finished code: nothing the plan added" + (f", after {plural(got.found, 'error')} went back to be fixed"
+                                                                 if got.found else "")]
 
 
 # Whether what was decided was done (commit 22a, terminal.followed). ★ Always said to be the orchestrator's judgement.
@@ -1130,12 +1196,16 @@ def not_checked(n: int, why: str) -> str:
     return f"Not checked against {plural(n, 'decision')}" + (f": {why}" if why else "")
 
 
-def decision_facts(found: dict[str, Any]) -> tuple[list[str], list[str]]:
-    """★ (what can't be left out of sight: decisions that weren't followed, or that nothing says were; the ones that were)."""
-    first = [verdict_line(r) for r in found["rows"] if r["verdict"] != "followed"]
+def decision_facts(found: dict[str, Any]) -> list[str]:
+    """★ The decisions the plan was given: what wasn't followed first, then what was. The ones nobody could tell about are one line
+    with a count (commit 23.0): ten of them once stood above the three that mattered."""
+    said = [verdict_line(r) for want in ("not followed", "followed") for r in found["rows"] if r["verdict"] == want]
+    if n := sum(r["verdict"] not in ("not followed", "followed") for r in found["rows"]):
+        said.append(f"The orchestrator couldn't tell whether {plural(n, 'other decision' if said else 'decision')} "
+                    f"{'was' if n == 1 else 'were'} followed.")
     if found["left"]:
-        first.append(not_checked(len(found["left"]), found["why"]) + "".join(f"\n    {one_line(t, 200)}" for t in found["left"]))
-    return first, [verdict_line(r) for r in found["rows"] if r["verdict"] == "followed"]
+        said.append(not_checked(len(found["left"]), found["why"]) + "".join(f"\n    {one_line(t, 200)}" for t in found["left"]))
+    return said
 
 
 def judged(got: dict[str, Any]) -> list[str]:

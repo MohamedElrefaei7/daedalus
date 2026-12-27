@@ -171,6 +171,44 @@ def test_the_counterfactual_runs_against_the_code_before_the_change(proj, fake) 
     assert cf["held"] and "with only tests/test_new.py copied in" in cf["detail"]
 
 
+GUARDS = {"test": "tests/test_new.py::test_old", "expect": "pass", "reason": "it guards what's there"}
+
+
+def test_a_test_the_plan_expects_to_pass_costs_no_try(proj, fake) -> None:
+    """Commit 23.0. Nothing is said to have failed first, nothing runs against the code before, and the agent is told."""
+    make_plan(proj, task("t1", **{**NEW_TASK, "red_test": [GUARDS]}))
+    fake.responses += [*turn(real_test("def test_old():\n    assert True\n"), done="the test")]
+    runner = Runner(*[pytest_out(passed=1)] * 3, cf=counterfactual)
+    run = runner_for(proj, fake, UI(), runner).run("mathx")
+    t1 = planruns.task(run.id, "t1")
+    assert (t1.status, t1.iterations) == ("done", 1), t1.text
+    assert runner.cf_calls == [] and t1.baseline["red_test"] == "expected_to_pass"
+    held = {g["name"]: g for g in loop.load_state(t1.run_id)["iterations"][-1]["guards"]}
+    assert held["expected_pass"]["held"] and "wasn't shown failing first" in held["expected_pass"]["detail"] and "counterfactual" not in held
+    assert "A test that passes from the start, which the plan expects: tests/test_new.py::test_old (it guards" in str(fake.bodies()[0])
+
+
+def test_one_it_expects_to_pass_that_fails_isnt_done(proj, fake) -> None:
+    make_plan(proj, task("t1", **{**NEW_TASK, "red_test": ["tests/test_new.py::test_new", GUARDS]}))
+    fake.responses += [*turn(real_test(), IMPL)]
+
+    class Fails(Runner):
+        def __call__(self, session, argv, wt, **kw):
+            return pytest_out(failed=1) if argv[-1] == GUARDS["test"] else super().__call__(session, argv, wt, **kw)
+
+    run = runner_for(proj, fake, UI(), Fails(pytest_out(passed=1), pytest_out(passed=3), cf=counterfactual)).run("mathx")
+    t1 = planruns.task(run.id, "t1")
+    assert t1.status == "failed" and "doesn't pass now" in t1.text
+
+
+def test_the_default_is_still_that_it_has_to_fail_first(proj, fake) -> None:
+    """The same test, unmarked: its try is refused."""
+    make_plan(proj, task("t1", **NEW_TASK))
+    fake.responses += [*turn(real_test("def test_new():\n    assert True\n"))]
+    run = runner_for(proj, fake, UI(), Runner(*[pytest_out(passed=1)] * 3, cf=counterfactual)).run("mathx")
+    assert planruns.task(run.id, "t1").status == "failed" and "it proves nothing" in planruns.task(run.id, "t1").text
+
+
 def test_an_unchanged_red_test_that_was_red_needs_no_counterfactual(proj, fake) -> None:
     make_plan(proj, task("t1", files=["src/x.py"], red_test=["tests/test_x.py::test_x"]))
     fake.responses += [*turn(IMPL)]

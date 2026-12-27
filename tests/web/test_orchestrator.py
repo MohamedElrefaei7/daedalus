@@ -16,7 +16,7 @@ from test_loop import plain, proj, turn  # noqa: F401  (proj is a fixture)
 from test_parallel import plan, two  # noqa: F401  (two is a fixture)
 from test_planrun import statuses
 from test_several import BEARER, finish, run_it, several, waiting_items
-from web_helpers import client, tab, until
+from web_helpers import agents_when, client, tab, until
 
 from daedalus.app import acts, orchestrator, waiting
 from daedalus.core import items, messages, planruns, queue, roles
@@ -113,7 +113,7 @@ def test_every_answer_given_without_him_is_listed(two) -> None:  # noqa: F811
         seen: list[dict] = []
         finish(ws, seen)
         if not any(m["type"] == "agents" and "merge" in [i["kind"] for i in m["items"]] for m in seen):
-            until(ws, lambda m: m["type"] == "agents" and "merge" in [i["kind"] for i in m["items"]], timeout=10)
+            agents_when(ws, lambda m: "merge" in [i["kind"] for i in m["items"]], timeout=10)
     listed = waiting.without_you(srv.app.session)
     assert [r["question"] for r in listed] == ["Backend (t1) asks: Which database?"], "the answer isn't listed"
     assert any(m["type"] == "agents" and m["without_you"] == listed for m in seen), "and the page is told"
@@ -363,7 +363,7 @@ def test_a_correction_becomes_a_decision_and_reaches_the_agent(two) -> None:  # 
     with client(srv) as c, tab(c) as (ws, _):
         c.get("/api/graph", headers=BEARER)
         run_it(ws)
-        (row,) = until(ws, lambda m: m["type"] == "agents" and m["without_you"], timeout=30)["without_you"]
+        (row,) = agents_when(ws, lambda m: m["without_you"], timeout=30)["without_you"]
         ws.send_json({"v": 1, "type": "action", "id": "x", "name": "correct", "args": {"id": row["id"], "text": "Postgres"}})
         done = until(ws, lambda m: m["type"] == "action_done" and m["id"] == "x", timeout=20)
         assert done["ok"], done["html"]
@@ -419,7 +419,7 @@ def test_two_agents_questions_become_one_item_and_both_hear_his_answer(two) -> N
     with client(srv) as c, tab(c) as (ws, _):
         c.get("/api/graph", headers=BEARER)
         run_it(ws)
-        (item,) = until(ws, lambda m: m["type"] == "agents" and len(m["items"]) == 1
+        (item,) = agents_when(ws, lambda m: len(m["items"]) == 1
                         and sum(" asks: " in f for f in m["items"][0]["facts"]) == 2, timeout=30)["items"]
         assert item["summary"].startswith("What an empty list does") and item["options"] == ["Exit 1"]
         ws.send_json({"v": 1, "type": "action", "id": "x", "name": "answer", "args": {"id": item["id"], "text": "Exit 1"}})

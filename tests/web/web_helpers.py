@@ -21,6 +21,7 @@ PORT = 48765
 HOST = f"127.0.0.1:{PORT}"
 ORIGIN = f"http://{HOST}"
 TOKEN = "t" * 43
+MADE: list[Server] = []  # every server this test made: conftest closes each one, so none of its threads outlives the test
 SENT: list[dict] = []  # every message any test received from the server, for the protocol test
 
 
@@ -39,11 +40,13 @@ def make_server(w, fake, *, cfg: Config | None = None, clock: Callable[[], float
     if not state_file.exists():
         state_file.write_text(json.dumps({"active": "alpha", "pulled": ["beta"]}))
     session = load_session(w.registry_path, state_file)
-    return Server(lambda ui: App(session, cfg or Config(), fake.client(), ui, registry_path=w.registry_path,
+    srv = Server(lambda ui: App(session, cfg or Config(), fake.client(), ui, registry_path=w.registry_path,
                                  state_path=state_file),
                   token=TOKEN, port=PORT, idle_minutes=idle_minutes, clock=clock or time.monotonic,
                   user_css=user_css or (w.root / "no-ui.css"), auth_timeout=auth_timeout, registry=registry,
                   **{"upload_root": w.root / "uploads", **kw})
+    MADE.append(srv)
+    return srv
 
 
 @contextmanager
@@ -62,6 +65,8 @@ def recv(ws, timeout: float = 10.0) -> dict:
     msg = json.loads(message["text"])
     p.validate(msg, p.SERVER)  # ★ every event the server sends validates
     SENT.append(msg)
+    if msg["type"] == "agents":
+        ws.__dict__["_agents"] = msg
     if msg["type"] == "status" and msg["busy"]:
         ws.__dict__["_job_started"] = True  # a job is running: idle_after_job needn't wait for it to start
     return msg
@@ -76,6 +81,14 @@ def until(ws, kind: str | Callable[[dict], bool], timeout: float = 10.0, seen: l
             seen.append(m)
         if pred(m):
             return m
+
+
+def agents_when(ws, pred: Callable[[dict], bool], timeout: float = 30.0, seen: list | None = None) -> dict:
+    """The page's cards and list, once ``pred`` holds. ★ The server says a job is done and that the list changed in either order, so
+    what came before the last message this test read counts too: waiting for a second one waits for ever."""
+    if (last := ws.__dict__.get("_agents")) is not None and pred(last):
+        return last
+    return until(ws, lambda m: m["type"] == "agents" and pred(m), timeout, seen)
 
 
 @contextmanager

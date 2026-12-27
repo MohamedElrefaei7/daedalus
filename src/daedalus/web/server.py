@@ -895,7 +895,7 @@ class Server:
                         describe.BEHIND if activity.behind() is not None else "", shown["items"], shown["without_you"],
                         shown["brief"], sum(p.status == "pending" and plans._parse_rel(p.rel_path) is not None
                                             for p in queue.select(vault=self.app.session.active)),
-                        found["count_said"], self.setup_badge()).to_json()
+                        found["count_said"], self.setup_badge(), shown["kept"]).to_json()
 
     def setup_badge(self) -> str:
         try:
@@ -1323,8 +1323,8 @@ _ID = re.compile(r"^[0-9a-z]{4,40}$")
 _SET = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 ACTIONS = ("context_add", "context_rm", "context_use", "context_save", "context_clear", "context_pick",
            "context_undo", "context_delete", "approve", "reject", "run", "resume", "wt_merge", "discard", "agent_new", "answer", "correct",
-           "ask_claude", "undo", "promote", "checked", "fix", "check_lint", "answer_resume", "update", "checkup", "setup", "owns")
-BESIDE = ("answer", "correct", "ask_claude", "undo", "promote", "reject", "checked", "context_add", "context_rm", "context_use",
+           "ask_claude", "undo", "promote", "checked", "fix", "check_lint", "answer_resume", "update", "checkup", "setup", "owns", "takeback")
+BESIDE = ("answer", "correct", "ask_claude", "undo", "promote", "takeback", "reject", "checked", "context_add", "context_rm", "context_use",
           "context_save", "context_delete", "context_clear", "context_pick", "context_undo", "checkup")  # these run while a plan does: an agent may be waiting for one
 BESIDE_CARDS = ("answer_question",)
 LIVE_ACTIONS = ("run", "resume", "fix", "update")  # their output goes to the chat and the live view, as a typed /run's does
@@ -1519,6 +1519,11 @@ def action_line(server: Server, name: str, args: dict) -> tuple[str, tuple[str, 
         if not isinstance(args["id"], str) or not _ID.match(args["id"]):
             raise ActionRefused("id: what it's about")
         return f"/{'claude' if name == 'ask_claude' else name} {args['id']}", None
+    if name == "takeback":  # commit 23.0: a lesson or practice he kept
+        _keys(args, {"ref"})
+        if not isinstance(args["ref"], str) or not re.fullmatch(r"shared:(lessons|practices)/[^\0\r\n/]{1,200}", args["ref"]):
+            raise ActionRefused("ref: a lesson or practice you kept")
+        return f"/takeback {shlex.quote(args['ref'])}", None
     if name == "checked":  # commit 21: the note in the drawer, as he was shown it
         _keys(args, {"ref", "seen"})
         ref, seen = args["ref"], args["seen"]

@@ -68,6 +68,49 @@ def _yaml_value(value) -> str:
     raise TypeError(f"can't write {value!r} as a one-line YAML value")
 
 
+@dataclass(frozen=True)
+class Kept:
+    """A lesson or practice agents proposed and Mohamed accepted: agents get it."""
+
+    ref: str
+    title: str
+    folder: str
+
+
+def kept(session: Session) -> list[Kept]:
+    """Every accepted lesson, and every accepted practice that isn't his own writing. The newest first."""
+    root, out = session.registry.shared, []
+    for folder in ("lessons", "practices"):
+        for p in (root / folder).glob("*.md"):
+            raw, body = notes.split_frontmatter(p.read_text("utf-8", errors="replace"))
+            fm = notes.load_frontmatter(raw)[0] if raw is not None else {}
+            if fm.get("status") == "accepted" and (folder == "lessons" or fm.get("source") != "human"):
+                title = next((ln[2:].strip() for ln in body.splitlines() if ln.startswith("# ")), p.stem)
+                out.append((str(fm.get("created") or ""), Kept(f"{SHARED_NAME}:{folder}/{p.name}", title, folder)))
+    return [k for _, k in sorted(out, key=lambda x: (x[0], x[1].ref), reverse=True)]
+
+
+def take_back(session: Session, ref: str, today: str | None = None) -> tuple[str, str]:
+    """★ Mohamed's /takeback (commit 23.0): an accepted lesson or practice agents aren't given any more, from their next call on.
+    ``(its ref, the commit)``. Nothing is deleted: the note stays, superseded, and says when he took it back."""
+    match = tools.resolve_ref(session, ref)
+    folder = match.rel_path.split("/", 1)[0]
+    if match.vault != SHARED_NAME or folder not in ("lessons", "practices") or match.rel_path.count("/") != 1:
+        raise PromoteError(f"{match.vault}:{match.rel_path} isn't a shared lesson or practice, and only those are taken back")
+    target = authorize(vault_root(session.registry, SHARED_NAME) / match.rel_path, Op.USER_ACTION, session)
+    text = target.path.read_text(encoding="utf-8")
+    raw, _ = notes.split_frontmatter(text)
+    fm, error = notes.load_frontmatter(raw) if raw is not None else ({}, "it has no frontmatter")
+    if error or fm.get("status") != "accepted":
+        raise PromoteError(f"shared:{match.rel_path} isn't accepted, so agents aren't given it")
+    day = today or dt.date.today().isoformat()
+    new = set_frontmatter(text, {"status": "superseded"}).rstrip() + (
+        f"\n\n## Taken back\n\nMohamed took this back on {day}. Agents aren't given it any more.\n")
+    sha = apply_changes(repo_for(session.registry, SHARED_NAME), [Change(target.path, new, _sha(text))],
+                        summary=f"take back: {match.rel_path}")
+    return f"{SHARED_NAME}:{match.rel_path}", sha
+
+
 def set_frontmatter(text: str, updates: dict) -> str:
     """``text`` with each key in ``updates`` set, as a one-line value; every other line is kept byte for byte.
 

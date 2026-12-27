@@ -186,10 +186,15 @@ def measure(lo: goal_loop.Loop, state: dict[str, Any]) -> dict[str, Any]:
 def check(lo: goal_loop.Loop, state: dict[str, Any]) -> tuple[list[goals.Guard], bool, str]:
     """★ Done when the errors it was given are gone, only its own files changed, every test is still there and passes, and no
     test checks less. (That it added none, and silenced none, is the loop's own lint guard.) Last: why there's no exit code."""
-    s, wt, base = lo.run_session(state), Path(state["wt_path"]), state["base"]
-    files, notes = list(state["files"] or []), {g["path"] for g in state["given"] if g["vault"]}
-    left, problem = linting.run_linter(s, lo.runner, wt, [f for f in files if (wt / f).is_file()])
-    left = [f for f in left if f.error] + [f for f in linting.note_errors(s) if f.path in notes]
+    s, wt = lo.run_session(state), Path(state["wt_path"])
+    notes = {g["path"] for g in state["given"] if g["vault"]}
+    left, problem = linting.run_linter(s, lo.runner, wt, [f for f in state["files"] or [] if (wt / f).is_file()])
+    return judge(lo, state, [f for f in left if f.error] + [f for f in linting.note_errors(s) if f.path in notes], problem)
+
+
+def judge(lo: goal_loop.Loop, state: dict[str, Any], left: list[Any], problem: str | None) -> tuple[list[goals.Guard], bool, str]:
+    """The same, once it's known which of the errors are ``left``, or why nobody could tell (``problem``)."""
+    s, wt, base, files = lo.run_session(state), Path(state["wt_path"]), state["base"], list(state["files"] or [])
     guards = [goals.Guard("fixed", not left and problem is None, "the errors it was given are gone" if not left and not problem else
                           f"the linter couldn't run: {problem}" if problem else
                           f"{len(left)} of its errors {'is' if len(left) == 1 else 'are'} still there: "

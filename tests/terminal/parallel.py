@@ -96,7 +96,8 @@ class ByTask(FakeDeepSeek):
                 return _stream(reply_chunks('{"lessons": []}'))
             said = "\n".join(str(m["content"]) for m in body["messages"][1:])
             asker = re.match(r"([a-z-]+) asks you:", said)
-            tid = f"answer {asker.group(1)}" if asker else "update" if "bringing a finished plan up to date" in said else re.search(r"# Task (t\d+) of plan", said).group(1)
+            tid = f"answer {asker.group(1)}" if asker else "update" if "bringing a finished plan up to date" in said else \
+                "lint" if "on the finished code lint finds" in said else re.search(r"# Task (t\d+) of plan", said).group(1)
             self.asked.append((tid, said))
             if not self.scripts.get(tid):
                 raise AssertionError(f"{tid} made a call its script doesn't have")

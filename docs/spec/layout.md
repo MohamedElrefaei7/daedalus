@@ -13,8 +13,7 @@ daedalus/
 ├── docs/
 │   ├── spec/                 # commit 22e: this contract's detail, by topic; README.md there says where each section is
 │   └── design/
-│       ├── workspace-prototype.html   # the workspace's visual reference (sample data)
-│       └── ten-agents-prototype.html  # commit 22: ten agents and about 100 files: how lines and names behave
+│       └── workspace-prototype.html   # the workspace's visual reference: six and ten agents, plans and decisions (sample data)
 ├── config/
 │   └── vaults.example.toml   # shape of ~/.config/daedalus/vaults.toml
 ├── scripts/
@@ -56,7 +55,7 @@ daedalus/
 │   │   ├── protocol.py       # the WebSocket events (v1) as dataclasses, and their validator
 │   │   ├── cards.py          # commit 16a: the Actor that runs act, and the Desk of action cards only Mohamed's click completes
 │   │   ├── render.py         # server-side HTML: markdown-it-py with HTML off, links http/https/mailto only
-│   │   └── static/           # no build. The page: index.html, colors.css, workspace.css, workspace.js; the graph: graph.js, names.js, turn.js, wires.js, routes.js (how lines go round agents), slots.js, targets.js, choose.js; the top bar: rings.js, phrases.js; the windows: windows.js, feed.js, decisions.js, items.js, questions.js, runs.js, cards.js, split.js, agentcard.js, ask.js, uploads.js; plans.js, checkup.js, route.js, drawer.js, dom.js; boot.js, session.js, token.js; michroma.woff2
+│   │   └── static/           # no build. The page: index.html, colors.css, workspace.css, workspace.js; the graph: graph.js, names.js, turn.js, wires.js, routes.js (how lines go round agents), slots.js, targets.js, choose.js; the top bar: rings.js, phrases.js; the windows: windows.js, feed.js, decisions.js, items.js, questions.js, runs.js, cards.js, split.js, agentcard.js, ask.js, uploads.js; plans.js, checkup.js, route.js, drawer.js, dom.js, careful.js (no accept in a button's first second); boot.js, session.js, token.js; michroma.woff2
 │   ├── terminal/             # `daedalus`: the REPL (commit 5), now one front end over app/ (commit 14a)
 │   │   ├── repl.py           # Repl: the front-end interface with rich and prompt_toolkit; main() is the script
 │   │   ├── agent.py          # tool specs, the 12-round tool loop, reasoning_content kept in history
@@ -72,6 +71,7 @@ daedalus/
 │   │   ├── closing.py        # commit 20b: a plan's work in the end: merged (tested again if main moved), discarded, its copies cleaned up
 │   │   ├── linting.py        # commit 21a: what a try's changes add: the project's linter (sandboxed), suppressions, settings, its notes
 │   │   ├── followed.py       # commit 22a: whether a finished task did what was decided: what applied, the orchestrator's verdicts, the quoted lines checked
+│   │   ├── lastlint.py       # commit 23.0: every file a plan changed linted once more after its last task, on the final code
 │   │   ├── fixes.py          # commit 21a: Fix: an idle agent fixes the errors in its own files, on his click
 │   │   ├── uptodate.py       # commit 22c: Bring up to date: an agent settles a finished plan's conflicts with main, in a copy
 │   │   ├── suite.py          # commit 22e: the whole suite, once per version of the code; the only code that runs it
@@ -97,7 +97,7 @@ daedalus/
 │       ├── queue.py          # proposal queue (SQLite, WAL) + crash reconciliation
 │       ├── apply.py          # apply, apply_changes (several paths, one commit), reject, pending, diff
 │       ├── gate.py           # the design-decision gate: check_basis, find_precedent, propose_with_basis
-│       ├── accept.py         # ask_user's question, /answer (an agent's question too), /promote
+│       ├── accept.py         # ask_user's question, /answer (an agent's question too), /promote, /takeback
 │       ├── messages.py       # commit 19a: what agents ask and tell each other, one row each, in the queue
 │       ├── items.py          # commit 19b: what waits for Mohamed: one row each, no facts stored
 │       ├── freenotes.py      # commit 19c: the working notes agents write without a click, their mark, and Undo

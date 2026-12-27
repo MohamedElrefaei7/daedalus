@@ -565,7 +565,7 @@ def load_plan_task(session: Session, change_id: str, task_id: str) -> Goal:
     red = t["goal"] == "red"
     try:
         # A red task is judged by its red test alone: done_when passing would mean the opposite of done.
-        argv = ("pytest", "-q", *t["red_test"]) if red else tuple(shlex.split(str(t["done_when"])))
+        argv = ("pytest", "-q", *plans.must_fail(t)) if red else tuple(shlex.split(str(t["done_when"])))
         protected = normalize_protected(list(t.get("protected") or []))
     except (ValueError, KeyError, SessionError) as e:
         raise GoalError(f"{ref}: the task can't run: {e}") from None
@@ -579,12 +579,17 @@ def load_plan_task(session: Session, change_id: str, task_id: str) -> Goal:
 
 def task_text(slug: str, n: int, fm: dict, t: dict, body: str) -> str:
     """What the coding agent reads as its goal: the task, the plan's binding decisions, and its context."""
+    from . import plans
+
+    fails, passes = plans.must_fail(t), plans.may_pass(t)
+    tests = ("- Your job: write a test that fails because the behaviour is missing: " if t["goal"] == "red" else
+             "- Red test (fails before the change, passes after): ") + ", ".join(fails) if fails else ""
+    note = f" ({t['red_test_note']})" if t.get("red_test_note") else ""
     lines = [f"# Task {t['id']} of plan {slug} v{n}: {t['summary']}", "",
              f"Plan: [[plans/{slug}-v{n}]] (approved). Spec: {fm.get('spec')} (read it with read_note).", "",
              f"- Your files, the only ones you may change: {', '.join(t.get('files') or [])}",
-             ("- Your job: write a test that fails because the behaviour is missing: " if t["goal"] == "red" else
-              "- Red test (fails before the change, passes after): ") + ", ".join(t["red_test"])
-             + (f" ({t['red_test_note']})" if t.get("red_test_note") else ""),
+             *([tests + note] if tests else []),
+             *(f"- A test that passes from the start, which the plan expects: {ref} ({why})" for ref, why in passes),
              "- Done when: that test fails, and everything that passed before still passes" if t["goal"] == "red" else
              f"- Done when: `{t['done_when']}`",
              f"- At most {t['max_iterations']} iterations and ${float(t['budget_usd']):.2f}"]
@@ -601,7 +606,7 @@ def task_text(slug: str, n: int, fm: dict, t: dict, body: str) -> str:
                   "It counts only if it fails when it runs (an assertion, or an import of something that isn't there "
                   "yet), not if it's skipped or marked xfail. If it passes, the behaviour already exists, and Mohamed "
                   "is asked."]
-    else:
+    elif fails:
         lines += ["", "If you find this goal already holds at the commit the task started from (the red test passes "
                   "there with no change), call report_already_satisfied with your evidence instead of changing code. "
                   "Never fake a red test."]

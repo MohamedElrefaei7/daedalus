@@ -401,6 +401,17 @@ def name_plan(ctx: Context) -> Iterator[Finding]:
 
 # Roles ---------------------------------------------------------------------------------------------------
 
+def _given(ctx: Context, vault: str) -> dict[str, str]:
+    """Each agent an accepted plan gives a task that a command checks: the first such plan."""
+    out: dict[str, str] = {}
+    for d in ctx.docs:
+        if d.vault == vault and d.folder == "plans" and isinstance(d.fm, dict) and d.fm.get("status") == "accepted":
+            for t in d.fm.get("tasks") if isinstance(d.fm.get("tasks"), list) else []:
+                if isinstance(t, dict) and isinstance(t.get("agent"), str) and t.get("done_when"):
+                    out.setdefault(t["agent"], d.stem)
+    return out
+
+
 @check("role", "error")
 def role(ctx: Context) -> Iterator[Finding]:
     """What only an agent's note can get wrong, and a project with no orchestrator."""
@@ -409,6 +420,7 @@ def role(ctx: Context) -> Iterator[Finding]:
             continue
         allow = roles.allowed_programs(v.repo)
         mine = [d for d in ctx.docs if d.vault == v.name and d.folder == roles.FOLDER]
+        given = _given(ctx, v.name)
         for d in mine:
             if d.rel.count("/") > 1:
                 yield _f("role", d, d.rel, None, "an agent's note must be directly in agents/", "move it up a folder")
@@ -416,6 +428,9 @@ def role(ctx: Context) -> Iterator[Finding]:
                 for problem in roles.role_problems(d.stem, d.fm, d.body, allow):
                     yield _f("role", d, d.rel, None, problem, "change the note in Obsidian; the agent does no work "
                                                               "until it's right")
+                if d.stem in given and not d.fm.get("can_run"):
+                    yield _f("role", d, d.rel, None, f"can_run is empty, and {given[d.stem]} gives {d.stem} a task that's checked by "
+                                                     "running a command", "add the program to can_run, e.g. pytest")
         if not any(d.rel == f"{roles.FOLDER}/{roles.ORCHESTRATOR}.md" for d in mine):
             yield _f("role", v, f"{roles.FOLDER}/{roles.ORCHESTRATOR}.md", None, "the orchestrator has no note",
                      "copy it from the package's templates/project-vault/agents/")

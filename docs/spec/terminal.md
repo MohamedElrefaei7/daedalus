@@ -9,7 +9,7 @@ Part of the build contract ([CLAUDE.md](../../CLAUDE.md)). A section named here 
 - `/open <note>`, `/here`, `/add <file>` (also `/upload <file>`, commit 14a);
 - `/answer <question-id> <option-number | "free text">`, `/promote <inbox-note> [folder]`;
 - `/wt new <slug>`, `/wt list`, `/wt diff <slug>`, `/wt merge <slug>`, `/wt drop <slug> [--force]`, `/code <slug> [agent]`, `/code off`;
-- `/agent new <name>` (commit 18b); `/correct <id> <answer>` (commit 19b); `/claude <item>`, `/undo <id>` (commit 19c); `/checked <note>` (commit 21);
+- `/agent new <name>` (commit 18b); `/correct <id> <answer>` (commit 19b); `/claude <item>`, `/undo <id>` (commit 19c); `/checked <note>` (commit 21); `/takeback <note>` (commit 23.0);
 - `/checkup`, `/setup lock|commands`, `/owns <agent> <files>…` (commit 22e);
 - `/fix <agent>` (commit 21a); `/update <plan>` (commit 22c); `/goal <note> [agent]`, `/goal resume [guidance]`, `/goal list`, `/review lessons`;
 - `/context`, `/context add <entry>… [--with-code]`, `/context rm <entry>…`, `/context clear`, `/context save <name>`, `/context use <name>`, `/context delete <name>`, `/context list`, `/context log`, `/context adopt` (commit 13; below);
@@ -75,7 +75,7 @@ Then it prints the checkup (commit 22e) for the new project.
 1. the role preamble;
 2. the shared `AGENTS.md`;
 3. the active project's `AGENTS.md`;
-4. accepted shared practices (`status: accepted`), by path, at most 12,000 characters, packing whole practices and naming any left out;
+4. accepted shared practices (`status: accepted`), by path, at most 12,000 characters, packing whole practices and naming any left out. Then the lessons he kept, the newest first, whole, at most 6,000 characters (commit 23.0: until then a kept lesson reached no agent);
 5. each pulled project, sorted by name: only the "Decisions index" and "Where things live" sections of its `CONTEXT.md`, at most 6,000 characters each;
 6. the active project's `CONTEXT.md`, last, because it changes most: every section whole except Log, which keeps its 8 newest entries (by heading date when every entry is dated, else the last in the file) and a one-line note counting the older ones.
 

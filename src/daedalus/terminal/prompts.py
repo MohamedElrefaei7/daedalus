@@ -19,15 +19,17 @@ through the path policy.
 
 from __future__ import annotations
 
+import contextlib
 import re
 
-from daedalus.core import index, notes, playbook, roles
+from daedalus.core import accept, index, notes, playbook, roles
 from daedalus.core.policy import Op, authorize
 from daedalus.core.registry import SHARED_NAME
 from daedalus.core.session import Session
 
 SEPARATOR = "\n\n---\n\n"
 MAX_PRACTICES_CHARS = 12_000
+MAX_LESSONS_CHARS = 6_000  # the lessons he kept, after the practices
 MAX_PULLED_CHARS = 6_000
 PULLED_SECTIONS = ("Decisions index", "Where things live")
 LOG_ENTRIES = 8
@@ -235,6 +237,35 @@ def recent_log(text: str, vault: str, keep: int = LOG_ENTRIES) -> str:
     return head + note + kept + "".join(lines[end:])
 
 
+def given_stamp(session: Session) -> tuple[tuple[str, int, int], ...]:
+    """What the shared practices and lessons are now, without reading them: an agent's prompt is made again when it changes."""
+    out = []
+    for folder in ("lessons", "practices"):
+        for p in sorted((session.registry.shared / folder).glob("*.md")):
+            with contextlib.suppress(OSError):
+                st = p.stat()
+                out.append((f"{folder}/{p.name}", st.st_mtime_ns, st.st_size))
+    return tuple(out)
+
+
+def lessons_part(session: Session) -> str:
+    """★ The lessons Mohamed kept (commit 23.0; until then they were accepted and nobody got them): what broke before, and the fix.
+    The newest first, whole or not at all."""
+    out, left, used = [], [], 0
+    for k in accept.kept(session):
+        if k.folder != "lessons":
+            continue
+        note, _ = notes.read_note(session.registry.shared / k.ref.split(":", 1)[1], session, strict=False)
+        text = f"### {k.ref}\n\n{note.body.strip()}"
+        if used + len(text) > MAX_LESSONS_CHARS:
+            left.append(k.ref)
+            continue
+        out.append(text)
+        used += len(text)
+    more = f"\n\n[{len(left)} more lesson(s) aren't here; read them with read_note: {', '.join(left)}]" if left else ""
+    return "\n\n## Lessons from earlier work: what broke, and the fix\n\n" + "\n\n".join(out) + more if out or left else ""
+
+
 def practices_block(session: Session) -> str:
     root = session.registry.shared
     included: list[str] = []
@@ -261,7 +292,7 @@ def practices_block(session: Session) -> str:
     if left_out:
         body += (f"\n\n[truncated: the {MAX_PRACTICES_CHARS:,}-character cap for practices left out "
                  f"{len(left_out)} accepted practice(s); read them with read_note: {', '.join(left_out)}]")
-    return f"# Accepted shared practices\n\n{body}"
+    return f"# Accepted shared practices\n\n{body}{lessons_part(session)}"
 
 
 def pulled_block(session: Session, name: str) -> str:

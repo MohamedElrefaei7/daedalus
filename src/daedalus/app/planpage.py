@@ -130,14 +130,35 @@ def _old_format(session: Session, v: Version) -> bool:
 
 def _stands(session: Session, pv: plans.PlanView, run: PlanRun | None, status: str) -> dict[str, Any]:
     """Where it stands: the orchestrator's summary with when it was written, or one made here from the records, and
-    labelled so. ★ One written before the last finished try says so."""
-    tasks = [(t.id, row) for t, row in _tasks(pv, run)]
-    if run is not None and (found := items.brief_of(run.id)) is not None:
-        text, at = found
-        last = last_try_at(run)
-        return {"text": text, "note": describe.brief_note(when(at), last is not None and _time(at) < last),
-                "stale": last is not None and _time(at) < last, "made": False}
-    return {"text": describe.stands_from_records(status, tasks), "note": describe.STANDS_MADE, "stale": False, "made": True}
+    labelled so. ★ An old summary isn't shown: the records are, and the note says why."""
+    facts = describe.stands_from_records(status, [(t.id, row) for t, row in _tasks(pv, run)])
+    if run is None or (found := items.brief_of(run.id)) is None:
+        return {"text": facts, "note": describe.STANDS_MADE, "stale": False, "made": True}
+    text, at = found
+    old = outdated(session, run, at)
+    return {"text": facts if old else text, "note": describe.brief_note(when(at), old), "stale": bool(old), "made": bool(old)}
+
+
+def outdated(session: Session, run: PlanRun | None, at: str) -> str:
+    """★ What happened since a summary was written that makes it old (commit 23.0), or "": the plan's own merge, a "Bring up to
+    date" that landed, a finished try, or, while it isn't merged, a change to main's code. ``run`` None: only main."""
+    from daedalus.terminal import uptodate
+
+    written = _time(at)
+    if run is not None:
+        if run.closed and written < _time(run.updated_at):
+            return describe.OLD_MERGED
+        if any(s.get("landed") and written < _time(s["updated"]) for s in uptodate.states(run)):
+            return describe.OLD_UPDATED
+        if (last := last_try_at(run)) is not None and written < last:
+            return describe.OLD_TRY
+        if run.closed:
+            return ""
+    try:
+        moved = worktree.code_changed_at(session.active_repo)
+    except (worktree.WorktreeError, subprocess.SubprocessError, OSError):
+        return ""
+    return describe.OLD_MAIN if moved is not None and written < datetime.fromtimestamp(moved).astimezone() else ""
 
 
 def _time(at: str) -> datetime:
@@ -284,7 +305,7 @@ def _task(session: Session, t: plans.TaskView, row: planruns.PlanTask | None, ru
                                         cost, t.budget_usd, t.after),
             "note": describe.one_line(row.text, 600) if row is not None and row.text and row.stop_reason != "question" else "", "tries": shown,
             "plan": [describe.task_sentence({"summary": t.summary, "goal": t.goal, "done_when": t.done_when}),
-                     *describe.task_facts({"files": t.files, "red_test": t.red_test, "red_test_note": t.red_test_note,
+                     *describe.task_facts({"files": t.files, "red_test": t.red_test, "may_pass": t.may_pass, "red_test_note": t.red_test_note,
                                            "max_iterations": t.max_iterations, "budget_usd": t.budget_usd, "protected": t.protected})]}
 
 

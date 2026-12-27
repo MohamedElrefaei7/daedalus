@@ -31,6 +31,7 @@ Where each section went, in its old order:
 | The Plans page (commit 20a) | 2,593 | [workspace.md](workspace.md#the-plans-page-commit-20a) |
 | What Claude sees, and what each agent is working from (commit 21b) | 1,960 | [workspace.md](workspace.md#what-claude-sees-and-what-each-agent-is-working-from-commit-21b) |
 | Never say what isn't known (commit 22a) | 1,943 | [lint.md](lint.md#never-say-what-isnt-known-commit-22a) |
+| Lint once more after a plan's last task (commit 23.0) | 863 | [lint.md](lint.md#lint-once-more-after-a-plans-last-task-commit-230) |
 | Fix: errors nobody is working on (commit 21a) | 1,804 | [lint.md](lint.md#fix-errors-nobody-is-working-on-commit-21a) |
 | The Obsidian bridge: `/open`, `/here` | 3,381 | [terminal.md](terminal.md#the-obsidian-bridge-open-here) |
 | The design-decision gate | 6,370 | [decisions.md](decisions.md#the-design-decision-gate) |

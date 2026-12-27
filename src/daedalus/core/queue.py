@@ -28,6 +28,7 @@ from __future__ import annotations
 import os
 import secrets
 import sqlite3
+import threading
 import time
 from contextlib import closing
 from dataclasses import dataclass
@@ -43,7 +44,7 @@ from .errors import (  # re-exported: callers import these from daedalus.core.qu
 
 STATE_ROOT = Path("~/.local/state/daedalus").expanduser()
 MAX_CONTENT_BYTES = 256 * 1024
-SCHEMA_VERSION = 18
+SCHEMA_VERSION = 19
 
 KINDS = ("create", "edit")
 STATUSES = ("pending", "applying", "applied", "rejected", "stale", "failed", "superseded")
@@ -269,6 +270,16 @@ _CHECK_TABLES = (
 )
 # v17 (commit 22b): what a decision will be called, in the orchestrator's words.
 _ITEM_TITLES = ("ALTER TABLE items ADD COLUMN title TEXT",)
+# v19 (commit 23.0): what lint said of a plan's finished code.
+_LINT_TABLES = (
+    """CREATE TABLE plan_lints (
+        plan_run TEXT PRIMARY KEY REFERENCES plan_runs (id),
+        found    INTEGER NOT NULL,  -- errors the plan had added, before they went back to their agents
+        left     TEXT NOT NULL,     -- JSON: the ones still there
+        problem  TEXT,              -- why it couldn't be checked
+        at       TEXT NOT NULL
+    )""",
+)
 # v13 (commit 19): messages between agents.
 _MESSAGE_TABLES = (
     """CREATE TABLE items (
@@ -513,6 +524,9 @@ def _ensure_schema(con: sqlite3.Connection) -> None:
         if version < 17:  # a column added, nothing rebuilt
             for ddl in _ITEM_TITLES:
                 con.execute(ddl)
+        if version < 19:  # a table added, nothing rebuilt
+            for ddl in _LINT_TABLES:
+                con.execute(ddl)
         for ddl in _INDEXES:
             con.execute(ddl)
         bad = con.execute("PRAGMA foreign_key_check").fetchall()
@@ -554,9 +568,22 @@ def _encode(n: int, width: int) -> str:
     return "".join(reversed(out))
 
 
+_newest = (0, 0)  # the last id this process gave: its millisecond, and the rest
+_ids = threading.Lock()
+
+
 def new_id() -> str:
-    """14 characters: 9 encode the millisecond (sortable by time), 5 are random."""
-    return _encode(time.time_ns() // 1_000_000, 9) + _encode(secrets.randbits(25), 5)
+    """14 characters: 9 encode the millisecond (sortable by time), 5 are random. ★ Ids a process makes always sort in the order it
+    made them, two in one millisecond too: lists are put in order by id, and "since the last one he checked" is a comparison."""
+    global _newest
+    with _ids:
+        ms, rest = time.time_ns() // 1_000_000, secrets.randbits(25)
+        if (ms, rest) <= _newest or ms == _newest[0]:
+            ms, rest = _newest[0], _newest[1] + 1 + secrets.randbits(12)
+            if rest >> 25:
+                ms, rest = ms + 1, secrets.randbits(24)
+        _newest = (ms, rest)
+    return _encode(ms, 9) + _encode(rest, 5)
 
 
 def _now() -> str:

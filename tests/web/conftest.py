@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import importlib.util
 import sys
+import threading
 from pathlib import Path
 
 import keyring
@@ -65,6 +66,20 @@ def the_test_is_mohamed():
     thread, which inherits none of this, so core_conftest.state_root still catches one with no agent set."""
     with activity.mohamed():
         yield
+
+
+@pytest.fixture(autouse=True)
+def every_server_ends_with_its_test(state_root, monkeypatch):
+    """★ An orchestrator's turn that went on past its test wrote into the next one's records (commit 23.0)."""
+    from web_helpers import MADE
+
+    MADE.clear()
+    yield
+    for srv in MADE:
+        srv.shutdown_work()
+    MADE.clear()
+    left = [t.name for t in threading.enumerate() if t.name.startswith("daedalus-") and t.is_alive()]
+    assert not left, f"still running after the test: {left}"
 
 
 @pytest.fixture

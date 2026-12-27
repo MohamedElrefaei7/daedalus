@@ -181,7 +181,7 @@ def _version_texts(session: Session, slug: str, version: int) -> tuple[str, str]
 def _plan_dict(text: str, rel_path: str) -> dict[str, Any]:
     pv = plans.view(text, rel_path)
     return {"title": pv.title, "summary": pv.summary,
-            "tasks": [{"id": t.id, "summary": t.summary, "files": t.files, "red_test": t.red_test,
+            "tasks": [{"id": t.id, "summary": t.summary, "files": t.files, "red_test": t.red_test, "may_pass": t.may_pass,
                        "done_when": t.done_when, "max_iterations": t.max_iterations, "budget_usd": t.budget_usd,
                        "protected": t.protected, "agent": t.agent, "after": t.after, "goal": t.goal}
                       for t in pv.tasks],
@@ -235,7 +235,7 @@ def plan_detail(session: Session, plan_id: str) -> dict[str, Any]:
                        "consequences": d.consequences} for d in pv.decisions],
         "new": new, "question": approval_question(new, pv.slug, pv.version),
         "tasks": [{"id": t.id, "summary": t.summary, "files": list(t.files), "red_test": list(t.red_test),
-                   "red_test_note": t.red_test_note, "done_when": t.done_when,
+                   "may_pass": [list(x) for x in t.may_pass], "red_test_note": t.red_test_note, "done_when": t.done_when,
                    "max_iterations": t.max_iterations, "budget_usd": t.budget_usd, "protected": list(t.protected),
                    "agent": t.agent, "after": list(t.after), "goal": t.goal}
                   for t in pv.tasks],
@@ -257,7 +257,7 @@ def plan_detail(session: Session, plan_id: str) -> dict[str, Any]:
         "task_sentences": [{"id": t.id, "text": describe.task_sentence({"summary": t.summary, "goal": t.goal,
                                                                         "done_when": t.done_when}),
                             "facts": describe.task_facts({"agent": t.agent, "after": t.after, "files": t.files,
-                                                          "red_test": t.red_test,
+                                                          "red_test": t.red_test, "may_pass": t.may_pass,
                                                           "red_test_note": t.red_test_note,
                                                           "max_iterations": t.max_iterations,
                                                           "budget_usd": t.budget_usd, "protected": t.protected})}

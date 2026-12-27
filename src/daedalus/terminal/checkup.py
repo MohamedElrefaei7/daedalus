@@ -32,7 +32,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable
 
 from daedalus.app import describe
-from daedalus.core import goals, lifecycle, roles
+from daedalus.core import goals, lifecycle, plans, roles
 from daedalus.core.errors import CommitFailed, ProposalError
 from daedalus.core.policy import PolicyError
 from daedalus.core.session import Session
@@ -325,8 +325,7 @@ def _tests_now(session: Session, runner: Callable[..., Any]) -> Item:
 
 def red_files(tasks: Iterable[Any]) -> list[str]:
     """The test files a plan's tasks name as their red tests: one of these may fail to import until the plan is done."""
-    return [r.split("::", 1)[0].strip() for t in tasks if isinstance(t, dict) and isinstance(t.get("red_test"), list)
-            for r in t["red_test"] if isinstance(r, str)]
+    return [r.split("::", 1)[0].strip() for t in tasks if isinstance(t, dict) for r in plans.named_tests(t)]
 
 
 # The list -------------------------------------------------------------------------------------------------------------

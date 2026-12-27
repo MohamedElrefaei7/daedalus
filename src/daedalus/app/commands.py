@@ -55,6 +55,7 @@ HELP = """\
 /undo <id>             take back one note an agent wrote
 /checked <note>        mark a note an agent wrote or changed as checked by you
 /promote <note> [dir]  accept an inbox draft into the folder its type maps to (e.g. components/)
+/takeback <note>       take back a lesson or practice you kept: agents aren't given it from their next call on
 /wt new <slug>         a git worktree for the agent, on branch agent/<slug>, from your checkout's HEAD
 /wt list               worktrees: branch, commits ahead, uncommitted changes
 /wt diff <slug>        what agent/<slug> changes, against its merge base with HEAD
@@ -386,6 +387,15 @@ def checked(app: App, a: Args) -> None:
     if not 1 <= len(words) <= 2:
         raise ValueError("usage: /checked <note>")
     app.plain(f"{freenotes.check(app.session, *words)} is marked as checked by you, until an agent changes it")
+
+
+@command("/takeback")
+def takeback(app: App, a: Args) -> None:
+    """★ Mohamed's (commit 23.0): the other way round from keeping it."""
+    if len(a.words) != 1:
+        raise ValueError("usage: /takeback <a shared lesson or practice>")
+    ref, sha = accept.take_back(app.session, a.words[0])
+    app.plain(describe.taken_back(ref, sha))
 
 
 @command("/promote")
@@ -946,7 +956,10 @@ def show_plan(app: App, rec) -> None:
         if t.agent:
             say(f"    agent:      {t.agent} ({t.goal or '?'})" + (f", after {', '.join(t.after)}" if t.after else ""))
         say(f"    files:      {', '.join(t.files)}")
-        say(f"    red test:   {', '.join(t.red_test)}")
+        if t.red_test:
+            say(f"    red test:   {', '.join(t.red_test)}")
+        for ref, why in t.may_pass:
+            say(f"    {describe.not_shown_failing(ref, why)}")
         if t.red_test_note:
             say(f"    red note:   {t.red_test_note}")
         say(f"    done when:  {t.done_when}")

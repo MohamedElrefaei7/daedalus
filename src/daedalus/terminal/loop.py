@@ -896,7 +896,7 @@ class Loop:
                                origin_link(state))
         agent = Agent(self.agent_session(state, role), self.ds, self.cfg, self.session_id, meter=self.meter,
                       profile="coder", role=role, run_id=state["run_id"], run_cap=state["limit_budget"],
-                      claims=self.verify_satisfied is not None and bool(state.get("red"))
+                      claims=self.verify_satisfied is not None and bool((state.get("red") or {}).get("refs"))
                       and state.get("goal") != "red", place=place,
                       lint=lambda: linting.said(self.lint(state).as_dict()))
         self.trying = agent

@@ -4,7 +4,7 @@ Daedalus is a personal knowledge-graph and agent system built on Obsidian. Each 
 
 ## Where Daedalus is going (commit 17.0)
 
-Daedalus is being overhauled. Today it feels like a chat wrapper around one agent. Mohamed wants several specialized, persistent agents working under one orchestrator, and he wants to **watch** them: which files each one reads and writes, and who is asking whom. The visual reference is `docs/design/workspace-prototype.html`: its layout, motion and wording are the reference; its data is made up. `docs/design/ten-agents-prototype.html` is the same page with ten agents.
+Daedalus is being overhauled. Today it feels like a chat wrapper around one agent. Mohamed wants several specialized, persistent agents working under one orchestrator, and he wants to **watch** them: which files each one reads and writes, and who is asking whom. The visual reference is `docs/design/workspace-prototype.html`: its layout, motion and wording are the reference; its data is made up. Its project menu has one with six agents and one with ten.
 
 - **The goal:** see a project's life cycle through agents that work together, not through text.
 - **The first roster:** orchestrator, backend, tests. Mohamed adds more later, so a role is data (a note in the vault), never a hard-coded list.

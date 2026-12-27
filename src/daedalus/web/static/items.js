@@ -2,6 +2,7 @@
 // the Decisions panel's cards. ★ An open card always shows the orchestrator's summary and the server's facts, each
 // labelled, and says how many lines of the facts it isn't showing. The server sends every word and every button, and it's
 // all text here. ★ A button carries its item's id, never its place. A body is changed in place, so what he types stays.
+import { carefulButton } from "./careful.js";
 import { button, el, grow } from "./dom.js";
 import { choiceButtons } from "./runs.js";
 
@@ -108,7 +109,7 @@ export function createItems(doc, act, confirm = () => {}, openPlan = null, openI
     if (v.link) v.link.hidden = after.open === "plan"; // it's the button beside what's still needed
     v.parts.next.replaceChildren(...[item.saved_as, after.text].filter(Boolean).map((t) => el(doc, "div", "dim", t)),
       ...(lead ? [button(doc, after.button, "linkish", lead)] : []));
-    const press = (label, name, args) => button(doc, label, "btn", () => {
+    const press = (label, name, args) => carefulButton(doc, label, "btn", () => {
       // ★ He sees exactly what will be saved: an answer of more than one line, and one that also starts the plan, go to the field first.
       if (name === "answer" && v.own && (v.resume || args.text.includes("\n") || args.text.length > ONE_LINE)) v.own.put(args.text);
       else go(item.id, () => act(name, args, item.id));
@@ -116,7 +117,7 @@ export function createItems(doc, act, confirm = () => {}, openPlan = null, openI
     const made = [...item.options.map((o) => press(o, "answer", { id: item.id, text: o })),
       ...item.buttons.map((b) => press(b.label, b.name, b.args)),
       ...(item.confirm ? choiceButtons(item.confirm.panel, item.confirm.choices) : []) // ★ exactly the check-in's choices
-        .map((c) => button(doc, c.label, "btn", () => confirm(item.confirm.id, c.value)))];
+        .map((c) => carefulButton(doc, c.label, "btn", () => confirm(item.confirm.id, c.value)))];
     if (made.length) made[0].className = "btn go";
     choices.replaceChildren(...made);
     v.controls = [...made, ...v.fixed];
@@ -198,5 +199,43 @@ export function createAnswered(doc, { act, openNote }) {
       for (const v of rows.values()) for (const c of v.controls) c.disabled = !on;
     },
     body,
+  };
+}
+
+// The lessons and practices he kept that agents proposed (commit 23.0), each with Take it back. One he kept just now is a card of its
+// own, so he can change his mind where he made it up; the rest are one card to skim.
+export function createKept(doc, { act, openNote }) {
+  const body = el(doc, "div", "answered-list");
+  const rows = new Map();
+  let enabled = false;
+
+  function build(k) {
+    const node = el(doc, "div", "answered");
+    const back = carefulButton(doc, k.button, "btn", () => {
+      back.disabled = true;
+      act("takeback", { ref: k.ref });
+    });
+    back.disabled = !enabled;
+    node.append(el(doc, "h4", "", k.title), el(doc, "div", "dim", k.note), button(doc, k.open, "linkish", () => openNote(k.ref)), " ", back);
+    return { node, back, shown: JSON.stringify(k) };
+  }
+
+  return {
+    update(kept) {
+      const next = kept.rows.map((k) => {
+        const was = rows.get(k.ref);
+        return [k, was && was.shown === JSON.stringify(k) ? was : build(k)];
+      });
+      rows.clear();
+      for (const [k, v] of next) rows.set(k.ref, v);
+      const rest = next.filter(([k]) => !k.fresh).map(([, v]) => v.node);
+      if (rest.length !== body.children.length || rest.some((n, i) => n !== body.children[i])) body.replaceChildren(...rest);
+      return [...next.filter(([k]) => k.fresh).map(([k, v]) => ({ id: `kept-${k.ref}`, small: kept.fresh, title: k.title, body: v.node, last: true })),
+        ...(rest.length ? [{ id: "kept", small: kept.small, title: kept.heading, body, last: true }] : [])];
+    },
+    setEnabled(on) {
+      enabled = on;
+      for (const v of rows.values()) v.back.disabled = !on;
+    },
   };
 }

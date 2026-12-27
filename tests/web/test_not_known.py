@@ -14,7 +14,7 @@ from test_loop import Runner, plain, proj, turn  # noqa: F401  (proj is ruffed's
 from test_orchestrator import ask
 from test_parallel import plan, two  # noqa: F401  (two is a fixture)
 from test_several import BEARER, finish, run_it, several, waiting_items
-from web_helpers import action, client, make_server, tab, until
+from web_helpers import agents_when, action, client, make_server, tab, until
 
 from daedalus.app import describe, errors, waiting, workspace
 from daedalus.core import planruns
@@ -91,15 +91,15 @@ def test_check_now_builds_the_environment_and_then_says_what_it_found(owned, mon
 
     monkeypatch.setattr(venv, "ensure_venv", ensure)
     srv, fake = server(owned)
-    lint = lambda m: m["type"] == "agents" and m["agents"][1]["lint"]["text"]  # noqa: E731
+    lint = lambda m: m["agents"][1]["lint"]["text"]  # noqa: E731
     with client(srv) as c, tab(c) as (ws, _):
         c.get("/api/graph", headers=BEARER)
-        until(ws, lambda m: lint(m) == "Lint: not checked")
+        agents_when(ws, lambda m: lint(m) == "Lint: not checked")
         assert built == [], "looking built it by itself"
         done = action(ws, "check_lint", {})
         assert done["ok"], done
         assert "src/old.py" in done["html"], done
-        until(ws, lambda m: lint(m) == "Lint: 1 error")
+        agents_when(ws, lambda m: lint(m) == "Lint: 1 error")
     assert built == ["alpha"] and not fake.requests
 
 

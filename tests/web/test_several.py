@@ -12,7 +12,7 @@ from test_loop import ASK, proj, turn  # noqa: F401  (proj is a fixture)
 from fakes import reply_chunks
 from test_parallel import CONF, plan, two  # noqa: F401  (two is a fixture)
 from test_planrun import statuses
-from web_helpers import TOKEN, client, make_server, tab, until
+from web_helpers import agents_when, TOKEN, client, make_server, tab, until
 
 from daedalus.app import workspace
 from daedalus.core import activity, planruns
@@ -92,7 +92,7 @@ def test_a_tab_that_takes_over_gets_every_open_question(two) -> None:  # noqa: F
 
 def waiting_items(ws, n: int = 1, seen=None) -> list[dict]:
     """The list that waits for him, once it has ``n`` items."""
-    return until(ws, lambda m: m["type"] == "agents" and len(m["items"]) == n, timeout=30, seen=seen)["items"]
+    return agents_when(ws, lambda m: len(m["items"]) == n, timeout=30, seen=seen)["items"]
 
 
 def test_an_agents_question_is_answered_in_place_while_the_other_goes_on(two) -> None:  # noqa: F811

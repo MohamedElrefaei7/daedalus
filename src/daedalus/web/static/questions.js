@@ -1,5 +1,6 @@
 // The open questions in the orchestrator's window (commit 18c): several agents may be waiting at once, so each is its
 // own card in the Decisions panel, keyed by the server's id. ★ A box answers only its own question. Its words are the server's, as text.
+import { early, guard } from "./careful.js";
 import { choiceButtons } from "./runs.js";
 
 function el(doc, tag, cls, text) {
@@ -21,8 +22,9 @@ export function createQuestions(doc, send) {
     const button = (label, value) => {
       const b = el(doc, "button", "", label);
       b.type = "button";
+      guard(b);
       b.addEventListener("click", (e) => { // ★ only a real click, and only for this box's question
-        if (e.isTrusted) send({ type: "confirm_response", id: m.id, answer: value() });
+        if (e.isTrusted && !early(b, e)) send({ type: "confirm_response", id: m.id, answer: value() });
       });
       controls.push(b);
       row.append(b);

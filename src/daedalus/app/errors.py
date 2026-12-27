@@ -74,7 +74,7 @@ class Code:
     skipped: tuple[tuple[str, str], ...] = ()  # (a lintable file that was left out, why)
 
 
-_code: dict[str, tuple[str, list[Err], str]] = {}  # the last look at each project's code, and what it was a look at
+_code: dict[tuple[str, str], tuple[str, list[Err], str]] = {}  # (project, repo) -> the last look at its code, and what it was a look at
 
 
 def _state(session: Session) -> tuple[str, list[str], tuple[tuple[str, str], ...]]:
@@ -104,12 +104,13 @@ def code(session: Session, runner: Callable[..., Any]) -> Code:
     if why := linting.missing(session):
         return Code([], why)
     key, files, skipped = _state(session)
-    was = _code.get(session.active)
+    at = (session.active, str(session.active_repo))
+    was = _code.get(at)
     if was is None or was[0] != key:
         if not linting.built(session):
             return Code([], describe.NOT_BUILT, can_check=(session.active_repo / "uv.lock").is_file())
         found, problem = linting.run_linter(session, runner, session.active_repo, files)
-        was = _code[session.active] = (key, [Err(None, f) for f in found if f.error], problem or "")
+        was = _code[at] = (key, [Err(None, f) for f in found if f.error], problem or "")
     if was[2]:
         return Code([], f"{argv[0]} couldn't run: {was[2]}", can_check=True)
     return Code(was[1], skipped=skipped)
@@ -121,7 +122,7 @@ def check_now(session: Session, runner: Callable[..., Any], spawn: Callable[...,
 
     if linting.configured(session):
         venvs.ensure_venv(session.active, session.active_repo, spawn)
-    _code.pop(session.active, None)
+    _code.pop((session.active, str(session.active_repo)), None)
     return look(session, runner)
 
 

@@ -14,8 +14,8 @@ from test_orchestrator import open_question, tool
 from test_parallel import CONF, plan, two  # noqa: F401  (two is a fixture)
 from test_planrun import RED, UI, Runner, make_plan, pytest_out, runner_for, task
 from test_several import BEARER, finish, run_it, several, waiting_items
-from fakes import FakeDeepSeek
-from web_helpers import action, client, make_server, spy_registry, tab, until
+from fakes import FakeDeepSeek, reply_chunks
+from web_helpers import agents_when, action, client, make_server, spy_registry, tab, until
 
 from daedalus.app import describe, waiting, workspace
 from daedalus.core import activity, freenotes, items, messages, planruns, queue, tools
@@ -77,7 +77,7 @@ def test_an_item_is_there_before_its_summary(two) -> None:  # noqa: F811
             assert got["merge"]["buttons"][0]["args"] == {"slug": done.wt_slug}
             assert got["checkin"]["confirm"]["choices"] == ["c", "r", "s"]
             ws.send_json({"v": 1, "type": "confirm_response", "id": got["checkin"]["confirm"]["id"], "answer": "s"})
-            until(ws, lambda m: m["type"] == "agents" and "checkin" not in {i["kind"] for i in m["items"]}, timeout=30, seen=(seen := []))
+            agents_when(ws, lambda m: "checkin" not in {i["kind"] for i in m["items"]}, timeout=30, seen=(seen := []))
             stuck.set()
             if not any(m["type"] == "action_done" for m in seen):
                 finish(ws)
@@ -238,7 +238,7 @@ def test_a_finished_plan_is_merged_from_the_list(two) -> None:  # noqa: F811
         seen: list[dict] = []  # the list can empty before the action is said to be done
         assert action(ws, merge["name"], merge["args"], aid="m1", seen=seen)["ok"]
         if not any(m["type"] == "agents" and not m["items"] for m in seen):
-            until(ws, lambda m: m["type"] == "agents" and not m["items"], timeout=30)
+            agents_when(ws, lambda m: not m["items"], timeout=30)
     run = planruns.latest("alpha")
     assert run.merged_sha and git(two.alpha_repo, "show", "HEAD:src/a.py").strip() == "A = 0"
     assert [i.status for i in items.of_plan(run.id, items.MERGE)] == ["done"]
@@ -277,6 +277,38 @@ def loop_lessons(loop, state) -> None:
     loop._read_log = lambda *_a: "it failed, then it passed"
     loop.lessons({**state, "iterations": [{"nn": 1, "n": 1, "exit_code": 1, "done": False, "guards": [{}]},
                                           {"nn": 2, "n": 2, "exit_code": 0, "done": True, "guards": [{}]}]})
+
+
+def test_a_lesson_he_kept_is_taken_back_and_no_agent_gets_it_again(two) -> None:  # noqa: F811  commit 23.0, break 2
+    from daedalus.terminal.agent import Agent
+    from daedalus.terminal.config import Config
+
+    srv, _ = several(two, {})
+    p = tools.propose_lesson(plain(two), "inbox/tests-first.md", LESSON_NOTE.format(title="Tests first"), "deepseek", "x")
+    items.add("alpha", items.PRACTICE, p.id)
+    fake = FakeDeepSeek()
+    working = Agent(plain(two), fake.client(), Config(), "s1")
+
+    def given() -> str:  # what its next call carries
+        fake.responses.append(reply_chunks("ok"))
+        working.turn("go on")
+        return json.loads(fake.requests[-1].content)["messages"][0]["content"]
+
+    assert "Write the test first." not in given()
+    with client(srv) as c, tab(c) as (ws, _):
+        assert action(ws, "promote", {"id": p.id})["ok"]
+        (row,) = waiting.kept(plain(two))["rows"]
+        assert (row["title"], row["fresh"], row["button"]) == ("Tests first", True, "Take it back") and not waiting.listed(plain(two))
+        assert "Write the test first." in given(), "agents aren't given a lesson he kept"
+        assert action(ws, "takeback", {"ref": row["ref"]}, aid="a2")["ok"]
+        assert "Write the test first." not in given(), "a lesson he took back is still in an agent's next call"
+        again = action(ws, "takeback", {"ref": row["ref"]}, aid="a3")
+        assert not again["ok"] and "accepted, so agents" in again["html"]
+        assert not action(ws, "takeback", {"ref": "alpha:decisions/x.md"}, aid="a4")["ok"]
+    note = (two.shared / "lessons/tests-first.md").read_text()
+    assert "status: superseded" in note and "Mohamed took this back on" in note, "nothing keeps a record of it"
+    assert "take back: lessons/tests-first.md" in git(two.shared, "log", "-1", "--format=%s") and not git(two.shared, "status", "--porcelain")
+    assert waiting.kept(plain(two))["rows"] == []
 
 
 # Undo, from the agent's window -------------------------------------------------------------------------------------------------

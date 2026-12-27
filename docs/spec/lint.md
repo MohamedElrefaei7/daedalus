@@ -23,7 +23,7 @@ Each finding has a check id, a severity, the vault and path, a line where there 
 | `code-dangling` | warning | A `code:` path not tracked on the checkout's HEAD (a file, or a folder holding one). |
 | `section-empty` | warning | An empty `##` section in a decision note. |
 | `types-json` | error / info | `created` or a list property missing from `.obsidian/types.json` or of the wrong type (error); extra properties Mohamed added in Obsidian (info). **Never byte-exact**: Obsidian rewrites the file whenever a property is added. |
-| `role` | error | A note in `agents/` that can't work as an agent (a bad name, `owns` or `can_run`, a missing or too long "How this agent works"), or a project with no `orchestrator`. |
+| `role` | error | A note in `agents/` that can't work as an agent (a bad name, `owns` or `can_run`, a missing or too long "How this agent works", since commit 23.0 a pattern in `owns` that can't match any file a project could hold, or an empty `can_run` while a plan gives it a task that needs a command), or a project with no `orchestrator`. |
 | `template-drift` | info | A vault template that differs from (or is missing beside) the package's, with `+n −m` lines. |
 | `vault-shape` | error | `.obsidian` at the checkout's root, a symlink anywhere in a vault, or a `.git` inside a vault (the shared vault's own root `.git` excepted). |
 | `note-stray` | error / warning | An empty note (zero bytes, or whitespace only) that a link resolves to (error, with how many): clicking a link that leads nowhere in Obsidian creates one at the vault's root, and the dangling link then resolves to it and stops being reported. An empty note nothing links to (warning). A note with only frontmatter isn't empty: it's a note started from a template. A written note at the vault's root beside the root files (warning). |
@@ -37,12 +37,20 @@ Each check is a generator registered with `@check(id, severity)` over one parsed
 ★ **"Clean", "ready", "done" and "nothing to do" are shown only when they were checked; otherwise the page says what's missing.** For lint there are three answers: clean, N errors, or **not checked**, with why (`errors.Code`, `Sorted.not_checked`): no linter named, its environment not built, a linter that broke down, a look that failed. A file left out (uncommitted, or on the secrets list) is counted: "clean, but 1 file not checked". **Check now** (`/lint --code`) builds the environment and looks. A command that didn't run says so and why (`describe.check_ran`), never "exit None".
 
 ★ **Whether what was decided was done** (`terminal/followed.py`). When a plan's task is done, before it joins, the orchestrator reads its change beside every decision that applied and says followed, not followed or can't tell, quoting the lines it judged by.
-- **What applied comes from the records** (`followed.applying`): the plan's own decisions and those it links, decisions made for this plan or an earlier version, decisions about a file the task changes, Mohamed's answers while it ran, and the answers that task got. The agent is told them in every try, and the plan's page lists them before it runs.
+- **What applied comes from the records** (`followed.applying`): the plan's own decisions and those it links, decisions made for this plan or an earlier version, Mohamed's answers while it ran, and the answers that task got. ★ Never one that only mentions a file the plan touches (commit 23.0): ten of those, which nobody could judge, once stood above the three that mattered. The agent is told them in every try, and the plan's page lists them before it runs.
 - ★ **The server checks that every quoted line is in the diff and that at least one was changed.** Otherwise the verdict is "can't tell".
 - **"Not followed" goes back to the agent once**, and costs a try. If nothing after it is finished, the finished try stands (`Loop.keep`).
 - ★ **Nothing is "followed" before the work is finished** (commit 22g). While a task a decision applies to isn't done, it's "not checked yet"; one that wasn't followed is still said at once. And tests that expect what was decided don't show that the code does it: the verdict on a task that only writes tests counts only where no task that changes code was judged.
-- ★ **It never blocks a merge.** What wasn't followed, can't be told, or wasn't checked ("Not checked against N decisions", with why) leads the merge item's facts, never behind "Show all", labelled as the orchestrator's judgement.
+- ★ **It never blocks a merge.** What wasn't followed, can't be told, or wasn't checked ("Not checked against N decisions", with why) leads the merge item's facts, never behind "Show all", labelled as the orchestrator's judgement. Not followed comes first, then followed; "can't tell" is one line with a count (commit 23.0).
 - One call with no tools, on the orchestrator's own budget (`Orchestrator.judge`), in its turn (`Lane`). The terminal has no orchestrator, so there nothing is checked, and it says so.
+
+★ **A summary is old once what it's about moved** (commit 23.0, `planpage.outdated`): the plan was merged, a "Bring up to date" landed, a try finished, or `main`'s code changed. Then the page shows the facts alone and says why, everywhere the summary shows, and the orchestrator is woken to write a new one.
+
+## Lint once more after a plan's last task (commit 23.0)
+
+Three import-order errors reached a project's `main` although every task was clean. The cause: a test that imports a module nobody has written yet is in order, because the linter takes the name for a package from outside. Once the module is there, the same unchanged test isn't, and the task that wrote the module never touched the test.
+
+★ So `terminal/lastlint.py` lints every file the plan changed once more, on the final code, before the final suite. New errors go to the last task's agent that listed the file, in a copy of the plan's branch, with Fix's own limits (2 tries, $0.05) and Fix's checks: a fix that checks less never joins. ★ What's left, or a look that couldn't run, is beside Merge, never behind "Show all", and it never stops the plan. `plan_lints` keeps what was found and left.
 
 ## Fix: errors nobody is working on (commit 21a)
 

@@ -80,6 +80,22 @@ def _strings(value: Any) -> tuple[str, ...]:
     return tuple(v.strip() for v in value if isinstance(v, str) and v.strip()) if isinstance(value, list) else ()
 
 
+def _matches_nothing(pattern: str) -> str:
+    """Why no file an agent may write could ever match ``pattern`` (commit 23.0), or "". "README.md, docs/**" was one pattern, and
+    the agent owned nothing."""
+    if pattern != pattern.strip() or re.search(r"[,;\n]", pattern):
+        return "it reads as several in one; give each its own entry, e.g. [\"README.md\", \"docs/**\"]"
+    if re.search(r"[{}\[\]]", pattern):
+        return "only *, ** and ? mean something here; write each one out"
+    parts = pattern.removesuffix("/").split("/")
+    if "" in parts or "." in parts:
+        return f"write it as {posixpath.normpath(pattern)}"
+    low = [p.casefold() for p in parts]
+    if low[0] == "vault" or {".git", ".obsidian"} & set(low):
+        return "no agent writes code there"
+    return ""
+
+
 def role_problems(slug: str, fm: dict[str, Any], body: str, allow: Iterable[str] | None) -> list[str]:
     """What only a role can get wrong; ``notes.validate`` covers the rest. ``allow``: daedalus.toml's programs, or None
     if the project has no daedalus.toml, and so can't run anything yet."""
@@ -103,6 +119,8 @@ def role_problems(slug: str, fm: dict[str, Any], body: str, allow: Iterable[str]
     for p in owns:
         if p.startswith(("/", "~", "!")) or "\\" in p or ".." in p.split("/") or posixpath.normpath(p) == ".":
             out.append(f"owns has {p!r}, which must be a path or pattern inside the project, e.g. src/**")
+        elif why := _matches_nothing(p):
+            out.append(f"owns has {p!r}, which can't match any file the project could hold: {why}")
     if allow is not None and (extra := [c for c in can_run if c not in set(allow)]):
         out.append(f"can_run has {', '.join(extra)}, which daedalus.toml doesn't allow")
     how = section(body, HOW)

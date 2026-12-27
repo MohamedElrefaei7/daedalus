@@ -7,8 +7,10 @@ field beside them, labelled as its words, and nothing it writes reaches the fact
 
 from __future__ import annotations
 
+import contextlib
 import re
 import subprocess
+import time
 from functools import lru_cache
 from pathlib import Path
 from datetime import datetime, timezone
@@ -21,6 +23,7 @@ from daedalus.core.session import Session
 
 from . import describe
 
+KEPT_FRESH_S = 600  # how long one he just kept has a card of its own
 SUMMARY_S = 60  # an item with no summary by then says so
 _LINK = re.compile(r"\[\[([^\]|#]+)\]\]")
 
@@ -187,13 +190,26 @@ def _merge(session: Session, i: Item, names: dict[str, str]) -> dict[str, Any]:
     again += [said] if said else []
     again += [describe.REVISE_HINT] if clash and not can else []
     settled = [] if clash else uptodate.facts(session, run)
-    first, kept = describe.decision_facts(followed.of_plan(session, run))
-    return {"whole": len(again) + len(settled[:1]) + len(first),  # ★ a decision nothing says was followed is never behind "Show all"
+    decided = describe.decision_facts(followed.of_plan(session, run))
+    got = planruns.lint_of(run.id)
+    linted, bad = describe.last_lint_facts(got), got is not None and bool(got.left or got.problem)
+    decided = linted + decided if bad else decided
+    return {"whole": len(again) + len(settled[:1]) + len(decided),  # ★ what was decided, and lint errors, are never behind "Show all"
             "heading": describe.conflict_title(title) if clash else describe.merge_title(title), "source": f"Plan {run.slug}-v{run.version}", "options": [], "field": False,
-            "facts": again + settled[:1] + first + settled[1:] + describe.merge_facts(planruns.tasks(run.id), run.stop_text,
+            "facts": again + settled[:1] + decided + settled[1:] + ([] if bad else linted) + describe.merge_facts(planruns.tasks(run.id), run.stop_text,
                                           _stat(session.active_repo, run.branch, run.updated_at),
-                                          list(dict.fromkeys(written)), answered) + kept,
+                                          list(dict.fromkeys(written)), answered, _may_pass(session, run)),
             "buttons": ([_button(describe.UPDATE, "update", plan=ref)] if can else []) if clash else [_button(describe.merge_button(run.slug), "wt_merge", slug=run.wt_slug)]}
+
+
+def _may_pass(session: Session, run: planruns.PlanRun) -> list[tuple[str, str]]:
+    from daedalus.terminal import followed
+
+    try:
+        view, _fm = followed.plan_note(session, run)
+    except (OSError, ValueError):  # the plan's note is gone; the run isn't
+        return []
+    return [x for t in view.tasks for x in t.may_pass]
 
 
 def capped(session: Session) -> list[tuple[str, str]]:
@@ -286,9 +302,19 @@ def view(session: Session, i: Item, names: dict[str, str], prompts: dict[str, An
     late = _age(i.created_at) > SUMMARY_S
     v = _checkin(i, prompts) if i.kind == items.CHECKIN else _cap(session, cfg) if i.kind == items.CAP else VIEWS[i.kind](session, i, names)
     short, more = describe.short_facts(v["facts"], v.pop("whole", 0))
-    return {"saved_as": "", "after": {}, "id": i.id, "kind": i.kind, "plan": _plan_ref(i.plan_run), "plan_text": describe.OPEN_PLAN, "label": describe.KIND_LABELS[i.kind], "summary": i.summary or "",
-            "summary_note": "" if i.summary or i.kind in (items.LINT, items.CAP) else describe.SUMMARY_NONE if late else describe.SUMMARY_WRITING,
+    old = _summary_old(session, i)
+    return {"saved_as": "", "after": {}, "id": i.id, "kind": i.kind, "plan": _plan_ref(i.plan_run), "plan_text": describe.OPEN_PLAN, "label": describe.KIND_LABELS[i.kind], "summary": "" if old else i.summary or "",
+            "summary_note": describe.summary_old(old) if old else "" if i.summary or i.kind in (items.LINT, items.CAP) else describe.SUMMARY_NONE if late else describe.SUMMARY_WRITING,
             **v, "short": short, "more": more}
+
+
+def _summary_old(session: Session, i: Item) -> str:
+    """★ A merge item's summary from before main, or the plan's branch, changed isn't shown: the facts are (commit 23.0)."""
+    from . import planpage
+
+    if i.kind != items.MERGE or not i.summary:
+        return ""
+    return planpage.outdated(session, planruns.get(i.plan_run) if i.plan_run else None, i.updated_at)
 
 
 def _names(session: Session) -> dict[str, str]:
@@ -309,6 +335,17 @@ def _basis_ref(session: Session, basis: str, kind: str | None) -> str | None:
     return None if m is None else f"{'shared' if kind == 'practice' else session.active}:{m.group(1)}.md"
 
 
+def kept(session: Session) -> dict[str, Any]:
+    """What he kept that agents proposed, each with Take it back (commit 23.0). ``fresh``: just now, so it stays where the item was."""
+    rows = []
+    for k in accept.kept(session):
+        path = session.registry.shared / k.ref.split(":", 1)[1]
+        with contextlib.suppress(OSError):
+            rows.append({"ref": k.ref, "title": k.title, "note": describe.KEPT_NOTE, "button": describe.TAKE_BACK, "open": describe.OPEN_IT,
+                         "fresh": time.time() - path.stat().st_mtime < KEPT_FRESH_S})
+    return {"rows": rows, "small": describe.KEPT_SKIM, "fresh": describe.KEPT_NOW, "heading": describe.kept_heading(sum(not r["fresh"] for r in rows))}
+
+
 def without_you(session: Session, plan_run: str | None = None) -> list[dict[str, Any]]:
     """★ Every answer given without Mohamed: the question, the answer, and what it rests on."""
     names = _names(session)
@@ -322,9 +359,14 @@ def without_you(session: Session, plan_run: str | None = None) -> list[dict[str,
 
 
 def brief(session: Session) -> str:
+    """The orchestrator's summary of the latest plan, for its window. ★ Not an old one: the window has the facts."""
+    from . import planpage
+
     run = planruns.latest(session.active)
-    return items.brief(run.id) if run is not None else ""
+    found = items.brief_of(run.id) if run is not None else None
+    return "" if found is None or planpage.outdated(session, run, found[1]) else found[0]
 
 
 def everything(session: Session, prompts: dict[str, Any] | None = None, cfg: Any = None) -> dict[str, Any]:
-    return {"items": listed(session, prompts, cfg), "without_you": without_you(session), "brief": brief(session)}
+    return {"items": listed(session, prompts, cfg), "without_you": without_you(session), "brief": brief(session),
+            "kept": kept(session)}

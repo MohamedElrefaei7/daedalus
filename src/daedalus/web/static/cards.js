@@ -4,6 +4,8 @@
 // card_response with the control's value, and the server checks it again.
 
 // Do it is enabled only when the card's control is satisfied: the acceptance tick, or the branch name typed exactly.
+import { early, guard } from "./careful.js";
+
 export function canDo(control, { tick = false, typed = "" } = {}) {
   if (!control) return true;
   if (control.kind === "tick") return tick === true;
@@ -102,8 +104,9 @@ export function buildCard(doc, card, send) {
   const result = el("div", "card-result");
   result.hidden = true;
   box.append(result);
+  guard(doIt);
   doIt.addEventListener("click", (e) => {
-    if (!e.isTrusted || doIt.disabled) return; // ★ only a real click
+    if (!e.isTrusted || doIt.disabled || early(doIt, e)) return; // ★ only a real click, and not in its first second
     send(response(card, "do", state));
   });
   cancel.addEventListener("click", (e) => {

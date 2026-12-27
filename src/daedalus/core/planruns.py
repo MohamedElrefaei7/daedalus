@@ -198,6 +198,29 @@ def set_task(plan_run_id: str, task_id: str, **fields: Any) -> None:
                     (*fields.values(), plan_run_id, task_id))
 
 
+@dataclass(frozen=True)
+class Lint:
+    """What lint said of a plan's finished code (commit 23.0)."""
+
+    found: int
+    left: tuple[str, ...]
+    problem: str | None
+
+
+def set_lint(run_id: str, found: int, left: list[str], problem: str | None) -> None:
+    with closing(queue.connect()) as con:
+        con.execute("INSERT INTO plan_lints VALUES (?, ?, ?, ?, ?) ON CONFLICT (plan_run) DO UPDATE SET found = excluded.found, "
+                    "left = excluded.left, problem = excluded.problem, at = excluded.at",
+                    (run_id, found, json.dumps(left, ensure_ascii=False), problem, queue._now()))
+
+
+def lint_of(run_id: str) -> Lint | None:
+    """None: nobody linted it as a whole (no linter, or a plan from before this)."""
+    with closing(queue.connect()) as con:
+        row = con.execute("SELECT found, left, problem FROM plan_lints WHERE plan_run = ?", (run_id,)).fetchone()
+    return None if row is None else Lint(row[0], tuple(json.loads(row[1])), row[2])
+
+
 def close(run_id: str, merged_sha: str) -> None:
     """The branch was merged: the run is closed, and /run refuses it from now on."""
     with closing(queue.connect()) as con:

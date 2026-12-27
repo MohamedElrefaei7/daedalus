@@ -31,11 +31,15 @@ OBEYS = "A = 2  # raises ValueError"
 
 @pytest.fixture
 def decided(two):  # noqa: F811
-    """The live check's case: he decided something while an earlier plan changed src/a.py, and a new plan changes that file again."""
+    """He decided something for this plan. Two older decisions are about src/a.py too, and nobody gave them to it."""
     (two.alpha / "plans/stats-v1.md").write_text(
         "---\ntype: plan\nstatus: accepted\ntasks:\n- {id: t1, files: [src/a.py]}\n---\n# Stats\n")
     write_note(two.alpha, "decisions/empty-list.md", "decision", f"# What happens when the list is empty\n\n## Decision\n\n{RAISES}\n",
+               related=["[[plans/mathx-v1]]"])
+    write_note(two.alpha, "decisions/old-work.md", "decision", "# Rounding\n\n## Decision\n\nRound half up.\n",
                related=["[[plans/stats-v1]]"])
+    write_note(two.alpha, "decisions/names-the-file.md", "decision", "# Naming\n\n## Decision\n\nNames are short.\n",
+               related=["[[storage-engine]]"], code=["src/a.py"])
     write_note(two.alpha, "decisions/elsewhere.md", "decision", "# Logs\n\n## Decision\n\nLogs are JSON.\n", related=["[[storage-engine]]"])
     write_note(two.alpha, "decisions/not-yet.md", "decision", "# Maybe\n\n## Decision\n\nMaybe.\n", status="proposed",
                related=["[[plans/stats-v1]]"])
@@ -51,6 +55,8 @@ def says(**by_text):
         rows = []
         for n, text in re.findall(r"^(\d+)\. (.*?)(?=^\d+\. |\Z)", listed.split("# The decisions")[1], re.M | re.S):
             got = next((v for k, v in by_text.items() if k in text), None)
+            if got is not None and "src/a.py" not in change:
+                got = ("can't tell", [])  # it's about src/a.py, and this task doesn't touch that
             if got is not None:
                 verdict, lines = got(change) if callable(got) else got if isinstance(got, tuple) else (got, None)
                 rows.append({"n": int(n), "verdict": verdict, "lines": added[:1] if lines is None else lines, "why": "it prints a message"})
@@ -80,8 +86,9 @@ def test_what_applies_comes_from_the_records(decided) -> None:
     plan(decided)
     view, fm = followed.plan_note(plain(decided), type("R", (), {"slug": "mathx", "version": 1}))
     got = lambda task: [a.key for a in followed.applying(plain(decided), view, None, task, fm)]  # noqa: E731
-    assert "empty-list" in got("t1") and "empty-list" not in got("t2"), "it's about src/a.py, which t2 doesn't touch"
+    assert "empty-list" in got("t1") and "empty-list" in got("t2"), "it was decided for this plan"
     assert not {"elsewhere", "not-yet"} & set(got("t1")), "nothing ties it to this plan, or it isn't accepted"
+    assert not {"old-work", "names-the-file"} & set(got("t1")), "it only mentions a file the plan touches"
 
 
 def test_the_plans_page_names_them_before_it_runs(decided) -> None:
@@ -93,7 +100,40 @@ def test_the_plans_page_names_them_before_it_runs(decided) -> None:
 def test_the_agent_is_told_what_was_decided(decided) -> None:
     plan(decided)
     _srv, fake, _run = run_plan(decided, turn(*writes(a=OBEYS)), says(ValueError="followed"))
-    assert RAISES in fake.said_to("t1") and RAISES not in fake.said_to("t2")
+    assert RAISES in fake.said_to("t1") and "Round half up" not in fake.said_to("t1")
+
+
+def test_a_decision_that_only_mentions_a_touched_file_isnt_beside_merge(decided) -> None:
+    """Break 23.0/1 target, on both guards: what's judged, and what an older run already stored about it."""
+    plan(decided)
+    srv, fake, run = run_plan(decided, turn(*writes(a=OBEYS)), says(ValueError="followed", half="not followed", short="followed"))
+    said = "\n".join(facts(srv))
+    assert "ValueError" in said and "Round half up" not in said and "Names are short" not in said, "it wasn't given to the plan"
+    rid = planruns.task(run.id, "t1").run_id
+    state = goal_loop.load_state(rid)
+    state["followed"]["rows"].append({"key": "old-work", "text": "Round half up", "full": "", "ref": "decisions/old-work", "verdict": "not followed",
+                                      "why": "", "lines": ["x"]})
+    goal_loop.save(state)
+    assert "Round half up" not in "\n".join(facts(srv)), "an older check's verdict on it is shown"
+
+
+def test_a_test_nobody_saw_fail_is_said_beside_merge_and_in_the_plan(decided) -> None:
+    """Break 23.0/6 target."""
+    why = "it guards what's there"
+    plan(decided, t1={"red_test": ["tests/test_a.py::test_a", {"test": "tests/test_sum.py::test_sum", "expect": "pass", "reason": why}]})
+    srv, _fake, run = run_plan(decided, turn(*writes(a=OBEYS)), says(ValueError="followed"))
+    assert run.status == "done", planruns.task(run.id, "t1").text
+    want = describe.not_shown_failing("tests/test_sum.py::test_sum", why)
+    assert "Not shown failing first" in want and want in facts(srv), "the merge says nothing about it"
+    assert want in planpage.detail(srv.app.session, "mathx-v1")["tasks"][0]["plan"], "the plan says nothing about it"
+
+
+def test_the_ones_that_count_come_first_and_the_rest_are_a_count() -> None:
+    row = lambda v, n: {"verdict": v, "text": f"D{n}", "why": "", "lines": [], "tasks": ["t1"]}  # noqa: E731
+    said = describe.decision_facts({"rows": [row("can't tell", 1), row("followed", 2), row("can't tell", 3), row("not followed", 4)],
+                                    "left": [], "why": ""})
+    assert [s.split(",")[0] for s in said[:2]] == ["Not followed", "Followed"] and len(said) == 3
+    assert said[2] == "The orchestrator couldn't tell whether 2 other decisions were followed."
 
 
 # The whole way --------------------------------------------------------------------------------------------------------------
@@ -136,8 +176,9 @@ def test_a_quoted_line_that_isnt_in_the_change_proves_nothing(decided) -> None:
     plan(decided, t1={"max_iterations": 3})
     srv, _fake, run = run_plan(decided, turn(*writes(a=PRINTS)), says(ValueError=("followed", ["raise ValueError('empty')"])))
     assert planruns.task(run.id, "t1").iterations == 1, "a verdict with nothing behind it cost a try"
-    (mine,) = [f for f in facts(srv) if "ValueError" in f]
-    assert mine.startswith("Can't tell if it was followed, as the orchestrator judges it") and describe.JUDGE_NO_LINES in mine
+    assert any(f.startswith("The orchestrator couldn't tell whether") for f in facts(srv)) and "ValueError" not in "\n".join(facts(srv))
+    (row,) = [r for r in followed.of_plan(srv.app.session, run)["rows"] if "ValueError" in r["text"]]
+    assert (row["verdict"], row["why"]) == ("can't tell", describe.JUDGE_NO_LINES)
 
 
 DIFF = """\

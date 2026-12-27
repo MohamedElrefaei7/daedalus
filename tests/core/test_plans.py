@@ -412,6 +412,26 @@ def test_red_test_entries_are_checked(pw, entry, words) -> None:
     assert e.startswith("tasks[t1].red_test:") and words in e, e
 
 
+@pytest.mark.parametrize("entry", [
+    {"test": "tests/test_mathx.py::test_add", "expect": "pass"}, {"test": "tests/test_mathx.py::test_add", "expect": "pass", "reason": " "},
+    {"test": "tests/test_mathx.py::test_add", "expect": "fail", "reason": "why"}, {"expect": "pass", "reason": "why"},
+    {"test": "tests/test_mathx.py::test_add", "expect": "pass", "reason": "why", "more": 1}])
+def test_a_test_that_passes_from_the_start_needs_its_reason(pw, entry) -> None:
+    assert "with a one-line reason" in only_error(pw, edit(lambda fm: fm["tasks"][0]["red_test"].append(entry)))
+
+
+def test_a_test_that_passes_from_the_start_is_checked_like_any_other(pw) -> None:
+    ok = {"test": "tests/test_mathx.py::test_old", "expect": "pass", "reason": "it guards what's there"}
+    gone = {**ok, "test": "tests/test_nobody.py::test_x"}
+    assert "lists it in files" in only_error(pw, edit(lambda fm: fm["tasks"][0]["red_test"].append(gone)))
+    twice = {**ok, "test": "tests/test_mathx.py::test_multiply"}
+    first = edit(lambda fm: fm["tasks"][0].update(red_test=["tests/test_mathx.py::test_multiply", twice]))
+    assert "is there twice" in only_error(pw, first)
+    got = plans.submit(pw.session, "claude", "mathx", edit(lambda fm: fm["tasks"][0]["red_test"].append(ok)), BODY, daily_cap=CAP)
+    (t1, *_) = plans.view(got.proposal.content, "plans/mathx-v1.md").tasks
+    assert t1.may_pass == (("tests/test_mathx.py::test_old", "it guards what's there"),) and ok["test"] not in t1.red_test
+
+
 def test_a_red_test_an_earlier_task_creates_is_allowed_and_a_note_is_prose(pw) -> None:
     def change(fm):
         fm["tasks"][0]["files"].append("tests/test_multiply.py")

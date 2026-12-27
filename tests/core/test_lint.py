@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import time
 from pathlib import Path
 
@@ -199,6 +200,16 @@ def test_each_check_finds_its_one_violation(check_id, world) -> None:
     assert [f.check for f in found] == [check_id], [(f.check, f.path, f.message) for f in found]
     f = found[0]
     assert f.severity == lint.CHECKS[check_id][0] and f.message and f.fix and f.vault == "alpha"
+
+
+def test_an_agent_with_a_task_and_nothing_to_run_is_an_error(world) -> None:
+    """Commit 23.0: its done_when is a command, so it could never finish. An agent no plan gives work to is fine."""
+    note, plan = world.vault / "agents/backend.md", world.vault / "plans/app-v1.md"
+    note.write_text(re.sub(r"can_run: .*", "can_run: []", note.read_text()))
+    (f,) = world.lint()
+    assert (f.check, f.severity) == ("role", "error") and "can_run is empty, and app-v1 gives backend a task" in f.message
+    plan.write_text(plan.read_text().replace("agent: backend", "agent: tests").replace('"agent": "backend"', '"agent": "tests"'))
+    assert world.lint() == [], "no task needs it to run anything"
 
 
 # The guarantees ------------------------------------------------------------------------------------------

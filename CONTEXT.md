@@ -1187,8 +1187,22 @@ Mohamed started it on scratch2 and asked Claude Code to run it. Claude Code pres
 - **A test's file is now written whole or not at all** (`write_raw`). It was emptied, then filled, so a running server could see an agent's note with nothing in it. That's very likely why `test_a_new_agent_shows_without_a_restart_and_a_wrong_one_says_why` failed once; that run's error wasn't kept.
 - **Still open:** four tests fail now and then under full load, and the cause isn't known. Before these changes: `test_a_real_run_and_its_check_in_reach_the_workspace`, `test_merging_on_the_page_settles_the_item_and_leaves_no_copies` and `test_coder_mode_end_to_end`. While they were made: `test_do_it_commits_one_file_and_nothing_else[uv.lock-lock]`, twice. All four passed the last ten full runs.
 
+### 2026-12-27 — Commit 23.0: what 22's live check found
+
+- **Merge items list only decisions that matter.** Only decisions the plan was given are judged and shown. Not followed first, then followed, then one line that counts the "can't tell" ones. A decision tied to an earlier plan about the same file isn't given any more either.
+- **Lessons can be taken back** (`/takeback`), where he kept them and later from "Lessons and practices you kept". Found on the way: ★ a kept lesson had never reached any agent. Only `practices/` was in the prompt. Now the lessons he kept follow the practices, at most 6,000 characters, and an agent at work looks again before each call.
+- **No accept, merge or approve in a button's first second** (`static/careful.js`), and a button a list change moved starts its second again.
+- **The import-order errors.** Cause, shown with the real ruff: a test that imports a module nobody has written yet passes, because ruff sorts the unknown name with outside packages. When the module exists, the same unchanged test gives I001, and the task that wrote the module never touched the test. Every file a plan changed is linted once more after its last task (`terminal/lastlint.py`), a fix goes to the agent whose task had the file, and what's left is beside Merge.
+- **Role lint** catches a file pattern that can't match anything, and an empty `can_run` where a plan needs commands. scratch2's `README.md, docs/**` in one pattern is the first.
+- **The orchestrator's summary goes old** with a merge, a "Bring up to date", a finished try, or a change to `main`'s code. The facts stand alone until it's rewritten.
+- **Wasted calls:** the project's linter is refused in `run` for free, since lint runs by itself. A plan may mark a test `expect: pass` with a reason, and it's then said as "Not shown failing first".
+- **The two web tests that failed once** had one cause. The server says "done" and "the list changed" in either order, and the tests read past the second and waited for another. Under load it failed in 2 of 2 runs. `agents_when` looks at the last one read first. Also found: a test that ran a plan without closing its server left an orchestrator's turn running, which wrote into the next test's records (`every_server_ends_with_its_test`); and two ids of one millisecond could sort the wrong way round, which could also have hidden a note's change from "not checked by you" (`queue.new_id`). Two more tests were wrong in the same way, and one was a real flaw: a test read a run's state before its check-in was there; another could stop the second task in the middle of a try; and the last look at the code style was kept by the project's name alone, so a second vault of that name was shown the first one's. After that the web suite passed 30 times out of 30, in a random order each time, with eight busy loops beside it (563 tests a run).
+- Queue schema v19 (`plan_lints`).
+
 ## Key decisions
 
+- ★ **A test may say it passes from the start, and then that's said wherever the plan is** (commit 23.0). The default stays "fails first".
+- ★ **What agents are given is looked at before every call, not once per conversation** (commit 23.0): taking a lesson back has to work on an agent already at work.
 - ★ **The daily cap is held by checking each call, not by keeping a task's whole budget free** (commit 22g).
 - ★ **A line never passes through an agent; everything else about a line gives way to that** (commit 22f): length, crossings, and how straight it is. Agents stay where they are.
 - ★ **A kept answer is keyed by what it depends on** (commit 22d): git's index, a file's own stamp and its folder's real path. The policy still decides; it's asked again whenever one of them changes.
@@ -1371,6 +1385,21 @@ Mohamed started it on scratch2 and asked Claude Code to run it. Claude Code pres
 - The shared vault's `.gitignore` also ignores `.daedalus/`, because the naming contract says per-vault runtime state is git-ignored in every vault.
 - Template defaults are tested: `status: draft`, `source: human`, `created: "{{date}}"`, empty lists as `[]`, valid-typed goal placeholders, and a body that starts with `# {{title}}`.
 - `uv.lock` is committed. Since commit 2 the project builds with hatchling from a `src/` layout, and `uv sync --extra dev` installs it editable.
+
+## From Mohamed
+
+What he asked for, in his words or close to them. An item stays until it's in and he has seen it work.
+
+### 2026-12-27, for commit 23
+
+1. Agents must not sit on top of files.
+2. Connect files through their folders: file, folder, folder, file. Keep the real file links, but don't draw them all.
+3. Resize the bottom panel. Hovering a card shows that agent's nametag on the graph.
+4. Cards fit in three rows at most. Mention lint only when there's a problem. A blinking dot replaces the words "Working" and "Idle".
+5. "Add an agent" goes in the graph's top left corner, not the project menu.
+6. No choosing context by hand. The orchestrator works out what Claude needs, and the two talk until the plan is right.
+7. Plans say exactly what gets added and by which agent. Decisions say what went wrong or what's needed, then a little more. No garble.
+8. The six-agent graph is easy to follow. Don't lose that.
 
 ## Up Next
 

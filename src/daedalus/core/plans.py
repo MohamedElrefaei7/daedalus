@@ -10,7 +10,8 @@ project's vault. Its frontmatter carries the base keys plus:
   decisions  a list of {category, choice, basis}: category one of DESIGN_CATEGORIES;
              basis "new", or a wikilink gate.check_basis returns OK for
   tasks      a non-empty list of {id, summary, files, red_test, done_when,
-             max_iterations, budget_usd, protected?}
+             max_iterations, budget_usd, protected?}; an entry of red_test is a test that has to fail first, or
+             {test, expect: pass, reason} for one that passes from the start (commit 23.0)
 
 and its body is free markdown under ``## Context and non-obvious decisions``.
 
@@ -385,8 +386,7 @@ def _agent_errors(session: Session, where: str, t: dict[str, Any], team: dict[st
     if (why := roles.why_not(session, slug)) is not None:
         return [f"{where}.agent: {why}"]
     role, errors = team[slug], []
-    own_red = {r.split("::", 1)[0].strip().casefold() for r in t.get("red_test") or [] if isinstance(r, str)} \
-        if t.get("goal") == "green" and isinstance(t.get("red_test"), list) else set()
+    own_red = {r.split("::", 1)[0].strip().casefold() for r in named_tests(t)} if t.get("goal") == "green" else set()
     unread = t.get("goal") == "green" and "red_test" not in t or bool(
         _red_test_errors(session, where, t.get("red_test"), _norm_files(t.get("files"))))
     for f in t.get("files") if isinstance(t.get("files"), list) else []:
@@ -416,9 +416,7 @@ def _agent_errors(session: Session, where: str, t: dict[str, Any], team: dict[st
 
 def _red_files(t: dict[str, Any]) -> set[str]:
     """The test files a red task writes, case-folded."""
-    named = [r.split("::", 1)[0] for r in t.get("red_test") if isinstance(r, str)] \
-        if isinstance(t.get("red_test"), list) else []
-    return _norm_files(named) | {f for f in _norm_files(t.get("files")) if roles.is_test_file(f)}
+    return _norm_files([r.split("::", 1)[0] for r in named_tests(t)]) | {f for f in _norm_files(t.get("files")) if roles.is_test_file(f)}
 
 
 def _closes(t: dict[str, Any], red: dict[str, Any], order: _Order) -> bool:
@@ -436,6 +434,9 @@ def _red_goal_errors(where: str, t: dict[str, Any], tasks: list[Any], order: _Or
                       "(test_*.py, *_test.py or conftest.py)")
     if unlisted := sorted(_red_files(t) - listed):
         errors.append(f"{where}.files: must list {', '.join(unlisted)}, which this task writes its red test in")
+    if isinstance(t.get("red_test"), list) and t["red_test"] and not must_fail(t) and may_pass(t):
+        errors.append(f"{where}.red_test: a red task writes a test that fails, and every one here is marked expect: pass; make it a "
+                      "green task")
     if isinstance(t.get("id"), str) and not any(_closes(o, t, order) for o in tasks if isinstance(o, dict)):
         errors.append(f"{where}.goal: nothing makes this red test pass: a green task must wait for it (after) and list "
                       f"{', '.join(sorted(_red_files(t))) or 'its test files'} in protected")
@@ -471,6 +472,24 @@ def _suite_errors(where: str, t: dict[str, Any], tasks: list[Any], order: _Order
 
 
 RED_TEST_EXAMPLE = '["tests/test_x.py::test_name"]'
+PASS_EXAMPLE = "{test: tests/test_x.py::test_name, expect: pass, reason: why it passes before the change}"
+EXPECT_KEYS = {"test", "expect", "reason"}
+
+
+def must_fail(t: dict[str, Any]) -> list[str]:
+    """A task's red tests: the ones that have to fail before the change. ★ That's every one, unless the plan says otherwise."""
+    return [r for r in t.get("red_test") or [] if isinstance(r, str)] if isinstance(t.get("red_test"), list) else []
+
+
+def may_pass(t: dict[str, Any]) -> list[tuple[str, str]]:
+    """The tests the plan says pass from the start, each with its reason (commit 23.0). Nothing shows that they can fail, and both
+    the plan and the merge say so."""
+    return [(str(r["test"]).strip(), str(r.get("reason") or "").strip()) for r in t.get("red_test") or []
+            if isinstance(r, dict) and isinstance(r.get("test"), str)] if isinstance(t.get("red_test"), list) else []
+
+
+def named_tests(t: dict[str, Any]) -> list[str]:
+    return [*must_fail(t), *(ref for ref, _ in may_pass(t))]
 
 
 def _red_test_errors(session: Session, where: str, raw: Any, creators: set[str]) -> list[str]:
@@ -484,7 +503,19 @@ def _red_test_errors(session: Session, where: str, raw: Any, creators: set[str])
                 f"e.g. {RED_TEST_EXAMPLE}"]
     repo = os.path.realpath(session.active_repo)
     errors: list[str] = []
+    named: list[str] = []
     for item in raw:
+        if isinstance(item, dict):
+            if set(item) != EXPECT_KEYS or item["expect"] != "pass" or not isinstance(item["test"], str) \
+                    or not isinstance(item["reason"], str) or not _one_line(item["reason"]):
+                errors.append(f"{where}.red_test: {item!r} must be a test that fails first (path.py::test_name), or one that passes from "
+                              f"the start, with a one-line reason: {PASS_EXAMPLE}")
+                continue
+            item = item["test"]
+        if isinstance(item, str) and item.strip() in named:
+            errors.append(f"{where}.red_test: {item!r} is there twice")
+            continue
+        named.append(item.strip() if isinstance(item, str) else "")
         if not isinstance(item, str) or not item.strip() or "\n" in item:
             errors.append(f"{where}.red_test: {item!r} must be one path.py or path.py::test_name")
             continue
@@ -938,6 +969,7 @@ class TaskView:
     agent: str = ""  # these three are empty for a plan from before commit 18b
     after: tuple[str, ...] = ()
     goal: str = ""
+    may_pass: tuple[tuple[str, str], ...] = ()  # the tests that pass from the start, with the plan's reason
 
 
 @dataclass(frozen=True)
@@ -970,10 +1002,11 @@ def view(text: str, rel_path: str) -> PlanView:
                                    str(d.get("note") or ""))
                       for d in fm.get("decisions") or [] if isinstance(d, dict))
     tasks = tuple(TaskView(str(t.get("id", "?")), str(t.get("summary", "")), _strs(t.get("files")),
-                           _strs(t.get("red_test")), str(t.get("done_when", "")), t.get("max_iterations"),
+                           tuple(must_fail(t)) if isinstance(t.get("red_test"), list) else _strs(t.get("red_test")),
+                           str(t.get("done_when", "")), t.get("max_iterations"),
                            t.get("budget_usd"), _strs(t.get("protected")),
                            t["red_test_note"] if isinstance(t.get("red_test_note"), str) else None,
-                           str(t.get("agent", "")), _strs(t.get("after")), str(t.get("goal", "")))
+                           str(t.get("agent", "")), _strs(t.get("after")), str(t.get("goal", "")), tuple(may_pass(t)))
                   for t in fm.get("tasks") or [] if isinstance(t, dict))
     lines = body.strip().splitlines()
     if lines and lines[0].startswith("# "):

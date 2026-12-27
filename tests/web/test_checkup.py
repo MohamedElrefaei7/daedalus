@@ -10,7 +10,7 @@ from core_conftest import git, git_commit_all, head, own, write_raw
 from test_loop import UI, Runner, plain, proj, pytest_out, turn  # noqa: F401  (proj is a fixture)
 from test_planrun import RED, make_plan, runner_for, statuses, task
 from test_several import BEARER
-from web_helpers import action, client, idle_after_job, make_server, tab, text_of, until
+from web_helpers import agents_when, action, client, idle_after_job, make_server, tab, text_of, until
 
 from daedalus.app import acts, describe, planpage
 from daedalus.core import planruns, plans, roles, worktree
@@ -219,7 +219,7 @@ def test_do_it_commits_one_file_and_nothing_else(ready, fake, name, what) -> Non
     srv = make_server(ready, fake)
     with client(srv) as c, tab(c) as (ws, _):
         c.get("/api/graph", headers=BEARER)
-        until(ws, lambda m: m["type"] == "agents" and m["setup"] == "Setup (1)")
+        agents_when(ws, lambda m: m["setup"] == "Setup (1)")
         done = action(ws, "setup", {"what": what})
         assert done["ok"] and f"{name} is there and committed" in text_of([{"type": "notice", "html": done["html"]}])
         assert not action(ws, "setup", {"what": "rm -rf"}, aid="a2")["ok"]

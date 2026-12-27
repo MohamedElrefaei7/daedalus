@@ -12,7 +12,7 @@ from test_loop import plain, proj, turn  # noqa: F401  (proj is a fixture)
 from test_parallel import plan, two  # noqa: F401  (two is a fixture)
 from test_planrun import runner_for, task
 from test_several import BEARER, finish, run_it, several, waiting_items
-from web_helpers import action, client, make_server, spy_registry, tab, text_of, until
+from web_helpers import agents_when, action, client, make_server, spy_registry, tab, text_of, until
 
 from daedalus.app import commands, describe, planpage, waiting
 from daedalus.core import goals, planruns, plans, queue, worktree
@@ -210,7 +210,7 @@ def test_merging_on_the_page_settles_the_item_and_leaves_no_copies(two) -> None:
         assert merge["slug"] == item["buttons"][0]["args"]["slug"], "both are the same action"
         assert action(ws, "wt_merge", {"slug": merge["slug"]}, aid="m1")["ok"]
         assert waiting.listed(plain(two)) == [], "the merge item is still open"
-        gone = until(ws, lambda m: m["type"] == "agents" and not m["items"], timeout=30)
+        gone = agents_when(ws, lambda m: not m["items"], timeout=30)
         page = c.get("/api/plan_page?plan=mathx-v1", headers=BEARER).json()
     assert gone["items"] == [] and page["status"] == "merged"
     assert "merge" not in page["actions"] and "discard" not in page["actions"]

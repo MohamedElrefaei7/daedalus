@@ -40,6 +40,7 @@ Part of the build contract ([CLAUDE.md](../../CLAUDE.md)). A section named here 
 ★ **Lint is part of done** (commit 21a, `terminal/linting.py`). At the end of every try, lint runs on what the work changed since its start: the project's linter (`lint` in `daedalus.toml`, sandboxed) on the changed Python files, and Daedalus's own checks on the notes this run wrote. **A new error means not done**, and the agent reads it in its next try like a failing test. An error that was there at the start never blocks; a warning (a linter's own, or pylint's C, R, W and I) is said and never blocks.
 - The agent has a read-only `lint` tool that says the same about its changes so far. It uses up no try.
 - ★ **Silencing lint is a new error.** `core/codelint.py` has the one table, by linter: comments (`# noqa`, `# type: ignore`, `# pylint: disable`, …), and the settings of each linter in its own file or a shared one. One that was there may move with its line. It's allowed only when the plan's task (its `summary` or `red_test_note`) names that exact one, and for settings also lists the file.
+- ★ **Lint runs by itself after every try, so an agent never runs it** (commit 23.0): `run` refuses the project's linter before anything starts, says so, and it costs nothing.
 - With no `lint` line, only notes are checked. A linter that isn't installed refuses the plan or goal before it starts. One that couldn't run at the start either doesn't block, and it's said.
 - What an agent can't fix within its task goes to the orchestrator through `ask`.
 

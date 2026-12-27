@@ -35,7 +35,7 @@ from daedalus.core.session import Session
 from .config import Config
 from .deepseek import DeepSeek, Reply
 from .meter import Meter, Reading, metered_call, render
-from .prompts import system_prompt
+from .prompts import given_stamp, system_prompt
 
 SOURCE = "deepseek"
 MAX_TOOL_ROUNDS = 12
@@ -362,7 +362,7 @@ class Agent:
         self.place = place  # whose try this is, for ask and tell; for reply, whose question it is
         self.role = role  # which agent this is, when it works in code (commit 18b): its note goes into the prompt
         self.feed_name = role.slug if role is not None else FEED_NAMES[profile]
-        self.system = system_prompt(session, profile, role)
+        self.system, self._given = system_prompt(session, profile, role), given_stamp(session)
         self.history: list[dict[str, Any]] = []
         self.tool_calls = 0  # tools run this conversation
         self.proposals: list[str] = []  # ids of proposals made this conversation, in order
@@ -374,7 +374,12 @@ class Agent:
     def rebuild(self, session: Session) -> None:
         """Point at a new session (a /pull or /drop) and rebuild the system prompt; history is kept."""
         self.session = session
-        self.system = system_prompt(session, self.profile, self.role)
+        self.system, self._given = system_prompt(session, self.profile, self.role), given_stamp(session)
+
+    def _still_given(self) -> None:
+        """★ A lesson or practice Mohamed took back or kept counts from the next call on, in work already going too (commit 23.0)."""
+        if given_stamp(self.session) != self._given:
+            self.rebuild(self.session)
 
     def _hold(self, held: list[str]) -> None:
         if held != self.held:
@@ -415,6 +420,7 @@ class Agent:
             rounds = 0
             while True:
                 ev.call_start()
+                self._still_given()
                 reply, reading = metered_call(
                     self.ds, self.meter, self.cfg, self.session_id, self.messages(), self.tools,
                     on_reading=ev.reading, on_delta=ev.delta, run_id=self.run_id, run_cap=self.run_cap,

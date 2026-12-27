@@ -428,6 +428,8 @@ class App:
             done = uptodate.run(lo, self.session, ref)
         finally:
             self.carried_proposals += lo.proposals
+        if done.get("landed") and self.orchestrator is not None:
+            self.orchestrator.wake(describe.EVENT_UPDATED, done["for_run"])
         self.say(describe.update_said(done["status"], bool(done.get("landed")), "" if done["done"] else uptodate.why_failed(done)), "bold")
 
     def others_working(self) -> bool:
@@ -467,6 +469,8 @@ class App:
         else:
             sha = closing.merge(self.session, run, self.runner, self.plain)
             planruns.close(run.id, sha)
+            if self.orchestrator is not None:
+                self.orchestrator.wake(describe.event_merged(sha), run.id)
         self.plain(f"merged agent/{slug} into {self.session.active_repo} as {sha[:7]} (--no-ff)")
         if run is None:
             self.say(f"  /wt drop {slug} removes the worktree and its branch.", "dim")

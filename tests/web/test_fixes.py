@@ -2,18 +2,22 @@
 
 from __future__ import annotations
 
+import shutil
+from dataclasses import replace
+
 import pytest
 from core_conftest import git, git_commit_all, write_note, write_raw
 from fakes import FakeDeepSeek, reply_chunks
 from test_linting import ruffed  # noqa: F401  (a fixture)
 from test_loop import Runner, pytest_out, turn
 from test_loop import proj  # noqa: F401  (ruffed's)
-from web_helpers import action, client, idle_after_job, make_server, spy_registry, tab, until
+from web_helpers import agents_when, action, client, idle_after_job, make_server, spy_registry, tab, text_of, until
 
 from daedalus.app import acts, errors, waiting
 from daedalus.core import freenotes, items, messages, policy, worktree
 from daedalus.core.policy import PolicyError
-from daedalus.terminal import ledger, closing
+from daedalus.sandbox.runner import RunResult
+from daedalus.terminal import closing, ledger, linting
 from daedalus.terminal import loop as goal_loop
 
 CLEAN = "X = 1\n"
@@ -54,6 +58,7 @@ def press(srv, agent="backend", then=lambda ws: None):
     with client(srv) as c, tab(c) as (ws, _):
         seen: list = []
         done = action(ws, "fix", {"agent": agent}, seen=seen)
+        print("Fix said:", done["html"], text_of(seen))  # what a failure here shows first
         then(ws)
         return done, seen
 
@@ -199,6 +204,18 @@ def test_every_error_is_shown_in_exactly_one_place(owned) -> None:
     assert any("tools/gen.py" in ln for ln in card["lines"]) and card["fix"] == "", "it's shown nowhere"
 
 
+def test_what_was_found_in_one_checkout_isnt_said_of_another(owned, monkeypatch, tmp_path) -> None:
+    """Two checkouts of one project can hold the same code (it was moved, or cloned again), and be looked at with different results."""
+    monkeypatch.setattr(linting, "built", lambda session: True)
+    monkeypatch.setattr(linting, "missing", lambda session: None)
+    s = owned.session
+    assert not errors.look(s, lambda *a, **k: RunResult(0, "", "", 0.1, False)).agents
+    other = tmp_path / "again"
+    shutil.copytree(owned.alpha_repo, other)
+    moved = replace(s, registry=replace(s.registry, repos={**s.registry.repos, "alpha": other}))
+    assert "backend" in errors.look(moved, Runner()).agents, "it was told what the other checkout's look found"
+
+
 # Break 6: nothing starts by itself ----------------------------------------------------------------------------------------
 
 def test_nothing_starts_a_fix_but_his_click(owned) -> None:
@@ -206,7 +223,7 @@ def test_nothing_starts_a_fix_but_his_click(owned) -> None:
     srv, fake = server(owned)
     with client(srv) as c, tab(c) as (ws, _):
         c.get("/api/graph", headers={"Authorization": f"Bearer {srv.token}"})
-        until(ws, lambda m: m["type"] == "agents" and m["agents"][1]["lint"]["fix"] == "Fix")
+        agents_when(ws, lambda m: m["agents"][1]["lint"]["fix"] == "Fix")
         fake.responses += [reply_chunks(tool_calls=[{"name": "act", "id": "a1", "args": {"command": "fix", "args": {"agent": "backend"}}}])]
         ws.send_json({"v": 1, "type": "say", "text": "fix backend's lint", "to": "orchestrator"})
         seen = idle_after_job(ws)

@@ -15,6 +15,7 @@ import re
 from typing import Any
 
 from daedalus.core import accept, activity, context, freenotes, gate, items, messages, planruns, plans, policy, queue, roles, tools
+from daedalus.core.codelint import LINTERS
 from daedalus.core.schema import DESIGN_CATEGORIES
 from daedalus.core.notes import NoteSchemaError
 from daedalus.core.policy import Op, PolicyError, authorize
@@ -23,7 +24,8 @@ from daedalus.core.session import Session, SessionError
 from daedalus.core.state import StateError
 from daedalus.core.worktree import WorktreeError
 from daedalus.sandbox import runner
-from daedalus.sandbox.errors import SandboxError
+from daedalus.sandbox.config import load_config
+from daedalus.sandbox.errors import SandboxConfigError, SandboxError
 from daedalus.terminal.config import ConfigError
 
 # The nine tools both front ends share, in order.
@@ -453,12 +455,28 @@ def _tail(text: str, limit: int) -> tuple[str, bool]:
     return (text, False) if len(text) <= limit else (text[-limit:], True)
 
 
+def _not_the_linter(s: Session, argv: list[str]) -> None:
+    """★ The project's lint is Daedalus's to run, with its own settings and on the changed files only. By hand it can't work in the
+    sandbox (Ruff's cache, whole folders), so the call is refused before anything runs, and says what to use (commit 23.0)."""
+    try:
+        lint = load_config(s.active_repo).lint
+    except SandboxConfigError:
+        return
+    if lint and argv[0] == lint[0] and (LINTERS[lint[0]].subcommand is None or argv[1:2] in ([], [LINTERS[lint[0]].subcommand])):
+        raise PolicyError(7, argv[0], LINT_RUNS_FOR_YOU.format(lint=" ".join(lint)))
+
+
+LINT_RUNS_FOR_YOU = ("lint runs by itself after every try, on the files you changed, so you never run `{lint}`. The lint tool shows "
+                     "you now what it would find. Nothing ran, and it cost nothing")
+
+
 def run(s: Session, argv: list[str]) -> dict[str, Any]:
     """10a's sandboxed runner, in the session's worktree. repl.log gets metadata only, never output."""
     if s.worktree is None:
         raise WorktreeError("no worktree is active, and commands run only in a worktree")
     try:
         policy.check_role_program(argv, s.can_run)
+        _not_the_linter(s, argv)
         result = runner.run(s, argv, s.worktree)
     except Exception as e:
         log.info("run %s (%d args) refused: %s", argv[0] if argv and isinstance(argv[0], str) else "?",
@@ -617,7 +635,8 @@ DESCRIPTIONS = {
         "Runs one command in the worktree, sandboxed: no network, no writes (the worktree is read-only to the "
         "run), a clean environment, and a timeout. argv is a list, e.g. [\"pytest\", \"-q\"]; argv[0] must be "
         "a program the project's daedalus.toml allows, and it runs from the project's own venv. Returns exit_code, "
-        "duration_s, timed_out, and the end of stdout and stderr. Run the tests after every change."
+        "duration_s, timed_out, and the end of stdout and stderr. Run the tests after every change. The project's linter runs by itself "
+        "after your turn, and the lint tool shows what it would find now: run refuses it."
     ),
     "submit_plan": (
         "Submits a plan you wrote to Mohamed's spec for him to approve on the plan's page in Daedalus. It's validated in full; if "
@@ -652,7 +671,9 @@ DESCRIPTIONS = {
         "repo-relative paths (never under vault/ or .git, never escaping the repo); red_test a LIST of the tests that "
         "fail before the change and pass after, each \"path.py\" or \"path.py::test_name\" (e.g. "
         "[\"tests/test_x.py::test_add\"]), each existing already or listed in the files of this task or one "
-        "it waits for; red_test_note (optional) any prose about them; done_when the command that proves it (split like a shell, e.g. \"pytest -q "
+        "it waits for. A test that passes before the change too (it guards behaviour that's there already) is marked, or its try is "
+        "wasted: {test: \"tests/test_x.py::test_old\", expect: pass, reason: \"why it already passes\"}; Mohamed sees that nothing showed it "
+        "failing first, so use it only then, and never in a red task's place; red_test_note (optional) any prose about them; done_when the command that proves it (split like a shell, e.g. \"pytest -q "
         "tests/test_x.py\"; its program must be in the project's daedalus.toml allow list; if another task's red test is still failing "
         "then, name this task's own tests rather than the whole suite); max_iterations 1 to "
         "10; budget_usd above 0 and at most the daily cap; protected (optional) a list of repo paths the "

@@ -293,3 +293,10 @@ def test_agent_may_edit_human_draft_keeping_source(gworld) -> None:
     p = propose_edit(gworld.session, "alpha", "inbox/draft.md", edited, "claude", "add an example")
     assert apply(gworld.session, p.id).status == "applied"
     assert (gworld.alpha / "inbox" / "draft.md").read_text() == edited
+
+
+def test_ids_sort_in_the_order_they_were_made(monkeypatch) -> None:
+    """Commit 23.0: two messages of one millisecond could change places, and a write could sort before one he had checked."""
+    monkeypatch.setattr(queue.time, "time_ns", lambda: 1_800_000_000_000_000_000)  # the clock stands still
+    made = [queue.new_id() for _ in range(20_000)]
+    assert made == sorted(made) and len(set(made)) == len(made) and {len(i) for i in made} == {14}

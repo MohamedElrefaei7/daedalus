@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -10,12 +11,15 @@ from fakes import reply_chunks
 from test_loop import UI, Runner, goal, make_loop, plain, proj, project, pytest_out, turn  # noqa: F401  (proj is a fixture)
 from test_planrun import RED, make_plan, runner_for, statuses, task
 
+from daedalus import toolset
 from daedalus.core import codelint, freenotes, messages, planruns, worktree
 from daedalus.core.goals import GoalError
 from daedalus.core.planruns import RunError
+from daedalus.core.policy import PolicyError
 from daedalus.sandbox import venv
 from daedalus.sandbox.config import load_config, parse
 from daedalus.sandbox.errors import SandboxConfigError
+from daedalus.sandbox.runner import RunResult
 from daedalus.terminal import linting
 
 FIX = "def test_x():\n    pass\n"
@@ -241,6 +245,20 @@ def test_the_lint_tool_says_the_same_and_uses_no_try(ruffed, fake) -> None:
     said = [m["content"] for m in fake.bodies()[1]["messages"] if m["role"] == "tool"]
     assert "src/new.py:1: F401" in said[1] and "Nothing your changes added" in said[4]
     assert state["done"] and len(state["iterations"]) == 1
+
+
+def test_an_agent_that_runs_the_linter_by_hand_is_told_it_runs_for_them(ruffed, monkeypatch, tmp_path) -> None:
+    """Commit 23.0: it can't work in the sandbox, so it's refused before anything runs. Another of the program's commands isn't."""
+    ran = []
+    monkeypatch.setattr(toolset.runner, "run", lambda _s, argv, _wt: ran.append(argv) or RunResult(0, "", "", 0.1, False))
+    (tmp_path / "copy").mkdir()
+    s = replace(plain(ruffed), worktree=tmp_path / "copy")
+    for argv in (["ruff", "check", "src"], ["ruff"], ["ruff", "check"]):
+        with pytest.raises(PolicyError, match="lint runs by itself after every try"):
+            toolset.run(s, argv)
+    assert ran == [] and toolset.run(s, ["ruff", "--version"])["exit_code"] == 0
+    (ruffed.alpha_repo / "daedalus.toml").write_text('[sandbox]\nallow = ["pytest", "ruff"]\n')
+    assert toolset.run(s, ["ruff", "check", "src"])["exit_code"] == 0, "with no project lint, nothing else runs it"
 
 
 def test_with_no_linter_only_notes_are_checked(proj, fake) -> None:  # noqa: F811

@@ -10,7 +10,7 @@ from test_loop import plain, proj, turn  # noqa: F401  (proj is a fixture)
 from test_orchestrator import ask, open_question, tool
 from test_parallel import plan, two  # noqa: F401  (two is a fixture)
 from test_several import BEARER, finish, run_it, several
-from web_helpers import action, client, tab, until
+from web_helpers import agents_when, action, client, tab, text_of, until
 
 from daedalus.app import describe, waiting
 from daedalus.core import accept, activity, items, lint, messages, planruns
@@ -136,7 +136,10 @@ def test_a_plan_stopped_only_by_its_question_goes_on_from_the_item(two) -> None:
     with client(srv) as c, tab(c) as (ws, _):
         c.get("/api/graph", headers=BEARER)
         run_it(ws)
-        (item,) = until(ws, lambda m: m["type"] == "agents" and m["items"], timeout=30)["items"]
+        seen: list = []
+        (item,) = agents_when(ws, lambda m: m["items"], timeout=30, seen=seen)["items"]
+        if "t2 joined" not in text_of(seen):  # stopped in the middle of its try, it would need another answer from the model
+            until(ws, lambda m: "t2 joined" in text_of([m]), timeout=30)
         assert item["after"]["text"] == describe.GOES_ON and not item["after"]["resume"]
         ws.send_json({"v": 1, "type": "cancel"})
         finish(ws)
@@ -145,8 +148,9 @@ def test_a_plan_stopped_only_by_its_question_goes_on_from_the_item(two) -> None:
         assert item["after"]["resume"] == "mathx-v1" and item["after"]["both"] == "Answer and resume", "he has to go and find Resume"
         ws.send_json({"v": 1, "type": "action", "id": "x", "name": "answer_resume", "args": {"id": item["id"], "text": "Exit 1"}})
         assert until(ws, lambda m: m["type"] == "action_done" and m["id"] == "x", timeout=30)["ok"]
-        until(ws, lambda m: m["type"] == "status" and not m["busy"], timeout=60)
-    assert planruns.latest("alpha").status == "done", "the plan didn't go on"
+        seen.clear()
+        until(ws, lambda m: m["type"] == "status" and not m["busy"], timeout=60, seen=seen)
+    assert planruns.latest("alpha").status == "done", f"the plan didn't go on: {text_of(seen)}"
     assert "Mohamed answered: Exit 1" in fake.said_to("t1")
 
 

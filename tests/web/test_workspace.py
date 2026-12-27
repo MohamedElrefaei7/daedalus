@@ -13,7 +13,7 @@ from test_loop import Runner, proj, turn  # noqa: F401  (proj is a fixture)
 from test_panels import code_world
 from test_planrun import RED, make_plan, task
 from test_run_integrity import CONFTEST
-from web_helpers import TOKEN, client, idle_after_job, make_server, say, spy_registry, tab, until
+from web_helpers import agents_when, TOKEN, client, idle_after_job, make_server, say, spy_registry, tab, until
 
 from daedalus.app import describe, errors, layout, workspace
 from daedalus.core import activity
@@ -142,11 +142,11 @@ def test_a_new_agent_shows_without_a_restart_and_a_wrong_one_says_why(gworld, fa
         assert set(first["agents"]) == {"orchestrator", "backend", "tests"}
         new_role(gworld, "docs")
         assert "docs" in [a["slug"] for a in srv.agents_now()["agents"]], "it needs a restart"
-        m = until(ws, lambda m: m["type"] == "agents" and len(m["agents"]) == 4)
+        m = agents_when(ws, lambda m: len(m["agents"]) == 4)
         docs = next(a for a in m["agents"] if a["slug"] == "docs")
         assert (docs["name"], docs["state"], m["count"]) == ("Docs", "Idle", "0 of 4 agents")
         new_role(gworld, "docs", lambda t: t.replace('owns: ["src/**"]', "owns: []"))
-        m = until(ws, lambda m: m["type"] == "agents" and "fixing" in m["agents"][2]["state"])
+        m = agents_when(ws, lambda m: "fixing" in m["agents"][2]["state"])
         assert m["agents"][2]["doing"] == "owns is empty: list the files it may write, e.g. src/**"
         assert c.get("/api/transcript?agent=docs", headers=BEARER).status_code == 200
 
@@ -169,7 +169,7 @@ def test_add_an_agent_makes_its_note_and_opens_it(gworld, fake) -> None:
 def test_deepseek_cant_add_an_agent() -> None:
     from daedalus.app import acts
 
-    assert acts.MOHAMEDS == ("/agent", "/owns", "/correct", "/claude", "/undo", "/checked")
+    assert acts.MOHAMEDS == ("/agent", "/owns", "/correct", "/claude", "/undo", "/checked", "/takeback")
     assert not [a.name for a in acts.ACTS.values() if "/agent" in a.commands or a.name.startswith("agent")]
 
 
@@ -223,14 +223,14 @@ def test_a_real_run_and_its_check_in_reach_the_workspace(proj, fake) -> None:
         assert asked["heading"] == "Backend has stopped to check in with you. How should it go on?"
         assert asked["facts"][0] == "Why now: config changed: tests/conftest.py"
         assert asked["facts"][1].startswith("Try 1 of 2") and any("+# a config edit" in f for f in asked["facts"])
-        waits = until(ws, lambda m: m["type"] == "agents" and m["waiting"] == 1
+        waits = agents_when(ws, lambda m: m["waiting"] == 1
                       and m["count"] == "0 of 3 agents")  # once the orchestrator has heard of it
         assert waits["agents"][1]["state"] == "Waiting for you"
         got = c.get("/api/transcript?agent=backend", headers=BEARER).json()
         ws.send_json({"v": 1, "type": "confirm_response", "id": asked["id"], "answer": "s"})
         until(ws, "action_done", timeout=30)
-        after = until(ws, lambda m: m["type"] == "agents" and m["waiting"] == 0)
-    assert after["agents"][1]["state"] == "t1: stopped at a check-in"
+        after = agents_when(ws, lambda m: m["agents"][1]["state"] == "t1: stopped at a check-in")
+    assert after["waiting"] == 0
     wrote = [e for e in got["entries"] if e["kind"] == "write" and e["label"].endswith("conftest.py")]
     assert len(wrote) == 1 and "add" in {ln["cls"] for ln in wrote[0]["lines"]}
 
@@ -252,7 +252,7 @@ def test_the_cards_come_over_the_socket_with_lint_and_the_meter_in_pieces(gworld
     srv = make_server(gworld, fake)
     with client(srv) as c, tab(c) as (ws, hello):
         c.get("/api/graph", headers=BEARER)
-        m = until(ws, lambda m: m["type"] == "agents" and "error" in m["agents"][0]["lint"]["text"])
+        m = agents_when(ws, lambda m: "error" in m["agents"][0]["lint"]["text"])
     lint = m["agents"][0]["lint"]
     assert lint["text"] == "1 lint error no agent owns, and the code wasn't checked" and "concepts/bad.md" in lint["lines"][1]
     assert (m["count"], m["count_said"], m["behind"]) == ("0 of 3 agents", "0 of 3 agents working", "")

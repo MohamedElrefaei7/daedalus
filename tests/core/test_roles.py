@@ -58,6 +58,9 @@ def test_a_long_body_is_refused_whole(gworld) -> None:
 
 @pytest.mark.parametrize("fm, words", [
     ({"owns": '["/etc/**"]'}, "inside the project"), ({"owns": '["../x/**"]'}, "inside the project"),
+    ({"owns": '["README.md, docs/**"]'}, "several in one"), ({"owns": '["docs/{a,b}/**"]'}, "several in one"),
+    ({"owns": '["docs/[ab].md"]'}, "only *, ** and ?"), ({"owns": '["./docs/**"]'}, "write it as docs/**"),
+    ({"owns": '["vault/**"]'}, "no agent writes code there"), ({"owns": '["src/.git/*"]'}, "no agent writes code there"),
     ({"owns": "[]"}, "owns is empty"), ({"owns": "src"}, "must be a YAML list"),
     ({"can_run": '["rm"]'}, "daedalus.toml doesn't allow"), ({"status": "accepted"}, "expected one of"),
     ({"source": "deepseek"}, "expected one of"), ({"name": '""'}, "name is empty")])
@@ -188,6 +191,12 @@ def test_the_plan_part_e_asks_for_is_accepted(pw) -> None:  # noqa: F811
     ({"goal": "blue"}, "tasks[t1].goal"), ({"after": "t2"}, "must be a list of the task ids")])
 def test_role_keys_are_checked(pw, change, words) -> None:  # noqa: F811
     assert words in only_error(pw, with_tasks(t("t1", **change), t("t2")))
+
+
+def test_a_red_task_writes_at_least_one_test_that_fails(pw) -> None:  # noqa: F811
+    marked = {"test": "tests/test_power.py::test_power", "expect": "pass", "reason": "it's there already"}
+    e = only_error(pw, with_tasks(red("t1", red_test=[marked]), t("t2", after=["t1"], protected=["tests/test_power.py"])))
+    assert "every one here is marked expect: pass" in e
 
 
 def test_a_paused_role_takes_no_task(pw) -> None:  # noqa: F811
