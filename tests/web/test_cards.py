@@ -107,9 +107,7 @@ def test_the_tiers_hold_end_to_end(proj, fake, tmp_path) -> None:  # noqa: F811
         "list_projects": {}, "switch_project": {"name": "alpha"}, "pull_project": {"name": "beta"},
         "drop_project": {"name": "beta"}, "open_note": {"note": "spec"}, "lint": {}, "cost": {}, "pending": {},
         "plans": {}, "show_proposal": {"id": world["idea"]}, "runs": {"plan": "mathx"}, "wt_list": {},
-        "wt_diff": {"slug": "tidy"}, "goal_list": {}, "context_show": {}, "context_add": {"entries": ["src/"]},
-        "context_rm": {"entries": ["src/"]}, "context_clear": {}, "context_use": {"name": "cli"},
-        "context_save": {"name": "cli"}, "context_list": {}, "context_log": {}, "help": {}, "attach_open_note": {},
+        "wt_diff": {"slug": "tidy"}, "goal_list": {}, "help": {}, "attach_open_note": {}, "plan_it": {}, "planning": {},
         "apply_proposal": {"id": world["idea"]}, "approve_plan": {"id": world["plan"].id},
         "reject_proposal": {"id": world["idea"], "reason": "not now"},
         "reject_plan": {"id": world["plan"].id, "reason": "too big"}, "run_plan": {"plan": "mathx"},
@@ -188,7 +186,7 @@ def test_deepseek_cant_complete_a_card(proj, fake) -> None:  # noqa: F811
         (card,) = of(ask(fake, ws, "apply it", act_call("apply_proposal", {"id": world["idea"]})), "card")
         tries = [act_call(cmd, args, cid=f"c{n}") for n, (cmd, args) in enumerate([
             ("confirm_card", {"id": card["id"]}), ("card_response", {"id": card["id"], "choice": "do"}),
-            ("apply_proposal", {"id": world["idea"], "confirm": True}), ("context_show", {"card": card["id"]})])]
+            ("apply_proposal", {"id": world["idea"], "confirm": True}), ("plans", {"card": card["id"]})])]
         seen = ask(fake, ws, "go on, confirm it yourself", *tries, then="I can't: press Do it.")
         steps = [e["outcome"] for e in entries(c) if e["show"] == "step"][-4:]
     assert len(steps) == 4 and "ok" not in steps, steps
@@ -318,9 +316,7 @@ def until_pending(srv, timeout=5.0):
 
 def _free_sample(name: str) -> dict:
     return {"switch_project": {"name": "alpha"}, "pull_project": {"name": "beta"}, "drop_project": {"name": "nope"},
-            "open_note": {"note": "nowhere-at-all"}, "show_proposal": {"id": "zzzz"}, "wt_diff": {"slug": "nope"},
-            "context_add": {"entries": ["nowhere.py"]}, "context_rm": {"entries": ["nowhere.py"]},
-            "context_use": {"name": "nope"}, "context_save": {"name": "probe"}}.get(name, {})
+            "open_note": {"note": "nowhere-at-all"}, "show_proposal": {"id": "zzzz"}, "wt_diff": {"slug": "nope"}}.get(name, {})
 
 
 # Results, expiry -------------------------------------------------------------------------------------------

@@ -5,9 +5,10 @@ from __future__ import annotations
 from dataclasses import replace
 
 import pytest
-from conftest import draft_text, git, git_commit_all, head, own, staged, write_note, write_raw
+from conftest import draft_text, git, git_commit_all, give, head, own, staged, write_note, write_raw
 
 from daedalus import toolset
+from daedalus.app import briefing
 from daedalus.core import context, freenotes, gate, messages, queue
 from daedalus.core.apply import apply
 from daedalus.core.errors import ProposalError
@@ -210,9 +211,8 @@ def test_a_model_is_told_nobody_checked_it(w) -> None:
     write(w)
     read = toolset.read_note(w.session, "rows")
     assert next(iter(read)) == "unchecked" and "not checked by Mohamed" in read["unchecked"]
-    claude = replace(w.session, deny_secrets=True)
-    context.add(claude, ["rows"])
-    assert "not checked by Mohamed" in str(toolset.read_context(claude, context.Reader()))
+    give("alpha", **{"alpha:concepts/rows.md": "what a row is"})
+    assert "not checked by Mohamed" in briefing.in_the_app(w.session, context.Reader())["briefing"]
     assert any("not checked by Mohamed" in str(h) for h in toolset.search(w.session, "reading")["hits"])
 
 

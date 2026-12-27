@@ -5,6 +5,7 @@ import { carefulButton, steady } from "./careful.js";
 import { arrange, button, el } from "./dom.js";
 import { mark } from "./ask.js";
 import { planPath } from "./route.js";
+import { createTalk } from "./talk.js";
 
 // The cards whose title or summary has every word he typed. Pure.
 export function matching(cards, typed) {
@@ -47,7 +48,8 @@ export function createPlans({ doc, box, api, act, stop, go, openNote, openPlan, 
   search.type = "search";
   finished.append(finishedTitle, old);
   const left = el(doc, "div", "leftovers dim"); // copies that belong to no open plan
-  list.append(heading, search, none, grid, finished, left);
+  const talk = createTalk({ doc, act, go });
+  list.append(heading, talk.box, search, none, grid, finished, left);
   search.addEventListener("input", () => {
     over = false; // he asked for it to change
     showList();
@@ -87,6 +89,7 @@ export function createPlans({ doc, box, api, act, stop, go, openNote, openPlan, 
       }
     }
     heading.textContent = words.heading;
+    talk.set(got.talk, got.talk_words);
     search.placeholder = words.search;
     search.setAttribute("aria-label", words.search);
     search.hidden = !got.cards.length;
@@ -171,8 +174,8 @@ export function createPlans({ doc, box, api, act, stop, go, openNote, openPlan, 
     });
   }
 
-  const reads = (r) => [el(doc, "p", "", r.heading), ...(r.refused.length ? [lines(r.refused)] : []),
-    ...(r.outside.length ? [lines(r.outside)] : []), ...(r.inside_text ? [el(doc, "p", "", r.inside_text), lines(r.inside)] : [])];
+  const reads = (r) => [...(r.none ? [el(doc, "p", "", r.none)] : []), ...r.parts.flatMap((x) => [el(doc, "p", "", x.heading), ...(x.lines.length ? [lines(x.lines)] : [])]),
+    el(doc, "p", "dim", r.missing)];
 
   // What he can do about this plan. ★ Every button is an action the server checks again and runs as a command.
   let can = { live: false, actions: false };
@@ -470,6 +473,7 @@ export function createPlans({ doc, box, api, act, stop, go, openNote, openPlan, 
       return mine.openFirst();
     },
     done(name, ok, text) { // how what he pressed here went
+      if (talk.done(name, ok, text)) return true;
       if (working !== name) return false;
       working = null;
       said.className = `acted ${ok ? "" : "warn"}`;
@@ -484,6 +488,7 @@ export function createPlans({ doc, box, api, act, stop, go, openNote, openPlan, 
     },
     setEnabled(c) {
       can = c;
+      talk.setEnabled(c);
       if (!c.live) working = null; // its answer went to another tab
       allow();
     },

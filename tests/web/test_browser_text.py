@@ -83,8 +83,7 @@ def conversation(proj, fake) -> list[str]:  # noqa: F811
         ws.send_json({"v": 1, "type": "card_response", "id": card["id"], "choice": "cancel", "reason": "not now"})
         until(ws, "card_done", timeout=20)
         free = [n for n, a in acts.ACTS.items() if a.tier == "free" and n not in (
-            "switch_project", "pull_project", "drop_project", "open_note", "attach_open_note", "context_use",
-            "context_save", "context_add", "context_rm", "context_clear", "show_proposal", "wt_diff")]
+            "switch_project", "pull_project", "drop_project", "open_note", "attach_open_note", "show_proposal", "wt_diff", "plan_it")]
         for i, name in enumerate(free):
             turn(ws, f"please {name}", act_call(name, {}, cid=f"f{i}"))
         turn(ws, "show it", act_call("show_proposal", {"id": world["idea"]}))

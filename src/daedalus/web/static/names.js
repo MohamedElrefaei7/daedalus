@@ -1,8 +1,8 @@
 // Which names on the graph can be read (commit 22d). ★ Two names that show never overlap: they're placed in order (active,
-// chosen, under the pointer, folders, everything else), and one that doesn't fit waits until it's pointed at. Then it sits on
+// then folders), and one that doesn't fit waits until it's pointed at. Then it sits on
 // its own background, above everything, and stays on the stage. Pure: widths come from `measure`, so `node --test` runs it.
 
-export const RANK = { active: 0, chosen: 1, folder: 2, rest: 3 };
+export const RANK = { active: 0, folder: 1 };
 export const LINE = 17; // from one line of a name to the next
 const UP = 13; // how far a line reaches above its baseline
 const HIGH = 17;

@@ -33,11 +33,11 @@ NAMES = ("get_scope", "list_notes", "read_note", "search", "backlinks", "list_fi
          "find_precedent")
 # Plans are Claude's job: only daedalus-mcp has these five, never the DeepSeek agent.
 PLAN_TOOLS = ("submit_plan", "revise_plan", "plan_status", "list_plans", "read_runs")
-# Context sets (commit 13): Claude reads the set Mohamed checked in first, in one call, and asks where things are
-# before reading outside it. daedalus-mcp only: the DeepSeek agent's prompt doesn't change in this commit.
+# Claude reads the orchestrator's briefing first, in one call (commit 23f), and asks where things are before reading past it.
+# daedalus-mcp only.
 CONTEXT_TOOLS = ("read_context", "where_is")
 # The tools that return a note's or a file's contents: daedalus-mcp gives each a `reason`, required for a read
-# outside the active set, and logs every read (in the set or not).
+# the briefing didn't give, and logs every read.
 REASON_TOOLS = ("read_note", "read_code")
 # daedalus-mcp's exact tool set (Claude), in order: sixteen.
 QUESTION_TOOLS = ("open_questions", "suggest_answer")  # what agents asked that was saved for Claude (commit 19c)
@@ -122,7 +122,7 @@ def list_notes(s: Session, folder: str | None = None, type: str | None = None,
 
 
 def _warned(warning: str | None, out: dict[str, Any]) -> dict[str, Any]:
-    """★ Past the exploration budget, an outside read's result STARTS with the warning."""
+    """★ Past the exploration budget, the result of a read past the briefing STARTS with the warning."""
     return {"warning": warning, **out} if warning else out
 
 
@@ -200,10 +200,6 @@ def read_code(s: Session, rel_path: str, start_line: int | None = None, end_line
     if reader is None:
         return out
     return _warned(reader.record(s, "code", target, "read_code", inside, reason, len(chunk.text)), out)
-
-
-def read_context(s: Session, reader: context.Reader) -> dict[str, Any]:
-    return context.read_context(s, reader)
 
 
 def where_is(s: Session, query: str) -> dict[str, Any]:
@@ -547,12 +543,12 @@ DESCRIPTIONS = {
         "schema; the error says which rule and why."
     ),
     "read_context": (
-        "Read-only. Call it FIRST in a conversation about a project. Returns the context set Mohamed checked in for "
-        "the active project, whole, in one call: every note and code file in it, notes then code, each sorted by path "
-        f"under its own header line, at most {context.HARD_CAP:,} characters (anything over is omitted whole and "
-        "listed by name, never cut). It also returns a manifest of hints, not contents: the links and code: links "
-        "of the set's notes that point outside it, and every CONTEXT.md in the vault and the code; and the "
-        "agents a plan can give tasks to, each with its specialty, the files it owns and the programs it can run. Each call starts a "
+        "Read-only. Call it FIRST in a conversation about a project. Returns the briefing the orchestrator prepared for what "
+        "Mohamed asked for last: his own words, what's decided, the agents, and the files and notes it chose, each whole and with "
+        "why (one too long to give whole is named instead). It also returns a manifest of hints, not contents: the links and "
+        "code: links of those notes that point elsewhere, and every CONTEXT.md in the vault and the code; and the "
+        "agents a plan can give tasks to, each with its specialty, the files it owns and the programs it can run. With no briefing "
+        "yet, it says so. Each call starts a "
         "new read window, which the server uses to record what you read; one daedalus-mcp process can serve several "
         "conversations, so a window can also hold another conversation's reads. A plan you submit lists everything "
         "read in the window as its context_used."
@@ -562,7 +558,7 @@ DESCRIPTIONS = {
         f"{context.MAX_WHERE_IS} candidates, best first, each with why it was found: a code: link in a note whose "
         "name matches, a mention in a CONTEXT.md, a search hit in a note that links code, or a file path that "
         "matches. Given a code path instead, it lists the notes whose code: links point at it. Use it, and "
-        "read_context's manifest, before reading anything outside the set."
+        "read_context's manifest, before reading anything that isn't in the briefing."
     ),
     "find_precedent": (
         "Read-only. Finds precedent for a design choice: accepted notes in the active project's decisions/ and the "
@@ -694,10 +690,10 @@ DESCRIPTIONS = {
         "10; budget_usd above 0 and at most the daily cap; protected (optional) a list of repo paths the "
         "task may not change, each there already or created by a task it waits for. related, shared_refs, project_refs are optional lists of quoted "
         "wikilinks; the spec is added to related for you. Before submitting, read every file a task's files names that "
-        "already exists (read_context covers the set's own files): the server refuses a task that changes an existing "
+        "already exists (the ones in read_context's briefing count as read): the server refuses a task that changes an existing "
         "file nobody read in this read window, and a task whose goal already holds can at best end as "
         "satisfied_at_base. The server adds context_used itself: every note and path read in the window, each with "
-        "in_set and, for outside reads, your reason, and refused_reads, every read refused in the window. "
+        "in_set (the briefing gave it) and why, and refused_reads, every read refused in the window. "
         "Commands written in task text (done_when, a red_test_note, a verification step in the body) must use only "
         "the programs on the project's allowed list (allowed_commands in read_context's manifest and in "
         "plan_status), because the sandbox refuses anything else. If the project has a linter (lint, beside "
@@ -765,14 +761,14 @@ DESCRIPTIONS = {
 
 # daedalus-mcp only: what its read tools add for Claude (the DeepSeek agent's descriptions don't change).
 MCP_EXTRA = {
-    name: (" Every read is logged where Mohamed can see it. A target outside the active context set needs reason: "
+    name: (" Every read is logged where Mohamed can see it. A target the briefing didn't give needs reason: "
            "one line saying why the task needs it; without one the call is refused and nothing is read. Past the "
-           "read window's exploration budget, outside reads still work, but the result starts with a warning; then "
-           "ask Mohamed in chat whether to add those paths to the set.")
+           "read window's exploration budget, such reads still work, but the result starts with a warning; then "
+           "tell Mohamed in chat what you still need.")
     for name in REASON_TOOLS
 }
 REASON_DESCRIPTION = ("Why you need this, in one line (e.g. \"the spec's code: link points here\"). Required when the "
-                      "target isn't in the active context set; optional inside it.")
+                      "briefing didn't give the target; optional when it did.")
 
 
 # In coder mode the code tools read the worktree, so two descriptions change there (daedalus-mcp's don't).

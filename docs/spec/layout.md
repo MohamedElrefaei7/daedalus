@@ -51,16 +51,15 @@ daedalus/
 │   │   ├── planner.py        # commit 23e: a plan the orchestrator and Claude write together: the rounds, the pauses, and what each of Claude's calls does
 │   │   ├── briefing.py       # commit 23e: the orchestrator's part in it: the briefing, its answers, its look at the plan, and Claude's instructions
 │   │   ├── connection.py     # commit 23e: the six tools Claude has while it plans, over HTTP for one conversation
-│   │   ├── looking.py        # commit 23e: the read tools of the picker and the briefing; read-only
+│   │   ├── looking.py        # commit 23e: the read tools the briefing has; read-only
 │   │   ├── planpage.py       # commit 20a: the Plans page, every plan and one plan, from the records, with what he can do about it (20b); read-only
-│   │   ├── panels.py         # what more than one part of the page shows (commit 14b): Claude's set, its reads, a plan, the worktrees, a note; read-only
-│   │   └── picker.py         # commit 16b: the bar that picks what Claude sees: read tools and propose_context, for the picker profile
+│   │   └── panels.py         # what more than one part of the page shows (commit 14b): Claude's reads, a plan, the worktrees, a note; read-only
 │   ├── web/                  # `daedalus ui` (commit 14a): the browser front end
 │   │   ├── server.py         # FastAPI + uvicorn on 127.0.0.1, the guard, the WebSocket, idle exit, ui.lock; ACTIONS, uploads, the watcher
 │   │   ├── protocol.py       # the WebSocket events (v1) as dataclasses, and their validator
 │   │   ├── cards.py          # commit 16a: the Actor that runs act, and the Desk of action cards only Mohamed's click completes
 │   │   ├── render.py         # server-side HTML: markdown-it-py with HTML off, links http/https/mailto only
-│   │   └── static/           # no build. The page: index.html, colors.css, workspace.css, workspace.js; the graph: graph.js, seats.js (every position on it), names.js, turn.js, wires.js, routes.js (how lines go round agents), slots.js, targets.js, choose.js; the top bar: rings.js, phrases.js; the windows: windows.js, feed.js, decisions.js, items.js, questions.js, runs.js, cards.js, split.js, agentcard.js (the cards, and an agent's lint errors), panel.js (the cards' rows and height), newagent.js (the form that adds an agent), ask.js, uploads.js; plans.js, checkup.js, route.js, drawer.js, dom.js, careful.js (no accept in a button's first second); boot.js, session.js, token.js; michroma.woff2
+│   │   └── static/           # no build. The page: index.html, colors.css, workspace.css, workspace.js; the graph: graph.js, seats.js (every position on it), names.js, turn.js, wires.js, routes.js (how lines go round agents), slots.js, targets.js; the top bar: rings.js, phrases.js; the windows: windows.js, feed.js, decisions.js, items.js, questions.js, runs.js, cards.js, split.js, agentcard.js (the cards, and an agent's lint errors), panel.js (the cards' rows and height), newagent.js (the form that adds an agent), ask.js, uploads.js; the Plans page: plans.js, talk.js (asking for a plan, and the conversation), checkup.js, route.js, drawer.js, dom.js, careful.js (no accept in a button's first second); boot.js, session.js, token.js; michroma.woff2
 │   ├── terminal/             # `daedalus`: the REPL (commit 5), now one front end over app/ (commit 14a)
 │   │   ├── repl.py           # Repl: the front-end interface with rich and prompt_toolkit; main() is the script
 │   │   ├── agent.py          # tool specs, the 12-round tool loop, reasoning_content kept in history
@@ -114,7 +113,7 @@ daedalus/
 │       ├── plain.py          # commit 23d: what a text he reads may say: lengths, garble, and wording made from the records
 │       ├── planning.py       # commit 23d: what he asked Claude to plan or to change, in his words, until a plan comes of it
 │       ├── planruns.py       # plan run state in the queue (schema v5): runs, tasks, stored baselines, the run lock
-│       ├── context.py        # context sets (commit 13): entries, the store, read_context, where_is, the read log, read windows
+│       ├── context.py        # what Claude reads in its own app (commit 13): the boundary round the briefing, where_is, the read log, read windows
 │       ├── alive.py          # commit 18a: which daedalus processes are still running
 │       ├── activity.py       # the activity feed (commit 17a): who does what, recorded at the core; its own SQLite file
 │       ├── codelint.py       # commit 21a: reading linters' output, and the one table of what silences or loosens each

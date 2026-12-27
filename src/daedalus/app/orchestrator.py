@@ -231,8 +231,7 @@ class _Timed(Events):
 
 
 # What an event turn may not run with act, though it's free: these move Mohamed's own session, and he isn't there.
-HIS_SESSION = ("switch_project", "pull_project", "drop_project", "open_note", "attach_open_note", "context_add",
-               "context_rm", "context_clear", "context_use", "context_save")
+HIS_SESSION = ("switch_project", "pull_project", "drop_project", "open_note", "attach_open_note", "plan_it")
 
 
 class EventActor:

@@ -29,16 +29,6 @@ CLASSIC = [
     ("your own colours in ui.css", "the workspace links it too", "index.html: /user.css"),
     ("open a note from a list", "press it on the graph", "workspace.js: showNote(id)"),
     ("a note, read-only, with its links and Open in Obsidian", "the same drawer", "workspace.js: initDrawer"),
-    ("choose files and folders for Claude", "Claude sees, on the graph", "choose.js: context_add"),
-    ("take one file out of a chosen folder", "press it on the graph", "choose.js: context_rm"),
-    ("the picker, its Undo and Add anyway", "the bar on the graph", "choose.js: context_undo"),
-    ("why a chosen file is there", "hover it", "graph.js: why"),
-    ("how big the set is, against its limit", "the line under the bar", "choose.js: now"),
-    ("use and save a set", "Saved sets, under the bar", "choose.js: context_use"),
-    ("add a note with its code", "ask the orchestrator", "act: context_add"),
-    ("a file git doesn't track, or one found by name", "the bar on the graph, or ask the orchestrator", "act: context_add"),
-    ("the size of each entry", "ask the orchestrator", "act: context_show"),
-    ("add what Claude read to the set", "press it on the graph", "choose.js: context_add"),
     ("what Claude read last, refused first, with reasons", "its window, and hovering it", "workspace.js: showFrom"),
     ("lint errors, and what to do about each", "the agents' cards, and Decisions", "agentcard.js: lint.lines"),
     ("lint warnings and notes, and every project's", "ask the orchestrator", "act: lint"),
@@ -51,6 +41,7 @@ CLASSIC = [
 LET_GO = ("the model's reasoning", "a step's exact arguments and whole result", "what each reply cost",
           "which branch coder mode is on", "what Claude read in earlier sittings that led to no plan",
           "the picker's earlier requests")
+# And choosing what Claude sees by hand, with its sets, its picker and its sizes, went in commit 23f: the orchestrator's briefing does that.
 
 
 @pytest.mark.parametrize(("what", "where", "proof"), CLASSIC, ids=[c[0] for c in CLASSIC])

@@ -68,7 +68,7 @@ def test_the_repl_completes_the_registry_and_the_page_completes_nothing(gworld, 
     from prompt_toolkit.document import Document
 
     got = [c.text for c in repl_mod._completer(r).get_completions(Document("/co"), None)]
-    assert got == [n for n in commands.names() if n.startswith("/co")] == ["/correct", "/code", "/context", "/cost"]
+    assert got == [n for n in commands.names() if n.startswith("/co")] == ["/correct", "/code", "/cost"]
     static = APP.parent / "web" / "static"
     js = (static / "workspace.js").read_text()
     # Commit 16a: the page completes nothing (Mohamed talks, DeepSeek acts); a / line is still dispatched.

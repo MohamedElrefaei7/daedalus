@@ -9,7 +9,6 @@ pauses with the reason, and only his Try again goes on: with the same Claude ses
 
 from __future__ import annotations
 
-import json
 import logging
 import secrets
 import shutil
@@ -19,7 +18,7 @@ import uuid
 from typing import TYPE_CHECKING, Any, Callable
 
 from daedalus import toolset
-from daedalus.core import activity, planning, planruns, plans, queue, tools
+from daedalus.core import activity, planning, plans, queue, tools
 from daedalus.core.errors import ProposalError
 from daedalus.core.session import Session
 from daedalus.terminal import claude
@@ -37,7 +36,6 @@ MOST_QUESTIONS = 10  # to the orchestrator, in one conversation
 SEARCH_HITS = 60
 WRAP_UP_S = 20.0  # for Claude to finish its last sentence once the plan is in
 GATE_S = 10.0
-MOST_OF_A_RUN = 30_000  # characters
 
 
 class Talk:
@@ -114,8 +112,10 @@ class Talk:
             if len(planning.questions(self.p.id)) >= MOST_QUESTIONS:
                 raise ValueError(f"you've asked {MOST_QUESTIONS} questions, and that's the most: make what's still open a choice in the plan")
             self.step("claude", "asked", describe.claude_asked(text), text)
-            with activity.action(self.session, "ask", "agent", "orchestrator", through=True):
+            with activity.action(self.session, "ask", "agent", "orchestrator", through=True) as span:
+                span.say("tool", f"✓\n{text}")  # its window has what it asked, and what came back
                 got = briefing.answer(self.app, self.session, self.p, text, about == "choice", self.stopped)
+                span.say("tool", f"✓\n{describe.answered_claude(got.text, bool(got.basis), about == 'choice')}")
             q = planning.asked(self.p.id, text, about == "choice", got.text if got.basis else None, got.basis or None)
         if got.basis:
             self.step("orchestrator", "answered", describe.orchestrator_answered(got.text), f"{got.text}\n\n{got.basis}")
@@ -192,10 +192,12 @@ class Talk:
             n = planning.next_round(pid)
             view = plans.view(text, "plans/plan-v1.md")
             self.step("claude", "plan", describe.claude_wrote(view.title, n), text)
-            found = briefing.review(self.app, s, self.p, asked, text, {t.id for t in view.tasks}, self.sent_back, self.stopped)
+            with activity.action(s, "show_plan", "agent", "orchestrator", through=True) as span:
+                found = briefing.review(self.app, s, self.p, asked, text, {t.id for t in view.tasks}, self.sent_back, self.stopped)
+                span.say("tool", f"✓\n{describe.looked(found) if not found or n == planning.ROUNDS else describe.went_back([x.plain for x in found])}")
             if found and n < planning.ROUNDS:
                 self.sent_back = [x.detail for x in found]
-                self.step("orchestrator", "back", describe.went_back(len(found)), "\n".join(f"- {x.detail}" for x in found))
+                self.step("orchestrator", "back", describe.went_back([x.plain for x in found]), "\n".join(f"- {x.detail}" for x in found))
                 return {"status": "sent_back", "round": n, "of": planning.ROUNDS, "problems": [{"about": x.about, "detail": x.detail} for x in found],
                         "message": "The orchestrator sent it back. Put right every point and hand the whole plan in again."}
             self.left_open = [describe.NOBODY_LOOKED] if found is None else [x.plain for x in found]
@@ -246,11 +248,11 @@ class Planner:
 
     # His buttons ---------------------------------------------------------------------------------------------------------
 
-    def new(self, words: str) -> planning.Planning:
+    def new(self, words: str, typed: bool = True) -> planning.Planning:
         """★ A second press while one is planned starts nothing and leaves nothing behind."""
         with self.lock:
             self._free()
-            p = planning.ask(self.app.session.active, words)
+            p = planning.ask(self.app.session.active, words, typed=typed)
             try:
                 return self._start(p.id)
             except ProposalError:
@@ -277,6 +279,7 @@ class Planner:
         self.now = pid
         self.thread = threading.Thread(target=self._work, args=(p, self.app.session), name="daedalus-planner", daemon=True)
         self.thread.start()
+        self.changed()
         return p
 
     def stop(self) -> None:
@@ -327,7 +330,7 @@ class Planner:
     def _converse(self, talk: Talk, p: planning.Planning, session: Session) -> None:
         program = claude.program()
         claude.signed_in(program)  # ★ before anything is spent
-        before = self._old_plan(session, p)
+        before = briefing.old_plan(session, p)
         old = p.claude or self._carried_over(p)
         if old:
             try:
@@ -345,16 +348,6 @@ class Planner:
                   "\n".join([*(f"{n.target}: {n.reason}" for n, _ in made.given), *(ln[2:] for ln in made.left_out)]))
         light(session, p.id)
         self._talk(program, talk, p, str(uuid.uuid4()), False, made.text)
-
-    def _old_plan(self, session: Session, p: planning.Planning) -> str:
-        if not p.plan:
-            return ""
-        slug, v = plans.resolve(session, p.plan)
-        text = plans._text_of(session, plans.versions(session, slug)[-1])
-        if v.id is None or planruns.for_plan(session.active, v.id) is None:
-            return text
-        ran = json.dumps(toolset.read_runs(session, p.plan), ensure_ascii=False, default=str)
-        return f"{text}\n\nHow its run went, from the records:\n{ran[:MOST_OF_A_RUN]}"
 
     def _carried_over(self, p: planning.Planning) -> str | None:
         """★ A change goes on in the conversation the plan came of, with what Claude has from it."""

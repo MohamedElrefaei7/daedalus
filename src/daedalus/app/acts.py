@@ -5,7 +5,7 @@
 An act has:
 
 * a **tier**: ``free`` (it changes nothing outside Daedalus's own view state: reading, listing, opening a note,
-  switching project, changing the context set, which is reversible and shown with Undo) or ``card`` (anything that
+  switching project, and starting to plan what Mohamed asked for, which writes nothing) or ``card`` (anything that
   writes a vault or git, spends money on a run, merges or drops, approves, rejects or promotes);
 * an **argument schema** (JSON Schema, extra keys refused), checked before anything runs;
 * ``describe(args, app) -> str``: the plain-language sentence a card shows as its heading. ★ The server writes it
@@ -87,12 +87,6 @@ _NAME = {"type": "string", "pattern": r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"}
 _NOTE = {"type": "string", "minLength": 1, "maxLength": 200, "pattern": r"^[^\s\x00]+$"}  # an agent's name may follow it
 _TEXT = {"type": "string", "minLength": 1, "maxLength": 2000}
 _LINE = {"type": "string", "minLength": 1, "maxLength": 500, "pattern": r"^[^\r\n\x00]*$"}
-_ENTRIES = {"type": "array", "items": {"type": "string", "minLength": 1, "maxLength": 500,
-                                       "pattern": r"^[^-\r\n\x00][^\r\n\x00]*$"},
-            "minItems": 1, "maxItems": 200, "description": "notes (a stem or vault:path) or code paths (a file, or a "
-                                                          "folder ending in /)"}
-
-
 def check_args(schema: dict[str, Any], args: Any) -> list[str]:
     """Every way ``args`` breaks ``schema`` (the small subset the acts use), so DeepSeek can fix it in one go."""
     import re
@@ -671,28 +665,12 @@ _act(Act("wt_diff", ("/wt",), "free", "What a worktree's branch changes, against
          _obj({"slug": _SLUG}, ("slug",)), lambda a: f"/wt diff {a['slug']}", _plain("Show what agent/{slug} changes.")))
 _act(Act("goal_list", ("/goal",), "free", "Goal runs and their state.", _obj(), lambda a: "/goal list",
          _plain("List the goal runs.")))
-# The context set: reversible (Mohamed gets an Undo in the chat), and it only shapes what Claude reads first.
-_act(Act("context_show", ("/context",), "free", "Claude's context set: each entry, its size, ≈ tokens, the total.",
-         _obj(), lambda a: "/context", _plain("Show {project}'s context set.")))
-_act(Act("context_add", ("/context",), "free", "Add notes or code paths to Claude's context set (Mohamed sees it on the graph).",
-         _obj({"entries": _ENTRIES, "with_code": {"type": "boolean"}}, ("entries",)),
-         lambda a: "/context add " + shlex.join(a["entries"]) + (" --with-code" if a.get("with_code") else ""),
-         lambda a, app: f"Add {', '.join(a['entries'])} to {app.session.active}'s context set."))
-_act(Act("context_rm", ("/context",), "free", "Take entries out of Claude's context set (Mohamed sees it on the graph).",
-         _obj({"entries": _ENTRIES}, ("entries",)), lambda a: "/context rm " + shlex.join(a["entries"]),
-         lambda a, app: f"Take {', '.join(a['entries'])} out of {app.session.active}'s context set."))
-_act(Act("context_clear", ("/context",), "free", "Empty Claude's context set (Mohamed sees it on the graph).", _obj(),
-         lambda a: "/context clear", _plain("Empty {project}'s context set.")))
-_act(Act("context_use", ("/context",), "free", "Make a saved set the active one (Mohamed sees it on the graph).",
-         _obj({"name": _NAME}, ("name",)), lambda a: f"/context use {a['name']}",
-         _plain("Load the saved set {name} as {project}'s context set.")))
-_act(Act("context_save", ("/context",), "free", "Save the active set under a new name (never replaces one).",
-         _obj({"name": _NAME}, ("name",)), lambda a: f"/context save {a['name']}",
-         _plain("Save {project}'s context set as {name}.")))
-_act(Act("context_list", ("/context",), "free", "The saved context sets.", _obj(), lambda a: "/context list",
-         _plain("List the saved context sets.")))
-_act(Act("context_log", ("/context",), "free", "What Claude read in its latest read window, with reasons.", _obj(),
-         lambda a: "/context log", _plain("Show what Claude read lately.")))
+# Planning (commit 23f): it writes nothing by itself. ★ What Claude gets are Mohamed's own messages: there's no argument for words.
+_act(Act("plan_it", ("/planning",), "free", "Start planning what Mohamed just asked you to build or change: you and Claude plan it, and the plan waits "
+         "for him. Claude gets his own messages, exactly: messages says how many of his latest it needs (1 if the last one says it all, at most 5).",
+         _obj({"messages": {"type": "integer"}}), lambda a: f"/planning chat {a.get('messages', 1)}", _plain("Plan what you asked for, with Claude.")))
+_act(Act("planning", ("/planning",), "free", "How the planning with Claude stands, step by step.", _obj(), lambda a: "/planning",
+         _plain("Show how the planning stands.")))
 
 # Card: only Mohamed's click completes these
 _act(Act("apply_proposal", ("/approve",), "card",
@@ -800,7 +778,7 @@ NEVER_CONTROLS = ("answering a check-in", "the acceptance tick", "typing a branc
 
 
 # ★ Commands with no act on purpose (commit 18b): roles are Mohamed's, so DeepSeek can't even prepare a card for one.
-MOHAMEDS = ("/agent", "/owns", "/change", "/correct", "/claude", "/undo", "/checked", "/takeback", "/plan", "/planning")
+MOHAMEDS = ("/agent", "/owns", "/change", "/correct", "/claude", "/undo", "/checked", "/takeback", "/plan")
 
 
 def uncovered(registry: dict | None = None) -> list[str]:
@@ -1001,12 +979,12 @@ __all__ = ["ACTS", "MOHAMEDS", "NEVER_CONTROLS", "Act", "ActRefused", "Card", "T
 
 def _command_re() -> "re.Pattern[str]":
     names = sorted(commands.names(), key=len, reverse=True)
-    # a command, and its first word when that word picks a subcommand (/wt new, /context add)
+    # a command, and its first word when that word picks a subcommand (/wt new, /planning stop)
     return re.compile(r"(?<![\w/.:<>~-])(" + "|".join(re.escape(c) for c in names) + r")(?![\w-])(?: ([a-z]+)\b)?")
 
 
 def _subcommands() -> dict[str, set[str]]:
-    """Each command's subcommand words, from the help text Mohamed reads (``/wt new``, ``/context undo``)."""
+    """Each command's subcommand words, from the help text Mohamed reads (``/wt new``, ``/planning stop``)."""
     out: dict[str, set[str]] = {}
     for m in re.finditer(r"^(/[a-z]+) ([a-z]+)\b", commands.HELP, re.M):
         out.setdefault(m.group(1), set()).add(m.group(2))
@@ -1021,7 +999,7 @@ def _act_for(command: str, sub: str | None) -> tuple[str, bool]:
         return f"act {stem}_{sub}", True
     names = [a.name for a in ACTS.values() if command in a.commands]
     if sub and sub in _subcommands().get(command, ()):
-        return f"Mohamed's {stem} {sub} (not yours)", True  # a subcommand with no act, e.g. the Undo of a pick
+        return f"Mohamed's {stem} {sub} (not yours)", True  # a subcommand with no act, e.g. stopping the planning
     if not names:
         return f"Mohamed's {stem} command (not yours)", False
     if len(names) > 3:

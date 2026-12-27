@@ -59,7 +59,7 @@ class Table:
 @dataclass(frozen=True)
 class Progress:
     """The facts behind a question about to be asked, for a front end that shows them with it (commit 14c). ``kind``
-    names it ("checkin", "satisfied", "question", "merge"; "context": one line saying what changed in Claude's set); ``data`` is plain JSON-able values. Everything in it is also said as text, so the REPL ignores it."""
+    names it ("checkin", "satisfied", "question", "merge"); ``data`` is plain JSON-able values. Everything in it is also said as text, so the REPL ignores it."""
 
     kind: str
     data: dict = field(default_factory=dict)

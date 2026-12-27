@@ -14,7 +14,7 @@ Daedalus is being overhauled. Today it feels like a chat wrapper around one agen
 - **The orchestrator can't message Claude.** Questions for Claude are saved, and Claude picks them up through `daedalus-mcp` when Mohamed next talks to it.
 - **Projects are general.** Nothing may assume a particular kind of project.
 
-Commit 19 built the orchestrator, the messages, the one list and the free working notes (see "The orchestrator" and "Working notes without a click"). ★ **The rest is direction, not current behaviour:** the path policy and the action cards change only in the commit that changes them, and that commit changes this file. The order is in `CONTEXT.md`'s Up Next (22 is a fix-up commit, 23 a real project).
+Commit 19 built the orchestrator, the messages, the one list and the free working notes (see "The orchestrator" and "Working notes without a click"). ★ **The rest is direction, not current behaviour:** the path policy and the action cards change only in the commit that changes them, and that commit changes this file. The order is in `CONTEXT.md`'s Up Next (24 is the first real project).
 
 ## ★ Naming contract
 
@@ -42,10 +42,10 @@ This file is what every session needs. The detail is in `docs/spec/`, by topic, 
 | [layout.md](docs/spec/layout.md) | You look for the file that does something, add a file, or write a test. The map file by file, and how the tests are set up. |
 | [vaults.md](docs/spec/vaults.md) | You touch vault folders, templates, note types, frontmatter keys, or search. |
 | [policy.md](docs/spec/policy.md) | You add a tool, an op or a write, or touch proposals, apply, the queue's tables, or crash recovery. |
-| [mcp.md](docs/spec/mcp.md) | You change what Claude can call or read: daedalus-mcp, context sets, `where_is`, the read log. |
+| [mcp.md](docs/spec/mcp.md) | You change what Claude can call or read: daedalus-mcp, the briefing in its app, `where_is`, the read log. |
 | [terminal.md](docs/spec/terminal.md) | You touch a slash command, `/new`, prices, the daily cap, the ledger, the system prompt, `/end`, Obsidian, or `/add`. |
 | [browser.md](docs/spec/browser.md) | You touch the server, its security, the protocol, a page action, uploads, the drawer, or any sentence the page shows. |
-| [chat.md](docs/spec/chat.md) | You touch `act`, a card, the playbook, drafts, the picker, or Ask. |
+| [chat.md](docs/spec/chat.md) | You touch `act`, a card, the playbook, drafts, or Ask. |
 | [workspace.md](docs/spec/workspace.md) | You touch the graph, arrows, lines, names, an agent's window, the Plans page, or the activity feed. |
 | [lint.md](docs/spec/lint.md) | You touch a lint check, Fix, or anything that says "clean", "ready", "done" or "followed". |
 | [decisions.md](docs/spec/decisions.md) | You touch precedent, `ask_user`, `/answer`, `/promote`, or a commit of several paths. |
@@ -53,7 +53,7 @@ This file is what every session needs. The detail is in `docs/spec/`, by topic, 
 | [loop.md](docs/spec/loop.md) | You touch a try, a baseline, a guard, a check-in, or how a run is resumed. |
 | [agents.md](docs/spec/agents.md) | You touch roles, `ask` and `tell`, the orchestrator, the list that waits for Mohamed, or working notes. |
 | [plain.md](docs/spec/plain.md) | You touch any text Mohamed reads about a plan or a decision, who writes it, his picks, or asking for changes. |
-| [planning.md](docs/spec/planning.md) | You touch how Claude is started, what it can call while it plans, the briefing, the rounds, or why planning pauses. |
+| [planning.md](docs/spec/planning.md) | You touch how Claude is started, what it can call while it plans, the briefing, the rounds, the panel on the Plans page, or why planning pauses. |
 | [plans.md](docs/spec/plans.md) | You touch a plan's schema, approval, `/run`, joining, merging, the full suite, or the checkup. |
 
 `CONTEXT.md` is the running log, the key decisions and Up Next. Every commit adds to it. A commit that changes how something works also changes that section in `docs/spec/`.
@@ -101,7 +101,7 @@ Every file is in [layout.md](docs/spec/layout.md).
 
 | Where | What it is |
 |---|---|
-| `src/daedalus/core/` | The safety core: the path policy, the queue and apply, the gate, plans, roles, context sets, lint, the activity feed. It knows nothing about a screen. |
+| `src/daedalus/core/` | The safety core: the path policy, the queue and apply, the gate, plans, roles, what Claude reads, lint, the activity feed. It knows nothing about a screen. |
 | `src/daedalus/sandbox/` | Running a command under Seatbelt, its environment, and ending every process it started. |
 | `src/daedalus/terminal/` | The REPL, the DeepSeek client and ledger, the coding loop, plan runs, merging, Fix, the checkup. |
 | `src/daedalus/app/` | The command layer both front ends use: commands, acts, the orchestrator, and what each page shows. |

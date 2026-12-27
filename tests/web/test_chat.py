@@ -13,8 +13,7 @@ from rich.console import Console
 from web_helpers import (ORIGIN, Clock, any_of, client, command, idle_after_job, make_server, recv, say, tab,
                          text_of, until)
 
-from daedalus.core import context
-from daedalus.core.session import Session
+from daedalus.core import plans, queue
 from daedalus.core.state import load_session
 from daedalus.terminal import ledger
 from daedalus.terminal.config import Config
@@ -178,10 +177,9 @@ def test_commands_show_the_same_content_as_in_the_repl(gworld, fake) -> None:
 
     write_raw(gworld.alpha_repo, "src/app/main.py", "def main():\n    return 1\n")
     git_commit_all(gworld.alpha_repo)
-    context.add(Session(gworld.registry, "alpha", ("beta",)), ["src/app/main.py", "usgs-fetcher"])
     srv = make_server(gworld, fake)
     with client(srv) as c, tab(c) as (ws, _):
-        for line in ("/plans", "/context", "/context list", "/pending", "/vaults", "/help", "/runs", "/nope"):
+        for line in ("/plans", "/pending", "/vaults", "/help", "/runs", "/nope"):
             web = web_output(ws, line)
             assert web == repl_output(gworld, fake, line), line
             assert web.strip(), line
@@ -211,29 +209,27 @@ def test_upload_works_from_the_input_box_with_a_path(gworld, fake) -> None:
     assert (gworld.alpha / "sources" / "field-notes.md").exists()
 
 
-def test_a_confirmation_is_a_modal_with_its_choices(gworld, fake) -> None:
-    from core_conftest import git_commit_all, write_raw
+def a_plan(w):
+    from test_plans import BODY, good, plan_world
 
-    write_raw(gworld.alpha_repo, "src/app/main.py", "def main():\n    return 1\n")
-    git_commit_all(gworld.alpha_repo)
-    reader = context.Reader()
-    s = Session(gworld.registry, "alpha", ("beta",))
-    reader.record(s, "code", "src/app/main.py", "read_code", False, "the spec links it", 26)
-    reader.record(s, "note", "alpha:decisions/storage-engine.md", "read_note", False, "precedent", 20)
+    plan_world(w)
+    return plans.submit(w.session, "claude", "mathx", good(), BODY, daily_cap=1.0).proposal
+
+
+def test_a_confirmation_is_a_modal_with_its_choices(gworld, fake) -> None:
+    p = a_plan(gworld)
     srv = make_server(gworld, fake)
     with client(srv) as c, tab(c) as (ws, _):
-        command(ws, "/context adopt")
         asks, msgs = [], []
-        for answer in ("y", "n"):
+        for answer, after in (("n", "pending"), ("y", "applied")):
+            command(ws, f"/approve {p.id}")
             req = until(ws, "confirm_request", seen=msgs)
             asks.append((req["prompt"], req["choices"]))
             ws.send_json({"v": 1, "type": "confirm_response", "id": req["id"], "answer": answer})
             assert until(ws, "confirm_done", seen=msgs)["id"] == req["id"]
-        idle_after_job(ws, msgs)
-    assert asks == [("add src/app/main.py to alpha's context set? [y/n] ", ["y", "n"]),
-                    ("add alpha:decisions/storage-engine.md to alpha's context set? [y/n] ", ["y", "n"])]
-    assert "added code  src/app/main.py" in text_of(msgs)
-    assert [e.path for e in context.active("alpha").entries] == ["src/app/main.py"]
+            idle_after_job(ws, msgs)
+            assert queue.get(p.id).status == after
+    assert asks == [("Accept 1 new decision as precedent? [y/N] ", ["y", "n"])] * 2
 
 
 def test_a_second_tab_is_read_only_until_it_takes_over(gworld, fake) -> None:
@@ -313,22 +309,17 @@ def test_the_server_exits_when_idle(gworld, fake) -> None:
 
 
 def test_a_run_waiting_on_a_prompt_nobody_can_see_is_idle_and_shutdown_declines_it(gworld, fake) -> None:
-    from core_conftest import git_commit_all, write_raw
-
-    write_raw(gworld.alpha_repo, "src/app/main.py", "def main():\n    return 1\n")
-    git_commit_all(gworld.alpha_repo)
-    context.Reader().record(Session(gworld.registry, "alpha", ("beta",)), "code", "src/app/main.py", "read_code",
-                            False, "why", 26)
+    p = a_plan(gworld)
     clock = Clock()
     srv = make_server(gworld, fake, clock=clock)
     with client(srv) as c:
         with tab(c) as (ws, _):
-            command(ws, "/context adopt")
+            command(ws, f"/approve {p.id}")
             until(ws, "confirm_request")
         clock.now += 30 * 60
         assert srv.busy and srv.ui.waiting() and srv.check_idle() is True
         srv.shutdown_work()
-        assert not srv.worker.is_alive() and context.active("alpha").entries == ()
+        assert not srv.worker.is_alive() and queue.get(p.id).status == "pending"
 
 
 def test_end_and_quit_stop_the_server(gworld, fake) -> None:

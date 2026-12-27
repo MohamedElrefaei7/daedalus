@@ -83,7 +83,7 @@ DEFAULTS: dict[str, Any] = {
 # conftest re-exports exactly this list (`export_helpers`), never a hand-kept subset.
 HELPERS = ("DROP", "TEMPLATES", "REPO", "frontmatter", "note_text", "draft_text", "write_note", "write_raw", "spawn",
            "git", "git_init", "git_commit_all", "make_project", "make_shared", "write_registry", "tree_hash",
-           "vault_digest", "head", "build_world", "open_world", "World", "clone_tree", "own", "golden", "staged")
+           "vault_digest", "head", "build_world", "open_world", "World", "clone_tree", "own", "golden", "staged", "give")
 
 
 def export_helpers(namespace: dict) -> None:
@@ -655,3 +655,13 @@ def pytest_terminal_summary(terminalreporter) -> None:
         terminalreporter.write_sep("-", "daedalus.core benchmark")
         for line in lines:
             terminalreporter.write_line(line)
+
+
+def give(project: str, **files: str):
+    """The orchestrator's briefing (commit 23f): ``give("alpha", **{"src/x.py": "why"})``. A name with a colon is a note's."""
+    from daedalus.core import planning
+
+    p = planning.ask(project, "Something he wants built.")
+    for target, why in files.items():
+        planning.hold(p.id, "note" if ":" in target else "code", target, "0" * 64, why, True)
+    return planning.get(p.id)

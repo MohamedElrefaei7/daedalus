@@ -21,7 +21,7 @@
     <div id="project-menu" class="menu" hidden></div>
   </div>
   <button id="setup" type="button" class="btn" hidden></button>
-  <nav><a id="nav-work" class="nav" href="/">Workspace</a><a id="nav-plans" class="nav" href="/plans">Plans</a></nav>
+  <nav><a id="nav-work" class="nav" href="/">Workspace</a><a id="nav-plans" class="nav" href="/plans">Plans</a><a id="planning" class="nav" href="/plans" hidden></a></nav>
   <div class="drop" id="use">
     <button id="tokens" type="button" class="mono" aria-expanded="false" aria-controls="by-agent" aria-label="Today's tokens, by agent"><span id="up"></span> <span id="down"></span></button>
     <div id="by-agent" class="menu" hidden></div>
@@ -35,8 +35,6 @@
     <svg id="graph" role="group" aria-label="Live graph: agents and the files they are using"></svg>
     <div id="behind" role="status" hidden></div>
     <button id="add-agent" type="button" class="over" disabled>Add an agent</button>
-    <button id="see" class="over" type="button" aria-pressed="false" hidden></button>
-    <div id="pick" hidden></div>
     <div class="key"><span class="act-read">reading</span><span class="act-write">writing</span><span class="act-ask">asking</span></div>
   </div>
   <button id="sash" type="button" role="separator" aria-orientation="horizontal" aria-label="Resize the agents' cards"></button>

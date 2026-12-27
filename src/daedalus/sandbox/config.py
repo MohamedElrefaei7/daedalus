@@ -6,8 +6,7 @@
     allow_localhost = false      # true only if tests need to bind local sockets
     lint = "ruff check"          # optional (commit 21): the project's linter; daedalus says which files
 
-    [context]                    # optional (commit 13): context sets for Claude
-    context_soft_cap = 60000     # /context warns above this many characters
+    [context]                    # optional (commit 13): what Claude reads in its own app
     exploration_budget = 40000   # outside reads past this many characters in a window start with a warning
 
     [agents]                     # optional
@@ -61,7 +60,7 @@ def load_config(repo: str | os.PathLike[str]) -> ProjectConfig:
 
 @dataclass(frozen=True)
 class ContextConfig:
-    context_soft_cap: int = 60_000
+    context_soft_cap: int = 60_000  # unused since commit 23f, and still accepted: a project's file may have it
     exploration_budget: int = 40_000
 
 

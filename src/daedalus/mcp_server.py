@@ -1,8 +1,8 @@
 """daedalus-mcp: the MCP server the Claude desktop app talks to, over stdio.
 
 A thin layer over daedalus.core. Claude can read the session's vaults and the
-active project's code (the context set first, with read_context; every read
-logged, and a reason for every read outside the set), propose new notes, submit and revise plans (into the
+active project's code (the orchestrator's briefing first, with read_context;
+every read logged, and a reason for every read past the briefing), propose new notes, submit and revise plans (into the
 queue, never the vault), and read how an approved plan's run went. It can't approve, apply, reject, edit, or write
 logs: those tools are never registered here.
 
@@ -50,11 +50,11 @@ lessons, and the active project's code. You can't change anything directly: prop
 for the user to approve in Daedalus, and submit_plan queues a plan written to their spec, which they approve on \
 the plan's page there (revise_plan after a rejection; plan_status tells you why). After a plan run stops with a failure, call read_runs, then \
 revise_plan if the plan was the problem, and say in chat which it was: the plan, or the code. Call get_scope \
-first to see which project is active, then read_context: it returns the context set Mohamed checked in for \
-the project, in one call, which keeps usage down. The set is a soft boundary. Before reading anything outside \
-it, use read_context's manifest and where_is to find what you need. Give a real reason for each outside read \
+first to see which project is active, then read_context: it returns the briefing the orchestrator prepared for \
+what Mohamed asked for last, with the files in it, in one call. Before reading anything else, use read_context's \
+manifest and where_is to find what you need. Give a real reason for each such read \
 (read_note and read_code take reason): it's logged, and Mohamed sees it. If a result starts with the \
-exploration-budget warning, ask Mohamed in chat whether to add those paths to the set. Read every existing \
+exploration-budget warning, tell Mohamed in chat what you still need before reading on. Read every existing \
 file a plan's task changes before submitting it: the server checks. Each task in a plan goes to one of the \
 project's agents, listed in read_context's manifest; give tasks that don't depend on each other to different \
 agents, so they can work at the same time. Notes are addressed as \
@@ -186,9 +186,10 @@ def build_server(registry_path: str | os.PathLike[str] | None = None,
     @mcp.tool(name="read_context", description=describe("read_context"))
     @_tool_errors("read_context", session)
     def read_context() -> dict[str, Any]:
-        result = toolset.read_context(session(), reader)
-        log.info("read_context %s: window %s, %d files, %d chars", result["project"], result["window"],
-                 len(result["entries"]), result["total_chars"])
+        from daedalus.app import briefing  # only here: it brings the terminal's client with it
+
+        result = briefing.in_the_app(session(), reader)
+        log.info("read_context %s: window %s, %d files", result["project"], result["window"], len(result["entries"]))
         return result
 
     @mcp.tool(name="where_is", description=describe("where_is"))

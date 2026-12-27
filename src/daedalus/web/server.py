@@ -60,21 +60,18 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Resp
 from python_multipart.multipart import MultipartParser, parse_options_header
 
 from daedalus import secrets
-from daedalus.app import acts, commands, describe, errors, frontend, newagent, panels, picker, planpage, refs, startup, waiting, workspace
+from daedalus.app import acts, commands, describe, errors, frontend, newagent, panels, planpage, refs, startup, waiting, workspace
 from daedalus.app.orchestrator import Orchestrator
 from daedalus.app.planner import Planner
 from daedalus.app.state import App
-from daedalus.core import activity, context, items, messages, planning, planruns, playbook, plans, queue, roles, worktree
+from daedalus.core import activity, items, messages, planning, planruns, playbook, plans, queue, roles, worktree
 from daedalus.core.ingest import MAX_INPUT_BYTES
 from daedalus.core.registry import SHARED_NAME, RegistryError, load_registry
 from daedalus.core.state import StateError, load_session, set_active
 from daedalus.sandbox import runner as sandbox_runner
 from daedalus.sandbox.exec import stopping
 from daedalus.terminal import checkup, closing, fixes, ledger, obsidian, planrun, uptodate
-from daedalus.terminal.agent import Agent, Events, ToolOutcome
-from daedalus.terminal.deepseek import DeepSeekError
-from daedalus.terminal.ledger import CapExceeded
-from daedalus.terminal.meter import Interrupted
+from daedalus.terminal.agent import Events, ToolOutcome
 from daedalus.terminal.config import Config, ConfigError, load_config
 from daedalus.terminal.deepseek import DeepSeek, Reply
 from daedalus.terminal.meter import DayMeter, Reading, bar, day_meter, render_day, snapshot
@@ -178,25 +175,6 @@ class TaskEvents(WebEvents):
 
     def call_done(self, reply: Reply, reading: Reading) -> None:
         self.ui.live_reading(self.task, None)
-
-
-class PickerEvents(TaskEvents):
-    """A picker turn (commit 16b): metered like any other call, beside whatever else is running, but what it says goes
-    to the bar that asked, never to the chat."""
-
-    def __init__(self, ui: "WebUI", rid: str) -> None:
-        super().__init__(ui, "picker")
-        self.rid = rid
-
-    def call_start(self) -> None:
-        self.ui.forget_settled()
-        super().call_start()
-
-    def stopped(self, message: str) -> None:
-        pass  # picker_done says how it ended
-
-    def asked(self, result: dict[str, Any]) -> None:
-        pass
 
 
 class Capture:
@@ -449,7 +427,6 @@ class Server:
         self.planner = self.app.planner = Planner(self.app, self.planning_changed)  # commit 23e
         self.app.running_changed = self.post_status
         self.chatting = False  # a chat turn beside a running plan
-        self.picking = False  # the picker is looking for files: one request at a time
         self.beside: set[threading.Thread] = set()
         self.busy = False
         self.app.use_actor(cards.Actor(self))
@@ -686,15 +663,15 @@ class Server:
         if then:
             return self._and_then_run(aid, name, line, preset, then)
 
-        def fn() -> tuple[str, bool, str]:
+        def fn() -> tuple[str, bool]:
             with self.ui.capturing(preset, beside=beside) as cap:
                 commands.dispatch(self.app, line, self.registry)
-            return cap.html, cap.failed, self.ui.progress.pop((threading.get_ident(), "context"), {}).get("line", "")
+            return cap.html, cap.failed
 
         def after(result: Any) -> None:
-            html, failed, said = result if result else ("", True, "")
+            html, failed = result if result else ("", True)
             self.lint_due |= name == "check_lint"
-            self.ui.send(p.ActionDone(aid, name, not failed, html, said))
+            self.ui.send(p.ActionDone(aid, name, not failed, html))
 
         return self.run_beside(fn, after) if beside else self.run_job(fn, after)
 
@@ -709,49 +686,6 @@ class Server:
                 commands.dispatch(self.app, then, self.registry)
 
         return self.run_job(fn, lambda _result: None)
-
-    def run_picker(self, rid: str, text: str) -> bool:
-        """The bar on the graph (commit 16b): a picker turn, metered like any chat, its answer to the bar and
-        never to the chat. A pick it makes is applied through the one registry: ``/context pick <id>``, which applies
-        it at once or, past the soft cap, leaves it for Apply anyway. It doesn't wait for a running plan."""
-        with self._job_lock:
-            if self.picking or self.closing:
-                return False
-            self.picking = True
-
-        def fn() -> None:
-            try:
-                look()
-            finally:
-                self.picking = False
-
-        def look() -> None:
-            pk = picker.Picker(self.app, text)
-
-            def left() -> str:
-                return html_render.clean(describe.picker_left_out(list(pk.kept_out)))
-
-            ag = Agent(self.app.session, self.app.ds, self.app.cfg, self.app.session_id, meter=self.app.agent.meter,
-                       profile="picker", actor=pk)
-            try:
-                result = ag.turn(pk.message(), PickerEvents(self.ui, rid))
-            except (CapExceeded, DeepSeekError, Interrupted, frontend.Cancelled, KeyboardInterrupt) as e:
-                msg = "stopped." if isinstance(e, (frontend.Cancelled, KeyboardInterrupt)) else str(e)
-                self.ui.send(p.PickerDone(rid, False, msg, pk.pick.id if pk.pick else None, left()))
-                return
-            answer = result.answer.strip()
-            if pk.pick is None:
-                self.ui.send(p.PickerDone(rid, True, answer or "DeepSeek proposed no change.", None, left()))
-                return
-            context.set_pick_reply(pk.pick.id, answer)
-            with self.ui.capturing(beside=True) as cap:
-                commands.dispatch(self.app, f"/context pick {pk.pick.id}", self.registry)  # ★ the command layer
-            self.ui.send(p.PickerDone(rid, not cap.failed, answer, pk.pick.id, left()))
-
-        if self.run_beside(fn):
-            return True
-        self.picking = False
-        return False
 
     def run_card(self, card, line: str, preset: tuple[str, str] | None) -> bool:
         """An action card's Do it, after the Desk's checks: its command through the one registry, its output on the
@@ -781,32 +715,29 @@ class Server:
         path = queue.queue_path()
         project = self.app.session.active
         if not path.exists():  # nothing written yet: empty, so the first write is a change
-            return {"project": project, "main": self._main(), "context": repr(([], [])), "plans": repr(([], [])),
+            return {"project": project, "main": self._main(), "plans": repr(([], [])),
                     "runs": repr(([], [], [])), "pending": []}
         try:
             con = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=5)
         except sqlite3.Error:
             return None
         try:
-            ctx = (con.execute("SELECT entries, name, updated_at FROM context_active WHERE project = ?",
-                               (project,)).fetchall(),
-                   con.execute("SELECT name, entries, updated_at FROM context_sets WHERE project = ? ORDER BY name",
-                               (project,)).fetchall())
             rows = con.execute("SELECT id, status, updated_at FROM proposals WHERE vault = ? AND rel_path LIKE "
                                "'plans/%' ORDER BY id", (project,)).fetchall()
             runs = con.execute("SELECT * FROM plan_runs WHERE project = ? ORDER BY id", (project,)).fetchall()
-            planned = con.execute("SELECT id, status, pauses, updated_at FROM plannings WHERE project = ? ORDER BY id", (project,)).fetchall()
+            planned = con.execute("SELECT id, status, pauses, updated_at, (SELECT COUNT(*) FROM planning_steps WHERE planning = plannings.id) FROM plannings "
+                                  "WHERE project = ? ORDER BY id", (project,)).fetchall()
             tasks = con.execute("SELECT t.* FROM plan_tasks t JOIN plan_runs r ON r.id = t.plan_run_id "
                                 "WHERE r.project = ? ORDER BY t.plan_run_id, t.idx", (project,)).fetchall()
         except sqlite3.Error:  # a schema older than this code: the next connect() migrates it
             return None
         finally:
             con.close()
-        return {"project": project, "main": self._main(), "context": repr(ctx), "plans": repr((rows, runs)),
+        return {"project": project, "main": self._main(), "plans": repr((rows, runs)),
                 "runs": repr((runs, tasks, planned)), "pending": [r[0] for r in rows if r[1] == "pending"]}
 
     def check_changes(self) -> list[str]:
-        """Compare the queue with the last look; send context_changed, plans_changed, runs_changed for what moved."""
+        """Compare the queue with the last look; send plans_changed, runs_changed for what moved."""
         with self._fp_lock:
             fp = self.fingerprints()
             if fp is None:
@@ -816,9 +747,6 @@ class Server:
             return []
         moved = old["project"] != fp["project"]
         sent = []
-        if moved or old["context"] != fp["context"]:
-            self.ui.send(p.ContextChanged(fp["project"]))
-            sent.append("context_changed")
         if moved or old["plans"] != fp["plans"]:
             self.ui.send(p.PlansChanged(fp["project"], list(fp["pending"])))
             sent.append("plans_changed")
@@ -904,7 +832,8 @@ class Server:
                         describe.BEHIND if activity.behind() is not None else "", shown["items"], shown["without_you"],
                         shown["brief"], sum(p.status == "pending" and plans._parse_rel(p.rel_path) is not None
                                             for p in queue.select(vault=self.app.session.active)),
-                        found["count_said"], self.setup_badge(), shown["kept"]).to_json()
+                        found["count_said"], self.setup_badge(), shown["kept"],
+                        describe.PLANNING_BADGE if planning.current(self.app.session.active) else "").to_json()
 
     def setup_badge(self) -> str:
         try:
@@ -1102,7 +1031,8 @@ def create_app(server: Server) -> Any:
     # ★ The Plans page (commit 20a): reads only, and everything in them is text, cleaned here
     @api.get("/api/plan_cards")
     def api_plan_cards(request: Request) -> Response:
-        return read(request, lambda: html_render.clean_data(planpage.cards(server.app.session, server.ui.listed(), server.app.live_run)))
+        return read(request, lambda: html_render.clean_data(planpage.cards(server.app.session, server.ui.listed(), server.app.live_run,
+                                                                              (server.app.cfg.plan_minutes, server.app.cfg.plan_turns))))
 
     @api.get("/api/plan_page")
     def api_plan_page(request: Request, plan: str) -> Response:
@@ -1146,10 +1076,6 @@ def create_app(server: Server) -> Any:
                                                       q.getlist("commands"))
             return {"wrong": wrong, "surprises": surprises}
         return read(request, lambda: html_render.clean_data(show()))
-
-    @api.get("/api/seen")  # commit 21b: what Claude sees, for the graph
-    def api_seen(request: Request) -> Response:
-        return read(request, lambda: html_render.clean_data(workspace.seen(server.app.session)))
 
     @api.get("/api/graph")
     def api_graph(request: Request) -> Response:
@@ -1284,10 +1210,6 @@ async def _handle(server: Server, ws: WebSocket, msg: p.Message) -> None:
             return
         if not server.run_action(msg.id[:64], msg.name, line, preset, capture=msg.name not in LIVE_ACTIONS, then=then):
             await ws.send_json(p.Error("Busy: wait for the current reply or command, or press stop.").to_json())
-    elif isinstance(msg, p.PickerAsk):
-        text = msg.text.strip()
-        if text and not server.run_picker(msg.id[:64], text[:2000]):
-            await ws.send_json(p.Error("Busy: wait for the current reply or command, or press stop.").to_json())
     elif isinstance(msg, p.ShowDrafts):
         why = server.desk.show_drafts(msg.id)
         if why is not None:
@@ -1343,12 +1265,9 @@ class ActionRefused(ValueError):
 
 
 _ID = re.compile(r"^[0-9a-z]{4,40}$")
-_SET = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
-ACTIONS = ("context_add", "context_rm", "context_use", "context_save", "context_clear", "context_pick",
-           "context_undo", "context_delete", "change", "approve", "reject", "run", "resume", "wt_merge", "discard", "agent_new", "answer", "correct",
+ACTIONS = ("change", "approve", "reject", "run", "resume", "wt_merge", "discard", "agent_new", "answer", "correct",
            "ask_claude", "undo", "promote", "checked", "fix", "check_lint", "answer_resume", "update", "checkup", "setup", "owns", "takeback", "plan", "planning_again", "planning_stop", "planning_drop")
-BESIDE = ("plan", "planning_again", "planning_stop", "planning_drop", "agent_new", "change", "answer", "correct", "ask_claude", "undo", "promote", "takeback", "reject", "checked", "context_add", "context_rm", "context_use",
-          "context_save", "context_delete", "context_clear", "context_pick", "context_undo", "checkup")  # these run while a plan does: an agent may be waiting for one
+BESIDE = ("plan", "planning_again", "planning_stop", "planning_drop", "agent_new", "change", "answer", "correct", "ask_claude", "undo", "promote", "takeback", "reject", "checked", "checkup")  # these run while a plan does: an agent may be waiting for one
 BESIDE_CARDS = ("answer_question",)
 LIVE_ACTIONS = ("run", "resume", "fix", "update")  # their output goes to the chat and the live view, as a typed /run's does
 _REF = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,90}$")
@@ -1393,34 +1312,8 @@ def _start_after(server: Server, msg: p.Action, preset: tuple[str, str] | None) 
     return f"/run {slug}-v{n}"
 
 
-def _paths(value: Any) -> list[str]:
-    if not isinstance(value, list) or not value or len(value) > 200:
-        raise ActionRefused("paths: a list of 1 to 200 paths")
-    for v in value:
-        if not isinstance(v, str) or not v.strip() or v.startswith("-") or any(c in v for c in "\0\r\n"):
-            raise ActionRefused(f"paths: {v!r} isn't a path")
-    return value
-
-
 def action_line(server: Server, name: str, args: dict) -> tuple[str, tuple[str, str] | None]:
     """The slash command a panel action runs, and the one prompt it answers (the approval tick), if any."""
-    if name == "context_add":
-        _keys(args, {"paths"}, {"with_code"})
-        with_code = args.get("with_code", False)
-        if not isinstance(with_code, bool):
-            raise ActionRefused("with_code: true or false")
-        return "/context add " + shlex.join(_paths(args["paths"])) + (" --with-code" if with_code else ""), None
-    if name == "context_rm":
-        _keys(args, {"paths"})
-        return "/context rm " + shlex.join(_paths(args["paths"])), None
-    if name in ("context_use", "context_save", "context_delete"):
-        _keys(args, {"name"})
-        if not isinstance(args["name"], str) or not _SET.match(args["name"]):
-            raise ActionRefused("name: letters, digits, '-' or '_', at most 64")
-        return f"/context {name.removeprefix('context_')} {args['name']}", None
-    if name == "context_clear":
-        _keys(args, set())
-        return "/context clear", None
     if name == "check_lint":
         _keys(args, set())
         return "/lint --code", None
@@ -1440,16 +1333,6 @@ def action_line(server: Server, name: str, args: dict) -> tuple[str, tuple[str, 
         if not isinstance(owns, str) or not owns.split() or len(owns) > 1_000 or any(ord(c) < 32 for c in owns):
             raise ActionRefused("Say which files it may write, e.g. src/**")
         return f"/owns {who} {shlex.join(owns.split())}", None
-    if name in ("context_pick", "context_undo"):  # commit 16b: the picker's Apply anyway and Undo
-        _keys(args, {"id"}, {"anyway"} if name == "context_pick" else set())
-        if not isinstance(args["id"], str) or not _ID.match(args["id"]):
-            raise ActionRefused("id: a pick id")
-        if name == "context_undo":
-            return f"/context undo {args['id']}", None
-        anyway = args.get("anyway", False)
-        if not isinstance(anyway, bool):
-            raise ActionRefused("anyway: true or false")
-        return f"/context pick {args['id']}" + (" --anyway" if anyway else ""), None
     if name == "approve" and "picks" in args:  # commit 23d: Approve and start, with what he picked
         _keys(args, {"plan", "picks"})
         plan, picks = args["plan"], args["picks"]

@@ -174,10 +174,6 @@ def rejected_line(reason: str | None) -> str:
     return f"Rejected: {one_line(reason, 600)}" if reason else "Rejected."
 
 
-def inside_reads(n: int) -> str:
-    return f"It also read {plural(n, 'entry', 'entries')} from your set." if n else ""
-
-
 SPEC_LABEL = "Written to the spec"
 SUPERSEDES_LABEL = "replaces"
 
@@ -189,16 +185,6 @@ def read_sentence(target: str, reason: str | None) -> str:
 def refused_sentence(r: dict[str, Any]) -> str:
     asked = f" (asked because: {one_line(r['reason'], 200)})" if r.get("reason") else ""
     return f"Refused {r.get('target')}: {one_line(r.get('refusal'), 300)}{asked}"
-
-
-def plan_reads_heading(outside: int, refused: int, recorded: bool) -> str:
-    if not recorded and not refused:
-        return "What Claude read wasn't recorded for this plan."
-    parts = [f"Claude read {plural(outside, 'file')} outside your set" if outside else
-             "Claude read nothing outside your set"]
-    if refused:
-        parts.append(f"{plural(refused, 'read was', 'reads were')} refused")
-    return "; ".join(parts) + "."
 
 
 def version_changes(prev: dict[str, Any] | None, cur: dict[str, Any]) -> list[str]:
@@ -422,11 +408,11 @@ PLAN_WHY = {"pending": "Read it and approve it, or say why not", "broken": "It c
             "question": "Something waits for your answer", "answered": "Your answer is in. Resume it to go on.", "discarded": "Its work was thrown away",
             "ready": "Every task is done and the full test suite passed"}
 PLANS_WORDS = {"heading": "Plans", "search": "Search plans", "stands": "Where it stands", "tasks": "Tasks",
-               "empty": "No plans yet. Ask Claude for one and it will show up here.", "none_found": "No plan matches that."}
+               "empty": "No plans yet. Say what you want to build, and the first one shows up here.", "none_found": "No plan matches that."}
 PLAN_WORDS = {"back": "All plans", "stands": "Where it stands", "tasks": "What was asked, and what's done", "waiting": "Waiting for you",
               "decisions": "Decisions", "no_decisions": "It made none.",
               "answered": "Answered without you", "saved": "Saved for Claude", "notes": "Notes written during the plan",
-              "files": "What changed", "reads": "What Claude read while planning", "versions": "Versions", "whole": "Read the whole plan",
+              "files": "What changed", "reads": "What Claude was given", "versions": "Versions", "whole": "Read the whole plan",
               "spec": "Read what it was asked for", "log": "Read its log", "diff": "Line by line", "source": "The plan's raw text", "output": "What the tests said", "no_tries": "No tries yet.", "open_note": "Open the note",
               "asked": "What it was given"}
 # A plan in plain words (commit 23d). The words Claude wrote are checked by core.plain; these are the page's own.
@@ -483,8 +469,14 @@ def claude_wrote(title: str, n: int) -> str:
     return _aloud(title, "Wrote a plan:", "Wrote a plan") if n == 1 else f"Wrote the plan again, version {n} of at most 3"
 
 
-def went_back(n: int) -> str:
-    return f"Sent it back: {plural(n, 'thing')} to put right"
+def answered_claude(text: str, settled: bool, choice: bool) -> str:
+    """What came back, in Claude's window: the whole answer, or why there's none."""
+    return f"The orchestrator: {text}" if settled else f"The orchestrator: {FOR_HIM if choice else DOESNT_KNOW}"
+
+
+def went_back(plain: list[str]) -> str:
+    """What the orchestrator wants put right, in its plain lines (each already checked), or how many things there are."""
+    return _aloud(" ".join(plain), "Sent it back:", f"Sent it back: {plural(len(plain), 'thing')} to put right")
 
 
 def looked(found: Any) -> str:
@@ -508,6 +500,15 @@ PLANNING_PAUSED = {
     "closed": ("Planning stopped when Daedalus closed", "Nothing was lost. Try again to go on with it."),
     "stopped": ("You stopped the planning", "Go on with it when you like, or leave it."),
 }
+# The panel on the Plans page (commit 23f). What goes on now, by the last step that was written down.
+PLANNING_NOW = {"": "The orchestrator is choosing what Claude needs.", "chose": "Claude is starting.", "asked": "The orchestrator is looking for the answer.",
+                "plan": "The orchestrator is reading Claude's plan.", "back": "Claude is putting it right.", "paused": "It's starting again."}
+CLAUDE_AT_WORK, CLAUDE_WORKS, CLAUDE_AWAITS = "Claude is working on the plan.", "Working on the plan", "Waiting for the orchestrator"
+TALK_WORDS = {"want": "What do you want to build?", "hint": "What do you want to build? The orchestrator will plan it with Claude.", "go": "Plan it", "watch": "Watch on the graph",
+              "read": "Read the plan", "how": "How they planned it"}
+PLANNING_TITLE, PLANNING_CHANGE, PLANNED_TITLE, PLANNING_BADGE = "Planning", "Planning a change to: {title}", "Ready for you: {title}", "Planning with Claude"
+GIVEN = {"none": "What Claude was given wasn't recorded for this plan.", "given": "The orchestrator gave it {n}, and why:", "read": "It read {n} itself, and why:",
+         "refused": "It was refused {n}:", "nothing": "The orchestrator gave it no files.", "missing": "If something was missing, say so in Ask for changes."}
 PLANNING_BUTTONS = {"again": "Try again", "start": "Have Claude start", "stop": "Stop planning", "drop": "Don't plan it"}
 YOUR_WORDS = "What you asked for"
 PLANNED_HEADING, PLANNED_WHY = "A plan is ready: {title}", "Read what it does. Nothing is built until you approve it."
@@ -886,8 +887,7 @@ def _lint_line(output: str) -> tuple[str, str]:
 ACT_VERBS = {  # a free act, as one line in the chat; anything else is "Ran <its name in words>"
     "pending": "Listed the proposals waiting", "plans": "Listed the plans", "runs": "Looked at the plan runs",
     "cost": "Looked at the cost", "wt_list": "Listed the worktrees", "goal_list": "Listed the goal runs",
-    "context_show": "Looked at Claude's context set", "context_list": "Listed the saved context sets",
-    "context_log": "Looked at what Claude read", "help": "Looked at what Daedalus can do",
+    "plan_it": "Started planning it with Claude", "planning": "Looked at how the planning stands", "help": "Looked at what Daedalus can do",
     "list_projects": "Listed the projects", "show_proposal": "Looked at a proposal",
 }
 
@@ -919,11 +919,6 @@ def _act_line(args: dict[str, Any], result: dict[str, Any] | None) -> tuple[str,
         return f"Looked at what agent/{sub['slug']} changes", MARK_RAN
     if command == "switch_project" and sub.get("name"):
         return f"Switched to {sub['name']}", MARK_RAN
-    if command in ("context_add", "context_rm"):
-        entries = sub.get("entries") or []
-        what = ", ".join(_name(e) for e in entries[:3]) + (f" and {len(entries) - 3} more" if len(entries) > 3 else "")
-        verb = "Added" if command == "context_add" else "Took"
-        return f"{verb} {what} {'to' if command == 'context_add' else 'out of'} Claude's context set", MARK_RAN
     return ACT_VERBS.get(command, f"Ran {command.replace('_', ' ')}"), MARK_RAN
 
 
@@ -1037,7 +1032,7 @@ DOING = {
     "read_note": lambda t, d: f"Reading {note_name(t)}",
     "read_code": lambda t, d: f"Reading {t}",
     "read_head": lambda t, d: f"Reading the start of {t}",
-    "read_context": lambda t, d: "Reading the context set",
+    "read_context": lambda t, d: "Reading the briefing",
     "plan_status": lambda t, d: f"Checking how the {t} plan stands",
     "list_plans": lambda t, d: "Looking at the plans",
     "read_runs": lambda t, d: "Reading how the plan runs went",
@@ -1063,6 +1058,7 @@ DOING = {
     "delete_code": lambda t, d: f"Deleting {t}",
     "ask_user": lambda t, d: f"Asking you: {_quoted(d, 100)}",
     "ask": lambda t, d: f"Asking {t}",
+    "show_plan": lambda t, d: f"Showing {t} the plan",
     "tell": lambda t, d: f"Telling {t}",
     "waiting": lambda t, d: waiting_for(t),
     "reply": lambda t, d: f"Answering {t}",
@@ -1152,7 +1148,7 @@ def activity_line(e: dict[str, Any]) -> str:
 
 # The workspace (commit 17b): its top bar, its cards, its windows ---------------------------------------------
 
-CLAUDE = ("Claude", "Writes plans in the Claude app")  # every other agent is a note in agents/ (commit 18b)
+CLAUDE = ("Claude", "Writes plans")  # every other agent is a note in agents/ (commit 18b)
 NOTHING = "Nothing to do right now"  # ★ only when nothing holds it up (workspace._not_working)
 CLAUDE_QUIET = "Not reading anything right now"  # what it does in its own app isn't known here
 FIX_TO_MERGE = "Its last fix waits for you to merge it"
@@ -1160,7 +1156,8 @@ FIX_STOPPED = "Its fix was stopped partway. Fix goes on with it"
 HELD_TASK = {"question": "{0} has its answer. Resume the plan to go on", "checkin": "Waiting for you: {0} is at a check-in. Resume the plan to see it",
              "daily_cap": "{0} is paused by today's cap", "interrupted": "{0} was stopped partway. Resume the plan to go on",
              "setup": "{0} waits for the project's setup"}
-WINDOW_NOTE = {"claude": "View only: talk to it in the Claude app"}  # the orchestrator can't message Claude
+CLAUDE_IN_APP = "View only: talk to it in the Claude app"
+CLAUDE_PLANS = "Working with the orchestrator."
 VIEW_ONLY = "View only: talk to it through the orchestrator"
 BEHIND = "The activity feed is behind: what you see here may be late"
 
@@ -1169,8 +1166,8 @@ PAUSED = "Paused"
 NEEDS_FIXING = "Its note needs fixing"
 
 
-def about(slug: str, specialty: str) -> str:
-    return specialty if slug == "orchestrator" else f"{specialty}. {WINDOW_NOTE.get(slug, VIEW_ONLY)}"
+def about(slug: str, specialty: str, note: str = "") -> str:
+    return specialty if slug == "orchestrator" else f"{specialty}. {note or VIEW_ONLY}"
 
 
 def earlier(n: int) -> str:
@@ -1786,94 +1783,7 @@ def lint_state(errors: int, unchecked: bool, skipped: int, nobodys: bool = False
     return what or ("" if nobodys else "Lint: clean")
 
 
-# Choosing what Claude sees, on the graph (commit 21b) ----------------------------------------------------------
-
-def _size(tokens: int) -> str:
-    return f"{tokens:,}" if tokens < 1000 else f"{tokens / 1000:.1f}k".replace(".0k", "k")
-
-
-def claude_sees(n: int) -> str:
-    return f"Claude sees {plural(n, 'file')}"
-
-
-def set_now(files: int, tokens: int, cap: int) -> str:
-    """The line under the bar: how much, and when it's more than he set as the limit, that."""
-    if not files:
-        return "Nothing chosen yet."
-    size = f"{plural(files, 'file')}, about {_size(tokens)} tokens"
-    return f"{size}. That's over your limit of {_size(cap)}, and Claude reads all of it each time." if tokens > cap else f"{size}."
-
-
-NAMES_HIDDEN = ("1 name doesn't fit. Hover or focus a file to read it.", "{n} names don't fit. Hover or focus a file to read it.")
-SET_HINT = "Click a file or folder to add or remove it."
-
-
-def _named(paths: list[str], most: int = 4) -> str:
-    """Files by name; one that shares its name with another of them by its path."""
-    short = [p.rpartition(":")[2] if p.endswith("/") else p.rpartition("/")[2].rpartition(":")[2].removesuffix(".md") for p in paths]
-    names = [p if short.count(s) > 1 else s for p, s in zip(paths, short)]
-    if len(names) > most:
-        return f"{', '.join(names[:most])} and {len(names) - most} more"
-    return " and ".join([", ".join(names[:-1]), names[-1]] if len(names) > 1 else names)
-
-
-UNREADABLE = "it's on the list of files Claude can't read"
-
-
-def _why_out(why: str) -> str:
-    return UNREADABLE if "secrets deny list" in why else one_line(why, 200)
-
-
-def left_out(skipped: list[dict[str, str]], where: str = "") -> str:
-    """★ Which files a folder was added without, and why: every one of them by name, never only a count."""
-    by: dict[str, list[str]] = {}
-    for s in skipped:
-        by.setdefault(_why_out(s["why"]), []).append(s["path"].rpartition(":")[2])
-    return " ".join(f"Left out{f' of {where}' if where else ''}: {', '.join(paths)}, because {why}." for why, paths in by.items())
-
-
-def set_changed(changed: Any, asked: list[str]) -> str:
-    """What one add or removal did. A folder of code goes in as itself, and what it leaves out is said for as long as
-    it's in the set (``workspace.seen``); a folder of notes goes in as its notes, so that's said here."""
-    def named(entries: list[Any]) -> str:
-        folder = asked[0].partition(":")[2] if len(asked) == 1 and len(entries) > 1 and ":" in asked[0] else ""
-        return folder if folder.endswith("/") else _named([e.path for e in entries])
-
-    parts = []
-    if changed.expanded:
-        parts.append(f"Took out {_named(changed.expanded)}. The rest of its folder stays.")
-    elif changed.removed:
-        parts.append(f"Took out {named(changed.removed)}.")
-    elif changed.added:
-        parts.append(f"Added {named(changed.added)}.")
-    elif changed.already:
-        parts.append(f"{_named([e.path for e in changed.already])} was already there.")
-    elif changed.missing:
-        parts.append(f"{_named(changed.missing)} wasn't there.")
-    inside = tuple(e.path for e in changed.added + changed.already if e.is_dir)
-    if gone := [s for s in changed.skipped if not s["path"].startswith(inside or "\0")]:
-        parts.append(left_out(gone))
-    return " ".join(parts)
-
-
-def pick_line(pick: dict[str, Any], cap: int) -> str:
-    """What the picker found, by name; past the limit, that nothing has changed yet."""
-    add = [c["path"] for c in pick["changes"] if c["op"] == "add"]
-    gone = [c["path"] for c in pick["changes"] if c["op"] == "remove"]
-    if pick["status"] == "over_cap":
-        return (f"Found {_named(add or gone)}. That would make it about {_size(pick['tokens_after'])} tokens, over your limit of "
-                f"{_size(cap)}, so nothing has changed yet.")
-    return " ".join([f"Added {_named(add)}."] * bool(add) + [f"Took out {_named(gone)}."] * bool(gone))
-
-
-def picker_left_out(names: list[str]) -> str:
-    return f"Left out {_named(names)}: {UNREADABLE}." if names else ""
-
-
-def in_the_set(reason: str | None, folder: str = "") -> str:
-    """Why a chosen file is there, on hover."""
-    return " ".join([f"In {folder}, which you chose."] * bool(folder) + [sentence(reason)] * bool(reason)) or "You chose it."
-
+# What each agent is working from (commit 21b) ------------------------------------------------------------------
 
 def working_from(files: int, refused: int = 0, claude: bool = False) -> str:
     if not files and not refused:
@@ -1934,7 +1844,7 @@ def checkin_facts(panel: str, d: dict[str, Any]) -> list[str]:
 # A window's steps (commit 20.0): each label's first word once it's done. A label keeps its own word while it goes on.
 PAST = {"Reading": "Read", "Checking": "Checked", "Looking": "Looked", "Listing": "Listed", "Searching": "Searched",
         "Finding": "Looked for", "Drafting": "Drafted", "Choosing": "Chose", "Submitting": "Submitted", "Revising": "Revised",
-        "Writing": "Wrote", "Editing": "Edited", "Deleting": "Deleted", "Asking": "Messaged", "Telling": "Messaged",
+        "Writing": "Wrote", "Editing": "Edited", "Deleting": "Deleted", "Asking": "Messaged", "Showing": "Showed", "Telling": "Messaged",
         "Waiting": "Waited", "Answering": "Answered", "Putting": "Put", "Saving": "Saved", "Updating": "Updated",
         "Summing": "Summed", "Suggesting": "Suggested", "Running": "Ran", "Thinking": "Thought", "Saying": "Said"}
 # The page fills in the numbers and {doing}; the words are these. {doing}: what the latest step is.

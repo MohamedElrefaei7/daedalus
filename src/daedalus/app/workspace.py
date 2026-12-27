@@ -9,7 +9,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from daedalus.core import activity, context, freenotes, index, items as items_, lint as linting, messages, planruns, policy, queue, roles
+from daedalus.core import activity, freenotes, index, items as items_, lint as linting, messages, planning, planruns, policy, queue, roles
 from daedalus.core.policy import secret_match
 from daedalus.core.registry import SHARED_NAME
 from daedalus.core.session import Session
@@ -167,13 +167,17 @@ def _not_working(run: planruns.PlanRun | None, mine: Mine | None, then: tuple[st
 
 
 def team(session: Session) -> list[str]:
-    """Who the graph and the cards show: every role there's a note for, and Claude while its last read is recent."""
-    return [r.slug for r in roles.load(session)] + (["claude"] if _claude_age(session.active) is not None else [])
+    """Who the graph and the cards show: every role there's a note for, and Claude while it's here."""
+    return [r.slug for r in roles.load(session)] + (["claude"] if _claude_here(session.active) else [])
 
 
-def _claude_age(project: str) -> timedelta | None:
+def _claude_here(project: str) -> planning.Planning | timedelta | None:
+    """★ Claude is here while it plans, and leaves when that ends, however it ends (commit 23f). In its own app it's here while its last read
+    is recent: how long ago that was. What it read for a plan that's over isn't one."""
+    if (now := planning.current(project)) is not None:
+        return now
     seen = activity.last_read(project, "claude")
-    if not seen:
+    if not seen or seen <= planning.last_moved(project):
         return None
     age = datetime.now(timezone.utc) - datetime.fromisoformat(seen.replace("Z", "+00:00"))
     return age if age <= timedelta(minutes=CLAUDE_MINUTES) else None
@@ -198,7 +202,7 @@ def agents(session: Session, *, cards: int = 0, questions: tuple[str | None, ...
     questions = (*questions, *(m.asker for m in asked.values() if m.status == messages.WAITING))
     # Each agent's last fix: the item that merges it, or that it was stopped.
     to_merge = {state["agent"]: i.id for i in items_.waiting(project) if i.kind == items_.MERGE and (state := fixes.of_item(i.ref))}
-    age = _claude_age(project)
+    here = _claude_here(project)
     team_now = roles.load(session)
     run, tasks, then = _working_on(session)
     names = {r.slug: r.name for r in team_now if r.slug != ORCHESTRATOR}
@@ -249,16 +253,28 @@ def agents(session: Session, *, cards: int = 0, questions: tuple[str | None, ...
                     "doing": now, "state": state, "tone": tone, "lint": errors.card(lint, r.slug, free and not acts and r.active and not r.problems, to_merge.get(r.slug, "")),
                     "about": describe.about(r.slug, r.specialty), "from": _listed(held.get(r.slug, []))})
     count = describe.chipping(sum(a["working"] for a in out), len(out))
-    if age is not None:
-        name, specialty = describe.CLAUDE
-        acts = doing("claude")
-        out.append({"slug": "claude", "name": name, "specialty": specialty, "working": bool(acts), "asking": False,
-                    "dot": describe.WORKING if acts else describe.IDLE,
-                    "doing": acts[-1]["label"] if acts else describe.CLAUDE_QUIET, "state": describe.ago(age.total_seconds()),
-                    "tone": "good" if acts else "dim", "lint": {"text": "", "lines": [], "fix": "", "check": "", "merge": "", "item": ""}, "about": describe.about("claude", specialty),
-                    "from": _claudes(session)})
+    if here:
+        out.append(_claude_card(session, here, [e for e in spans if e["agent"] == "claude"]))
     return {"project": project, "agents": out, "waiting": waiting, "waiting_text": describe.waiting_for_you(waiting),
             "count": count, "count_said": f"{count} {describe.CHIPPING}"}
+
+
+def _claude_card(session: Session, here: planning.Planning | timedelta, spans: list[dict[str, Any]]) -> dict[str, Any]:
+    name, specialty = describe.CLAUDE
+    out = {"slug": "claude", "name": name, "specialty": specialty, "asking": False, "lint": {"text": "", "lines": [], "fix": "", "check": "", "merge": "", "item": ""}}
+    acts = [e for e in spans if e["kind"] != "say"] or spans
+    if isinstance(here, timedelta):
+        busy, doing, state, note, given = bool(acts), acts[-1]["label"] if acts else describe.CLAUDE_QUIET, describe.ago(here.total_seconds()), describe.CLAUDE_IN_APP, _claudes(session)
+    else:
+        began = [s.kind for s in planning.steps(here.id) if s.kind in ("started", "paused")]
+        waits = began[-1:] != ["started"] or any(e["kind"] == "ask" for e in acts)  # its turn comes: it isn't at work
+        busy, state, note = not waits, "", describe.CLAUDE_PLANS
+        doing = describe.CLAUDE_AWAITS if waits else acts[-1]["label"] if acts else describe.CLAUDE_WORKS
+        held = planning.held(here.id)
+        given = {"line": describe.working_from(len(held)), "files": [h.target for h in held],
+                 "rows": [{"text": describe.read_sentence(h.target, h.reason), "ref": h.target if h.kind == "note" else ""} for h in held]}
+    return {**out, "working": busy, "dot": describe.WORKING if busy else describe.IDLE, "doing": doing, "state": state, "tone": "good" if busy else "dim",
+            "about": describe.about("claude", specialty, note), "from": given}
 
 
 # Tokens by agent (commit 22.0) ------------------------------------------------------------------------
@@ -281,40 +297,7 @@ def tokens(session: Session, used: tuple[tuple[str, int, int], ...]) -> list[dic
     return sorted(rows, key=lambda r: (-r["input"] - r["output"], r["name"]))
 
 
-# What Claude sees, and what each agent is working from (commit 21b) -----------------------------------
-
-def seen(session: Session) -> dict[str, Any]:
-    """Claude's set as the graph shows it: each file it stands for and why it's there, how much it is, what a folder
-    in it leaves out, the saved sets, and the picker's last change."""
-    project = session.active
-    view = panels.context_view(session)
-    chosen: dict[str, str] = {}
-    left: list[str] = []
-    for e in view["entries"]:
-        if not e["is_dir"]:
-            if not e["problems"]:
-                chosen[e["path"]] = describe.in_the_set(e["reason"])
-            continue
-        why = describe.in_the_set(e["reason"], e["path"])
-        for f in e["paths"]:
-            chosen.setdefault(f, why)
-        skipped = list({s["path"]: s for s in view["skipped"] if s["path"].startswith(e["path"])}.values())
-        if skipped:  # ★ said for as long as the folder is in the set
-            left.append(describe.left_out(skipped, e["path"]))
-    gone = [p for e in view["entries"] if not e["is_dir"] for p in e["problems"]]
-    left += [describe.one_line(f"Can't be read now: {p}", 300) for p in gone]
-    last = context.picks(project, 1)
-    pick = None
-    if last and (last[0].status == "over_cap" or (last[0].status == "applied" and context.snapshot(project) == last[0].after)):
-        pick = {"id": last[0].id, "waits": last[0].status == "over_cap",
-                "line": describe.pick_line(last[0].as_dict(), context.tokens(view["soft_cap"]))}
-    return {"project": project, "button": describe.claude_sees(len(chosen)), "files": chosen,
-            "folders": [e["path"] for e in view["entries"] if e["is_dir"]],
-            "now": describe.set_now(len(chosen), view["total_tokens"], context.tokens(view["soft_cap"])),
-            "over": view["over"], "hint": describe.SET_HINT, "hidden": list(describe.NAMES_HIDDEN), "left": left, "pick": pick,
-            "saved": [{"name": s["name"], "active": s["active"], "text": describe.plural(s["entries"], "entry", "entries")}
-                      for s in view["saved"]]}
-
+# What each agent is working from (commit 21b) ----------------------------------------------------------
 
 def _listed(files: list[str]) -> dict[str, Any]:
     return {"line": describe.working_from(len(files)), "files": files,
@@ -322,27 +305,12 @@ def _listed(files: list[str]) -> dict[str, Any]:
 
 
 def _claudes(session: Session) -> dict[str, Any]:
-    """What Claude read in its latest window: refused reads first, then what it read outside the set, then in it."""
+    """What Claude read in its own app, in its latest window: refused reads first, then what it looked for itself, then what the briefing gave."""
     view = panels.reads_view(session)
     groups = view["outside"] + view["inside"]
-    files: list[str] = []
-    for g in groups:
-        files += _in_folder(session, g["target"]) if g["kind"] == "code" and g["target"].endswith("/") else [g["target"]]
-    return {"line": describe.working_from(len(groups), len(view["refused"]), claude=True), "files": list(dict.fromkeys(files)),
+    return {"line": describe.working_from(len(groups), len(view["refused"]), claude=True), "files": list(dict.fromkeys(g["target"] for g in groups)),
             "rows": [{"text": describe.refused_sentence(r), "ref": ""} for r in view["refused"]]
             + [{"text": describe.read_group_sentence(g), "ref": g["target"] if g["kind"] == "note" else ""} for g in groups]}
-
-
-_folder_seen: dict[tuple[str, str, str], tuple[float, list[str]]] = {}  # the cards are made twice a second
-
-
-def _in_folder(session: Session, folder: str) -> list[str]:
-    key = (session.active, str(session.active_repo), folder)
-    at, found = _folder_seen.get(key, (0.0, []))
-    if not at or time.monotonic() - at > 30:
-        found = context.dir_files(session, folder)[0]
-        _folder_seen[key] = (time.monotonic(), found)
-    return found
 
 
 # The windows ----------------------------------------------------------------------------------------
@@ -369,8 +337,8 @@ def transcript(session: Session, agent: str, event: int = 0, row: int = 0,
     ★ From the feed's file, not from what the graph had time to show."""
     got = activity.transcript(session.active, agent, event, row, limit, back_to=back_to)
     names = {r.slug: r.name for r in roles.load(session)}
-    # A message is stored once and shown in both its windows, so the calls that sent it show nothing of their own.
-    ours = [t for t in got["actions"] if not (t[0]["kind"] in ("ask", "answer") and t[0]["target_kind"] == "agent"
+    # A message is stored once and shown in both its windows, so the calls that sent it show nothing of their own. Claude has none.
+    ours = [t for t in got["actions"] if agent == "claude" or not (t[0]["kind"] in ("ask", "answer") and t[0]["target_kind"] == "agent"
                                               and t[0]["target"] != MOHAMED and (t[1] or {}).get("outcome") in (None, "ok"))]
     wrote = freenotes.by_agent(session.active, agent)  # so is a note it wrote, which has its own entry, with Undo
     refs = {f"{w.project}:{w.rel_path}" for w in wrote}

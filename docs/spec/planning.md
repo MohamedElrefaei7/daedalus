@@ -4,7 +4,7 @@ Read this before you change how Claude is started, what it can call or read whil
 
 ## The conversation (commit 23e)
 
-Mohamed says what he wants (`/plan <words>`, or `/change <plan> <words>`; both are his alone and have no act). The orchestrator prepares a briefing, Daedalus starts Claude Code with it, and a plan comes out that waits for him like any other. `app/planner.py` runs it, `app/briefing.py` is the orchestrator's part, `app/connection.py` is what Claude can call, `terminal/claude.py` is the process, and `core/planning.py` keeps the records.
+Mohamed says what he wants (on the Plans page, or to the orchestrator in its window; `/plan <words>` and `/change <plan> <words>`, which are his alone and have no act). The orchestrator prepares a briefing, Daedalus starts Claude Code with it, and a plan comes out that waits for him like any other. `app/planner.py` runs it, `app/briefing.py` is the orchestrator's part, `app/connection.py` is what Claude can call, `terminal/claude.py` is the process, and `core/planning.py` keeps the records.
 
 - ★ **His words are kept to the letter**: no trimming, no tidying, spaces at the end included. They stand between two random marks in the briefing, and in the plan under `asked`, which the server writes. A plan with `asked` needs no spec note, and needs no link when there's nothing to link to yet. A suggestion in it may rest on `"asked"`; a decision's basis is still precedent or `new`. Words a button sent (`describe.BUTTONS_WORDS`) or the server wrote are never called his own (`typed`).
 - **The briefing** is written by the server: his words, the agents and what each may change, the programs a task may run, every accepted decision, the shared practices and lessons, the files and notes whole with a reason each, what's unclear, and the names of the other files. The orchestrator only chooses which files, why, and what's unclear, and each entry is checked against the path policy as Claude's. ★ A file is there whole or it's named as too long; only a whole one counts as read. ★ The orchestrator designs nothing.
@@ -14,6 +14,15 @@ Mohamed says what he wants (`/plan <words>`, or `/change <plan> <words>`; both a
 - ★ **What Claude has is kept with its version** (`planning_files`, a sha256 each). If one of those files changed before the plan arrives, Claude is told and looks again, and that costs no round.
 - **A change goes on in the same Claude session**, with the plan as it is and his words. If that session is gone, a new one gets the whole briefing, the old plan, and how its run went.
 - **One conversation at a time.** A second press starts nothing and leaves no request behind. Every step is a row in `planning_steps`: one plain line, and the full text.
+
+## Starting and watching it on the page (commit 23f)
+
+- **The Plans page starts with "What do you want to build?" and Plan it** (`static/talk.js`). What he typed goes out to the letter, as the `plan` action. ★ A second press starts nothing: the button waits, and the server refuses one as well.
+- ★ **Asking the orchestrator does the same, with his words and not the orchestrator's.** Its act `plan_it` takes only a number: how many of his latest messages it needs, five at most (`/planning chat <n>`, `App.his_words`). They're joined as he typed them. A request of his starts one plan, and an event turn can't call it.
+- **The conversation shows at the top of the page** (`planpage.talk`): one line per step, with the full text one press away, what goes on now, and Stop planning. ★ All of it comes from the records, so a reload changes nothing. While it goes on, "Planning with Claude" in the top bar leads there from anywhere.
+- A paused one says why, with Try again. ★ Once the plan is ready the panel says so and leads to it, the steps fold away, the plan is the first on the page, and one item says it's ready. When he has decided about the plan, the panel goes.
+- **"What Claude was given"** is on each plan's page: every file with its reason, then what Claude read itself with its reason, then what it was refused. ★ It's the plan's own `context_used`, written by the server. If something was missing, he says so in Ask for changes.
+- ★ A note an agent wrote and Mohamed hasn't checked says so in the briefing too.
 
 ## Starting Claude Code (commit 23e)
 

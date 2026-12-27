@@ -11,6 +11,7 @@ import dataclasses
 import logging
 import secrets as _stdlib_secrets
 import time
+from collections import deque
 from pathlib import Path
 from typing import Any, Callable
 
@@ -86,10 +87,20 @@ class App:
         # cancelled, or that one expired or went stale. DeepSeek gets them at the top of its next message.
         self.card_results: list[str] = []
         # The orchestrator between his messages (commit 19b): its event turns, and one line about each for the chat.
+        self.said: deque[tuple[str, bool]] = deque(maxlen=5)  # his latest messages, and whether every word is his typing (commit 23f)
         self.planner: Any = None  # app.planner.Planner, where the front end can start Claude and show it (commit 23e)
         self.orchestrator: Any = None  # app.orchestrator.Orchestrator, where the front end shows several agents
         self.event_notes: list[str] = []
         self.running_changed: Callable[[], None] = lambda: None  # a plan started or ended running here
+
+    def his_words(self, messages: int) -> tuple[str, bool]:
+        """★ His last ``messages`` messages to the orchestrator, to the letter, and whether he typed all of it."""
+        if not 1 <= messages <= self.said.maxlen:
+            raise ValueError(f"messages: 1 to {self.said.maxlen}")
+        if not self.said:
+            raise ValueError("there's nothing new he asked for: a request of his is planned once")
+        last = list(self.said)[-messages:]
+        return "\n\n".join(t for t, _ in last), all(typed for _, typed in last)
 
     @property
     def cfg(self) -> Config:
@@ -169,6 +180,8 @@ class App:
     def ask(self, text: str, attach: bool = True, said: str | None = None) -> None:
         """One user message to the DeepSeek agent, with its tools; the same caps and reservations everywhere.
         ``said`` is what Mohamed typed, when ``text`` has more around it (a reference), for the activity feed."""
+        if attach:  # ★ his: what a command asks for him isn't
+            self.said.append((text, said is None or said == text))
         said = text if said is None else said
         sent = self.attached if attach else None
         if sent is not None:

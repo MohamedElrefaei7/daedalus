@@ -228,7 +228,7 @@ def last_try_at(run: PlanRun) -> datetime | None:
 
 # The page of plans ------------------------------------------------------------------------------------------------
 
-def cards(session: Session, prompts: Any = (), live_run: str | None = None) -> dict[str, Any]:
+def cards(session: Session, prompts: Any = (), live_run: str | None = None, limits: tuple[int, int] = (0, 0)) -> dict[str, Any]:
     """Every plan, by status and newest first. A plan is at its latest version; an earlier one is there too only while its
     own work is, so nothing Mohamed could still merge disappears behind a revision."""
     from daedalus.terminal import closing, planrun
@@ -254,7 +254,42 @@ def cards(session: Session, prompts: Any = (), live_run: str | None = None) -> d
     out = [c for s in by_status for c in sorted(by_status[s], key=lambda c: (c["newest"], c["ref"]), reverse=True)]
     done = sum(c["finished"] for c in out)
     left = [describe.leftover_line(c) for c in closing.leftovers(session)]  # ★ named here, never deleted for him
-    return {"project": session.active, "cards": out, "leftovers": [describe.COPIES_KEPT, *left] if left else [], "words": {**describe.PLANS_WORDS, "finished": f"Finished ({done})" if done else ""}}
+    return {"project": session.active, "talk": talk(session, limits), "talk_words": describe.TALK_WORDS, "cards": out, "leftovers": [describe.COPIES_KEPT, *left] if left else [], "words": {**describe.PLANS_WORDS, "finished": f"Finished ({done})" if done else ""}}
+
+
+# The conversation (commit 23f) ---------------------------------------------------------------------------------------
+
+def talk(session: Session, limits: tuple[int, int]) -> dict[str, Any] | None:
+    """The planning that goes on now, or else the last one while it's paused or its plan still waits for him. ★ From the records, so a reload
+    changes nothing."""
+    if (p := planning.current(session.active) or planning.last_ended(session.active)) is None:
+        return None
+    steps, title, why, now = planning.steps(p.id), describe.PLANNING_TITLE, "", ""
+    if p.status == planning.DONE:
+        try:
+            v = find(session, p.made)[1]
+        except panels.PanelError:
+            return None
+        if v.status != "pending":
+            return None
+        title = describe.PLANNED_TITLE.format(title=plainplan.title(_view(session, v)))
+    elif p.status == planning.PAUSED:
+        title, why = describe.planning_paused(p, limits)
+    else:
+        now = describe.PLANNING_NOW.get(steps[-1].kind if steps else "", describe.CLAUDE_AT_WORK)
+        if p.plan:
+            title = describe.PLANNING_CHANGE.format(title=_title_of(session, p.plan))
+    names = {"claude": describe.CLAUDE[0], **{r.slug: r.name for r in roles.load(session)}}
+    return {"id": p.id, "state": p.status, "title": title, "words": p.words, "why": why, "now": now, "plan": p.made or "" if p.status == planning.DONE else "",
+            "steps": [{"who": names.get(s.who, s.who), "line": s.line, "full": s.full if s.full != s.line else ""} for s in steps],
+            "buttons": planning_actions(p) if p.status in planning.OPEN else []}
+
+
+def _title_of(session: Session, plan_ref: str) -> str:
+    try:
+        return plainplan.title(_view(session, find(session, plan_ref)[1]))
+    except panels.PanelError:
+        return plan_ref
 
 
 # One plan ---------------------------------------------------------------------------------------------------------

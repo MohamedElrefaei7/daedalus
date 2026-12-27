@@ -23,15 +23,13 @@ from test_baselines import NEW_TASK, real_test  # noqa: E402
 from test_coder import calls  # noqa: E402
 from test_coder import make_repl as coder_repl  # noqa: E402
 from test_coder import runs  # noqa: E402, F401  (a fixture)
-from test_context_repl import claude_read  # noqa: E402
-from test_context_repl import make_repl as context_repl  # noqa: E402
-from test_context_repl import setup as context_setup  # noqa: E402
 from test_loop import ASK, Runner, plain, proj, pytest_out, turn  # noqa: E402, F401  (proj is a fixture)
 from test_planrun import RED, make_plan, red_task, task  # noqa: E402
+from test_plan_reads_repl import make_repl as plain_repl  # noqa: E402
 from test_plans import BODY, good, plan_world  # noqa: E402
 from test_run_integrity import CONFTEST, PASSES, _stopped_with_a_commit, claim, claim_turn, repl_for  # noqa: E402
 
-from daedalus.core import context, planruns, plans, queue, tools, worktree  # noqa: E402
+from daedalus.core import planruns, plans, queue, tools, worktree  # noqa: E402
 from daedalus.terminal import loop  # noqa: E402
 
 SRC = Path(__file__).parents[2] / "src" / "daedalus"
@@ -110,7 +108,7 @@ def decline_commit_message(request):
 def _review(request, decline_at: str, *lines: str):
     w, fake = request.getfixturevalue("gworld"), request.getfixturevalue("fake")
     p = tools.propose_note(w.session, "alpha", "inbox/idea.md", "# An idea\n\nPlain text.\n", "deepseek", "an idea")
-    repl, _ = context_repl(w, fake)
+    repl, _ = plain_repl(w, fake)
     script = repl.read_line = Decline(decline_at, *lines)
     repl.review([p.id])
     assert script.declined
@@ -185,26 +183,12 @@ def decline_guidance(request):
     _run_to_checkin(request, "guidance for the next iteration", "r")
 
 
-def decline_adopt(request):
-    w, fake = request.getfixturevalue("gworld"), request.getfixturevalue("fake")
-    context_setup(w)
-    claude_read(w, [("code", "src/app/main.py", False, "why", 26),
-                    ("note", "alpha:decisions/storage-engine.md", False, "why", 20)])
-    repl, buf = context_repl(w, fake)
-    script = repl.read_line = Decline("context set? [y/n]")
-    repl.command("/context adopt")
-    assert script.declined
-    assert context.active("alpha").entries == ()
-    out = buf.getvalue()
-    assert "left out src/app/main.py" in out and "left out alpha:decisions/storage-engine.md" in out
-
-
 def decline_approve(request):
     w, fake = request.getfixturevalue("gworld"), request.getfixturevalue("fake")
     plan_world(w)
     v1 = plans.submit(w.session, "claude", "mathx", good(), BODY, daily_cap=1.0).proposal
     before = w.snapshot()
-    repl, buf = context_repl(w, fake)
+    repl, buf = plain_repl(w, fake)
     script = repl.read_line = Decline("new decision")
     repl.command(f"/approve {v1.id}")
     assert script.declined
@@ -232,8 +216,6 @@ TABLE: dict[str, tuple[str, object]] = {
                                         decline_checkin),
     "app/state.py:LoopView.guidance#1": ("a redirect's guidance → stop (held at the check-in), no guidance stored",
                                         decline_guidance),
-    "app/commands.py:context_adopt#1": ("/context adopt → no, for this path and every remaining one",
-                                        decline_adopt),
     "app/commands.py:approve_plan#1": ("approve a plan / accept its new decisions → no: nothing written",
                                        decline_approve),
 }

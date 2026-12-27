@@ -1238,6 +1238,15 @@ Mohamed started it on scratch2 and asked Claude Code to run it. Claude Code pres
 - Queue schema v21. New: `terminal/claude.py`, `app/planner.py`, `app/briefing.py`, `app/connection.py`, `app/looking.py`, `docs/spec/planning.md`.
 - **Found on the way:** the `lint` tool in coder mode named a module that was never imported, so it always failed. Fixed, with a test.
 
+### 2026-12-27 — Commit 23f: planning starts from the page
+
+- **The Plans page starts with "What do you want to build?" and Plan it.** Asking the orchestrator does the same: its act `plan_it` takes only how many of Mohamed's messages it needs, so Claude gets those to the letter. A second press starts nothing.
+- **The conversation shows there while it goes on**, one plain line per step and the full text one press away, from the records, so a reload changes nothing. "Planning with Claude" in the top bar leads to it.
+- **Claude is on the graph while it plans and leaves when that ends**, with its files, its line to the orchestrator, and a window with each question and what came back.
+- **Choosing what Claude sees by hand is gone:** the button, the choosing mode, the picker, saved sets, `/context`, and their code, routes and tests. The stored sets stay unread in the queue database. In the Claude app, `read_context` returns the orchestrator's briefing. Each plan's page lists what Claude was given, with the reason for each file.
+- Gone: `app/picker.py`, `static/choose.js`. New: `static/talk.js`, `tests/web/test_planning_page.py`.
+- **Found on the way:** a briefing didn't say when nobody had checked a note an agent wrote; now it does. An agent that joined while another page was open was drawn at no place. A test pressed Merge while the plan it had just approved was still starting, so it could fail when that took a moment; now it waits.
+
 ## Key decisions
 
 - ★ **The page decides places, since only it knows the stage's size** (commit 23a). The server says what each agent is for; the same input always gives the same places. (17b had the server decide.)
@@ -1432,6 +1441,8 @@ Mohamed started it on scratch2 and asked Claude Code to run it. Claude Code pres
 - ★ **A plan carries his words, not a spec note** (23e), as `asked`, written by the server to the letter. Making him approve a spec note first would have put a step back that this commit takes away.
 - ★ **The orchestrator never settles a choice for Claude** (23e). An answer about one needs an accepted decision or his own words, and the server checks. What it would have picked isn't passed on either, or it would end up in the plan as if it had been decided.
 - **A round is a plan that passed the server's checks and was looked at** (23e). A plan sent back for a missing test costs no round, because no model looked at it. Claude's 40 turns and 10 minutes are what limits those.
+- ★ **The orchestrator starts planning with his messages, never its own words** (23f). It says how many it needs, and the server takes them from what he typed. What it could get wrong is then only how much, and he sees his words on the panel.
+- ★ **The orchestrator chooses what Claude sees, not Mohamed** (23f), and he sees what it chose, with why, on the plan. This replaces the sets of commit 13; the soft boundary and the read log stay as they were.
 
 ## From Mohamed
 
@@ -1452,22 +1463,20 @@ What he asked for, in his words or close to them. An item stays until it's in an
 
 The overhaul (commit 17.0; direction in CLAUDE.md, "Where Daedalus is going"), in this order:
 
-1. **22: a fix-up commit** is in (22.0 to 22g). Mohamed closed its live check on 2026-12-27: steps 3, 4 and 5 passed. No result was recorded for how the page looks (2), the file drop and ten minutes without the terminal (6), the checkup of the real project (7), or whether the six-agent graph can be followed (8), so none of those counts as checked. 7 comes up first thing in 23.
-2. **23:** a real project, start to finish. The findings of 22's live check, in its Log entry, come first or with it.
-3. **Later:** running plans in projects that aren't Python. A frontend agent, which needs JavaScript support in the sandbox and in the "done" checks. Also a better graph layout. (Agents that move were prototyped for commit 22 and turned down: Mohamed didn't like how it looked.)
+1. **23: plain words, a clear graph, and planning with Claude** is in (23.0 to 23f). Mohamed's own live check (Part I of its spec) comes next. It covers what 22's left unrecorded: how the page looks, the file drop and ten minutes without the terminal, and the checkup.
+2. **24:** the first real project, start to finish. If it isn't all Python, running its tests and lint comes first. What 23's live check finds comes first or with it.
+3. **Later:** a frontend agent, which needs JavaScript support in the sandbox and in the "done" checks.
 
 ### Carried over
 
-For Mohamed to decide: do it in 23, keep it for later, or drop it. Tidied in 22e.
+For Mohamed to decide: do it in 24, keep it for later, or drop it. Tidied in 22e and 23f (two about Claude's sets went with them).
 
 1. **A question that cites a shared practice can't be saved** (since 16.0): `ask_user` puts it in `related`, where a link into the shared vault doesn't resolve. A bug, and small.
 2. **More tries for a plan task that ran out**: granted at a check-in, or as a retry of a failed one. Today only a revised plan can.
 3. **The secrets list for DeepSeek's reads too.** Today it protects only what Claude reads.
 4. **A list of every draft that waits**, in the browser. Those made outside the chat are only in the terminal's `/pending`.
 5. **Let Claude propose edits to notes**, within the same limits as DeepSeek.
-6. **Undo for files the orchestrator adds to or takes out of Claude's set.** Only the bar on the graph has one.
-7. **Clean up old environments** in `~/.cache/daedalus/venvs`; one stays for every version of a project's `uv.lock`.
-8. **When the shared practices pass 12,000 characters**, pick them by project tags instead of leaving out the last ones.
-9. **Give DeepSeek the files in Claude's set** at the start of a chat. It would cost more per message.
-10. **Two Claude chats at once share one record of what was read**, so a plan can list files the other one read.
-11. **Touch ID** on cards that write, merge or spend.
+6. **Clean up old environments** in `~/.cache/daedalus/venvs`; one stays for every version of a project's `uv.lock`.
+7. **When the shared practices pass 12,000 characters**, pick them by project tags instead of leaving out the last ones.
+8. **Two Claude chats at once share one record of what was read**, so a plan can list files the other one read.
+9. **Touch ID** on cards that write, merge or spend.

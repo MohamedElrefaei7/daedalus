@@ -13,10 +13,10 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
-from conftest import write_note, write_raw
+from conftest import give, write_raw
 
 from daedalus import toolset
-from daedalus.app import describe
+from daedalus.app import briefing, describe
 from daedalus.core import activity, context, lint, policy, tools
 from daedalus.core.policy import PolicyError
 
@@ -89,12 +89,12 @@ def test_an_action_that_raises_still_ends(world) -> None:
     assert activity.open_spans("alpha") == []
 
 
-def test_one_tool_is_one_action_and_a_context_set_shows_its_files(gworld) -> None:
+def test_one_tool_is_one_action_and_the_briefing_shows_its_files(gworld) -> None:
     s = replace(gworld.session, deny_secrets=True)
-    context.add(gworld.session, ["storage-engine"])
+    give("alpha", **{"alpha:decisions/storage-engine.md": "how it's kept"})
     with activity.acting("claude", s):
         toolset.find_precedent(s, "storage")  # reads notes on the way: one action, on the folder searched
-        toolset.read_context(s, context.Reader())
+        briefing.in_the_app(s, context.Reader())
     assert pairs() == [("search", "alpha:decisions/", "ok"), ("read", "alpha:decisions/storage-engine.md", "ok"),
                        ("read", "alpha:", "ok")]
 

@@ -18,7 +18,7 @@ from daedalus.core import plans, queue  # noqa: E402
 from daedalus.web import render  # noqa: E402
 
 BEARER = {"authorization": f"Bearer {TOKEN}"}
-USED = [{"path": "src/mathx.py", "in_set": True},
+USED = [{"path": "src/mathx.py", "in_set": True, "reason": "it's what changes"},
         {"note": "alpha:decisions/storage-engine.md", "in_set": False, "reason": "precedent for storage"}]
 REFUSED = [{"path": "config/.env", "tool": "read_code", "refusal": "refused by rule 8: secrets"}]
 
@@ -56,6 +56,8 @@ def test_the_details_and_the_version_diff(gworld, fake) -> None:
     cu = d["context_used"]
     assert cu["outside"] == [{"target": "alpha:decisions/storage-engine.md", "reason": "precedent for storage"}]
     assert cu["inside"] == [{"target": "src/mathx.py"}]
+    assert page["reads"]["parts"] == [{"heading": "The orchestrator gave it 1 file, and why:", "lines": ["src/mathx.py: it's what changes"]},
+                                      {"heading": "It read 1 file itself, and why:", "lines": ["alpha:decisions/storage-engine.md: precedent for storage"]}]
     diff = [line["text"] for line in d["diff"] if line["kind"] in ("add", "del")]
     assert "-  max_iterations: 3" in diff and "+  max_iterations: 5" in diff
     assert "+  consequences: the CLI stays argparse-free" in diff

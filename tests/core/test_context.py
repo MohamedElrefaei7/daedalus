@@ -1,5 +1,5 @@
-"""Context sets (commit 13): entries and their checks, the store, read_context, read windows, the budget,
-where_is, code: links, the secrets deny list (rule 8), and the plan rules that rest on the read log."""
+"""What Claude reads in its own app (commit 13): the boundary round the orchestrator's briefing, read windows, the budget, where_is,
+code: links, the secrets deny list (rule 8), and the plan rules that rest on the read log."""
 
 from __future__ import annotations
 
@@ -7,10 +7,10 @@ import dataclasses
 from contextlib import closing
 
 import pytest
-from conftest import git_commit_all, write_note, write_raw
+from conftest import git_commit_all, give, write_note, write_raw
 from test_plans import BODY, CAP, good, plan_world
 
-from daedalus.core import context, plans, queue, tools
+from daedalus.core import context, planning, plans, queue, tools
 from daedalus.core.context import ContextError
 from daedalus.core.errors import DraftInvalid
 from daedalus.core.policy import Op, PolicyError, authorize
@@ -40,141 +40,56 @@ def cw(gworld):
     return gworld
 
 
-def names(entries):
-    return [(e.kind, e.path) for e in entries]
+# Naming a note ------------------------------------------------------------------------------------------
 
-
-# B1: entries, checked when added -----------------------------------------------------------------------
-
-def test_a_note_by_stem_or_path_and_code_by_file_or_folder(cw) -> None:
-    ch = context.add(cw.plain, ["cli-spec", "concepts/cli-spec", "src/app", "tests/test_main.py",
-                                "shared:practices/red-test-first.md"])
-    assert len(ch.added) == 4, "the same note twice in one call is added once"
-    assert names(ch.active.entries) == [("note", "alpha:concepts/cli-spec.md"),
-                                        ("note", "shared:practices/red-test-first.md"),
-                                        ("code", "src/app/"), ("code", "tests/test_main.py")], "notes, then code"
-    assert [e.path for e in context.add(cw.plain, ["alpha:concepts/cli-spec.md"]).already] == \
-        ["alpha:concepts/cli-spec.md"]
-    assert ch.skipped == [{"path": "src/app/.env.local",
-                           "why": "'.env.local' matches the secrets deny list (.env.*)"}], "listed, not added"
-
-
-def test_ambiguous_missing_and_off_limits_entries_are_refused_and_nothing_is_added(cw) -> None:
+def test_a_note_is_named_by_stem_or_path_and_one_match_only(cw) -> None:
+    for raw in ("cli-spec", "concepts/cli-spec", "alpha:concepts/cli-spec.md"):
+        assert context.note_of(cw.plain, raw) == "alpha:concepts/cli-spec.md"
+    assert context.note_of(cw.plain, "shared:practices/red-test-first.md") == "shared:practices/red-test-first.md"
     write_note(cw.alpha, "decisions/cli-spec.md", "decision", "# Another cli-spec\n")
-    with pytest.raises(ContextError) as e:
-        context.add(cw.plain, ["tests/test_main.py", "cli-spec", "nope.py", "vault/concepts/cli-spec.md",
-                               ".git/config", "../beta/vault/AGENTS.md"])
-    text = str(e.value)
-    assert "nothing was added" in text and "is ambiguous" in text
-    assert "'nope.py' matches no note in scope and no file in alpha's checkout" in text
-    assert "under the checkout's vault/: vault notes go in as notes (e.g. concepts/cli-spec)" in text
-    assert "refused by rule 4" in text and "escapes the checkout with '..'" in text
-    assert context.active("alpha").entries == (), "all or nothing"
+    with pytest.raises(ContextError, match="ambiguous"):
+        context.note_of(cw.plain, "cli-spec")
+    for raw in ("nope", "../beta/vault/AGENTS.md", ".obsidian/app.json", " "):
+        with pytest.raises(ContextError):
+            context.note_of(cw.plain, raw)
 
 
-def test_context_add_refuses_secrets(cw) -> None:
-    """Break 7 target: `/context add .env` is refused (the deny list, rule 8)."""
-    for raw in (".env", "config/.env.local", "keys/server.pem", "KEYS/SERVER.PEM"):
-        with pytest.raises(ContextError, match="secrets deny list"):
-            context.add(cw.plain, [raw])
+def test_a_secrets_note_cant_be_named(cw) -> None:
     write_note(cw.alpha, "concepts/api-secrets.md", "concept", "# where the secrets live\n")
-    with pytest.raises(ContextError, match="no note|secrets deny list"):
-        context.add(cw.plain, ["api-secrets"])
-    with pytest.raises(ContextError, match="secrets deny list"):
-        context.add(cw.plain, ["alpha:concepts/api-secrets.md"])
-    assert context.active("alpha").entries == ()
+    for raw in ("api-secrets", "alpha:concepts/api-secrets.md"):
+        with pytest.raises(ContextError):
+            context.note_of(cw.plain, raw)
 
 
-def test_with_code_adds_a_notes_code_paths_and_lists_the_rest(cw) -> None:
-    ch = context.add(cw.plain, ["cli-spec"], with_code=True)
-    assert names(ch.active.entries) == [("note", "alpha:concepts/cli-spec.md"), ("code", "src/app/main.py")]
-    assert [s["path"] for s in ch.skipped] == ["src/later.py"] and "doesn't exist" in ch.skipped[0]["why"]
+def test_the_sets_he_once_chose_are_kept_and_never_read(cw) -> None:
+    """What he chose by hand before commit 23f stays in the queue database, and gives Claude nothing."""
+    with closing(queue.connect()) as con:
+        con.execute("INSERT INTO context_active VALUES ('alpha', '[{\"kind\": \"code\", \"path\": \"src/app/main.py\"}]', NULL, '2026-12-01T00:00:00+00:00')")
+    assert context.given("alpha") == {}
+    with pytest.raises(ContextError, match="this read needs a reason"):
+        context.Reader().check(cw.plain, "code", "src/app/main.py", None)
+    with closing(queue.connect()) as con:
+        assert con.execute("SELECT COUNT(*) FROM context_active").fetchone() == (1,)
 
 
-def test_remove_clear_save_use_list(cw) -> None:
-    context.add(cw.plain, ["cli-spec", "tests/test_main.py"])
-    st, replaced = context.save("alpha", "cli")
-    assert (st.name, replaced) == ("cli", False)
-    ch = context.remove(cw.plain, ["cli-spec", "not-there"])
-    assert names(ch.removed) == [("note", "alpha:concepts/cli-spec.md")] and ch.missing == ["not-there"]
-    assert names(context.active("alpha").entries) == [("code", "tests/test_main.py")]
-    context.clear("alpha")
-    assert context.active("alpha").entries == ()
-    assert names(context.use("alpha", "cli").entries) == [("note", "alpha:concepts/cli-spec.md"),
-                                                          ("code", "tests/test_main.py")]
-    assert [n for n, _, _ in context.saved("alpha")] == ["cli"] and context.saved("beta") == []
-    with pytest.raises(ContextError, match="no saved set 'nah'"):
-        context.use("alpha", "nah")
-    with pytest.raises(ContextError, match="set name"):
-        context.save("alpha", "../x")
-    assert context.active("beta").entries == (), "one active set per project"
-
-
-def test_sizes_count_characters_and_approximate_tokens(cw) -> None:
-    context.add(cw.plain, ["src/app", "tests/test_main.py"])
-    sizes, skipped = context.sizes(cw.plain, context.active("alpha").entries)
-    by = {s.entry.path: s for s in sizes}
-    app = sum(len((cw.alpha_repo / p).read_text()) for p in ("src/app/CONTEXT.md", "src/app/main.py", "src/app/util.py"))
-    assert (by["src/app/"].chars, by["src/app/"].files) == (app, 3)
-    assert context.tokens(4000) == 1000 and [s["path"] for s in skipped] == ["src/app/.env.local"]
-
-
-# C1: read_context ------------------------------------------------------------------------------------
-
-def test_read_context_returns_the_set_in_order_with_headers_and_opens_a_window(cw) -> None:
-    context.add(cw.plain, ["tests/test_main.py", "src/app", "cli-spec"])
-    reader = context.Reader()
-    before = reader.window("alpha")
-    out = context.read_context(cw.plain, reader)
-    assert out["window"] != before and reader.window("alpha") == out["window"], "a new window"
-    assert [e["path"] for e in out["entries"]] == ["alpha:concepts/cli-spec.md", "src/app/CONTEXT.md",
-                                                   "src/app/main.py", "src/app/util.py", "tests/test_main.py"]
-    text = out["contents"]
-    assert text.index("===== note alpha:concepts/cli-spec.md") < text.index("===== code src/app/main.py")
-    assert "hunter2" not in text and out["skipped"][0]["path"] == "src/app/.env.local"
-    m = out["manifest"]
-    assert {"from": "alpha:concepts/cli-spec.md", "link": "[[usgs-fetcher]]",
-            "note": "alpha:components/usgs-fetcher.md"} in m["links"]
-    assert {"from": "alpha:concepts/cli-spec.md", "code": "src/later.py", "exists": False} in m["code_links"]
-    assert not any(c["code"] == "src/app/main.py" for c in m["code_links"]), "in the set via src/app/"
-    assert m["context_files"] == ["alpha:CONTEXT.md", "src/app/CONTEXT.md"]
-    logged = context.reads("alpha", out["window"])
-    assert [r.target for r in logged] == ["alpha:concepts/cli-spec.md", "src/app/", "tests/test_main.py"], \
-        "a directory returned whole is one read of the directory"
-    assert all(r.in_set and r.tool == "read_context" for r in logged)
-
-
-def test_read_context_never_cuts_silently(cw) -> None:
-    """Break 8 target: over the cap, a file is omitted whole and listed by name, never cut."""
-    write_raw(cw.alpha_repo, "big/a.txt", "a" * 60_000)
-    write_raw(cw.alpha_repo, "big/b.txt", "b" * 60_000)
-    write_raw(cw.alpha_repo, "big/c.txt", "c" * 100)
-    git_commit_all(cw.alpha_repo)
-    context.add(cw.plain, ["big"])
-    out = context.read_context(cw.plain, context.Reader())
-    assert out["total_chars"] <= context.HARD_CAP
-    assert [o["path"] for o in out["omitted"]] == ["big/b.txt"] and out["omitted"][0]["chars"] == 60_000
-    assert "a" * 60_000 in out["contents"] and "c" * 100 in out["contents"] and "bbb" not in out["contents"]
-    assert [e["path"] for e in out["entries"]] == ["big/a.txt", "big/c.txt"]
-    assert "omitted whole, never cut" in out["omitted_note"]
-    assert [r.target for r in context.reads("alpha", out["window"])] == ["big/a.txt", "big/c.txt"], \
-        "omitted isn't read, so the folder isn't logged as read whole"
-
-
-def test_an_empty_set_still_opens_a_window_and_says_how_to_fill_it(cw) -> None:
-    out = context.read_context(cw.plain, context.Reader())
-    assert out["entries"] == [] and "on the graph" in out["note"] and "Mohamed" in out["note"]
+def test_the_latest_briefing_counts_and_one_he_dropped_doesnt(cw) -> None:
+    first = give("alpha", **{"src/app/main.py": "the command"})
+    second = give("alpha", **{"src/app/util.py": "its helpers"})
+    planning.ask("alpha", "Another thing, not prepared yet.")
+    assert context.given("alpha") == {("code", "src/app/util.py"): "its helpers"} and context.given("beta") == {}
+    planning.drop(second.id)
+    assert context.given("alpha") == {("code", "src/app/main.py"): "the command"}, first
 
 
 # C3: the boundary, the log, windows, the budget --------------------------------------------------------
 
-def test_an_outside_read_needs_a_reason(cw) -> None:
+def test_a_read_the_briefing_didnt_give_needs_a_reason(cw) -> None:
     """Break 1 target."""
-    context.add(cw.plain, ["tests/test_main.py"])
+    give("alpha", **{"tests/test_main.py": "the checks"})
     r = context.Reader()
     assert r.check(cw.plain, "code", "tests/test_main.py", None) is True
     for reason in (None, "", "   "):
-        with pytest.raises(ContextError, match="an outside read needs a reason"):
+        with pytest.raises(ContextError, match="this read needs a reason"):
             r.check(cw.plain, "code", "src/app/main.py", reason)
     assert r.check(cw.plain, "code", "src/app/main.py", "the spec links it") is False
 
@@ -195,10 +110,10 @@ def test_past_the_budget_outside_reads_warn_first(cw) -> None:
     write_raw(cw.alpha_repo, "daedalus.toml", '[sandbox]\nallow = ["pytest"]\n\n[context]\nexploration_budget = 100\n')
     r = context.Reader()
     assert r.record(cw.plain, "code", "a.py", "read_code", False, "one", 60) is None
-    assert r.record(cw.plain, "code", "inside.py", "read_code", True, None, 500) is None, "in-set reads never count"
+    assert r.record(cw.plain, "code", "inside.py", "read_code", True, None, 500) is None, "what the briefing gave never counts"
     warning = r.record(cw.plain, "code", "b.py", "read_code", False, "two", 70)
-    assert warning.startswith("Exploration budget passed: 130 characters read outside alpha's context set")
-    assert "Read most: b.py (70 chars), a.py (60 chars)" in warning and "Ask Mohamed in chat" in warning
+    assert warning.startswith("Exploration budget passed: 130 characters read that the briefing for alpha didn't give")
+    assert "Read most: b.py (70 chars), a.py (60 chars)" in warning and "Tell Mohamed in chat" in warning
     assert r.record(cw.plain, "code", "a.py", "read_code", False, "again", 5).startswith("Exploration budget passed")
 
 
@@ -206,8 +121,8 @@ def test_context_used_merges_each_target_and_its_reasons(cw) -> None:
     r = context.Reader()
     r.record(cw.plain, "code", "src/x.py", "read_code", False, "first", 10)
     r.record(cw.plain, "code", "src/x.py", "read_code", False, "second", 10)
-    r.record(cw.plain, "note", "alpha:concepts/cli-spec.md", "read_context", True, None, 5)
-    assert r.used(cw.plain) == [{"note": "alpha:concepts/cli-spec.md", "in_set": True},
+    r.record(cw.plain, "note", "alpha:concepts/cli-spec.md", "read_context", True, "the spec", 5)
+    assert r.used(cw.plain) == [{"note": "alpha:concepts/cli-spec.md", "in_set": True, "reason": "the spec"},
                                 {"path": "src/x.py", "in_set": False, "reason": "first; second"}]
 
 
@@ -307,11 +222,11 @@ def test_plans_must_read_what_they_change(pcw) -> None:
     assert ok.version == 1
 
 
-def test_a_directory_entry_counts_for_its_files(pcw) -> None:
-    """Break 11 target: a task changes a file under an in-set directory, read by read_context."""
-    context.add(pcw.plain, ["src", "tests"])
+def test_a_folder_read_whole_counts_for_its_files(pcw) -> None:
+    """Break 11 target: an older plan's log has whole folders in it."""
     reader = context.Reader()
-    context.read_context(pcw.plain, reader)
+    for folder in ("src/", "tests/"):
+        reader.record(pcw.plain, "code", folder, "read_context", True, None, 10)
     ok = plans.submit(pcw.plain, "claude", "mathx", good(), BODY, daily_cap=CAP, context_used=reader.used(pcw.plain),
                       read_paths=reader.read_paths(pcw.plain))
     assert ok.version == 1
@@ -360,11 +275,18 @@ def test_core_submit_without_a_read_log_has_no_read_rule(pcw) -> None:
 
 # Commit 13 follow-ups: A1, the allowed commands; A2, refused reads are logged -----------------------------
 
+def test_the_manifest_points_past_what_claude_had(cw) -> None:
+    m = context.manifest(cw.plain, {("note", "alpha:concepts/cli-spec.md"), ("code", "src/app/main.py")})
+    assert {"from": "alpha:concepts/cli-spec.md", "link": "[[usgs-fetcher]]", "note": "alpha:components/usgs-fetcher.md"} in m["links"]
+    assert m["code_links"] == [{"from": "alpha:concepts/cli-spec.md", "code": "src/later.py", "exists": False}], "it had the other"
+    assert m["context_files"] == ["alpha:CONTEXT.md", "src/app/CONTEXT.md"]
+
+
 def test_the_manifest_and_plan_status_list_exactly_the_daedalus_toml_commands(pcw) -> None:
     write_raw(pcw.alpha_repo, "daedalus.toml", '[sandbox]\nallow = ["pytest", "ruff", "mypy"]\n')
-    out = context.read_context(pcw.plain, context.Reader())
-    assert out["manifest"]["allowed_commands"]["programs"] == ["pytest", "ruff", "mypy"]
-    assert "sandbox refuses" in out["manifest"]["allowed_commands"]["note"]
+    out = context.manifest(pcw.plain, set())
+    assert out["allowed_commands"]["programs"] == ["pytest", "ruff", "mypy"]
+    assert "sandbox refuses" in out["allowed_commands"]["note"]
     p = plans.submit(pcw.plain, "claude", "mathx", good(), BODY, daily_cap=CAP).proposal
     assert plans.status(pcw.plain, p.id)["allowed_commands"]["programs"] == ["pytest", "ruff", "mypy"]
     (pcw.alpha_repo / "daedalus.toml").unlink()
@@ -391,7 +313,7 @@ def test_a_refused_secrets_read_is_logged(cw) -> None:
     got = [(x.tool, x.kind, x.target, x.refusal.split(":")[0], x.reason)
            for x in context.reads("alpha", r.window("alpha"), refused=True)]
     assert got == [("read_code", "code", "config/.env.local", "Refused by rule 8", "I want the key"),
-                   ("read_code", "code", "src/app/main.py", "an outside read needs a reason", None),
+                   ("read_code", "code", "src/app/main.py", "this read needs a reason", None),
                    ("read_note", "note", "alpha:.obsidian/app.json", "Refused by rule 4", "settings")]
     first = r.refused(claude)[0]
     assert {k: v for k, v in first.items() if k != "refusal"} == {"path": "config/.env.local", "tool": "read_code",

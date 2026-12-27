@@ -12,7 +12,7 @@ from test_loop import plain, proj, turn  # noqa: F401  (proj is a fixture)
 from test_parallel import plan, two  # noqa: F401  (two is a fixture)
 from test_planrun import runner_for, task
 from test_several import BEARER, finish, run_it, several, waiting_items
-from web_helpers import agents_when, action, client, make_server, spy_registry, tab, text_of, until
+from web_helpers import agents_when, action, client, idle_after_job, make_server, spy_registry, tab, text_of, until
 
 from daedalus.app import commands, describe, planpage, waiting
 from daedalus.core import goals, planruns, plans, queue, worktree
@@ -309,6 +309,8 @@ def test_every_action_on_the_page_runs_its_command_through_the_registry(pair) ->
                 ("approve", {"plan": p.id, "picks": []}), ("change", {"plan": "third-v1", "text": "fewer parts"}), ("reject", {"plan": p.id, "reason": "too big"}),
                 ("wt_merge", {"slug": ready["merge"]["slug"]}), ("discard", {"plan": "one-v1", "typed": "one-v1"})]):
             action(ws, name, args, aid=f"a{n}")
+            if name == "approve":  # it's answered at once, and goes on to start the plan
+                idle_after_job(ws)
     assert reached == [("/approve", p.id), ("/run", "third-v1"), ("/change", "third-v1 fewer parts"), ("/reject", f"{p.id} too big"), ("/wt", "merge plan-one-v1"),
                        ("/wt", "drop plan-one-v1 --force")], "an action went round the command layer"
     assert len(worktree.records("alpha")) == 2 and queue.get(p.id).status == "pending"
@@ -339,7 +341,7 @@ HOMES = [  # (the tab, what it could do, where it is now, the file that does it,
     ("Plans", "approve, with the tick", "a plan's page", HERE, '"approve"'),
     ("Plans", "reject, with a reason", "a plan's page", HERE, '"reject"'),
     ("Plans", "why it was rejected", "a plan's page, under its status", HERE, "d.why"),
-    ("Plans", "what Claude read and was refused", "a plan's page, What Claude read", HERE, "r.refused"),
+    ("Plans", "what Claude read and was refused", "a plan's page, What Claude was given", HERE, "r.parts"),
     ("Plans", "changes from the version before", "a plan's page, Versions", HERE, "v.changes"),
     ("Plans", "the line by line difference", "a plan's page, Versions", HERE, "v.diff"),
     ("Plans", "the reasoning and the spec", "a plan's page, two links", HERE, "d.words.spec"),

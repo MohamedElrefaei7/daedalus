@@ -124,10 +124,8 @@ def read_head(session: Session, rel: str) -> dict[str, Any]:
 
 @activity.recorded("code_links", lambda s, note: ("note", note))
 def code_links(session: Session, note: str) -> dict[str, Any]:
-    entry = context.resolve_entry(session, note).entry
-    if entry.kind != "note":
-        raise ValueError(f"{note} is code, not a note")
-    return {"note": entry.path, "code": context.note_code_paths(session, entry.path)}
+    path = context.note_of(session, note)
+    return {"note": path, "code": context.note_code_paths(session, path)}
 
 
 def run(session: Session, name: str, args: dict[str, Any]) -> dict[str, Any]:

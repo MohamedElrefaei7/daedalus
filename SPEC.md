@@ -34,7 +34,7 @@ A personal knowledge graph plus agents: project knowledge lives in Obsidian vaul
 
 ## Flow
 
-1. I write a spec note in the vault and pick a context set for Claude.
-2. Claude plans against it through `daedalus-mcp`. I review the plan, then approve or reject it with a reason.
+1. I say what I want to build, on the Plans page or to the orchestrator.
+2. The orchestrator picks what Claude needs, and the two write the plan. I read it, then approve it, ask for changes, or turn it down.
 3. `/run` executes the approved plan's tasks: red test first, then code until it's honestly green, in a sandboxed worktree.
 4. I review the branch and merge it.

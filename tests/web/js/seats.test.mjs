@@ -102,3 +102,19 @@ test("the arrow keys go through the folders and their files; Tab stops at the gr
   assert.deepEqual([press("docs", "ArrowRight"), press("src/", "ArrowDown"), press("src/a.py", "ArrowLeft"), press("src/c.py", "ArrowUp")], ["src/", "src/a.py", "src/c.py", "src/"]);
   assert.ok(graph.index());
 });
+
+test("an agent that joins while another page is open has its place when he comes back", () => { // Claude, while he's on the Plans page
+  const p = page();
+  const hidden = { ...PROJECT, agents: { ...PROJECT.agents, claude: {} } };
+  Object.assign(p.svg, { clientWidth: 0, clientHeight: 0 });
+  p.graph.redraw();
+  p.graph.setAgents(p.team(hidden));
+  p.graph.setGraph(hidden);
+  p.run();
+  const bad = () => all(p.svg, (e) => Object.values(e.attrs).some((v) => v.includes("NaN")));
+  assert.equal(bad().length, 0, "it was drawn at no place");
+  Object.assign(p.svg, { clientWidth: 1440, clientHeight: 640 });
+  p.graph.redraw();
+  p.run();
+  assert.ok(p.graph.seated().agents.has("claude") && !bad().length);
+});

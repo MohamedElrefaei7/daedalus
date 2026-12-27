@@ -8,6 +8,7 @@ import { all, button, byClass, click, fakeDoc, find, seen } from "./fakedom.mjs"
 
 const EVIL = '<img src=x onerror="alert(1)">';
 const WORDS = { heading: "Plans", search: "Search plans", stands: "Where it stands", tasks: "Tasks", empty: "No plans yet.", none_found: "No plan matches that.", finished: "" };
+const TALK = { want: "What do you want to build?", hint: "Say it here.", go: "Plan it", watch: "Watch on the graph", read: "Read the plan", how: "How they planned it" };
 const card = (ref, more = {}) => ({ ref, title: `Plan ${ref}`, summary: "adds a thing", status: "ready", label: "Ready to merge", tone: "good",
   now: "", groups: [{ name: "First", rows: [{ id: "t1", who: "Backend", what: "A way to add", state: "Done", tone: "good" }] }], finished: false, ...more });
 const PAGE = { back: "All plans", stands: "Where it stands", tasks: "Tasks", waiting: "Waiting for you", decisions: "Decisions", no_decisions: "None.",
@@ -25,7 +26,7 @@ const choice = (more = {}) => ({ question: "How is it saved?", picked: 1, option
   { name: "With the time", good: "It's exact", but: "It gets old", note: "Picking this sends the plan back to Claude first.", why: "", ref: "" }], ...more });
 const detail = (more = {}) => ({ plain: plain(), plain_words: PLAIN_WORDS, ref: "x-v1", title: "X", summary: "adds x", label: "In progress", tone: "good", why: "", words: PAGE, newer: null, spec: "[[spec]]",
   stands: { text: "1 of 2 done", note: "The orchestrator wrote this", stale: false }, decisions: [], without_you: [], saved: [], notes: [], files: [], files_note: "Nothing yet",
-  reads: { heading: "Claude read 1 file", refused: [], outside: [], inside_text: "", inside: [] }, versions: [],
+  reads: { none: "", parts: [{ heading: "It was given 1 file:", lines: ["a.py: why"] }], missing: "Say so in Ask for changes." }, versions: [],
   problem: "", output: "", source: "", actions: { words: ACTIONS, note: "" },
   tasks: [{ id: "t1", title: "t1: Add x", state: "Done", tone: "good", facts: "Backend", note: "", plan: ["Add x"],
     tries: [{ n: 1, text: "Try 1, done: added x", guards: [{ mark: "✓", held: true, text: "The check passed.", detail: "" }], window: { agent: "backend", part: "r:t1:1", text: "See it" } }] }], ...more });
@@ -57,12 +58,12 @@ test("search looks at titles and summaries, every word of it", () => {
 test("no card moves, comes or goes while the pointer is over the grid, and its words still change", async () => {
   assert.deepEqual(settled(["a", "b"], ["b", "c", "a"], true), ["a", "b"]);
   assert.deepEqual(settled(["a", "b"], ["b", "c", "a"], false), ["b", "c", "a"]);
-  const answers = { "/api/plan_cards": { cards: [card("a"), card("b")], words: WORDS } };
+  const answers = { "/api/plan_cards": { cards: [card("a"), card("b")], words: WORDS, talk_words: TALK } };
   const w = await page(answers);
   await w.plans.show({ view: "plans" });
   const grid = byClass(w.box, "docs");
   grid.listeners.pointerenter();
-  answers["/api/plan_cards"] = { cards: [card("c"), card("b"), card("a", { label: "Merged", finished: true })], words: { ...WORDS, finished: "Finished (1)" } };
+  answers["/api/plan_cards"] = { cards: [card("c"), card("b"), card("a", { label: "Merged", finished: true })], words: { ...WORDS, finished: "Finished (1)" }, talk_words: TALK };
   await w.plans.refresh();
   assert.deepEqual(w.refs(), ["a", "b"], "a card jumped while he was pointing at it");
   assert.match(seen(grid), /Merged/);
@@ -72,14 +73,14 @@ test("no card moves, comes or goes while the pointer is over the grid, and its w
 });
 
 test("with no plans it says how to get one", async () => {
-  const w = await page({ "/api/plan_cards": { cards: [], words: WORDS } });
+  const w = await page({ "/api/plan_cards": { cards: [], words: WORDS, talk_words: TALK } });
   await w.plans.show({ view: "plans" });
   assert.match(seen(w.box), /No plans yet\./);
 });
 
 test("everything from a plan is text: markup stays characters", async () => { // break 5, and 23d's break 8; fakedom throws on any HTML
   const rows = [{ id: "t1", who: EVIL, what: EVIL, state: EVIL, tone: "" }];
-  const w = await page({ "/api/plan_cards": { cards: [card("a", { title: EVIL, summary: EVIL, now: EVIL, groups: [{ name: "First", rows }] })], words: WORDS },
+  const w = await page({ "/api/plan_cards": { cards: [card("a", { title: EVIL, summary: EVIL, now: EVIL, groups: [{ name: "First", rows }] })], words: WORDS, talk_words: TALK },
     "/api/plan_page": detail({ plain: plain({ title: EVIL, one: EVIL, now: EVIL, made: EVIL, cost: EVIL, leaves: EVIL, not: [EVIL], groups: [{ name: EVIL, rows }], follows: [{ text: EVIL, ref: "" }],
         choices: [choice({ question: EVIL, options: [{ name: EVIL, good: EVIL, but: EVIL, note: EVIL, why: EVIL, ref: "" }] })] }), actions: { words: ACTIONS, note: "", approve: { id: "p1" } },
       stands: { text: EVIL, note: "", stale: false }, decisions: [{ text: EVIL, ref: null }],

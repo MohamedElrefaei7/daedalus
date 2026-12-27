@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import re
 
 import pytest
@@ -107,8 +108,10 @@ def test_only_the_page_can_add_one(proj, fake) -> None:
             pytest.fail("another site was let in")
         with tab(c) as (_live, _), tab(c) as (second, _):  # one that only watches
             second.send_json(asks)
-            said = until(second, lambda m: m["type"] in ("error", "action_done"))
-            assert said["type"] == "error", "a tab that only watches added one"
+            said = None
+            with contextlib.suppress(TimeoutError):  # if it's done, the answer goes to the other tab, and none comes here
+                said = until(second, lambda m: m["type"] in ("error", "action_done"), timeout=5)
+            assert said and said["type"] == "error", "a tab that only watches wasn't refused"
         for path in ("/api/newagent", "/api/newagent_check"):
             assert c.get(path).status_code == 401
             assert c.post(path, headers=BEARER, json=asks["args"]).status_code in (403, 405)

@@ -1,9 +1,7 @@
-"""What more than one part of the page shows (commit 14b): Claude's set, what Claude read, a plan in detail, the
+"""What more than one part of the page shows (commit 14b): what Claude read in its own app, a plan in detail, the
 worktrees, and a note for the drawer. Read-only: every change the page makes is a slash command, dispatched through
 the one registry (``commands.REGISTRY``), so nothing here is a new way to change anything.
 
-The REPL's ``/context``, ``/context log`` and the plans' version diff use the same functions, so both front ends
-show the same numbers.
 """
 
 from __future__ import annotations
@@ -33,7 +31,7 @@ def _claude(session: Session) -> Session:
 # The checkout -------------------------------------------------------------------------------------------
 
 def checkout_files(session: Session) -> dict[str, bool]:
-    """Every file in the checkout the graph and the picker may show, mapped to whether git tracks it: tracked files
+    """Every file in the checkout the graph may show, mapped to whether git tracks it: tracked files
     plus untracked ones that aren't ignored. Never .git, .obsidian, or the checkout's vault/."""
     repo = session.active_repo
     tracked = {p for p in tools.git(repo, "ls-files", "-z", "--cached").split("\0") if p}
@@ -47,32 +45,10 @@ def checkout_files(session: Session) -> dict[str, bool]:
     return out
 
 
-# The set ---------------------------------------------------------------------------------------------
-
-def context_view(session: Session) -> dict[str, Any]:
-    """The active set as /context shows it: each entry's size, the total, the soft cap, and the saved sets."""
-    project = session.active
-    current = context.active(project)
-    saved = context.saved(project)
-    changed = bool(current.name) and any(n == current.name and tuple(e) != current.entries for n, e, _ in saved)
-    sizes, skipped = context.sizes(session, current.entries) if current.entries else ([], [])
-    why = context.reasons(project)  # commit 16b: the picker's reason for an entry, shown on hover
-    entries = [{"kind": s.entry.kind, "path": s.entry.path, "chars": s.chars, "tokens": context.tokens(s.chars),
-                "files": s.files, "is_dir": s.entry.is_dir, "problems": list(s.problems),
-                "reason": why.get(s.entry), "paths": list(s.paths)} for s in sizes]
-    total = sum(s.chars for s in sizes)
-    cap = context.soft_cap(session)
-    return {"project": project, "name": current.name, "changed_since": changed, "entries": entries,
-            "skipped": skipped, "total_chars": total, "total_tokens": context.tokens(total), "soft_cap": cap,
-            "over": total > cap,
-            "saved": [{"name": n, "entries": len(e), "updated": u, "active": n == current.name}
-                      for n, e, u in saved]}
-
-
 # Claude's reads ----------------------------------------------------------------------------------------
 
 def reads_view(session: Session) -> dict[str, Any]:
-    """The latest read window, as /context log shows it: refused reads, then outside reads (most characters first),
+    """The latest read window: refused reads, then what the briefing didn't give (most characters first),
     then reads in the set; each path with its total characters, its tools, and its reasons."""
     project = session.active
     w = context.latest_window(project)
@@ -81,7 +57,6 @@ def reads_view(session: Session) -> dict[str, Any]:
                 "budget": context._budget(session)}
     rows = context.reads(project, w.id)
     refused = context.reads(project, w.id, refused=True)
-    current = context.active(project).entries
     groups: dict[bool, list[dict[str, Any]]] = {}
     for inside in (False, True):
         group: dict[tuple[str, str], dict[str, Any]] = {}
@@ -97,8 +72,6 @@ def reads_view(session: Session) -> dict[str, Any]:
             if r.reason and r.reason not in g["reasons"]:
                 g["reasons"].append(r.reason)
         ordered = sorted(group.values(), key=lambda g: (-g["chars"], g["target"]))
-        for g in ordered:
-            g["in_set_now"] = context.in_set(current, g["kind"], g["target"])
         groups[inside] = ordered
     return {"project": project,
             "window": {"id": w.id, "opened_by": w.opened_by, "opened_at": w.opened_at, "pid": w.pid,
@@ -218,6 +191,14 @@ def approval_question(new: int, slug: str, version: int) -> str:
             f"Approve plan {slug}-v{version}? [y/N] ")
 
 
+def _part(what: str, used: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """★ Every one of them, by name, with its reason: from the plan's own record, which the server wrote."""
+    if not used:
+        return {"heading": describe.GIVEN["nothing"], "lines": []} if what == "given" else None
+    return {"heading": describe.GIVEN[what].format(n=describe.plural(len(used), "file")),
+            "lines": [describe.read_sentence(str(u.get("note") or u.get("path")), u.get("reason")) for u in used]}
+
+
 def plan_detail(session: Session, plan_id: str) -> dict[str, Any]:
     """One plan for the detail view: decisions (NEW first in importance, each with its basis and consequences),
     tasks, the context it was built from, and what changed from the previous version."""
@@ -263,15 +244,11 @@ def plan_detail(session: Session, plan_id: str) -> dict[str, Any]:
                                                           "budget_usd": t.budget_usd, "protected": t.protected})}
                            for t in pv.tasks],
         "reads_text": {
-            "heading": describe.plan_reads_heading(sum(1 for u in used if not u.get("in_set")),
-                                                   len(pv.refused_reads), bool(used)),
-            "refused": [describe.refused_sentence({"target": u.get("note") or u.get("path"),
-                                                   "refusal": u.get("refusal"), "reason": u.get("reason")})
-                        for u in pv.refused_reads],
-            "outside": [describe.read_sentence(str(u.get("note") or u.get("path")), u.get("reason"))
-                        for u in used if not u.get("in_set")],
-            "inside": [str(u.get("note") or u.get("path")) for u in used if u.get("in_set")],
-            "inside_text": describe.inside_reads(sum(1 for u in used if u.get("in_set")))},
+            "none": "" if used or pv.refused_reads else describe.GIVEN["none"],
+            "parts": [p for p in (_part("given", [u for u in used if u.get("in_set")]), _part("read", [u for u in used if not u.get("in_set")])) if used and p]
+            + ([{"heading": describe.GIVEN["refused"].format(n=describe.plural(len(pv.refused_reads), "file")), "lines": [describe.refused_sentence(
+                {"target": u.get("note") or u.get("path"), "refusal": u.get("refusal"), "reason": u.get("reason")}) for u in pv.refused_reads]}] if pv.refused_reads else []),
+            "missing": describe.GIVEN["missing"]},
         "reason_text": describe.rejected_line(p.status_reason) if p and p.status == "rejected" else None,
         "question_text": describe.approval_tick(new),
         "spec_text": describe.SPEC_LABEL, "supersedes_text": describe.SUPERSEDES_LABEL,
@@ -391,5 +368,5 @@ def note(session: Session, ref: str) -> dict[str, Any]:
             "frontmatter": fm if isinstance(fm, dict) else {}, "body": body}
 
 
-__all__ = ["PanelError", "worktrees_view", "diff_files", "context_view", "reads_view", "plan_detail", "note",
+__all__ = ["PanelError", "worktrees_view", "diff_files", "reads_view", "plan_detail", "note",
            "approval_question", "canonical", "version_diff", "checkout_files"]

@@ -74,16 +74,6 @@ HELP = """\
 /setup lock|commands   make or update uv.lock, or make daedalus.toml, and commit it
 /owns <agent> <files>… which files an agent may write, as patterns (src/**); only that line of its note changes
 /review lessons        walk pending lessons in the shared inbox: approve, reject, or skip
-/context               Claude's context set for this project: each entry, its size, ≈ tokens, and the total
-/context add <entry>…  add notes (a stem or vault path) or code paths (a file, or a folder: its tracked files);
-                       --with-code also adds a note's code: paths. Tab completes.
-/context rm <entry>…   remove entries; /context clear empties the set
-/context save <name>   save the set under a name; /context use <name> makes a saved set the active one
-/context list          saved sets
-/context log           what Claude read in its latest read window: refused reads, then outside the set, with reasons
-/context adopt         offer each path Claude read outside the set for adding to it, one at a time (y/n)
-/context pick <id>     apply a pick from the bar on the browser's graph (--anyway: past the soft cap)
-/context undo <id>     put the set back exactly as it was before that pick
 /end                   propose a CONTEXT.md log entry for this session, review proposals, exit
 /cost                  calls, tokens, and dollars for this session and today, plus the DeepSeek balance
 /pending               proposals waiting for you
@@ -92,7 +82,9 @@ HELP = """\
 /approve <id> [--pick 1,2]  apply a proposal and commit it (a plan: shows its decisions and asks first;
                        --pick: which option of each of its choices)
 /plan <words>          what you want built: the orchestrator and Claude plan it, and the plan waits for you (in the browser)
-/planning              how that stands; /planning stop, /planning again <id>, /planning drop <id>
+/planning              how that stands
+/planning stop         stop planning; /planning again <id> goes on with it, /planning drop <id> leaves it
+/planning chat [n]     plan what you said in your last n messages to the orchestrator (1, if you don't say)
 /change <plan> <words> what should be different in a plan: it goes back to Claude, and its next version waits for you
 /run <plan>            run an approved plan's tasks on agent/plan-<slug>-v<N>; again to resume a stop
 /runs [plan]           how a plan run went: each task's status, iterations, cost, checks, and stop
@@ -593,241 +585,9 @@ def review_lessons(app: App, a: Args) -> None:
         f"  It's in shared:{p.rel_path} as a draft. To accept it as a lesson: /promote shared:{p.rel_path}", "dim"))
 
 
-# Context sets (commit 13) -------------------------------------------------------------------------------
-
-CONTEXT_USAGE = ("usage: /context [add <entry>… [--with-code] | rm <entry>… | clear | save <name> | use <name> | delete <name> | "
-                 "list | log | adopt | pick <id> [--anyway] | undo <id>]")
-CONTEXT_SUBCOMMANDS = ("add", "rm", "clear", "save", "use", "delete", "list", "log", "adopt", "pick", "undo")
-
-
-@command("/context")
-def context_(app: App, a: Args) -> None:
-    words = a.words
-    sub, args = (words[0], words[1:]) if words else ("", [])
-    project = app.session.active
-    if sub == "":
-        show_context(app)
-    elif sub == "add":
-        with_code = "--with-code" in args
-        entries = [x for x in args if x != "--with-code"]
-        if not entries:
-            raise ValueError("usage: /context add <note or code path>… [--with-code]")
-        changed = context.add(app.session, entries, with_code=with_code)
-        for e in changed.added:
-            app.say_path(f"  added {e.kind}  ", e.path, "green")
-        for e in changed.already:
-            app.say_path(f"  already in the set: {e.kind}  ", e.path, "dim")
-        for sk in changed.skipped:
-            app.say_path("  skipped  ", f"{sk['path']}: {sk['why']}", "yellow")
-        set_line(app, describe.set_changed(changed, entries))
-        show_context(app)
-    elif sub == "rm":
-        if not args:
-            raise ValueError("usage: /context rm <entry>…")
-        changed = context.remove(app.session, args)
-        for e in changed.removed:
-            app.say_path(f"  removed {e.kind}  ", e.path)
-        for e in changed.added:
-            app.say_path("  kept as its own entry  ", e.path, "dim")
-        for target in changed.expanded:
-            app.say_path("  left out (its folder entry was expanded so everything else stays)  ", target)
-        for raw in changed.missing:
-            app.say(f"  not in the set: {raw}", "yellow")
-        set_line(app, describe.set_changed(changed, args))
-        show_context(app)
-    elif sub == "clear":
-        context.clear(project)
-        app.plain(f"cleared {project}'s context set.")
-        set_line(app, "Took everything out.")
-    elif sub == "save":
-        if len(args) != 1:
-            raise ValueError("usage: /context save <name>")
-        st, replaced = context.save(project, args[0])
-        app.plain(f"saved {project}'s context set as {st.name} ({len(st.entries)} entries"
-                  + (", replacing the saved set of that name)" if replaced else ")"))
-        set_line(app, f"Saved as {st.name}{', replacing the one before' if replaced else ''}.")
-    elif sub == "use":
-        if len(args) != 1:
-            raise ValueError("usage: /context use <name>")
-        context.use(project, args[0])
-        set_line(app, f"Using {args[0]}.")
-        show_context(app)
-    elif sub == "delete":
-        if len(args) != 1:
-            raise ValueError("usage: /context delete <name>")
-        context.delete(project, args[0])
-        app.plain(f"deleted the saved set {args[0]}. {project}'s set now is unchanged.")
-        set_line(app, f"Deleted the saved set {args[0]}.")
-    elif sub == "list":
-        found = context.saved(project)
-        if not found:
-            app.plain(f"no saved context sets for {project}; /context save <name> saves the active one.")
-        current = context.active(project)
-        for name, entries, updated in found:
-            mark = "*" if name == current.name else " "
-            app.say(f"{mark} {name}  {len(entries)} entries  saved {updated[:16].replace('T', ' ')}")
-    elif sub == "log":
-        context_log(app)
-    elif sub == "adopt":
-        context_adopt(app)
-    elif sub == "pick":  # commit 16b: the picker, applied (or Apply anyway) through the registry
-        ids = [x for x in args if x != "--anyway"]
-        if len(ids) != 1:
-            raise ValueError("usage: /context pick <id> [--anyway]")
-        done = context.apply_pick(app.session, ids[0], anyway="--anyway" in args)
-        pk = done.pick
-        for c in pk.changes:
-            app.say_path(f"  {'added' if c['op'] == 'add' else 'removed'} {c['kind']}  ", c["path"],
-                         "green" if c["op"] == "add" and done.applied else "")
-        line = (f"≈{context.tokens(pk.chars_before):,} → ≈{context.tokens(pk.chars_after):,} tokens "
-                f"(soft cap ≈{context.tokens(done.soft_cap):,})")
-        if done.applied:
-            app.plain(f"applied pick {pk.id}: {line}. /context undo {pk.id} puts the set back.")
-        else:
-            app.say(f"not applied: pick {pk.id} would put the set over its soft cap, {line}. "
-                    f"/context pick {pk.id} --anyway applies it.", "yellow")
-    elif sub == "undo":
-        if len(args) != 1:
-            raise ValueError("usage: /context undo <id>")
-        pk = context.undo_pick(app.session, args[0])
-        app.plain(f"undid pick {pk.id}: {project}'s set is back as it was before it.")
-        set_line(app, "Undone: the files are as they were.")
-        show_context(app)
-    else:
-        raise ValueError(CONTEXT_USAGE)
-
-
-def set_line(app: App, text: str) -> None:
-    """What changed, in one line, for a page that shows the set itself (commit 21b)."""
-    app.ui.emit(frontend.Progress("context", {"line": text}))
-
-
-def show_context(app: App) -> None:
-    current = context.active(app.session.active)
-    saved_as = f"saved as {current.name}" if current.name else "not saved"
-    if current.name:
-        same = [e for n, e, _ in context.saved(app.session.active) if n == current.name]
-        if same and tuple(same[0]) != current.entries:
-            saved_as += ", changed since"
-    app.say(f"context set · {app.session.active} · {saved_as} · {len(current.entries)} "
-            f"entr{'y' if len(current.entries) == 1 else 'ies'}", "bold")
-    if not current.entries:
-        app.plain("  empty: /context add <note or code path> puts something in it.")
-        return
-    sizes, skipped = context.sizes(app.session, current.entries)
-    total = 0
-    for sz in sizes:
-        total += sz.chars
-        files = f" ({sz.files} files)" if sz.entry.is_dir else ""
-        # Sizes first, the path last and whole: a path is never cut, at any width.
-        app.say_path(f"  {sz.chars:>9,} chars  ≈ {context.tokens(sz.chars):>7,} tokens  {sz.entry.kind}  ",
-                     sz.entry.path + files)
-        for problem in sz.problems:
-            app.say_path("      unavailable: ", problem, "yellow")
-    for sk in skipped:
-        app.say_path("      skipped: ", f"{sk['path']}: {sk['why']}", "yellow")
-    app.say(f"  {total:>9,} chars  ≈ {context.tokens(total):>7,} tokens  total (≈ is characters ÷ 4)", "bold")
-    cap = context.soft_cap(app.session)
-    if total > cap:
-        app.say(f"⚠ {total:,} characters is above the soft cap of {cap:,} (context_soft_cap in "
-                "daedalus.toml): every read_context call sends all of it.", "bold yellow")
-
-
-def context_log(app: App) -> None:
-    view = panels.reads_view(app.session)  # Claude's window shows the same groups
-    project, w = view["project"], view["window"]
-    if w is None:
-        app.plain(f"Claude hasn't read anything in {project} through daedalus-mcp yet.")
-        return
-    refused = view["refused"]
-    opened = "the server starting" if w["opened_by"] == "server_start" else "read_context"
-    app.say(f"Claude's reads in {project} · window {w['id']} (from {opened}, "
-            f"{w['opened_at'][:19].replace('T', ' ')} UTC, daedalus-mcp pid {w['pid']}) · {w['reads']} reads"
-            + (f", {len(refused)} refused" if refused else ""), "bold")
-    if refused:  # ★ their own group, first: nothing was read, so no sizes
-        app.say(f"refused: {len(refused)} (nothing was read; they don't count toward the budget or the plan rules)",
-                "bold red")
-        for r in refused:
-            app.say_path(f"  {r['tool']}  {r['kind']}  ", r["target"], "red")
-            app.say(f"      refused: {r['refusal']}", "red")
-            if r["reason"]:
-                app.say(f"      reason given: {r['reason']}", "dim")
-    if not w["reads"]:
-        app.plain("  none yet in this window.")
-        return
-    for inside in (False, True):
-        group = view["inside" if inside else "outside"]
-        chars = sum(g["chars"] for g in group)
-        title = (f"outside the set: {len(group)} paths, {chars:,} chars (exploration budget {view['budget']:,})"
-                 if not inside else f"in the set: {len(group)} paths, {chars:,} chars")
-        app.say(title, "bold yellow" if not inside and group else "bold")
-        for g in group:
-            times = f" ×{g['n']}" if g["n"] > 1 else ""
-            app.say_path(f"  {g['chars']:>9,} chars  {'/'.join(g['tools'])}{times}  {g['kind']}  ", g["target"],
-                         "yellow" if not inside else "")
-            for reason in g["reasons"]:
-                app.say(f"      reason: {reason}", "yellow" if not inside else "dim")
-
-
-def context_adopt(app: App) -> None:
-    project = app.session.active
-    w = context.latest_window(project)
-    current = context.active(project).entries
-    offered = []
-    if w is not None:
-        for target, _chars in context.outside_totals(project, w.id):
-            kind = "note" if ":" in target else "code"
-            if not context.in_set(current, kind, target):
-                offered.append(target)
-    if not offered:
-        app.plain(f"nothing to adopt: Claude's latest window in {project} has no reads outside the set.")
-        return
-    for n, target in enumerate(offered):
-        try:
-            answer = app.ask_line(f"add {target} to {project}'s context set? [y/n] ", frontend.YES_NO).strip().lower()
-        except (EOFError, KeyboardInterrupt):  # declined: the rest are left out
-            for rest in offered[n:]:
-                app.say(f"  left out {rest}", "dim")
-            break
-        if answer != "y":
-            app.say(f"  left out {target}", "dim")
-            continue
-        try:
-            changed = context.add(app.session, [target])
-        except context.ContextError as e:
-            app.say(f"  can't add {target}: {e}", "red")
-            continue
-        for e in changed.added:
-            app.say_path(f"  added {e.kind}  ", e.path, "green")
-    show_context(app)
-
-
-def context_completions(app: App, text: str) -> tuple[list[str], str]:
-    """(candidates, the word being completed) for a line being typed: /context's subcommands, then note stems and
-    code paths for add, the set's entries for rm, saved names for use."""
-    if not text.startswith("/context "):
-        return [], ""
-    parts = text.split(" ")
-    word = parts[-1]
-    if len(parts) == 2:
-        return [c for c in CONTEXT_SUBCOMMANDS if c.startswith(word)], word
-    sub = parts[1]
-    if sub == "add":
-        pool = context.completions(app.session) + (["--with-code"] if word.startswith("-") else [])
-    elif sub == "rm":
-        pool = [e.path for e in context.active(app.session.active).entries]
-    elif sub in ("use", "delete"):
-        pool = [n for n, _, _ in context.saved(app.session.active)]
-    else:
-        return [], word
-    return [c for c in pool if c.startswith(word)], word
-
-
 def completions(app: App, text: str, registry: dict[str, Command] | None = None) -> tuple[list[str], str]:
-    """What both front ends offer for a line being typed: command names, then /context's own completions."""
-    if text.startswith("/") and " " not in text:
-        return [n for n in names(registry) if n.startswith(text)], text
-    return context_completions(app, text)
+    """What both front ends offer for a line being typed: command names."""
+    return ([n for n in names(registry) if n.startswith(text)], text) if text.startswith("/") and " " not in text else ([], text)
 
 
 # Lint (commit 15) ---------------------------------------------------------------------------------------------
@@ -985,19 +745,21 @@ def show_plan(app: App, rec) -> None:
 
 
 def context_used(app: App, pv: plans.PlanView) -> None:
-    """What Claude read to write the plan (the server's record): outside reads first, highlighted, with reasons;
+    """What Claude read to write the plan (the server's record): what it looked for itself first, highlighted, then what the briefing gave, with reasons;
     then any reads refused in that window, apart."""
     if not pv.context_used:
         app.say("Context used: none recorded (submitted before commit 13, or nothing was read)")
     outside = [u for u in pv.context_used if not u.get("in_set")]
     inside = [u for u in pv.context_used if u.get("in_set")]
     if pv.context_used:
-        app.say(f"Context used ({len(pv.context_used)}: {len(inside)} in the set, {len(outside)} outside it)", "bold")
+        app.say(f"Context used ({len(pv.context_used)}: {len(inside)} given, {len(outside)} read besides)", "bold")
     for u in outside:
-        app.say_path("  outside  ", str(u.get("note") or u.get("path")), "bold yellow")
+        app.say_path("  read     ", str(u.get("note") or u.get("path")), "bold yellow")
         app.say(f"           reason: {u.get('reason') or '(none recorded)'}", "yellow")
     for u in inside:
-        app.say_path("  in set   ", str(u.get("note") or u.get("path")))
+        app.say_path("  given    ", str(u.get("note") or u.get("path")))
+        if u.get("reason"):
+            app.say(f"           reason: {u['reason']}")
     if pv.refused_reads:  # kept apart from context_used: these were asked for and refused, never read
         app.say(f"Refused reads in this window ({len(pv.refused_reads)})", "bold red")
         for u in pv.refused_reads:
@@ -1107,11 +869,19 @@ def plan_(app: App, a: Args) -> None:
 
 @command("/planning")
 def planning_(app: App, a: Args) -> None:
-    """★ Mohamed's alone: how the planning stands, and going on with it, stopping it, or leaving it."""
+    """How the planning stands, and going on with it, stopping it, or leaving it, which are Mohamed's alone. ★ ``chat`` is how the
+    orchestrator starts it when he asks in its window (commit 23f): Claude gets his messages exactly, never the orchestrator's version."""
     what, pid = (*a.words, "", "")[:2]
-    if len(a.words) > 2 or what not in ("", "again", "stop", "drop") or (what in ("again", "drop")) != bool(pid):
-        raise ValueError("usage: /planning [stop | again <id> | drop <id>]")
-    if what == "drop":
+    if len(a.words) > 2 or what not in ("", "again", "stop", "drop", "chat") or (what != "chat" and (what in ("again", "drop")) != bool(pid)):
+        raise ValueError("usage: /planning [stop | again <id> | drop <id> | chat <how many messages>]")
+    if what == "chat":
+        if app.planner is None:
+            raise ValueError("Claude is started from the browser: daedalus ui")
+        text, typed = app.his_words(int(pid) if pid.isdigit() else 1)
+        app.planner.new(text, typed)
+        app.said.clear()  # ★ the same words don't start another
+        app.say(describe.PLANNING_STARTED, "green")
+    elif what == "drop":
         if planning.get(pid).project != app.session.active:
             raise ValueError("that request is another project's")
         planning.drop(pid)

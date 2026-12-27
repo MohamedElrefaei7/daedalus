@@ -283,6 +283,23 @@ def latest(project: str) -> Planning | None:
     return next(iter(_rows("project = ?", project)[::-1]), None)
 
 
+def last_ended(project: str) -> Planning | None:
+    """The conversation that ended last: paused, or with a plan."""
+    current(project)  # one that died is paused first
+    return max(_rows("project = ? AND (status = ? OR (status = ? AND made IS NOT NULL AND claude IS NOT NULL))", project, PAUSED, DONE), key=lambda p: p.updated_at, default=None)
+
+
+def last_moved(project: str) -> str:
+    """When anything last happened to a request here: asked, begun, paused, finished or dropped. "" if there's none."""
+    with closing(queue.connect()) as con:
+        return con.execute("SELECT MAX(updated_at) FROM plannings WHERE project = ?", (project,)).fetchone()[0] or ""
+
+
+def briefed(project: str) -> Planning | None:
+    """The latest request the orchestrator prepared a briefing for, and that he didn't drop."""
+    return next(iter(_rows("project = ? AND status != ? AND id IN (SELECT planning FROM planning_files WHERE given = 1)", project, DROPPED)[::-1]), None)
+
+
 def step(pid: str, who: str, kind: str, line: str, full: str = "") -> None:
     def go(con: Any) -> None:
         con.execute("INSERT INTO planning_steps SELECT ?, COALESCE(MAX(n), 0) + 1, ?, ?, ?, ?, ? FROM planning_steps WHERE planning = ?",

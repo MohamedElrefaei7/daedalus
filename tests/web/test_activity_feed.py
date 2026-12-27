@@ -25,7 +25,6 @@ from mcp_helpers import Mcp, write_state  # noqa: E402
 from test_plans import BODY, good, plan_world  # noqa: E402
 
 from daedalus import activity_cli, toolset  # noqa: E402
-from daedalus.app import picker  # noqa: E402
 from daedalus.core import activity, goals, items, messages, planruns  # noqa: E402
 from daedalus.mcp_server import build_server  # noqa: E402
 from daedalus.terminal.agent import PROFILES, Agent  # noqa: E402
@@ -106,18 +105,6 @@ UI_TOOLS = {
     "read_messages": ({}, ("read", None, None)),
     "brief": ({"text": "Two tasks."}, ("state", None, None)),
 }
-PICKER = {
-    "where_is": ({"query": "mathx"}, ("search", "folder", ".")),
-    "search_notes": ({"query": "storage"}, ("search", "folder", "alpha:")),
-    "code_links": ({"note": "usgs-fetcher"}, ("read", "note", "usgs-fetcher")),
-    "list_files": ({"glob": "src/*.py"}, ("search", "folder", ".")),
-    "search_code": ({"pattern": "def add"}, ("search", "folder", ".")),
-    "read_head": ({"path": "src/mathx.py"}, ("read", "file", "src/mathx.py")),
-    "propose_context": ({"changes": [{"op": "add", "entry": "storage-engine", "reason": "why"}]},
-                        ("write", None, None)),
-}
-
-
 def left(tool: str) -> dict:
     """The one action ``tool`` left, start and end, apart from the model calls around it (and, for act and
     read_context, what they read inside)."""
@@ -156,7 +143,6 @@ def test_every_tool_of_every_client_has_a_row() -> None:
     assert set(CLAUDE) == set(toolset.MCP_NAMES)
     assert set(CHAT) == set(PROFILES["chat"]) and set(UI_TOOLS) == set(PROFILES["ui"])
     assert set(CODER) == set(PROFILES["coder"])
-    assert set(PICKER) == set(picker.SPECS)
 
 
 @pytest.mark.parametrize("tool", list(CLAUDE))
@@ -194,16 +180,6 @@ def test_every_deepseek_tool_is_recorded(pw, fake, profile, tool) -> None:
     alone(ag.turn, "go")
     e = check(tool, {"chat": "orchestrator", "coder": "backend"}[profile], want)
     assert [r for r, _ in said(e["span"])] == ["tool"]
-
-
-@pytest.mark.parametrize("tool", list(PICKER))
-def test_every_picker_tool_is_recorded(pw, fake, tool) -> None:
-    args, want = PICKER[tool]
-    srv = make_server(pw, fake)
-    fake.responses += [reply_chunks(tool_calls=[{"name": tool, "args": args}]), reply_chunks("done")]
-    ag = Agent(srv.app.session, srv.app.ds, Config(), "s", profile="picker", actor=picker.Picker(srv.app, "x"))
-    alone(ag.turn, "go")
-    check(tool, "picker", want)
 
 
 @pytest.mark.parametrize("tool", list(UI_TOOLS))

@@ -23,7 +23,7 @@ from rich.text import Text
 
 from daedalus import secrets
 from daedalus.app import commands, frontend, startup
-from daedalus.app.commands import CONTEXT_SUBCOMMANDS, HELP  # noqa: F401  (re-exported for tests and docs)
+from daedalus.app.commands import HELP  # noqa: F401  (re-exported for tests and docs)
 from daedalus.app.state import App, LoopView  # noqa: F401
 from daedalus.core import activity, queue
 from daedalus.core.registry import RegistryError
@@ -253,15 +253,10 @@ def setup_logging() -> Callable[[], None]:
     return undo
 
 
-def context_completions(repl: "Repl", text: str) -> tuple[list[str], str]:
-    """/context's completions (the command layer's, shared with the browser)."""
-    return commands.context_completions(repl, text)
-
-
 def _completer(repl: "Repl"):
     from prompt_toolkit.completion import Completer, Completion
 
-    class ContextCompleter(Completer):
+    class CommandCompleter(Completer):
         def get_completions(self, document, complete_event):
             try:
                 found, word = commands.completions(repl, document.text_before_cursor, repl.registry)
@@ -270,7 +265,7 @@ def _completer(repl: "Repl"):
             for c in found[:200]:
                 yield Completion(c, start_position=-len(word))
 
-    return ContextCompleter()
+    return CommandCompleter()
 
 
 def _prompt_reader(repl: "Repl | None" = None) -> Callable[[], str]:

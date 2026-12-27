@@ -47,8 +47,8 @@ def test_every_event_the_server_sends_validates(gworld, fake) -> None:
         planruns.create(plan_change_id=plan.id, project="alpha", slug="mathx", version=1,  # 14c's runs_changed
                         branch="agent/plan-mathx-v1", worktree_path=str(gworld.root / "wt"), wt_slug="plan-mathx-v1",
                         task_rows=[("t1", "task t1")])
-        ws.send_json({"v": 1, "type": "action", "id": "a1", "name": "context_add", "args": {"paths": ["tests/test_mathx.py"]}})
-        seen.append(until(ws, "action_done", seen=seen))  # and context_changed, after the job
+        ws.send_json({"v": 1, "type": "action", "id": "a1", "name": "checkup", "args": {}})
+        seen.append(until(ws, "action_done", seen=seen))
         say(ws, "search for x")
         idle_after_job(ws, seen)
         # 16a's card and card_done: DeepSeek asks to reject the plan; Mohamed cancels the card.
@@ -66,12 +66,7 @@ def test_every_event_the_server_sends_validates(gworld, fake) -> None:
             for i in range(4)]))
         say(ws, "draft four ideas")
         idle_after_job(ws, seen)
-        # 16b's picker_progress and picker_done: one request that looks and proposes nothing.
-        fake.responses += [reply_chunks(tool_calls=[{"name": "where_is", "args": {"query": "main"}}]),
-                           reply_chunks("Nothing to change.")]
-        ws.send_json({"v": 1, "type": "picker_ask", "id": "k1", "text": "what about main?"})
-        seen.append(until(ws, "picker_done", seen=seen))
-        command(ws, "/context adopt")
+        command(ws, f"/approve {plan.id}")
         req = until(ws, "confirm_request", seen=seen)
         ws.send_json({"v": 1, "type": "confirm_response", "id": req["id"], "answer": "n"})
         idle_after_job(ws, seen)

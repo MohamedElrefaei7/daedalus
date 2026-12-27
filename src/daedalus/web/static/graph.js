@@ -1,7 +1,6 @@
 // The workspace's graph (commit 17b): folders and files round the edge, agents in the middle, each with an arrow per action.
 // ★ Every position comes from seats.js; this file only draws. Text is always set with textContent. Moving parts are placed by SVG attributes, one frame at a time (the CSP allows no inline style).
 import { indexGraph, resolve } from "./targets.js";
-import { chosen } from "./choose.js";
 import { LINE, RANK, cut, fit, hint, wrap } from "./names.js";
 import { BIG, REACH, circle, createRouter, path } from "./routes.js";
 import { ORCHESTRATOR, seats } from "./seats.js";
@@ -28,7 +27,7 @@ export function symbol(doc, parent) {
   for (const a of [-45, 135]) el("polygon", { class: "arr", points: SHAPE, transform: `rotate(${a})` });
 }
 
-export function createGraph({ doc, svg, still, feed, onAgent, onPress, onUnknown, onHidden = () => {}, later, router = createRouter() }) {
+export function createGraph({ doc, svg, still, feed, onAgent, onPress, onUnknown, later, router = createRouter() }) {
   const layers = {};
   let ix = null;
   let agents = []; // the server's cards
@@ -45,9 +44,6 @@ export function createGraph({ doc, svg, still, feed, onAgent, onPress, onUnknown
   const lit = new Map(); // skipped files -> until when
   let active = new Set(); // what is lit or coloured now, to put out next time
   let called = null; // the agent whose label shows, and whose files are lit
-  let choosing = false; // he's choosing what Claude sees (choose.js)
-  let seen = null; // Claude's set, as the server says it is
-  const opened = new Set(); // folders too big to draw, opened while choosing
   let pointed = null; // the file or folder under the pointer, or with the focus
   let over = []; // the boxes of what shows on hover: no name shows beneath them
   let covers = []; // and the boxes of what the page puts over the graph
@@ -62,7 +58,6 @@ export function createGraph({ doc, svg, still, feed, onAgent, onPress, onUnknown
     if (parent) parent.append(e);
     return e;
   };
-  const closed = (f) => f.collapsed && !(choosing && opened.has(f.id));
   const HALF = (f) => (f.collapsed ? 13 : 6); // px: a folder's own square
 
   // ★ Asked again only when the stage, the folders, the roster or what lies over the graph changed: never because work started.
@@ -93,21 +88,17 @@ export function createGraph({ doc, svg, still, feed, onAgent, onPress, onUnknown
     return wide;
   }
 
-  // ★ Which names show, worked out afresh whenever something is lit, chosen or pointed at (names.js).
+  // ★ Which names show, worked out afresh whenever something is lit or pointed at (names.js).
   function names() {
     const most = Math.min(260, W - 8);
     const list = [];
-    let without = 0;
     const taken = [...over, ...covers];
     for (const [id, n] of nodes) {
       const c = n.g.classList;
-      if (n.all) taken.push({ x: n.x - measure("Take all out") / 2, y: n.y + n.half + 4, w: measure("Take all out"), h: 17 });
-      const rank = ["on", "lit", "mem", "tie"].some((k) => c.contains(k)) ? RANK.active : choosing && c.contains("set") ? RANK.chosen
-        : n.file ? (choosing ? RANK.rest : null) : RANK.folder;
+      const rank = ["on", "lit", "mem", "tie"].some((k) => c.contains(k)) ? RANK.active : n.file ? null : RANK.folder;
       if (id === pointed && over.some((b) => !b.agent)) continue; // it has its whole name, on its own background
       if (rank === null) continue;
       if (rank === RANK.folder && !seated.names.has(id)) { // there's no room for it, and an agent may sit where it would be
-        without += 1;
         continue;
       }
       if (n.cut === undefined || n.most !== most) [n.cut, n.most] = [cut(n.name, most, measure), most];
@@ -123,26 +114,22 @@ export function createGraph({ doc, svg, still, feed, onAgent, onPress, onUnknown
       n.label.setAttribute("x", at.x);
       n.label.setAttribute("y", at.y);
     }
-    onHidden(choosing ? without + list.length - shown.size : 0);
     return shown;
   }
 
-  // ★ The whole name of what he points at, and why it's in the set, on its own background and always on the stage.
+  // ★ The whole name of what he points at, on its own background and always on the stage.
   function point(id) {
     pointed = id;
     layers.tips.replaceChildren();
     over = over.filter((b) => b.agent);
-    trace(choosing ? null : id);
+    trace(id);
     const n = id && nodes.get(id);
-    const reason = n && choosing && seen ? seen.files[id] : "";
     if (n) {
       const max = Math.min(340, W - 24);
-      const lines = [...wrap(n.name, max, measure), ...wrap(reason || "", max, measure)];
-      const first = lines.length - wrap(reason || "", max, measure).length;
-      const busy = [...names()].filter(([other]) => other !== id && ["on", "lit", "mem", "tie", "set"].some((k) => nodes.get(other).g.classList.contains(k))).map(([, at]) => at.box);
-      const { box, text } = hint({ x: n.x, y: n.y, up: n.file ? 0 : n.half + 1 }, lines, W, H, measure, busy);
+      const busy = [...names()].filter(([other]) => other !== id && ["on", "lit", "mem", "tie"].some((k) => nodes.get(other).g.classList.contains(k))).map(([, at]) => at.box);
+      const { box, text } = hint({ x: n.x, y: n.y, up: n.file ? 0 : n.half + 1 }, wrap(n.name, max, measure), W, H, measure, busy);
       el("rect", { class: "tipbox", x: box.x, y: box.y, width: box.w, height: box.h, rx: 6 }, layers.tips);
-      text.forEach((l, i) => { el("text", { class: i < first ? "tip" : "tip why", x: l.x, y: l.y }, layers.tips).textContent = l.t; });
+      text.forEach((l) => { el("text", { class: "tip", x: l.x, y: l.y }, layers.tips).textContent = l.t; });
       over.push(box);
     }
     names();
@@ -177,10 +164,10 @@ export function createGraph({ doc, svg, still, feed, onAgent, onPress, onUnknown
   // Works from the keyboard as well as the mouse.
   function press(g, go, id = null) {
     g.addEventListener("click", go);
-    g.setAttribute("tabindex", choosing || id === ix.graph.folders[0].id ? 0 : -1); // one stop for Tab; the arrow keys go on from there
+    g.setAttribute("tabindex", id === ix.graph.folders[0].id ? 0 : -1); // one stop for Tab; the arrow keys go on from there
     g.setAttribute("role", "button");
     g.addEventListener("keydown", (e) => {
-      const to = !choosing && id && STEPS[e.key] && step(id, e.key);
+      const to = id && STEPS[e.key] && step(id, e.key);
       if (to) {
         e.preventDefault();
         node(to).g.focus();
@@ -196,24 +183,13 @@ export function createGraph({ doc, svg, still, feed, onAgent, onPress, onUnknown
   function step(id, key) {
     const file = ix.files.get(id);
     const row = file ? ix.folders.get(file.folder).files : ix.graph.folders;
-    if (key === "ArrowDown") return !file && !closed(ix.folders.get(id)) ? ix.folders.get(id).files[0]?.id : null;
+    if (key === "ArrowDown") return !file && !ix.folders.get(id).collapsed ? ix.folders.get(id).files[0]?.id : null;
     if (key === "ArrowUp") return file ? file.folder : null;
     return row[(row.findIndex((x) => x.id === id) + STEPS[key] + row.length) % row.length]?.id;
   }
 
-  // What Claude sees stands out. ★ From the server's set alone: a press never colours anything by itself.
-  function showSeen() {
-    for (const [id, n] of nodes) {
-      const how = choosing ? chosen(ix, seen, id) : "";
-      n.g.classList.toggle("set", how === "all");
-      n.g.classList.toggle("some", how === "some");
-      if (!choosing) continue;
-      n.g.setAttribute("aria-label", n.name);
-      if (n.all) {
-        n.all.textContent = how === "all" ? "Take all out" : "Add all";
-        n.all.setAttribute("aria-label", `${n.all.textContent}: ${n.name}`);
-      } else n.g.setAttribute("aria-pressed", how === "all" ? "true" : how ? "mixed" : "false");
-    }
+  // The names again, and what he points at, if it's still there.
+  function refit() {
     if (pointed) point(nodes.has(pointed) ? pointed : null);
     else names();
   }
@@ -234,11 +210,6 @@ export function createGraph({ doc, svg, still, feed, onAgent, onPress, onUnknown
     press(g, () => onPress(id), id);
     if (folder) {
       el("circle", { class: "grab", cx: x, cy: y, r: 16 }, g);
-      if (choosing && folder.collapsed) { // ★ pressing it opens it; adding all of it is a control of its own
-        n.all = el("text", { class: "all", x, y: y + half + 17, "text-anchor": "middle" }, layers.nodes);
-        n.all.dataset.id = `all ${id}`;
-        press(n.all, () => onPress(id, true));
-      }
     } else {
       el("circle", { class: "grab", cx: x, cy: y, r: 9 }, g);
       if (file.note) g.classList.add("note");
@@ -251,9 +222,9 @@ export function createGraph({ doc, svg, still, feed, onAgent, onPress, onUnknown
 
   function redraw() {
     if (!ix) return;
+    if (!svg.clientWidth || !svg.clientHeight) return; // another page is open. ★ The size it had stays: an agent may join meanwhile
     W = svg.clientWidth;
     H = svg.clientHeight;
-    if (!W || !H) return;
     const focused = svg.contains(doc.activeElement) ? doc.activeElement.dataset.id : null;
     svg.replaceChildren();
     svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
@@ -271,7 +242,7 @@ export function createGraph({ doc, svg, still, feed, onAgent, onPress, onUnknown
     const line = (a, b) => el("line", { class: "lk", x1: a[0], y1: a[1], x2: b[0], y2: b[1] }, layers.links);
     for (const f of ix.graph.folders) {
       node(f.id);
-      if (closed(f)) continue; // ★ one shape with a count: only its active files appear
+      if (f.collapsed) continue; // ★ one shape with a count: only its active files appear
       for (const file of f.files) {
         const n = node(file.id);
         line(place(f.id), [n.x, n.y]);
@@ -374,7 +345,7 @@ export function createGraph({ doc, svg, still, feed, onAgent, onPress, onUnknown
       n.g.classList.remove("on", "lit", "mem", "mine", "act-read", "act-write", "act-ask");
       const f = ix.files.get(id);
       if (n.file) n.shape.setAttribute("r", 4);
-      if (f && closed(ix.folders.get(f.folder))) { // it only appears while it's active
+      if (f && ix.folders.get(f.folder).collapsed) { // it only appears while it's active
         n.g.remove();
         nodes.delete(id);
       }
@@ -386,7 +357,7 @@ export function createGraph({ doc, svg, still, feed, onAgent, onPress, onUnknown
       else mark(id, ["lit"], now);
     }
     // ★ The files the agent he points at is working from: exactly the server's list, whatever it's doing this second.
-    const from = called && !choosing ? agents.find((a) => a.slug === called)?.from.files || [] : [];
+    const from = called ? agents.find((a) => a.slug === called)?.from.files || [] : [];
     for (const id of from) if (ix.files.has(id)) mark(id, ["mem"], now, 6);
     const own = new Map();
     for (const [slug, s] of symbols) {
@@ -413,7 +384,7 @@ export function createGraph({ doc, svg, still, feed, onAgent, onPress, onUnknown
     quiet();
     active = now;
     callout(true);
-    showSeen();
+    refit();
     if (lit.size) later(LIT_MS);
   }
 
@@ -440,7 +411,7 @@ export function createGraph({ doc, svg, still, feed, onAgent, onPress, onUnknown
 
   // ★ Pointing at an agent quiets the rest: only it, its lines and files, and whoever it's talking to stay bright.
   function quiet() {
-    const solo = called && !choosing && symbols.has(called) ? called : null;
+    const solo = called && symbols.has(called) ? called : null;
     svg.classList.toggle("solo", !!solo);
     for (const [slug, s] of symbols) s.g.classList.toggle("off", !!solo && slug !== solo && !wires.has(pair(slug, solo)));
   }
@@ -597,20 +568,6 @@ export function createGraph({ doc, svg, still, feed, onAgent, onPress, onUnknown
       lids = always;
       if (moved && layers.nodes) redraw();
       else if (layers.nodes) names();
-    },
-    setSeen(to) {
-      seen = to;
-      if (layers.nodes) showSeen();
-    },
-    setChoosing(to) {
-      if (to === choosing) return;
-      choosing = to;
-      opened.clear();
-      redraw();
-    },
-    toggle(id) { // a folder too big to draw
-      if (!opened.delete(id)) opened.add(id);
-      redraw();
     },
     setAgents(list) {
       const same = list.map((a) => a.slug).join() === agents.map((a) => a.slug).join();

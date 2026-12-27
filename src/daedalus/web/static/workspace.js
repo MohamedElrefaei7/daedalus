@@ -9,7 +9,6 @@ import { titleWithBadge } from "./runs.js";
 import { createQuestions } from "./questions.js";
 import { initDrawer } from "./drawer.js";
 import { createCards, createLint } from "./agentcard.js";
-import { createChooser } from "./choose.js";
 import { createFeed } from "./feed.js";
 import { createGraph, symbol } from "./graph.js";
 import { createLog } from "./windows.js";
@@ -115,10 +114,7 @@ function paint() {
 const graph = createGraph({
   doc: document, svg: $("graph"), still, feed, later,
   onAgent: (slug) => openWindow(slug),
-  onPress: (id, all) => { // ★ choosing: it adds or removes. Otherwise a note opens, and nothing else happens
-    if (!chooser.press(graph.index(), id, all) && graph.index().files.get(id)?.note) showNote(id);
-  },
-  onHidden: (n) => chooser.hidden(n),
+  onPress: (id) => { if (graph.index().files.get(id)?.note) showNote(id); }, // a note opens, and nothing else happens
   onUnknown: (target) => {
     if (missed.has(target)) return; // asked once: a secrets-list file never comes, and its folder stands for it
     missed.add(target);
@@ -126,15 +122,6 @@ const graph = createGraph({
     refetch = setTimeout(loadGraph, 250);
   },
 });
-const chooser = createChooser({
-  doc: document, stage: $("stage"), see: $("see"), bar: $("pick"), api, act, graph, live: () => can().live,
-  ask(text) {
-    const id = `k${Date.now()}`;
-    return send({ type: "picker_ask", id, text }) ? id : null;
-  },
-  onError: () => {}, // the next change asks again
-});
-document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !win.open && $("drawer").hidden) chooser.off(); });
 let shownAt = 0;
 requestAnimationFrame(function tick(t) { // the browser stops calling this in a hidden tab
   const dt = Math.min(0.1, (t - shownAt) / 1000);
@@ -171,14 +158,12 @@ function onActivity(m) {
 
 new ResizeObserver(() => requestAnimationFrame(() => { graph.redraw(); paint(); })).observe($("stage"));
 // What lies over the graph: no name shows half beneath it.
-const lids = [$("add-agent"), $("see"), $("pick"), $("behind"), document.querySelector(".key")];
-const fixed = [$("add-agent"), $("see"), document.querySelector(".key")]; // always there, so no agent sits beneath them
-let always = [];
+const lids = [$("add-agent"), $("behind"), document.querySelector(".key")];
+const fixed = [$("add-agent"), document.querySelector(".key")]; // always there, so no agent sits beneath them
 const covering = new ResizeObserver(() => {
   const at = $("graph").getBoundingClientRect();
   const boxes = (list) => list.map((e) => e.getBoundingClientRect()).filter((r) => r.width).map((r) => ({ x: r.x - at.x, y: r.y - at.y, w: r.width, h: r.height }));
-  if (!$("stage").classList.contains("see")) always = boxes(fixed); // choosing hides the legend, and moves no agent
-  graph.setCovers(boxes(lids), always);
+  graph.setCovers(boxes(lids), boxes(fixed));
 });
 for (const e of [...lids, $("stage")]) covering.observe(e);
 document.fonts.load("16px Michroma", "CODER").catch(() => {});
@@ -273,6 +258,8 @@ function showAgents(m) {
   waits = m;
   $("setup").textContent = m.setup;
   $("setup").hidden = !m.setup;
+  $("planning").textContent = m.planning;
+  $("planning").hidden = !m.planning;
   $("nav-plans").textContent = m.plans_waiting ? `Plans (${m.plans_waiting})` : "Plans";
   showDecisions();
   plansMoved();
@@ -351,7 +338,7 @@ function showView() {
   if (project) plans.show(at);
 }
 window.addEventListener("popstate", showView);
-for (const id of ["nav-work", "nav-plans"]) {
+for (const id of ["nav-work", "nav-plans", "planning"]) { // the last shows while something is planned, and leads to the conversation
   $(id).addEventListener("click", (e) => {
     if (e.metaKey || e.ctrlKey || e.shiftKey) return;
     e.preventDefault();
@@ -393,7 +380,7 @@ const log = createLog({
 });
 
 let fromText = "";
-function showFrom() { // what the window's agent is working from; for Claude, what it read and why
+function showFrom() { // what the window's agent is working from; for Claude, what it has and why
   const from = agents.find((a) => a.slug === log.agent())?.from;
   const text = JSON.stringify([log.agent(), from]);
   if (text === fromText) return;
@@ -486,7 +473,6 @@ function setEnabled() {
   plans.setEnabled(c);
   checkup.setEnabled(c);
   planCheckup.setEnabled(c);
-  chooser.allow();
   places.setEnabled(c.live); // an agent may be waiting, so these don't wait for the plan
 }
 
@@ -600,7 +586,6 @@ function onHello(m) {
     if (win.open) win.close();
     $("checkup").close();
     composer.setRef(null); // what it's about is in the other project
-    chooser.reset();
     waits = { items: [], without_you: [] };
     showDecisions();
   }
@@ -616,7 +601,6 @@ function onHello(m) {
   early = [];
   for (const x of mine) handlers[x.type](x);
   loadGraph();
-  chooser.refresh();
   if (moved && !first && route(window.location.pathname).view === "plan") go("/plans"); // that plan is another project's
   else showView();
 }
@@ -624,8 +608,6 @@ function onHello(m) {
 const handlers = {
   plans_changed: plansMoved,
   runs_changed: plansMoved,
-  context_changed: () => chooser.refresh(), // changed here, in another window or in the terminal
-  picker_done: (m) => chooser.found(m),
   hello: onHello,
   meter: onMeter,
   status: (m) => {
@@ -656,7 +638,7 @@ const handlers = {
   action_done: (m) => {
     if (newAgent.done(m, textOf(m.html))) {
       if (m.ok) loadGraph(); // what it's for, so it sits near that
-    } else if (chooser.done(m, textOf(m.html)) || checkup.done(m, textOf(m.html)) || planCheckup.done(m, textOf(m.html))) return;
+    } else if (checkup.done(m, textOf(m.html)) || planCheckup.done(m, textOf(m.html))) return;
     else if (fixing.has(m.id)) {
       lint.say(fixing.get(m.id), m.ok ? "" : textOf(m.html));
       fixing.delete(m.id);

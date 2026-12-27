@@ -432,8 +432,7 @@ def test_what_the_page_does_goes_through_the_command_layer(gworld, fake) -> None
     sent = set(re.findall(r'send\(\{ type: "(\w+)"', "".join(
         (srv_mod.STATIC / name).read_text() for name in ("workspace.js", "questions.js"))))
     assert (srv_mod.STATIC / "workspace.js").read_text().count("send({ ...sayMessage(text, composer.ref, composer.quote), to: log.agent() })") == 1
-    assert sent == {"command", "cancel", "confirm_response", "show_drafts", "action",
-                    "picker_ask"}, "a new way to act needs a test here"  # 16b's bar: test_seen, test_picker
+    assert sent == {"command", "cancel", "confirm_response", "show_drafts", "action"}, "a new way to act needs a test here"
 
 
 def test_a_reply_reads_as_text() -> None:

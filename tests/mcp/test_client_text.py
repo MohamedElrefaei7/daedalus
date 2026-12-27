@@ -195,27 +195,19 @@ def deepseek_texts(profile: str) -> list[str]:
             texts.append(playbook.template_text())
         else:
             assert "drafting and editing notes doesn't apply here" in prompts.EVENT_PREAMBLE
-    if profile == "picker":  # commit 16b: every tool is the picker's own
-        from daedalus.app import picker
-
-        specs += picker.Picker(None, "").specs()  # type: ignore[arg-type]
-        texts.append(agent.NOT_RUN_PICK)
     for spec in specs:
         fn = spec["function"]
         texts.append(fn["description"])
         texts += [p.get("description", "") for p in fn["parameters"].get("properties", {}).values()]
     if profile == "coder":
         texts += [v for k, v in vars(loop).items() if k.isupper() and isinstance(v, str)]
-    if profile != "picker":
-        texts.append(gate._valid_basis_hint())
+    texts.append(gate._valid_basis_hint())
     return texts
 
 
 def test_each_deepseek_profile_hears_only_about_its_own_tools() -> None:
-    from daedalus.app import picker
-
-    own = {**{p: set(agent.PROFILES[p]) for p in agent.PROFILES}, "picker": set(picker.SPECS)}
-    for profile in ("chat", "coder", "answer", "ui", "event", "picker"):
+    own = {p: set(agent.PROFILES[p]) for p in agent.PROFILES}
+    for profile in ("chat", "coder", "answer", "ui", "event"):
         texts = deepseek_texts(profile)
         assert len(texts) > 7
         problems = leaks(f"deepseek-{profile}", texts, own[profile])
@@ -240,12 +232,12 @@ def test_every_command_the_repl_dispatches_is_listed() -> None:
 
 
 def context_texts(mcp, mworld, monkeypatch) -> list[str]:
-    """Commit 13: every text the context tools can send Claude: read_context (empty, full, over the cap),
+    """Commit 13: every text the context tools can send Claude: read_context (nothing prepared, a briefing, a file too long for it),
     where_is both ways, the reason refusal, the budget warning, and the read-before-plan error."""
-    from conftest import git_commit_all
+    from conftest import git_commit_all, give
 
+    from daedalus.app import briefing
     from daedalus.core import context
-    from daedalus.core.session import Session
 
     plan_world(mworld)
     git_commit_all(mworld.alpha_repo)
@@ -254,12 +246,11 @@ def context_texts(mcp, mworld, monkeypatch) -> list[str]:
     async def go():
         texts: list[str] = []
         async with mcp:
-            texts.append(str(await mcp.ok("read_context")))  # no set yet
-            context.add(Session(mworld.registry, "alpha", ("beta",)), ["mathx-cli-spec", "tests/test_mathx.py"])
+            texts.append(str(await mcp.ok("read_context")))  # nothing prepared yet
+            give("alpha", **{"alpha:concepts/mathx-cli-spec.md": "the spec", "tests/test_mathx.py": "its checks"})
             texts.append(str(await mcp.ok("read_context")))
-            monkeypatch.setattr(context, "HARD_CAP", 10)
-            texts.append(str(await mcp.ok("read_context")))  # everything omitted, by name
-            monkeypatch.setattr(context, "HARD_CAP", 100_000)
+            monkeypatch.setattr(briefing, "ONE_CHARS", 10)
+            texts.append(str(await mcp.ok("read_context")))  # both named, neither given
             texts.append(await mcp.refused("read_code", {"rel_path": "src/mathx.py"}))
             texts.append(str(await mcp.ok("read_code", {"rel_path": "src/mathx.py", "reason": "r"})))  # warned
             texts.append(str(await mcp.ok("where_is", {"query": "mathx cache"})))
@@ -277,9 +268,9 @@ def context_texts(mcp, mworld, monkeypatch) -> list[str]:
 def test_claude_hears_only_about_its_own_tools_in_the_context_texts(mcp, mworld, monkeypatch) -> None:
     texts = context_texts(mcp, mworld, monkeypatch)
     joined = "\n".join(texts)
-    assert "Exploration budget passed" in joined and "an outside read needs a reason" in joined
-    assert "omitted whole, never cut" in joined and "hasn't been read in this session" in joined
-    assert "“Claude sees”" in joined or 'with "Claude sees"' in joined, "the scenarios reached the text that says where he builds a set"
+    assert "Exploration budget passed" in joined and "this read needs a reason" in joined
+    assert "too long to give here whole, so read it with read_code" in joined and "hasn't been read in this session" in joined
+    assert "hasn't prepared a briefing" in joined and "the orchestrator prepared" in joined
     problems = leaks("claude", texts, set(toolset.MCP_NAMES))
     assert not problems, "\n".join(problems)
 
@@ -287,6 +278,6 @@ def test_claude_hears_only_about_its_own_tools_in_the_context_texts(mcp, mworld,
 def test_the_context_texts_check_bites(mcp, mworld, monkeypatch) -> None:
     from daedalus.core import context
 
-    monkeypatch.setattr(context, "REASON_NEEDED", context.REASON_NEEDED + " Or use ask_user, or /context add it.")
+    monkeypatch.setattr(context, "REASON_NEEDED", context.REASON_NEEDED + " Or use ask_user, or /plan it.")
     problems = leaks("claude", context_texts(mcp, mworld, monkeypatch), set(toolset.MCP_NAMES))
     assert any("ask_user" in p for p in problems) and any("slash command" in p for p in problems), problems

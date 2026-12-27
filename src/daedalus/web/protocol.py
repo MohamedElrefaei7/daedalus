@@ -95,6 +95,7 @@ class Agents(Message):
     count_said: str = ""  # commit 22.0: the same count, as a screen reader says it
     setup: str = ""  # commit 22e: what the button to the project's checkup says, or empty with nothing to look at
     kept: dict = field(default_factory=dict)  # commit 23.0: the lessons and practices he kept, to take back (waiting.kept)
+    planning: str = ""  # commit 23f: what the link to the conversation says while something is planned, or empty
 
 
 @dataclass(frozen=True)
@@ -155,14 +156,6 @@ class Notice(Message):
 
 
 @dataclass(frozen=True)
-class ContextChanged(Message):
-    """The project's active set or its saved sets changed (here, in the REPL, or anywhere): refetch /api/seen."""
-
-    TYPE: ClassVar[str] = "context_changed"
-    project: str
-
-
-@dataclass(frozen=True)
 class PlansChanged(Message):
     """A plan was submitted, revised, approved, rejected or run: refetch the plans. ``pending`` is the pending
     plans' ids, so the page can badge the ones it hasn't seen."""
@@ -181,7 +174,6 @@ class ActionDone(Message):
     name: str
     ok: bool
     html: str
-    line: str = ""  # the same in one plain line, where the page shows the rest itself (Claude's set, commit 21b)
 
 
 @dataclass(frozen=True)
@@ -232,19 +224,6 @@ class CardDone(Message):
     id: str
     status: str
     html: str
-
-
-@dataclass(frozen=True)
-class PickerDone(Message):
-    """A picker request finished: what DeepSeek said (plain text), the pick it made if any, or why it failed. The
-    page refetches /api/seen."""
-
-    TYPE: ClassVar[str] = "picker_done"
-    id: str
-    ok: bool
-    text: str
-    pick: str | None
-    left_out: str = ""  # commit 21b: what was asked for that Claude can't read, in the server's words
 
 
 # Client → server ------------------------------------------------------------------------------------
@@ -314,23 +293,14 @@ class CardResponse(Message):
     reason: str = ""  # commit 16e: Cancel on a drafted change's card rejects it, with this reason (optional)
 
 
-@dataclass(frozen=True)
-class PickerAsk(Message):
-    """The bar on the graph: "What should Claude see?" (commit 16b)."""
-
-    TYPE: ClassVar[str] = "picker_ask"
-    id: str
-    text: str
-
-
 SERVER: dict[str, type[Message]] = {c.TYPE: c for c in (Hello, Token, MessageDone, Meter,
                                                          ConfirmRequest, ConfirmDone, Status, Error, Notice,
-                                                         ContextChanged, PlansChanged, ActionDone,
+                                                         PlansChanged, ActionDone,
                                                          RunsChanged, Card, CardDone,
-                                                         PickerDone, DraftsWaiting, Activity,
+                                                         DraftsWaiting, Activity,
                                                          Agents)}
 CLIENT: dict[str, type[Message]] = {c.TYPE: c for c in (Auth, Say, Command, ConfirmResponse, Cancel, Action,
-                                                         CardResponse, PickerAsk, ShowDrafts)}
+                                                         CardResponse, ShowDrafts)}
 
 
 def _ok(value: Any, hint: Any) -> bool:
