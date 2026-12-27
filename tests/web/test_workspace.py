@@ -161,28 +161,6 @@ def test_a_new_agent_shows_without_a_restart_and_a_wrong_one_says_why(gworld, fa
         assert c.get("/api/transcript?agent=docs", headers=BEARER).status_code == 200
 
 
-def test_add_an_agent_makes_its_note_and_opens_it(gworld, fake) -> None:
-    srv = make_server(gworld, fake)
-    opened: list = []
-    srv.app.bridge = type("B", (), {"opener": staticmethod(opened.append)})()
-    with client(srv) as c, tab(c) as (ws, _):
-        for bad in ("", "  ", "x" * 41, "a\nb", 3):
-            ws.send_json({"v": 1, "type": "action", "id": "a0", "name": "agent_new", "args": {"name": bad}})
-            assert until(ws, "action_done")["ok"] is False
-        ws.send_json({"v": 1, "type": "action", "id": "a1", "name": "agent_new", "args": {"name": "Docs Writer"}})
-        done = until(ws, "action_done")
-    assert done["ok"] and "agents/docs-writer.md" in done["html"]
-    assert (gworld.alpha / "agents/docs-writer.md").is_file()
-    assert len(opened) == 1 and "agents%2Fdocs-writer.md" in opened[0][1]
-
-
-def test_deepseek_cant_add_an_agent() -> None:
-    from daedalus.app import acts
-
-    assert acts.MOHAMEDS == ("/agent", "/owns", "/correct", "/claude", "/undo", "/checked", "/takeback")
-    assert not [a.name for a in acts.ACTS.values() if "/agent" in a.commands or a.name.startswith("agent")]
-
-
 def test_claude_leaves_after_ten_minutes(gworld) -> None:
     import sqlite3
 

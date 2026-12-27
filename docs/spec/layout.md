@@ -46,6 +46,7 @@ daedalus/
 │   │   ├── waiting.py        # commit 19b: the list that waits for Mohamed and "Answered without you", from the records; read-only
 │   │   ├── errors.py         # commit 21a: whose lint errors are whose, each in exactly one place; read-only
 │   │   ├── workspace.py      # commit 17b: the workspace's graph, agent cards and windows; read-only
+│   │   ├── newagent.py       # commit 23c: what "Add an agent" offers, and what would surprise Mohamed; read-only
 │   │   ├── planpage.py       # commit 20a: the Plans page, every plan and one plan, from the records, with what he can do about it (20b); read-only
 │   │   ├── panels.py         # what more than one part of the page shows (commit 14b): Claude's set, its reads, a plan, the worktrees, a note; read-only
 │   │   └── picker.py         # commit 16b: the bar that picks what Claude sees: read tools and propose_context, for the picker profile
@@ -54,7 +55,7 @@ daedalus/
 │   │   ├── protocol.py       # the WebSocket events (v1) as dataclasses, and their validator
 │   │   ├── cards.py          # commit 16a: the Actor that runs act, and the Desk of action cards only Mohamed's click completes
 │   │   ├── render.py         # server-side HTML: markdown-it-py with HTML off, links http/https/mailto only
-│   │   └── static/           # no build. The page: index.html, colors.css, workspace.css, workspace.js; the graph: graph.js, seats.js (every position on it), names.js, turn.js, wires.js, routes.js (how lines go round agents), slots.js, targets.js, choose.js; the top bar: rings.js, phrases.js; the windows: windows.js, feed.js, decisions.js, items.js, questions.js, runs.js, cards.js, split.js, agentcard.js (the cards, and an agent's lint errors), panel.js (the cards' rows and height), ask.js, uploads.js; plans.js, checkup.js, route.js, drawer.js, dom.js, careful.js (no accept in a button's first second); boot.js, session.js, token.js; michroma.woff2
+│   │   └── static/           # no build. The page: index.html, colors.css, workspace.css, workspace.js; the graph: graph.js, seats.js (every position on it), names.js, turn.js, wires.js, routes.js (how lines go round agents), slots.js, targets.js, choose.js; the top bar: rings.js, phrases.js; the windows: windows.js, feed.js, decisions.js, items.js, questions.js, runs.js, cards.js, split.js, agentcard.js (the cards, and an agent's lint errors), panel.js (the cards' rows and height), newagent.js (the form that adds an agent), ask.js, uploads.js; plans.js, checkup.js, route.js, drawer.js, dom.js, careful.js (no accept in a button's first second); boot.js, session.js, token.js; michroma.woff2
 │   ├── terminal/             # `daedalus`: the REPL (commit 5), now one front end over app/ (commit 14a)
 │   │   ├── repl.py           # Repl: the front-end interface with rich and prompt_toolkit; main() is the script
 │   │   ├── agent.py          # tool specs, the 12-round tool loop, reasoning_content kept in history

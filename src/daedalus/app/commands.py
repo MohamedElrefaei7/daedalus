@@ -37,7 +37,7 @@ from daedalus.terminal import loop as goal_loop
 from daedalus.terminal.deepseek import DeepSeekError
 from daedalus.toolset import refusal
 
-from . import describe, frontend, panels
+from . import describe, frontend, newagent, panels
 from .state import App, LoopView
 
 HELP = """\
@@ -68,7 +68,8 @@ HELP = """\
 /goal list             goal runs and their state
 /update <plan>         an agent settles a finished plan's conflicts with main, in a copy (at most $0.05); you still merge it
 /fix <agent>           the agent fixes the lint errors in the files it owns and the notes it wrote (at most $0.05)
-/agent new <name>      add an agent: its note in agents/, from the template, opened in Obsidian for you to fill in
+/agent new "<name>" "<what it's good at>" --owns <folders>… [--run <commands>…]
+                       add an agent: its note in agents/, from the template, with exactly that
 /checkup               what a plan will need from this project, whether it's there, and what to do about what isn't
 /setup lock|commands   make or update uv.lock, or make daedalus.toml, and commit it
 /owns <agent> <files>… which files an agent may write, as patterns (src/**); only that line of its note changes
@@ -525,18 +526,19 @@ def update(app: App, a: Args) -> None:
 
 @command("/agent")
 def agent(app: App, a: Args) -> None:
-    """★ Mohamed's alone (commit 18b): no act runs it, so DeepSeek can't even put it on a card."""
-    sub, _, name = a.rest.partition(" ")
-    slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
-    if sub != "new" or not slug:
-        raise ValueError("usage: /agent new <name>")
-    rel = roles.create(app.session, slug)
-    app.say(f"Added {app.session.active}:{rel}. It takes work once you've filled in what it's for, which files it owns "
-            f"and how it works.", "green")
-    try:
-        obsidian.open_note(app.session, f"{app.session.active}:{rel}", app.bridge)
-    except (obsidian.ObsidianError, OSError) as e:  # the note is there either way
-        app.say(f"Couldn't open it in Obsidian: {e}", "yellow")
+    """★ Mohamed's alone (commit 18b): no act runs it, so DeepSeek can't even put it on a card. The page's form sends it (23c)."""
+    words = a.words
+    if len(words) < 3 or words[0] != "new" or "--owns" not in words[3:]:
+        raise ValueError("""usage: /agent new "<name>" "<what it's good at>" --owns <folders>… [--run <commands>…]""")
+    rest = words[3:]
+    at = rest.index("--run") if "--run" in rest else len(rest)
+    asked, wrong, surprises = newagent.check(app.session, words[1], words[2], rest[rest.index("--owns") + 1:at], rest[at + 1:])
+    if wrong:
+        raise ValueError(" ".join(wrong))
+    roles.create(app.session, asked.slug, asked.name, asked.good_at, asked.owns, asked.can_run)
+    app.say(describe.agent_added(asked.name, asked.owns, asked.can_run), "green")
+    for s in surprises:
+        app.say(s, "yellow")
 
 
 @command("/checkup")

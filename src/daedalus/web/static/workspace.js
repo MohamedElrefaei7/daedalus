@@ -19,6 +19,7 @@ import { createUploads, postFile } from "./uploads.js";
 import { createDecisions, createPlaces } from "./decisions.js";
 import { createPlans } from "./plans.js";
 import { planPath, route } from "./route.js";
+import { createNewAgent } from "./newagent.js";
 import { createPanel } from "./panel.js";
 import { initSplit } from "./split.js";
 import { createCheckup } from "./checkup.js";
@@ -46,7 +47,6 @@ let project = null;
 let agents = [];
 let streaming = null; // the reply being written, until the transcript has it
 const questions = createQuestions(document, (m) => send(m)); // what agents wait on, each by its id
-let adding = null; // the agent being added: {id, said}
 const cards = new Map(); // unanswered action cards, by id
 const asked = new Map(); // an action's id -> the item it was for, so what the server says about it goes on that card
 let acts = 0;
@@ -171,8 +171,8 @@ function onActivity(m) {
 
 new ResizeObserver(() => requestAnimationFrame(() => { graph.redraw(); paint(); })).observe($("stage"));
 // What lies over the graph: no name shows half beneath it.
-const lids = [$("see"), $("pick"), $("behind"), document.querySelector(".key")];
-const fixed = [$("see"), document.querySelector(".key")]; // always there, so no agent sits beneath them
+const lids = [$("add-agent"), $("see"), $("pick"), $("behind"), document.querySelector(".key")];
+const fixed = [$("add-agent"), $("see"), document.querySelector(".key")]; // always there, so no agent sits beneath them
 let always = [];
 const covering = new ResizeObserver(() => {
   const at = $("graph").getBoundingClientRect();
@@ -214,31 +214,6 @@ function renderProjects(projects) {
     });
     return b;
   });
-  const add = el("button", "", "Add an agent");
-  add.type = "button";
-  add.append(el("small", "", "Makes its note and opens it in Obsidian"));
-  const form = el("form", "add");
-  const name = el("input");
-  const make = el("button", "btn", "Add");
-  const said = el("small");
-  form.hidden = true;
-  name.placeholder = "What it's called";
-  name.setAttribute("aria-label", "What the new agent is called");
-  name.maxLength = 40;
-  form.append(name, make, said);
-  add.addEventListener("click", (e) => {
-    e.stopPropagation();
-    form.hidden = false;
-    name.focus();
-  });
-  form.addEventListener("click", (e) => e.stopPropagation());
-  form.addEventListener("submit", (e) => { // ★ only a real submit: the command writes a note
-    e.preventDefault();
-    if (!e.isTrusted || !name.value.trim() || !can().actions) return;
-    adding = { id: `a${Date.now()}`, said };
-    send({ type: "action", id: adding.id, name: "agent_new", args: { name: name.value.trim() } });
-    name.value = "";
-  });
   const check = el("button", "", "Check this project");
   check.type = "button";
   check.append(el("small", "", "What a plan will need, and whether it's there"));
@@ -246,7 +221,7 @@ function renderProjects(projects) {
     closeMenu();
     openCheckup();
   });
-  $("project-menu").replaceChildren(...items, check, add, form);
+  $("project-menu").replaceChildren(...items, check);
 }
 
 $("project").addEventListener("click", (e) => {
@@ -310,6 +285,10 @@ function showAgents(m) {
   graph.setAgents(agents);
 }
 document.addEventListener("visibilitychange", () => { if (!document.hidden && project) document.title = `daedalus · ${project}`; });
+
+const newAgent = createNewAgent({ doc: document, dialog: $("new"), api, act, live: () => can().live });
+$("new").append(newAgent.form);
+$("add-agent").addEventListener("click", () => newAgent.open());
 
 // The checkup (commit 22e): from the project's menu, and beside Approve and Run on a plan's page.
 const roleNote = (path) => showNote(`${project}:${path}`);
@@ -490,6 +469,7 @@ function setEnabled() {
   $("input").disabled = !c.input;
   $("send").disabled = !c.send;
   uploads.setEnabled(c.actions);
+  $("add-agent").disabled = !c.live;
   $("stop").hidden = !c.stop || log.agent() !== ORCHESTRATOR; // the others are view only
   for (const b of $("project-menu").querySelectorAll("button")) b.disabled = b.dataset.active === "true" || !c.actions;
   for (const v of cards.values()) {
@@ -669,14 +649,13 @@ const handlers = {
   confirm_request: onConfirm,
   confirm_done: (m) => closeQuestion(m.id),
   error: (m) => {
-    if (adding) adding.said.textContent = m.message;
-    adding = null;
     lint.free(); // nothing it asked for was started
     aside(m.message);
   },
   action_done: (m) => {
-    if (adding && adding.id === m.id) adding.said.textContent = textOf(m.html);
-    else if (chooser.done(m, textOf(m.html)) || checkup.done(m, textOf(m.html)) || planCheckup.done(m, textOf(m.html))) return;
+    if (newAgent.done(m, textOf(m.html))) {
+      if (m.ok) loadGraph(); // what it's for, so it sits near that
+    } else if (chooser.done(m, textOf(m.html)) || checkup.done(m, textOf(m.html)) || planCheckup.done(m, textOf(m.html))) return;
     else if (fixing.has(m.id)) {
       lint.say(fixing.get(m.id), m.ok ? "" : textOf(m.html));
       fixing.delete(m.id);
@@ -696,7 +675,6 @@ const handlers = {
       if (!places.done(item, m.ok, textOf(m.html)) && !m.ok) aside(textOf(m.html));
     } else if (plans.done(m.name, m.ok, textOf(m.html))) plansMoved();
     else if (!m.ok) aside(textOf(m.html));
-    adding = null;
   },
   notice: (m) => {
     const text = textOf(m.html);

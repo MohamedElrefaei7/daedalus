@@ -70,6 +70,15 @@ Part of the build contract ([CLAUDE.md](../../CLAUDE.md)). A section named here 
 - ★ **A card keeps its element** through every update, also when another agent joins or leaves, so hover and focus stay where they are.
 - ★ **Pointing at a card, or focusing it, does what pointing at the agent does**: its nametag shows on the graph and the others go quiet.
 
+## Adding an agent (commit 23c)
+
+- **"Add an agent"** is on the graph, top left. The form (`static/newagent.js`) asks four things: its name, what it's good at, which folders it may change, and which commands it may run. The folders are the project's own, each with who can change it already, and he can type one that isn't there yet. The commands are the ones `daedalus.toml` allows, with the project's test and lint commands ticked.
+- ★ **What would surprise him is said before he adds it** (`app/newagent.py`, `check`): another agent can already change that folder, a folder has no files yet, it can't run anything, or there will be more agents than `max_agents` lets work at once. Two agents overlap when a file that's there now, or one that either could make, would be both agents' to write.
+- ★ **The server looks again when he presses Add it**, and refuses if there's something he hasn't been shown. The page sends what it showed.
+- ★ **An agent with no folder is never made**, nor one whose note would be invalid: the form, the command and `roles.create` each refuse it.
+- **The note is exactly what he entered**, on the vault's own template, committed alone. How the agent works is the template's text until he changes it in Obsidian. The agent is on the graph, idle, straight away, and can be added while a plan runs: that plan's tasks stay with the agents it names.
+- ★ **Only his page sends it** (`agent_new`), with the token, from the tab that has the session. No act, tool or proposal can. The form's own requests only look.
+
 ## The Plans page (commit 20a)
 
 `/plans` is every plan in the active project, and `/plans/<slug>-v<N>` is one of them. It's the workspace's own page (`/`, `/plans` and a plan's address all serve `index.html`), so the top bar, the session and the agents' windows stay. `app/planpage.py` says what's shown, read-only; `static/plans.js` shows it.

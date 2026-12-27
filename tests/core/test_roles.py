@@ -132,17 +132,20 @@ def test_a_draft_that_says_its_an_agent_is_refused_and_never_promoted(gworld) ->
         accept.promote(gworld.session, "inbox/docs.md")
 
 
-def test_adding_an_agent_makes_one_committed_note_to_fill_in(gworld) -> None:
+def test_adding_an_agent_makes_one_committed_note_with_what_he_entered(gworld) -> None:
     git(gworld.alpha_repo, "commit", "-q", "--allow-empty", "-m", "x")
     before = head(gworld.alpha_repo)
-    assert roles.create(gworld.session, "docs-writer") == "agents/docs-writer.md"
+    entered = ("Docs writer", 'Guides: "how" and why', ["docs/**", "README.md"], ["pytest"])
+    assert roles.create(gworld.session, "docs-writer", *entered) == "agents/docs-writer.md"
     assert git(gworld.alpha_repo, "diff", "--name-only", before, "HEAD").split() == ["vault/agents/docs-writer.md"]
     (r,) = [r for r in roles.load(gworld.session) if r.slug == "docs-writer"]
-    assert r.name == "Docs writer" and not r.active, "it takes no work until it's filled in"
+    assert (r.name, r.specialty, list(r.owns), [*r.can_run, *r.missing]) == entered and r.active and r.how
     assert "{{" not in (gworld.alpha / "agents/docs-writer.md").read_text()
     for bad in ("docs-writer", "claude", "Bad Name", "../x"):
         with pytest.raises((ProposalError, PolicyError)):
-            roles.create(gworld.session, bad)
+            roles.create(gworld.session, bad, *entered)
+    with pytest.raises(roles.RoleError):
+        roles.create(gworld.session, "other", "Other", "x", ["../y"])
 
 
 # What an agent may write and run -----------------------------------------------------------------------------

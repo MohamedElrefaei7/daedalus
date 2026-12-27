@@ -96,6 +96,16 @@ def _matches_nothing(pattern: str) -> str:
     return ""
 
 
+def owns_problems(owns: Iterable[str]) -> list[str]:
+    out = []
+    for p in owns:
+        if p.startswith(("/", "~", "!")) or "\\" in p or ".." in p.split("/") or posixpath.normpath(p) == ".":
+            out.append(f"owns has {p!r}, which must be a path or pattern inside the project, e.g. src/**")
+        elif why := _matches_nothing(p):
+            out.append(f"owns has {p!r}, which can't match any file the project could hold: {why}")
+    return out
+
+
 def role_problems(slug: str, fm: dict[str, Any], body: str, allow: Iterable[str] | None) -> list[str]:
     """What only a role can get wrong; ``notes.validate`` covers the rest. ``allow``: daedalus.toml's programs, or None
     if the project has no daedalus.toml, and so can't run anything yet."""
@@ -116,11 +126,7 @@ def role_problems(slug: str, fm: dict[str, Any], body: str, allow: Iterable[str]
             out.append("the orchestrator can't be paused: it's the agent you talk to")
     elif not owns and isinstance(fm.get("owns"), list):
         out.append("owns is empty: list the files it may write, e.g. src/**")
-    for p in owns:
-        if p.startswith(("/", "~", "!")) or "\\" in p or ".." in p.split("/") or posixpath.normpath(p) == ".":
-            out.append(f"owns has {p!r}, which must be a path or pattern inside the project, e.g. src/**")
-        elif why := _matches_nothing(p):
-            out.append(f"owns has {p!r}, which can't match any file the project could hold: {why}")
+    out += owns_problems(owns)
     if allow is not None and (extra := [c for c in can_run if c not in set(allow)]):
         out.append(f"can_run has {', '.join(extra)}, which daedalus.toml doesn't allow")
     how = section(body, HOW)
@@ -218,8 +224,11 @@ def summary(session: Session) -> list[dict[str, Any]]:
              "can_run": list(r.can_run)} for r in workers(session).values()]
 
 
-def create(session: Session, slug: str) -> str:
-    """★ Mohamed's action: ``agents/<slug>.md`` from the vault's template, committed, for him to fill in. Its vault path."""
+def create(session: Session, slug: str, name: str, specialty: str, owns: Iterable[str], can_run: Iterable[str] = ()) -> str:
+    """★ Mohamed's action: ``agents/<slug>.md`` from the vault's template, with exactly what he entered (commit 23c), committed. Its
+    vault path. How it works is the template's until he changes it in Obsidian. ★ One that couldn't work isn't written: an agent
+    with no files to write is refused."""
+    import json
     from datetime import date
 
     from .apply import Change, apply_changes, repo_for
@@ -230,11 +239,19 @@ def create(session: Session, slug: str) -> str:
         raise RoleError(f"{slug!r} can't be an agent's file name: lower-case letters, digits and dashes, starting with a "
                         f"letter, and not one of {', '.join(RESERVED)}")
     rel = f"{FOLDER}/{slug}.md"
-    own = session.active_vault / "templates" / "agent.md"
-    template = own if own.is_file() else TEMPLATES / "project-vault" / "templates" / "agent.md"
-    name = slug.replace("-", " ").capitalize()
-    text = (template.read_text("utf-8").replace("{{date}}", date.today().isoformat()).replace("{{title}}", name)
-            .replace('name: ""', f"name: {name}", 1))
+    own, ours = session.active_vault / "templates" / "agent.md", TEMPLATES / "project-vault" / "templates" / "agent.md"
+    text = (own if own.is_file() else ours).read_text("utf-8")
+    if not section(text, HOW):  # a vault from before 23c: its template leaves this for him to write
+        text = text.replace(f"## {HOW}\n", f"## {HOW}\n\n{section(ours.read_text('utf-8'), HOW)}\n", 1)
+    raw = notes.split_frontmatter(text)[0] or ""
+    filled = raw
+    for key, value in (("name", " ".join(name.split())), ("specialty", " ".join(specialty.split())), ("owns", list(owns)), ("can_run", list(can_run))):
+        filled, n = re.subn(rf"(?m)^{key}:.*$", lambda _m: f"{key}: {json.dumps(value, ensure_ascii=False)}", filled, count=1)  # noqa: B023
+        if n != 1:
+            raise RoleError(f"the vault's templates/agent.md has no {key}: line to fill in")
+    text = text.replace(raw, filled, 1).replace("{{date}}", date.today().isoformat()).replace("{{title}}", " ".join(name.split()))
+    if bad := _parse(slug, text, allowed_programs(session.active_repo)).problems:
+        raise RoleError("; ".join(bad))
     with write_lock():
         target = authorize(session.active_vault / rel, Op.CREATE_ROLE, session)
         os.makedirs(target.path.parent, exist_ok=True)
@@ -284,4 +301,4 @@ def set_owns(session: Session, slug: str, owns: Iterable[str]) -> Role:
 
 
 __all__ = ["DEFAULT", "FOLDER", "ORCHESTRATOR", "Role", "RoleError", "create", "get", "is_test_file", "load",
-           "load_from", "missing", "set_owns", "summary", "why_not", "workers"]
+           "load_from", "missing", "owns_problems", "set_owns", "summary", "why_not", "workers"]

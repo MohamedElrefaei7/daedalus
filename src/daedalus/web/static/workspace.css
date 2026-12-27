@@ -35,9 +35,6 @@ nav { display: flex; gap: 4px; }
 .menu button, .menu a { display: block; width: 100%; padding: 8px 12px; border-radius: 8px; color: inherit; text-decoration: none; }
 .menu button:hover:enabled, .menu a:hover { background: var(--panel); }
 .menu a { border-top: 1px solid var(--line); border-radius: 0 0 8px 8px; margin-top: 6px; }
-.menu .add { padding: 4px 12px 8px; }
-.menu .add input { width: 100%; margin-bottom: 6px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: inherit; font: inherit; }
-.menu .add .btn { display: inline-block; width: auto; }
 .menu small { display: block; color: var(--dim); font-size: 13px; }
 .meter { display: flex; align-items: center; gap: 8px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 progress { appearance: none; width: 96px; height: 8px; border: 0; border-radius: 4px; overflow: hidden; background: var(--line); }
@@ -79,7 +76,7 @@ progress::-moz-progress-bar { background: var(--ring); }
 #work { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; }
 #stage { flex: 1; min-height: 340px; position: relative; background: var(--stage); }
 #graph { position: absolute; inset: 0; width: 100%; height: 100%; color: var(--ink); }
-#behind { position: absolute; left: 16px; top: 12px; padding: 4px 12px; border: 1px solid var(--warn); border-radius: 8px; color: var(--warn); background: var(--stage); font-size: 14px; }
+#behind { position: absolute; left: 16px; bottom: 10px; padding: 4px 12px; border: 1px solid var(--warn); border-radius: 8px; color: var(--warn); background: var(--stage); font-size: 14px; }
 .key { position: absolute; right: 16px; bottom: 10px; display: flex; gap: 16px; font-size: 13px; pointer-events: none; }
 .key span::before { content: ""; display: inline-block; width: 20px; border-top: 3px solid var(--c); vertical-align: middle; margin-inline-end: 6px; }
 
@@ -107,8 +104,10 @@ progress::-moz-progress-bar { background: var(--ring); }
 .mem .nl { opacity: 1; }
 
 /* choosing what Claude sees (commit 21b): agents and lines step back, files show their names */
-#see { position: absolute; top: 12px; right: 16px; min-height: 44px; padding: 8px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--raise); font-size: 14px; }
-#see:hover { border-color: var(--dim); }
+.over { position: absolute; top: 12px; min-height: 44px; padding: 8px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--raise); font-size: 14px; }
+.over:hover { border-color: var(--dim); }
+#add-agent { left: 16px; }
+#see { right: 16px; }
 #see[aria-pressed="true"] { border: 2px solid var(--ring); }
 .see .key { display: none; }
 .see .n, .see .all { cursor: pointer; outline: none; }
@@ -200,6 +199,20 @@ progress::-moz-progress-bar { background: var(--ring); }
 dialog { width: min(820px, calc(100vw - 32px)); height: min(680px, calc(100dvh - 48px)); padding: 0; border: 1px solid var(--line); border-radius: 14px; background: var(--bg); color: var(--ink); box-shadow: 0 30px 80px var(--shadow); }
 dialog::backdrop { background: var(--shade); }
 dialog[open] { display: flex; flex-direction: column; }
+/* adding an agent (commit 23c) */
+#new { width: min(560px, calc(100vw - 32px)); height: max-content; max-height: calc(100dvh - 32px); }
+.new-agent { overflow-y: auto; padding: 20px; }
+.new-agent h2 { margin: 0; font-size: 20px; }
+.new-agent > label, .new-agent legend { display: block; margin: 14px 0 6px; padding: 0; font-weight: 600; }
+.new-agent fieldset { margin: 16px 0 0; padding: 0; border: 0; }
+.new-agent legend { margin-top: 0; }
+.new-agent fieldset > label { display: block; margin: 8px 0 4px; font-size: 14px; color: var(--dim); }
+.new-agent .field { width: 100%; }
+.ticks { display: flex; flex-wrap: wrap; gap: 2px 18px; max-height: 190px; overflow-y: auto; }
+.tick { display: inline-flex; align-items: center; gap: 7px; min-height: 32px; overflow-wrap: anywhere; }
+.said { margin: 12px 0; padding: 0; list-style: none; font-size: 14px; line-height: 1.5; }
+.said li { margin-bottom: 6px; }
+
 .head { display: flex; align-items: center; gap: 12px; padding: 10px 12px 10px 16px; border-bottom: 1px solid var(--line); background: var(--panel); }
 .head div { flex: 1; }
 .head b { font: 15px Michroma, sans-serif; }

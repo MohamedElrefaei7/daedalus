@@ -60,7 +60,7 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Resp
 from python_multipart.multipart import MultipartParser, parse_options_header
 
 from daedalus import secrets
-from daedalus.app import acts, commands, describe, errors, frontend, panels, picker, planpage, refs, startup, waiting, workspace
+from daedalus.app import acts, commands, describe, errors, frontend, newagent, panels, picker, planpage, refs, startup, waiting, workspace
 from daedalus.app.orchestrator import Orchestrator
 from daedalus.app.state import App
 from daedalus.core import activity, context, items, messages, planruns, playbook, plans, queue, roles, worktree
@@ -1124,6 +1124,19 @@ def create_app(server: Server) -> Any:
     def api_checkup(request: Request) -> Response:
         return read(request, lambda: html_render.clean_data(checkup.view(checkup.known(server.app.session))))
 
+    @api.get("/api/newagent")  # commit 23c: what the form offers
+    def api_new_agent(request: Request) -> Response:
+        return read(request, lambda: html_render.clean_data(newagent.form(server.app.session)))
+
+    @api.get("/api/newagent_check")  # ★ it only looks: the note is written by the agent_new action
+    def api_new_agent_check(request: Request) -> Response:
+        def show() -> dict:
+            q = request.query_params
+            _asked, wrong, surprises = newagent.check(server.app.session, q.get("name", ""), q.get("good_at", ""), q.getlist("folders"),
+                                                      q.getlist("commands"))
+            return {"wrong": wrong, "surprises": surprises}
+        return read(request, lambda: html_render.clean_data(show()))
+
     @api.get("/api/seen")  # commit 21b: what Claude sees, for the graph
     def api_seen(request: Request) -> Response:
         return read(request, lambda: html_render.clean_data(workspace.seen(server.app.session)))
@@ -1324,7 +1337,7 @@ _SET = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 ACTIONS = ("context_add", "context_rm", "context_use", "context_save", "context_clear", "context_pick",
            "context_undo", "context_delete", "approve", "reject", "run", "resume", "wt_merge", "discard", "agent_new", "answer", "correct",
            "ask_claude", "undo", "promote", "checked", "fix", "check_lint", "answer_resume", "update", "checkup", "setup", "owns", "takeback")
-BESIDE = ("answer", "correct", "ask_claude", "undo", "promote", "takeback", "reject", "checked", "context_add", "context_rm", "context_use",
+BESIDE = ("agent_new", "answer", "correct", "ask_claude", "undo", "promote", "takeback", "reject", "checked", "context_add", "context_rm", "context_use",
           "context_save", "context_delete", "context_clear", "context_pick", "context_undo", "checkup")  # these run while a plan does: an agent may be waiting for one
 BESIDE_CARDS = ("answer_question",)
 LIVE_ACTIONS = ("run", "resume", "fix", "update")  # their output goes to the chat and the live view, as a typed /run's does
@@ -1507,13 +1520,14 @@ def action_line(server: Server, name: str, args: dict) -> tuple[str, tuple[str, 
         except uptodate.UpdateError as e:
             raise ActionRefused(f"{describe.sentence(e)} Nothing was started.") from None
         return f"/update {plan}", None
-    if name == "agent_new":  # commit 18b: Mohamed adds an agent; the command makes the note and opens it in Obsidian
-        _keys(args, {"name"})
-        called = args["name"]
-        if not isinstance(called, str) or not re.search(r"[A-Za-z0-9]", called) or len(called) > 40 \
-                or any(ord(c) < 32 for c in called):
-            raise ActionRefused("name: what the agent is called, at most 40 characters")
-        return f"/agent new {called}", None
+    if name == "agent_new":  # commit 23c: his form on the graph; the command writes the note
+        _keys(args, {"name", "good_at", "folders", "commands", "seen"})
+        asked, wrong, surprises = newagent.check(server.app.session, args["name"], args["good_at"], args["folders"], args["commands"])
+        if wrong:
+            raise ActionRefused(" ".join(wrong))
+        if new := newagent.unseen(surprises, args["seen"]):  # ★ he adds it knowing this, or not at all
+            raise ActionRefused(" ".join(new))
+        return "/agent new " + shlex.join([asked.name, asked.good_at, "--owns", *asked.owns, "--run", *asked.can_run]), None
     if name in ("ask_claude", "undo", "promote"):  # commit 19c: on an item, or on a note an agent wrote
         _keys(args, {"id"})
         if not isinstance(args["id"], str) or not _ID.match(args["id"]):

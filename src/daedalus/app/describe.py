@@ -13,11 +13,16 @@ from __future__ import annotations
 import json
 import re
 import shlex
-from typing import Any, Iterable
+from typing import Any, Iterable, Sequence
 
 from daedalus.core import goals
 
 MAX_LINE = 160  # a collapsed card's summary line
+
+
+def listed(names: Sequence[str]) -> str:
+    """a, b and c"""
+    return " and ".join([", ".join(names[:-1]), names[-1]] if len(names) > 1 else names)
 
 
 def plural(n: int, one: str, many: str | None = None) -> str:
@@ -1029,6 +1034,50 @@ def try_count(task: str, n: int, of: int | None) -> str:
 
 # An agent's dot (commit 23b): working is a call, a tool or a command running for it right now, and nothing else is.
 WORKING, IDLE = "Working", "Idle"
+
+
+# Adding an agent (commit 23c).
+NEW_AGENT = {"title": "Add an agent", "name": "Name", "good_at": "What is it good at?", "folders": "Which folders may it change?",
+             "other": "Another folder, also one that isn't there yet", "more": "Add folder", "commands": "Which commands may it run?",
+             "add": "Add it", "cancel": "Cancel"}
+NEW_AGENT_NAME = "Give it a name, at most 40 characters."
+NEW_AGENT_GOOD_AT = "Say what it's good at, in one line."
+NEW_AGENT_FOLDER = "Pick at least one folder: an agent with none can't change anything."
+NO_COMMANDS_HERE = "This project hasn't said which commands agents may run, so no agent can run any yet."
+CANT_RUN = "It can't run any command, so it can't try out what it writes."
+
+
+def _place(pattern: str) -> str:
+    return pattern.removesuffix("/**") if pattern.endswith("/**") else pattern
+
+
+def agent_name_taken(name: str, used: bool) -> str:
+    return f"There's already an agent called {name}." if used else f"Daedalus can't use the name {name}. Start it with a letter, and pick another word."
+
+
+def also_changes(names: Sequence[str]) -> str:
+    return f"{listed(names)} can change it" if names else ""
+
+
+def same_folder(names: Sequence[str], pattern: str) -> str:
+    """Another agent may write there too."""
+    return f"{listed(names)} can already change {_place(pattern)}. Two agents that change the same files can get in each other's way."
+
+
+def new_folder(pattern: str) -> str:
+    return f"{_place(pattern)} has no files yet. It's made when the agent writes its first one."
+
+
+def more_than_run(agents: int, at_once: int) -> str:
+    return f"That makes {agents} agents besides the orchestrator, and at most {at_once} work at the same time. The others wait their turn."
+
+
+def more_folders(n: int) -> str:
+    return f"and {plural(n, 'more folder')}: type the one you mean"
+
+
+def agent_added(name: str, owns: Sequence[str], can_run: Sequence[str]) -> str:
+    return f"{name} joined the project. It may change {listed([_place(p) for p in owns])}, and run {listed(can_run) if can_run else 'nothing'}."
 
 
 def lint_problem(errors: int, fixing: bool, nobodys: bool = False) -> str:

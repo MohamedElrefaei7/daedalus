@@ -34,7 +34,8 @@
   <div id="stage">
     <svg id="graph" role="group" aria-label="Live graph: agents and the files they are using"></svg>
     <div id="behind" role="status" hidden></div>
-    <button id="see" type="button" aria-pressed="false" hidden></button>
+    <button id="add-agent" type="button" class="over" disabled>Add an agent</button>
+    <button id="see" class="over" type="button" aria-pressed="false" hidden></button>
     <div id="pick" hidden></div>
     <div class="key"><span class="act-read">reading</span><span class="act-write">writing</span><span class="act-ask">asking</span></div>
   </div>
@@ -71,6 +72,7 @@
     </section>
   </div>
 </dialog>
+<dialog id="new" aria-labelledby="new-title"></dialog>
 <dialog id="checkup" aria-labelledby="checkup-title">
   <div class="head"><b id="checkup-title"></b><button id="checkup-close" type="button" aria-label="Close">×</button></div>
   <div id="checkup-body"></div>

@@ -1213,6 +1213,14 @@ Mohamed started it on scratch2 and asked Claude Code to run it. Claude Code pres
 - **Lint is on a card only as a problem.** The errors, Fix and Check now moved into the agent's window, since a card is one button now and can be 72 px high.
 - **Pointing at a card shows its agent on the graph.** A card that's there isn't touched when another agent joins: before, all of them were made again, and the keyboard's focus was lost.
 
+### 2026-12-27 — Commit 23c: adding an agent
+
+- **"Add an agent" is on the graph, top left, and asks four things.** Until now it asked for a name, committed an empty note and opened it in Obsidian, where four things had to be right before the agent did any work.
+- **Surprises come first:** an overlap with another agent, a folder with no files, no commands, or more agents than run at once. The server looks again on Add it, and refuses if something is new since he looked.
+- **`/agent new` takes all of it now**, and no longer opens Obsidian. A name alone is refused: it could only make an agent that can't work.
+- **The template has a first "How this agent works"**, since a role without one is invalid. A vault from before 23c gets the package's text for it.
+- **A finding on the way:** the test for a wrong token first passed with the token check taken out. It connected without the full address, so the Host check had turned it away. It now asserts the code it's closed with.
+
 ## Key decisions
 
 - ★ **The page decides places, since only it knows the stage's size** (commit 23a). The server says what each agent is for; the same input always gives the same places. (17b had the server decide.)
