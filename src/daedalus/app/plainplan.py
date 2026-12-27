@@ -150,7 +150,7 @@ def view(session: Session, pv: plans.PlanView, rows: Rows, run: PlanRun | None, 
 
 def note_ref(ref: str) -> str:
     """What the drawer can open: a note, never a code file."""
-    return "" if ref.startswith("file:") else ref
+    return "" if ref.startswith(("file:", "asked:")) else ref
 
 
 __all__ = ["adds", "groups", "levels", "note_ref", "summary", "title", "view"]

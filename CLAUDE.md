@@ -53,6 +53,7 @@ This file is what every session needs. The detail is in `docs/spec/`, by topic, 
 | [loop.md](docs/spec/loop.md) | You touch a try, a baseline, a guard, a check-in, or how a run is resumed. |
 | [agents.md](docs/spec/agents.md) | You touch roles, `ask` and `tell`, the orchestrator, the list that waits for Mohamed, or working notes. |
 | [plain.md](docs/spec/plain.md) | You touch any text Mohamed reads about a plan or a decision, who writes it, his picks, or asking for changes. |
+| [planning.md](docs/spec/planning.md) | You touch how Claude is started, what it can call while it plans, the briefing, the rounds, or why planning pauses. |
 | [plans.md](docs/spec/plans.md) | You touch a plan's schema, approval, `/run`, joining, merging, the full suite, or the checkup. |
 
 `CONTEXT.md` is the running log, the key decisions and Up Next. Every commit adds to it. A commit that changes how something works also changes that section in `docs/spec/`.
@@ -74,6 +75,7 @@ Each of these is the short form. The exact rule is in the file named beside it, 
 - `.git`, `.obsidian` and a worktree's `vault/` are off limits for every op.
 - Agents write code only in worktrees, and only the files they were given. An agent never changes the code in his checkout.
 - A write that isn't committed shouldn't exist: apply writes atomically, commits exactly its own paths, and puts everything back if it fails. Never `git add .` or `git commit -a` in his checkout.
+- Claude is started with its six planning tools and nothing else, on his own login, never a key ([planning.md](docs/spec/planning.md)).
 - Claude never reads a path on the secrets list. The API key is in the Keychain, never in a file.
 - Vault structure changes only in `templates/` ([vaults.md](docs/spec/vaults.md)).
 

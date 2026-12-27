@@ -91,6 +91,8 @@ HELP = """\
 /diff <id>             what a proposal would change (a plan: its decisions first, then its tasks)
 /approve <id> [--pick 1,2]  apply a proposal and commit it (a plan: shows its decisions and asks first;
                        --pick: which option of each of its choices)
+/plan <words>          what you want built: the orchestrator and Claude plan it, and the plan waits for you (in the browser)
+/planning              how that stands; /planning stop, /planning again <id>, /planning drop <id>
 /change <plan> <words> what should be different in a plan: it goes back to Claude, and its next version waits for you
 /run <plan>            run an approved plan's tasks on agent/plan-<slug>-v<N>; again to resume a stop
 /runs [plan]           how a plan run went: each task's status, iterations, cost, checks, and stop
@@ -126,6 +128,7 @@ class Args:
 
     name: str
     rest: str
+    raw: str = ""  # everything after the command's name and one space, to the letter: what Mohamed asks Claude for
 
     @property
     def words(self) -> list[str]:
@@ -161,13 +164,14 @@ def dispatch(app: App, line: str, registry: dict[str, Command] | None = None) ->
     """Run one slash command. Returns "quit" when the front end's session should end. Errors are shown, never
     raised: a refusal is an answer, not a crash."""
     name, _, rest = line.strip().partition(" ")
+    raw = line.lstrip().removeprefix(name)[1:]
     found = (REGISTRY if registry is None else registry).get(name)
     try:
         if found is None:
             app.say(f"unknown command {name}; /help lists them", "yellow")
             return None
         with activity.mohamed():  # his command, unless an agent's act is what runs it
-            return found.run(app, Args(name, rest.strip()))
+            return found.run(app, Args(name, rest.strip(), raw))
     except PolicyError as e:
         app.say(f"error: {refusal(e)}", "red")
     except worktree.MergeConflict as e:
@@ -950,7 +954,11 @@ def show_plan(app: App, rec) -> None:
     say = app.say  # wikilinks aren't rich markup
     app.say(f"{rec.id}  plan {pv.slug} v{pv.version}  ({rec.source}, {rec.status})  {rec.vault}:{rec.rel_path}",
             "bold")
-    say(f"spec: {pv.spec}")
+    if pv.spec:
+        say(f"spec: {pv.spec}")
+    for said in pv.asked:
+        say("asked:")
+        app.plain(said)
     if pv.supersedes:
         say(f"supersedes: {pv.supersedes}")
     decisions_table(app, pv)
@@ -1047,7 +1055,7 @@ def approve_plan(app: App, change_id: str, picks: list[int] | None = None) -> No
         app.say(describe.sent_back_to_claude(len(refs)), "green")
         for ref in refs:
             app.say_path("  ", ref)
-        app.planning_wanted()
+        app.planning_wanted(planning.waiting(app.session.active, f"{done.rel_path.rpartition('/')[2].removesuffix('.md')}")[0].id)
         return
     app.check_setup()
     try:
@@ -1078,12 +1086,48 @@ def approve_plan(app: App, change_id: str, picks: list[int] | None = None) -> No
 @command("/change")
 def change(app: App, a: Args) -> None:
     """★ Mohamed's alone (commit 23d): what he wants different in a plan, in his own words. It goes to Claude."""
-    ref, _, words = a.rest.partition(" ")
+    ref, _, words = a.raw.partition(" ")
     if not ref or not words.strip():
         raise ValueError("usage: /change <plan> <what should be different>")
-    planning.change(app.session, ref, words.strip())
+    made = planning.change(app.session, ref, words, typed=words not in describe.BUTTONS_WORDS)  # ★ to the letter
     app.say(describe.sent_back_to_claude(0), "green")
-    app.planning_wanted()
+    app.planning_wanted(made.id)
+
+
+@command("/plan")
+def plan_(app: App, a: Args) -> None:
+    """★ Mohamed's alone (commit 23e): what he wants built, in his own words, to the letter. Claude and the orchestrator plan it."""
+    if not a.raw.strip():
+        raise ValueError("usage: /plan <what you want to build>")
+    if app.planner is None:
+        raise ValueError("Claude is started from the browser: daedalus ui")
+    app.planner.new(a.raw)
+    app.say(describe.PLANNING_STARTED, "green")
+
+
+@command("/planning")
+def planning_(app: App, a: Args) -> None:
+    """★ Mohamed's alone: how the planning stands, and going on with it, stopping it, or leaving it."""
+    what, pid = (*a.words, "", "")[:2]
+    if len(a.words) > 2 or what not in ("", "again", "stop", "drop") or (what in ("again", "drop")) != bool(pid):
+        raise ValueError("usage: /planning [stop | again <id> | drop <id>]")
+    if what == "drop":
+        if planning.get(pid).project != app.session.active:
+            raise ValueError("that request is another project's")
+        planning.drop(pid)
+        app.say(describe.PLANNING_DROPPED)
+    elif what:
+        if app.planner is None:
+            raise ValueError("Claude is started from the browser: daedalus ui")
+        app.planner.stop() if what == "stop" else app.planner.start(pid)
+        app.say(describe.PLANNING_STOPS if what == "stop" else describe.PLANNING_STARTED)
+    else:
+        for p in planning.waiting(app.session.active):
+            app.plain(f"{p.id}  {p.status}{f' ({p.paused_for})' if p.paused_for else ''}  {p.plan or 'a new plan'}: {describe.one_line(p.words, 120)}")
+            for s in planning.steps(p.id):
+                app.plain(f"    {s.who}: {s.line}")
+        if not planning.waiting(app.session.active):
+            app.plain("nothing is being planned")
 
 
 @command("/reject")

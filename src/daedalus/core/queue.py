@@ -44,7 +44,7 @@ from .errors import (  # re-exported: callers import these from daedalus.core.qu
 
 STATE_ROOT = Path("~/.local/state/daedalus").expanduser()
 MAX_CONTENT_BYTES = 256 * 1024
-SCHEMA_VERSION = 20
+SCHEMA_VERSION = 21
 
 KINDS = ("create", "edit")
 STATUSES = ("pending", "applying", "applied", "rejected", "stale", "failed", "superseded")
@@ -72,10 +72,11 @@ PICK_STATUSES = ("proposed", "over_cap", "applied", "undone")
 MESSAGE_KINDS = ("ask", "tell")
 MESSAGE_STATUSES = ("open", "passed", "waiting", "answered", "closed", "sent")
 BASIS_KINDS = ("plan", "decision", "practice", "fact")
-ITEM_KINDS = ("decision", "practice", "merge", "checkin", "lint", "cap", "failed")  # what waits for Mohamed (core.items)
+ITEM_KINDS = ("decision", "practice", "merge", "checkin", "lint", "cap", "failed", "planning", "planned")  # what waits for Mohamed (core.items)
 ITEM_STATUSES = ("open", "done", "gone")
 # v20 (commit 23d): what Mohamed asked Claude to plan, or to change in a plan (core.planning).
-PLANNING_STATUSES = ("waiting", "done", "dropped")
+# v21 (commit 23e): planning is Claude at work on it now, paused is where it stopped, with the reason beside it.
+PLANNING_STATUSES = ("waiting", "done", "dropped", "planning", "paused")
 
 
 def reference_values() -> dict[str, tuple[str, ...]]:
@@ -296,6 +297,50 @@ _PLAIN_TABLES = (
         updated_at TEXT NOT NULL
     )""",
     "CREATE INDEX plannings_by_project ON plannings (project, status)",
+)
+# v21 (commit 23e): a plan the orchestrator and Claude write together.
+_CONVERSATION_TABLES = (
+    "ALTER TABLE plannings ADD COLUMN claude TEXT",          # Claude's session id, to go on with
+    "ALTER TABLE plannings ADD COLUMN model TEXT",           # the model that wrote the plan, as its start-up message says
+    "ALTER TABLE plannings ADD COLUMN rounds INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE plannings ADD COLUMN pauses INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE plannings ADD COLUMN paused_for TEXT",      # why it stopped: a key of describe.PLANNING_PAUSED
+    "ALTER TABLE plannings ADD COLUMN paused_text TEXT",     # what was said about it, for "More detail"
+    "ALTER TABLE plannings ADD COLUMN until TEXT",           # when Claude says it can go on
+    "ALTER TABLE plannings ADD COLUMN held_by TEXT",         # the daedalus process Claude runs under
+    "ALTER TABLE plannings ADD COLUMN unsettled TEXT NOT NULL DEFAULT '[]'",  # what the two didn't agree on, for the top of the plan
+    "ALTER TABLE plannings ADD COLUMN unclear TEXT NOT NULL DEFAULT '[]'",    # what the orchestrator said was unclear
+    "ALTER TABLE plannings ADD COLUMN seconds REAL NOT NULL DEFAULT 0",       # how long Claude was at work on it
+    "ALTER TABLE plannings ADD COLUMN typed INTEGER NOT NULL DEFAULT 1",      # 0: some of the words are a button's, not his own
+    """CREATE TABLE planning_steps (
+        planning TEXT NOT NULL REFERENCES plannings (id),
+        n        INTEGER NOT NULL,
+        who      TEXT NOT NULL,  -- orchestrator or claude
+        kind     TEXT NOT NULL,
+        line     TEXT NOT NULL,  -- plain, for the panel
+        full     TEXT NOT NULL,  -- all of it, one press away
+        at       TEXT NOT NULL,
+        PRIMARY KEY (planning, n)
+    )""",
+    """CREATE TABLE planning_files (
+        planning TEXT NOT NULL REFERENCES plannings (id),
+        kind     TEXT NOT NULL REFERENCES context_kinds (name),
+        target   TEXT NOT NULL,  -- vault:path of a note, or a path in the project
+        reason   TEXT NOT NULL,
+        given    INTEGER NOT NULL,  -- 1: in the briefing; 0: Claude read it itself
+        sha256   TEXT NOT NULL,  -- of what Claude has
+        at       TEXT NOT NULL,
+        PRIMARY KEY (planning, kind, target)
+    )""",
+    """CREATE TABLE planning_questions (
+        id       TEXT PRIMARY KEY,
+        planning TEXT NOT NULL REFERENCES plannings (id),
+        text     TEXT NOT NULL,
+        choice   INTEGER NOT NULL,  -- 1: Claude asked what to choose; 0: a plain fact
+        answer   TEXT,              -- NULL: nothing settles it
+        basis    TEXT,
+        at       TEXT NOT NULL
+    )""",
 )
 # v19 (commit 23.0): what lint said of a plan's finished code.
 _LINT_TABLES = (
@@ -556,6 +601,9 @@ def _ensure_schema(con: sqlite3.Connection) -> None:
                 con.execute(ddl)
         if version < 20:  # columns and tables added, nothing rebuilt
             for ddl in _PLAIN_TABLES:
+                con.execute(ddl)
+        if version < 21:  # columns and tables added, nothing rebuilt
+            for ddl in _CONVERSATION_TABLES:
                 con.execute(ddl)
         for ddl in _INDEXES:
             con.execute(ddl)

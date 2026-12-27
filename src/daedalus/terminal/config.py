@@ -38,6 +38,8 @@ class Config:
     max_tokens: int = 8000  # sent on every request; thinking mode would default to 64K
     daily_cap: float = DAILY_CAP
     ui_idle_minutes: int = 30  # `daedalus ui` exits after this long with no connected tab (commit 14a)
+    plan_minutes: int = 10  # a planning conversation with Claude is stopped after this long (commit 23e)
+    plan_turns: int = 40  # or after this many of Claude's turns
     # Not keys: the file this came from, the project's checkout, and what to say about the file once, at the start.
     path: Path | None = field(default=None, compare=False)
     repo: Path | None = field(default=None, compare=False)
@@ -78,7 +80,7 @@ class Config:
         return self.path or DEFAULT_CONFIG, False
 
 
-KEYS = ("model", "reasoning_effort", "max_tokens", "daily_cap", "ui_idle_minutes")
+KEYS = ("model", "reasoning_effort", "max_tokens", "daily_cap", "ui_idle_minutes", "plan_minutes", "plan_turns")
 
 
 def load_config(path: str | os.PathLike[str] | None = None) -> Config:
@@ -122,6 +124,8 @@ def load_config(path: str | os.PathLike[str] | None = None) -> Config:
         raise ConfigError(f"{p}: max_tokens must be between 1 and 393216")
     if cfg.ui_idle_minutes < 1:
         raise ConfigError(f"{p}: ui_idle_minutes must be at least 1")
+    if cfg.plan_minutes < 1 or cfg.plan_turns < 1:
+        raise ConfigError(f"{p}: plan_minutes and plan_turns must be at least 1")
     if not 0 <= cfg.daily_cap < float("inf"):
         raise ConfigError(f"{p}: daily_cap must be an amount in dollars, 0 or more")
     return cfg

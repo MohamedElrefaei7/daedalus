@@ -539,11 +539,12 @@ function closeQuestion(id = null) {
 
 $("composer").addEventListener("submit", (e) => {
   e.preventDefault();
-  const text = $("input").value.trim();
+  const typed = $("input").value;
+  const text = typed.trim();
   if (!(text || composer.quote) || !can().send) return;
   $("input").value = "";
   grow($("input"));
-  if (text.startsWith("/") && !composer.ref) send({ type: "command", line: text });
+  if (text.startsWith("/") && !composer.ref) send({ type: "command", line: typed.trimStart() }); // its end as he typed it
   else send({ ...sayMessage(text, composer.ref, composer.quote), to: log.agent() });
   composer.setRef(null);
 });

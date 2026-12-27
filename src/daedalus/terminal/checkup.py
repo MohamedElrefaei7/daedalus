@@ -419,7 +419,7 @@ def toml_for(session: Session) -> str:
 def view(found: Found) -> dict[str, Any]:
     """The list for the page, in the server's words."""
     return {"heading": describe.setup("heading"), "again": describe.setup("again"), "owns_label": describe.setup("owns_label"),
-            "save": describe.setup("save"), "open": describe.setup("open"), "stuck": bool(found.blocking()), "rows": [
+            "save": describe.setup("save"), "open": describe.setup("open"), "claude": describe.setup("claude"), "stuck": bool(found.blocking()), "rows": [
                 {"key": i.key, "agent": i.agent, "state": i.state, "mark": describe.SETUP_MARKS[i.state], "text": i.text, "how": i.how, "do": i.do,
                  "do_label": describe.setup(f"do_{i.do}") if i.do else "", "note": f"{roles.FOLDER}/{i.agent}.md" if i.agent else "",
                  "owns": " ".join(i.better or i.owns) if i.agent and i.owns else "", "better": bool(i.better)} for i in found.items]}

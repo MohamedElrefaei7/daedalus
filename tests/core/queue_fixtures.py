@@ -429,6 +429,32 @@ V19_TABLES = (*V18_TABLES, """CREATE TABLE plan_lints (
         problem  TEXT,              -- why it couldn't be checked
         at       TEXT NOT NULL
     )""")
+# v20 (commit 23d), frozen: v19 plus the plain words, and what he asked Claude to plan.
+V20_TABLES = (*V19_TABLES, "INSERT INTO item_kinds VALUES ('failed')",
+    "CREATE TABLE planning_statuses (name TEXT PRIMARY KEY) WITHOUT ROWID",
+    "INSERT INTO planning_statuses VALUES ('waiting'), ('done'), ('dropped')",
+    "ALTER TABLE items ADD COLUMN headline TEXT",   # the question or the problem itself; summary is why he's asked
+    "ALTER TABLE items ADD COLUMN suggested TEXT",  # JSON: {option, why, basis, ref}, its basis checked
+    """CREATE TABLE plain_tries (
+        what      TEXT PRIMARY KEY,
+        n         INTEGER NOT NULL,  -- texts sent back because he couldn't have read them
+        fields    INTEGER NOT NULL,  -- what was wrong in them, altogether
+        templated INTEGER NOT NULL,  -- fields made from the records in the end
+        open      INTEGER NOT NULL,  -- 0 once a text was taken
+        at        TEXT NOT NULL
+    )""",
+    """CREATE TABLE plannings (
+        id         TEXT PRIMARY KEY,
+        project    TEXT NOT NULL,
+        plan       TEXT,          -- the plan to change, <slug>-v<N>; NULL for a new one
+        words      TEXT NOT NULL, -- his own
+        status     TEXT NOT NULL REFERENCES planning_statuses (name),
+        made       TEXT,          -- the plan that came of it
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    )""",
+    "CREATE INDEX plannings_by_project ON plannings (project, status)",
+)
 SAMPLE_MESSAGE_ROWS_V13 = (
     "INSERT INTO items VALUES ('i1', 'alpha', 'decision', NULL, 't1', NULL, 'Which one?', '[]', 1, 'open', NULL, NULL, NULL, 'x', 'x')",
     "INSERT INTO briefs VALUES ('r1', 'Going well.', 'x')",
@@ -440,7 +466,7 @@ DDL = {3: (V3_PROPOSALS, *CHANGESETS, INDEX), 4: (V4_PROPOSALS, *CHANGESETS, IND
        5: (V4_PROPOSALS, *CHANGESETS, INDEX, *V5_PLAN_RUNS), 6: (V4_PROPOSALS, *CHANGESETS, INDEX, *V6_PLAN_RUNS),
        7: (V4_PROPOSALS, *CHANGESETS, INDEX, *V7_PLAN_RUNS), 8: V8_TABLES, 9: V9_TABLES, 10: V10_TABLES,
        11: V11_TABLES, 12: V12_TABLES, 13: V13_TABLES, 14: V14_TABLES, 15: V15_TABLES,
-       16: V16_TABLES, 17: V17_TABLES, 18: V18_TABLES, 19: V19_TABLES}
+       16: V16_TABLES, 17: V17_TABLES, 18: V18_TABLES, 19: V19_TABLES, 20: V20_TABLES}
 SAMPLE_ROWS = {5: SAMPLE_PLAN_ROWS, 6: SAMPLE_PLAN_ROWS_V6, 7: SAMPLE_PLAN_ROWS_V7, 8: SAMPLE_PLAN_ROWS_V7,
                9: (*SAMPLE_PLAN_ROWS_V7, *SAMPLE_CONTEXT_ROWS_V9),
                10: (*SAMPLE_PLAN_ROWS_V7, *SAMPLE_CONTEXT_ROWS_V10),

@@ -36,6 +36,7 @@ from daedalus.core.lifecycle import obsidian_types_json
 from daedalus.core.registry import Registry, load_registry
 from daedalus.core.schema import SCHEMA
 from daedalus.core.session import Session
+from daedalus.terminal import claude
 
 # ★ No test process ever starts with the real state folder: a module-wide fixture runs before `state_root` does, and
 # the search benchmark's wrote its warm-up searches into Mohamed's own activity feed until commit 18.
@@ -240,6 +241,7 @@ def state_root(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPath
     else:
         clone_tree(golden("state", _new_state), root)
     monkeypatch.setattr(queue, "STATE_ROOT", root)
+    monkeypatch.setattr(claude, "PROGRAM", str(root / "no-claude-in-tests"))  # ★ commit 23e: no test may start the real one
     # SQLite sets up and tears down its shared files with the first and the last connection to a database, and the code opens
     # one for every look. As in the app, where the server, the REPL and Claude's server share it, somebody has it open.
     held = [sqlite3.connect(p, check_same_thread=False) for p in root.glob("*.sqlite")]

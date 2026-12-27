@@ -586,7 +586,9 @@ def task_text(slug: str, n: int, fm: dict, t: dict, body: str) -> str:
              "- Red test (fails before the change, passes after): ") + ", ".join(fails) if fails else ""
     note = f" ({t['red_test_note']})" if t.get("red_test_note") else ""
     lines = [f"# Task {t['id']} of plan {slug} v{n}: {t['summary']}", "",
-             f"Plan: [[plans/{slug}-v{n}]] (approved). Spec: {fm.get('spec')} (read it with read_note).", "",
+             f"Plan: [[plans/{slug}-v{n}]] (approved)." + (f" Spec: {fm['spec']} (read it with read_note)." if fm.get("spec") else ""), "",
+             *(x for said in plans.asked_of(fm) for x in ("What Mohamed asked for, in his own words (your task is only your part of it):", "",
+                                                          *(f"> {ln}" for ln in said.splitlines()), "")),
              f"- Your files, the only ones you may change: {', '.join(t.get('files') or [])}",
              *([tests + note] if tests else []),
              *(f"- A test that passes from the start, which the plan expects: {ref} ({why})" for ref, why in passes),

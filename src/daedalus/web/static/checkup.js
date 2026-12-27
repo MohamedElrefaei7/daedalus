@@ -12,7 +12,8 @@ export function createCheckup({ doc, act, openNote, changed }) {
   let live = false;
   let mine = null; // the action he's waiting for
   let controls = [];
-  box.append(rows, again, said);
+  const claude = el(doc, "p", "dim small"); // whose login and usage planning takes: said once, here
+  box.append(rows, again, claude, said);
 
   const allow = () => { for (const c of [again, ...controls]) c.disabled = !live || mine !== null; };
   function press(name, args) {
@@ -56,6 +57,7 @@ export function createCheckup({ doc, act, openNote, changed }) {
     show(d) {
       controls = [];
       again.textContent = d.again;
+      claude.textContent = d.claude || "";
       rows.replaceChildren(...d.rows.map((r) => row(r, d)));
       allow();
     },

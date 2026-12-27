@@ -67,6 +67,8 @@ While a plan runs, Mohamed can talk to the orchestrator, answer and correct (`st
 | cap (commit 22.0) | what's spent, what's paused, when it starts again, how to raise it | Resume, only once there's room; none raises the cap |
 | merge | tasks done, the final suite's own numbers, files changed, notes written, answers given without him | Merge, naming the plan: "Merge login" (`/wt merge`), or Bring up to date while it conflicts with `main`. A finished Fix has one too, with its own facts |
 | failed (commit 23d) | the plan's run: which task stopped, its tries, its last error | Have Claude change the plan, or his own words for Claude (`/change`) |
+| planning (commit 23e) | why planning paused, and his words | Try again, or Don't plan it |
+| planned (commit 23e) | the plan the two wrote | read it, on its page |
 | check-in | as the check-in's panel | exactly its choices, answered by its id |
 
 - ★ **No press lands on the wrong item** (commit 22b, `static/decisions.js`). A card that opens in place of the one he just answered takes no press for 1 second (`HOLD_MS`), and the page scrolls so none of its buttons is under the pointer.

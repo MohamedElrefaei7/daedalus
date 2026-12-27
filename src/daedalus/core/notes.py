@@ -110,7 +110,7 @@ def validate(frontmatter: dict[str, Any], note_type: str, folder: str | None = N
     errors += [
         f"missing key '{k}' required for type '{note_type}'"
         for k in SCHEMA["extra"].get(note_type, [])
-        if k not in frontmatter
+        if k not in frontmatter and not (k == "spec" and "asked" in frontmatter)  # a plan from his own words (commit 23e)
     ]
     if "type" in frontmatter and frontmatter["type"] != note_type:
         where = f"notes in {folder}/" if folder else "this note"

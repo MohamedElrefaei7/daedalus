@@ -74,8 +74,9 @@ def status_of(session: Session, v: Version, run: PlanRun | None, waits: set[str]
     check-in holds up. ★ "Ready to merge" is said only when it would merge into main as main is now (``closing.fits_main``)."""
     from daedalus.terminal import closing
 
-    if not (run is not None and (run.closed or run.status == "running")) and v.status != "superseded" and planning.waiting(session.active, ref_of(v.slug, v.version)):
-        return "changing", describe.CHANGING
+    if not (run is not None and (run.closed or run.status == "running")) and v.status != "superseded" \
+            and (asked := planning.waiting(session.active, ref_of(v.slug, v.version))):
+        return "changing", {planning.PLANNING: describe.CHANGING_NOW, planning.PAUSED: describe.CHANGING_PAUSED}.get(asked[0].status, describe.CHANGING)
     if v.status in ("pending", "applying"):
         return "pending", describe.PLAN_WHY["pending"]
     if v.status == "rejected":
@@ -413,6 +414,12 @@ def _run_action(session: Session, ref: str, run: PlanRun | None, waits: set[str]
             "blocked": describe.sentence(why) if why else "", "note": cost(ref) if cost is not None and not why else ""}
 
 
+def planning_actions(p: planning.Planning) -> list[dict[str, Any]]:
+    """What he can do about a request: stop it, or start it (again) and leave it."""
+    names = {planning.PLANNING: ("stop",), planning.PAUSED: ("again", "drop")}.get(p.status, ("start", "drop"))
+    return [{"label": describe.PLANNING_BUTTONS[n], "name": "planning_again" if n == "start" else f"planning_{n}", "args": {"id": p.id}} for n in names]
+
+
 def changeable(session: Session, v: Version, run: PlanRun | None, status: str) -> bool:
     return plans.versions(session, v.slug)[-1].version == v.version and v.status in ("pending", "applied", "accepted", "rejected", "failed") \
         and status not in ("progress", "merged") and not (run is not None and run.status == "running")
@@ -424,6 +431,8 @@ def _actions(session: Session, v: Version, ref: str, run: PlanRun | None, status
     from daedalus.terminal import checkup, closing, uptodate
 
     out: dict[str, Any] = {"words": describe.PLAN_ACTIONS, "note": ""}
+    if status == "changing":
+        out["planning"] = planning_actions(planning.waiting(session.active, ref)[0])
     if status == "pending" and v.status == "pending":
         out["approve"] = out["drop"] = {"id": v.id}
     if changeable(session, v, run, status):  # ★ his words, and Claude's next version waits for him like this one
@@ -465,6 +474,7 @@ def detail(session: Session, plan_ref: str, prompts: Any = (), live_run: str | N
     files, fm = changed_files(session, run), plans._fm_of(_text(session, v))
     wrote = [w for w in (freenotes.in_plan(run.id) if run is not None else []) if not w.undone_at]
     latest = plans.versions(session, slug)[-1].version
+    wrote_it = planning.of_plan(session.active, ref_of(slug, v.version))
     return {
         "project": session.active, "ref": ref_of(slug, v.version), "id": v.id, "title": plainplan.title(pv), "summary": pv.summary,
         "status": status, "label": label, "tone": tone, "why": why, "words": describe.PLAN_WORDS,
@@ -472,6 +482,9 @@ def detail(session: Session, plan_ref: str, prompts: Any = (), live_run: str | N
         "output": run.final_output or "" if status == "revise" and run is not None else "",
         "plain": plainplan.view(session, pv, _tasks(pv, run), run, status, why, names, _follows(session, pv, run, fm), _asking(session, run, prompts),
                                 choose=v.status == "pending"),
+        "unsettled": {**describe.UNSETTLED, "lines": wrote_it.not_settled} if wrote_it is not None and wrote_it.not_settled else None,
+        "by": describe.planned_by(wrote_it.model, wrote_it.rounds) if wrote_it is not None else "",
+        "asked_for": {"heading": describe.YOUR_WORDS, "words": list(pv.asked)} if pv.asked else None,
         "plain_words": describe.PLAIN_WORDS, "actions": _actions(session, v, ref_of(slug, v.version), run, status, waits, pv, live_run, cost),
         "newer": {"ref": ref_of(slug, latest), "text": describe.newer_version(latest)} if latest > v.version else None,
         "stands": _stands(session, pv, run, status),

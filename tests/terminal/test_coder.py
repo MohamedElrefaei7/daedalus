@@ -139,6 +139,15 @@ def test_coder_mode_end_to_end(gworld, fake, runs) -> None:
     assert not rec_path.exists() and git(gworld.alpha_repo, "status", "--porcelain") == ""
 
 
+def test_the_lint_tool_works_while_coding(gworld, fake, runs) -> None:
+    """Found in commit 23e: it named a module that was never imported, so it always failed."""
+    repl, buf = make_repl(gworld, fake)
+    fake.responses += [calls(("write_code", {"rel_path": "a.py", "content": "a = 1\n"})), calls(("lint", {})), reply_chunks("ok")]
+    repl.run(Script("/wt new hello", "/code hello", "make a", "/code off", "n"))
+    said = [m["content"] for m in fake.bodies()[2]["messages"] if m["role"] == "tool"]
+    assert "lint" in said[-1] and "Error" not in said[-1], said[-1]
+
+
 def test_declining_the_commit_leaves_the_changes_in_the_worktree(gworld, fake, runs) -> None:
     repl, buf = make_repl(gworld, fake)
     fake.responses += [calls(("write_code", {"rel_path": "wip.py", "content": "x = 1\n"})), reply_chunks("ok")]

@@ -8,7 +8,7 @@ from fakes import reply_chunks
 from test_panels import code_world
 from web_helpers import TOKEN, action, client, make_server, tab, until
 
-from daedalus.app import picker
+from daedalus.app import looking, picker
 from daedalus.core import context
 from daedalus.core.session import Session
 from daedalus.terminal import agent, ledger
@@ -135,11 +135,11 @@ def test_search_code_never_returns_a_secrets_file(gworld, fake) -> None:
 
     git_commit_all(gworld.alpha_repo)
     s = Session(gworld.registry, "alpha", ("beta",))
-    hits = picker.search_code(s, "TOKEN")["hits"]
+    hits = looking.search_code(s, "TOKEN")["hits"]
     assert hits == [], hits
-    assert picker.search_code(s, "TOP|DEBUG", regex=True)["hits"] == ["config/settings.py:1: DEBUG = False",
+    assert looking.search_code(s, "TOP|DEBUG", regex=True)["hits"] == ["config/settings.py:1: DEBUG = False",
                                                                        "src/top.py:1: TOP = 1"]
-    files = picker.list_files(s, "config/*")["files"]
+    files = looking.list_files(s, "config/*")["files"]
     assert files == ["config/settings.py"]
     p = picker.Picker(type("A", (), {"session": s})(), "x")
     refused = p.run("read_head", '{"path": "config/.env"}')

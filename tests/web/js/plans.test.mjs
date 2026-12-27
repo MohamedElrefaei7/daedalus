@@ -183,7 +183,7 @@ test("asking for changes sends his words, and turning a plan down needs his reas
   await w.plans.refresh();
   assert.equal(w.text("What should be different?"), f, "what he was typing was cleared");
   click(button(w.box, "Send to Claude"));
-  assert.deepEqual(w.did.pop(), ["change", { plan: "x-v1", text: "fewer parts" }]);
+  assert.deepEqual(w.did.pop(), ["change", { plan: "x-v1", text: " fewer parts " }], "★ his words go as he wrote them");
   w.plans.done("change", true, "It goes back to Claude.");
   assert.ok(button(w.box, "Ask for changes") && seen(w.box).includes("It goes back to Claude."));
   const drop = byClass(w.box, "drop").children[0];
@@ -195,6 +195,18 @@ test("asking for changes sends his words, and turning a plan down needs his reas
   w.text("Why not?").listeners.input();
   click(no);
   assert.deepEqual(w.did.pop(), ["reject", { plan: "p1", reason: "too big" }]);
+});
+
+test("what they couldn't settle is at the top as text, his words are kept line for line, and he can stop or go on with a request", async () => {
+  const w = await planPage({ planning: [{ label: "Try again", name: "planning_again", args: { id: "p1" } }, { label: "Don't plan it", name: "planning_drop", args: { id: "p1" } }] }, {});
+  w.answers["/api/plan_page"] = detail({ ...w.answers["/api/plan_page"], unsettled: { heading: "What isn't settled", who: "They couldn't settle this.", lines: [EVIL] },
+    asked_for: { heading: "What you asked for", words: [`Save a trip,\n  twice ${EVIL}`] }, by: "Claude wrote it." });
+  await w.plans.refresh();
+  const said = seen(w.box);
+  assert.ok(said.indexOf(EVIL) > 0 && said.indexOf("What isn't settled") < said.indexOf("What it adds, and who does it"), "it isn't at the top");
+  assert.equal(find(w.box, (e) => e.className === "code his").textContent, `Save a trip,\n  twice ${EVIL}`);
+  click(button(w.box, "Try again"));
+  assert.deepEqual(w.did.pop(), ["planning_again", { id: "p1" }]);
 });
 
 test("discarding work that isn't in main waits for the plan's name, and what he typed survives a change", async () => {

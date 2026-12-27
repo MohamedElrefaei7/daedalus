@@ -117,6 +117,27 @@ class FakeDeepSeek:
     event: Any = None
     events: list[str] = field(default_factory=list)
 
+    # Its part in a plan (commit 23e): ``planning(what it was told)`` gives the reply. By default nothing is unclear, nothing is
+    # settled, and the plan is fine.
+    planning: Any = None
+    planned: list[str] = field(default_factory=list)
+
+    def planning_turn(self, request: httpx2.Request) -> httpx2.Response | None:
+        if not request.url.path.endswith("/chat/completions"):
+            return None
+        body = json.loads(request.content)
+        if not str(body["messages"][0]["content"]).startswith("You are the orchestrator, and Claude is writing a plan"):
+            return None
+        said = str([m for m in body["messages"] if m["role"] == "user"][-1]["content"])
+        self.planned.append(said)
+        r = self.planning(said) if self.planning is not None else None
+        if isinstance(r, httpx2.Response):
+            return r
+        default = {"brief_claude": {"files": [], "notes": [], "unclear": []}, "answer_claude": {"settled": False, "text": ""}, "review_plan": {"problems": []}}
+        name = next(t["function"]["name"] for t in body["tools"] if t["function"]["name"] in default)
+        return httpx2.Response(200, headers={"content-type": "text/event-stream"},
+                               content=sse(r or reply_chunks(tool_calls=[{"name": name, "args": default[name]}])))
+
     def event_turn(self, request: httpx2.Request) -> httpx2.Response | None:
         if not request.url.path.endswith("/chat/completions"):
             return None
@@ -131,7 +152,7 @@ class FakeDeepSeek:
                                content=sse(r or reply_chunks("Nothing to do.")))
 
     def handler(self, request: httpx2.Request) -> httpx2.Response:
-        if (answered := self.event_turn(request)) is not None:
+        if (answered := self.event_turn(request) or self.planning_turn(request)) is not None:
             return answered
         self.requests.append(request)
         if request.url.path.endswith("/user/balance"):

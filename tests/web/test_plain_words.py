@@ -319,13 +319,13 @@ def test_a_failed_plan_leaves_his_list_only_while_claude_has_it(two) -> None:  #
     assert planning.waiting("alpha") == [] and p.status == "pending"
 
 
-def test_a_request_for_a_new_plan_is_never_mixed_with_a_change(two) -> None:  # noqa: F811
+def test_a_request_is_never_mixed_with_another(two) -> None:  # noqa: F811
     trips(two, approve=False)
     planning.change(plain(two), "saved-trips-v1", "Fewer parts.")
     planning.ask("alpha", "A map of every stop")
     planning.ask("alpha", "with their names")
     assert [(p.plan, p.words) for p in planning.waiting("alpha")] == \
-        [("saved-trips-v1", "Fewer parts."), (None, "A map of every stop\n\nwith their names")]
+        [("saved-trips-v1", "Fewer parts."), (None, "A map of every stop"), (None, "with their names")]
 
 
 # What "Ready to merge" may claim ----------------------------------------------------------------------------------------------------

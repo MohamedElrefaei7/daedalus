@@ -18,7 +18,7 @@ function form(doc, { label, hint, submit, only = null }) {
   input.placeholder = hint;
   const go = (e, run) => {
     const text = input.value.trim();
-    if (e.isTrusted && text) run(text);
+    if (e.isTrusted && text) run(text, input.value);
   };
   input.addEventListener("input", () => grow(input));
   input.addEventListener("keydown", (e) => { // Shift+Enter is a new line
@@ -53,7 +53,8 @@ export function createItems(doc, act, confirm = () => {}, openPlan = null, openI
     const send = (name) => (text) => go(item.id, () => act(name, { id: item.id, text }, item.id));
     const other = item.own; // his words go somewhere else than into an answer: to Claude, for a plan
     const own = item.field ? form(doc, { label: item.words.send, hint: item.field, only: other ? null : send("answer"),
-      submit: (text) => (other ? go(item.id, () => act(other.do, { ...other.args, text }, item.id)) : send(open.get(item.id).resume ? "answer_resume" : "answer")(text)) }) : null;
+      submit: (text, typed) => (other ? go(item.id, () => act(other.do, { ...other.args, text: typed }, item.id)) // to the letter
+        : send(open.get(item.id).resume ? "answer_resume" : "answer")(text)) }) : null;
     parts.more.append(el(doc, "summary", "", item.words.more), parts.records);
     const link = openPlan && item.plan ? button(doc, item.plan_text, "linkish", () => openPlan(item.plan)) : null;
     body.append(parts.says, parts.claude, parts.choices, ...(own ? [own.row] : []), parts.wait, parts.next, parts.told, parts.more, ...(link ? [link] : []));

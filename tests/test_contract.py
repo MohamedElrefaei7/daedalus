@@ -46,7 +46,7 @@ def test_every_link_leads_somewhere(path: Path) -> None:
 def test_every_topic_is_named_in_claude_md_and_every_section_once_in_the_table() -> None:
     topics = [p for p in sorted(SPEC.glob("*.md")) if p.name != "README.md"]
     named = {link.partition("#")[0] for link in links(CLAUDE)}
-    assert len(topics) == 15 and {f"docs/spec/{p.name}" for p in topics} <= named, "a topic nobody is told to read"
+    assert len(topics) == 16 and {f"docs/spec/{p.name}" for p in topics} <= named, "a topic nobody is told to read"
     sections = [(p.name, h) for p in topics for h in re.findall(r"(?m)^## (.+)$", text_of(p))]
     assert len({h for _, h in sections}) == len(sections), "a section is in two files"
     rows = [r for r in links(SPEC / "README.md") if "#" in r and not r.startswith("..")]

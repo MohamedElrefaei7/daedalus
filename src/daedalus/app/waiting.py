@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from daedalus.core import accept, freenotes, items, messages, notes, plain, planning, planruns, plans, queue, roles
+from daedalus.core.errors import ProposalError
 from daedalus.core.items import Item
 from daedalus.core.messages import Message
 from daedalus.core.session import Session
@@ -361,7 +362,35 @@ def _cap(session: Session, cfg: Any) -> dict[str, Any]:
             "more": _more("records", describe.cap_facts(spent, cap, [what for what, *_ in paused], cfg.cap_file())), "buttons": free}
 
 
-VIEWS = {items.DECISION: _decision, items.PRACTICE: _practice, items.MERGE: _merge, items.LINT: _lint, items.FAILED: _failed}
+def _limits(cfg: Any, session: Session) -> tuple[int, int]:
+    from daedalus.terminal.config import load_config
+
+    cfg = cfg or load_config().at(session.active_repo)
+    return cfg.plan_minutes, cfg.plan_turns
+
+
+def _planning(session: Session, i: Item, cfg: Any) -> dict[str, Any]:
+    """Planning is paused (commit 23e). ★ Only his press goes on with it."""
+    p = planning.get(i.ref.partition(":")[0])
+    heading, why = describe.planning_paused(p, _limits(cfg, session))
+    return {"label": describe.WENT_WRONG if p.paused_for != "stopped" else describe.YOUR_CALL, "heading": heading, "why": why,
+            "more": _more("asked_for", [p.words]) + _more("records", [p.paused_text or ""]),
+            "buttons": [_button(describe.PLANNING_BUTTONS["again"], "planning_again", id=p.id), _button(describe.PLANNING_BUTTONS["drop"], "planning_drop", id=p.id)]}
+
+
+def _planned(session: Session, i: Item, names: dict[str, str]) -> dict[str, Any]:
+    """A plan they wrote together waits for him."""
+    from . import planpage, plainplan
+
+    slug, v = plans.resolve(session, i.ref)
+    p = planning.of_plan(session.active, i.ref)
+    open_ = bool(p and p.not_settled)
+    title = plainplan.title(planpage._view(session, v))
+    return {"label": describe.YOUR_CALL, "heading": plain.made(describe.PLANNED_HEADING.format(title=title), "headline", "A plan is ready for you"),
+            "why": describe.PLANNED_OPEN if open_ else describe.PLANNED_WHY, "open_plan": i.ref}
+
+
+VIEWS = {items.PLANNED: _planned, items.DECISION: _decision, items.PRACTICE: _practice, items.MERGE: _merge, items.LINT: _lint, items.FAILED: _failed}
 
 
 def _checkin(session: Session, i: Item, names: dict[str, str], prompts: dict[str, Any]) -> dict[str, Any]:
@@ -390,8 +419,18 @@ def sync(session: Session) -> None:
     for r in planruns.runs(session.active):
         if unfinished(session, r):
             items.add(session.active, items.FAILED, r.id, r.id)
+    asked = planning.waiting(session.active)
+    stuck = {f"{p.id}:{p.pauses}" for p in asked if p.status == planning.PAUSED}
+    for ref in stuck:  # each pause is an item of its own: one that was settled never comes back
+        items.add(session.active, items.PLANNING, ref)
+    ready = {ref for ref in planning.made(session.active) if _pending(session, ref)}
+    for ref in ready:
+        items.add(session.active, items.PLANNED, ref)
     for i in items.waiting(session.active):
-        if i.kind == items.MERGE and (state := fixes.of_item(i.ref)) is not None:
+        if i.kind in (items.PLANNING, items.PLANNED):
+            if i.ref not in (stuck if i.kind == items.PLANNING else ready):
+                items.settle(i.id)
+        elif i.kind == items.MERGE and (state := fixes.of_item(i.ref)) is not None:
             if not fixes.mergeable(session, state):
                 items.settle(i.id)
         elif i.kind == items.MERGE:
@@ -406,6 +445,13 @@ def sync(session: Session) -> None:
             p = queue.get(i.ref)
             if p.status != "pending" and not (p.status == "applied" and (session.registry.shared / p.rel_path).exists()):
                 items.settle(i.id)
+
+
+def _pending(session: Session, ref: str) -> bool:
+    try:
+        return plans.resolve(session, ref)[1].status == "pending"
+    except (ProposalError, OSError, ValueError):
+        return False
 
 
 def unfinished(session: Session, run: planruns.PlanRun) -> bool:
@@ -439,8 +485,8 @@ EMPTY = {"why": "", "made": False, "options": [], "checks": [], "wait": "", "fie
 def view(session: Session, i: Item, names: dict[str, str], prompts: dict[str, Any], cfg: Any = None) -> dict[str, Any]:
     """★ What he reads first is plain, whoever wrote it: ``core.plain`` is asked again here. ``facts``: everything from the records, which
     is under "More detail" whole."""
-    v = {**EMPTY, **(_checkin(session, i, names, prompts) if i.kind == items.CHECKIN else _cap(session, cfg) if i.kind == items.CAP else VIEWS[i.kind](session, i, names))}
-    return {**v, "id": i.id, "kind": i.kind, "plan": _plan_ref(i.plan_run), "plan_text": describe.OPEN_PLAN, "words": describe.ITEM_WORDS,
+    v = {**EMPTY, **(_checkin(session, i, names, prompts) if i.kind == items.CHECKIN else _cap(session, cfg) if i.kind == items.CAP else _planning(session, i, cfg) if i.kind == items.PLANNING else VIEWS[i.kind](session, i, names))}
+    return {**v, "id": i.id, "kind": i.kind, "plan": v.pop("open_plan", "") or _plan_ref(i.plan_run), "plan_text": describe.OPEN_PLAN, "words": describe.ITEM_WORDS,
             "made": describe.FROM_RECORDS if v["made"] else "", "worded": bool(i.headline), "facts": [ln for m in v["more"] for ln in m["lines"]]}
 
 

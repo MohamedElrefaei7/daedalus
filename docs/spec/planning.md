@@ -1,0 +1,43 @@
+# Planning with Claude
+
+Read this before you change how Claude is started, what it can call or read while it plans, the orchestrator's part in a plan, or what happens when planning stops.
+
+## The conversation (commit 23e)
+
+Mohamed says what he wants (`/plan <words>`, or `/change <plan> <words>`; both are his alone and have no act). The orchestrator prepares a briefing, Daedalus starts Claude Code with it, and a plan comes out that waits for him like any other. `app/planner.py` runs it, `app/briefing.py` is the orchestrator's part, `app/connection.py` is what Claude can call, `terminal/claude.py` is the process, and `core/planning.py` keeps the records.
+
+- ★ **His words are kept to the letter**: no trimming, no tidying, spaces at the end included. They stand between two random marks in the briefing, and in the plan under `asked`, which the server writes. A plan with `asked` needs no spec note, and needs no link when there's nothing to link to yet. A suggestion in it may rest on `"asked"`; a decision's basis is still precedent or `new`. Words a button sent (`describe.BUTTONS_WORDS`) or the server wrote are never called his own (`typed`).
+- **The briefing** is written by the server: his words, the agents and what each may change, the programs a task may run, every accepted decision, the shared practices and lessons, the files and notes whole with a reason each, what's unclear, and the names of the other files. The orchestrator only chooses which files, why, and what's unclear, and each entry is checked against the path policy as Claude's. ★ A file is there whole or it's named as too long; only a whole one counts as read. ★ The orchestrator designs nothing.
+- **Claude's questions** go to the orchestrator as a fact or a choice. ★ A choice is answered only from an accepted decision or practice, or from Mohamed's own words, quoted; a fact also from a file. The server checks that. Anything else comes back as "his to choose", without what the orchestrator would have picked, and the plan is refused until one of its decisions puts that question to him.
+- **What code can check, code checks** (`plans.check`): the files, the agents, the order, a test for every task, precedent, plain words. ★ No file and no model can talk it out of one. Then the orchestrator looks at what's left: is everything he asked for in it, would a test catch the new behaviour, does it go against a decision. ★ A problem has to point at his exact words, a task, or an accepted decision, or it isn't taken.
+- ★ **At most three rounds** (`planning.ROUNDS`). A round is a plan that passed the server's checks and was looked at. After the third it goes to Mohamed, and what's still open is at the top of its page in plain words. When the orchestrator couldn't look, the page says that instead: it's never "it's fine".
+- ★ **What Claude has is kept with its version** (`planning_files`, a sha256 each). If one of those files changed before the plan arrives, Claude is told and looks again, and that costs no round.
+- **A change goes on in the same Claude session**, with the plan as it is and his words. If that session is gone, a new one gets the whole briefing, the old plan, and how its run went.
+- **One conversation at a time.** A second press starts nothing and leaves no request behind. Every step is a row in `planning_steps`: one plain line, and the full text.
+
+## Starting Claude Code (commit 23e)
+
+The installed, unmodified `claude`, as checked on 2.1.358 ([the docs](https://code.claude.com/docs/en/headless)):
+
+```
+claude -p --output-format stream-json --verbose --input-format text --session-id <id> (or --resume <id>)
+  --tools "" --strict-mcp-config --mcp-config <file> --allowedTools <the six> --permission-mode dontAsk
+  --setting-sources "" --disable-slash-commands --no-chrome --system-prompt-file <file> --max-turns <n>
+```
+
+- ★ **His plan's login, never a key.** The child's environment is a list of what it may have (`claude.KEPT`), so a key, another provider or a setting nobody has thought of can't reach it. `claude auth status` is asked first, and the start-up message has to say `apiKeySource: none`. Daedalus never reads, copies or stores the login, and keeps nothing `auth status` says about the account. ★ `--bare` is never used: it ignores the plan login. The docs say it will become the default for `-p`, which is why every start is checked.
+- ★ **The start-up message is what counts, not the flags** (`claude.check_start`): exactly `claude.TOOLS`, and only our connection. One tool more or less and Claude is stopped, and nothing it said is used. No call is answered before that check.
+- **The briefing goes in on standard input.** The rules and how a plan is written are the system prompt, because Claude Code cuts a tool's description at 4,096 characters. It starts in an empty folder of its own, so no settings, hooks or `CLAUDE.md` of the project are loaded.
+- ★ **The connection can only plan**: `read_file`, `search`, `read_note`, `list_decisions`, `ask_orchestrator`, `submit_plan`. It's HTTP on 127.0.0.1, on a port and with a token made for this conversation, in a file only he can read. It refuses a request with an `Origin` or another `Host`, and it ends with the conversation. Reads go through the path policy as Claude's, secrets list included, and each has a reason he can see.
+- ★ **It never outlives Daedalus.** Its whole process group is ended with the conversation, and one a crash left is ended at the next start, found by its session id on its own command line (`claude.reconcile`).
+- **No test may start the real one.** `core_conftest` puts a path that isn't there in its place; `tests/web/fake_claude.py` writes down what it was given.
+
+## When planning pauses (commit 23e)
+
+It pauses, with one item that says why, when Claude isn't installed or signed in, isn't on his plan, had the wrong tools, took more than `plan_minutes` (10) or `plan_turns` (40), is out of usage (and until when, if it says), ended early, when the orchestrator reached its budget or couldn't be reached, when he stopped it, and when Daedalus closed (`describe.PLANNING_PAUSED`, one entry for each).
+
+- ★ **Only his Try again goes on.** Nothing is tried again by itself, and Daedalus never switches to a key or another model. Try again resumes the same session; each pause is an item of its own.
+- ★ **Claude's cost figure is an estimate, not a charge.** It never goes into the ledger or toward the daily cap. The orchestrator's part does both (`run_id` `planning-<id>`, on the orchestrator's budget for one plan).
+- The checkup says once that planning uses his normal Claude usage. The plan's page says which model wrote it.
+- ★ **This is for Mohamed's own use, on his own login. Before anyone else uses Daedalus, check Anthropic's terms: each person needs their own login or key.**
+- The Claude app stays as the way in when this can't be used: `list_plans` there still gives what he asked for, except what's being planned right now.

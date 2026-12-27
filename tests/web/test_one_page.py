@@ -17,7 +17,7 @@ CLASSIC = [
     ("switch projects", "the project menu", "workspace.js: /vault ${p.name}"),
     ("the session's tokens and cost against the caps", "the top bar", "workspace.js: onMeter"),
     ("talk to the orchestrator, and see its reply as it's written", "its window, Activity", "workspace.js: sayMessage(text"),
-    ("type a command that starts with /", "its message box", 'workspace.js: type: "command", line: text'),
+    ("type a command that starts with /", "its message box", 'workspace.js: type: "command", line: typed'),
     ("stop", "its window", 'workspace.js: type: "cancel"'),
     ("each step it takes, and what came of it", "its window, Activity", "windows.js: stepNode"),
     ("answer a card, with its tick or the name to type", "Decisions", "workspace.js: buildCard"),

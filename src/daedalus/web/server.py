@@ -62,6 +62,7 @@ from python_multipart.multipart import MultipartParser, parse_options_header
 from daedalus import secrets
 from daedalus.app import acts, commands, describe, errors, frontend, newagent, panels, picker, planpage, refs, startup, waiting, workspace
 from daedalus.app.orchestrator import Orchestrator
+from daedalus.app.planner import Planner
 from daedalus.app.state import App
 from daedalus.core import activity, context, items, messages, planning, planruns, playbook, plans, queue, roles, worktree
 from daedalus.core.ingest import MAX_INPUT_BYTES
@@ -445,6 +446,7 @@ class Server:
             log.warning("couldn't seed %s: %s", playbook.NAME, e)
         items.drop_checkins()  # nobody is asking them any more; a resume asks again
         self.orchestrator = self.app.orchestrator = Orchestrator(self.app, self.ui.stopping)  # commit 19b
+        self.planner = self.app.planner = Planner(self.app, self.planning_changed)  # commit 23e
         self.app.running_changed = self.post_status
         self.chatting = False  # a chat turn beside a running plan
         self.picking = False  # the picker is looking for files: one request at a time
@@ -780,7 +782,7 @@ class Server:
         project = self.app.session.active
         if not path.exists():  # nothing written yet: empty, so the first write is a change
             return {"project": project, "main": self._main(), "context": repr(([], [])), "plans": repr(([], [])),
-                    "runs": repr(([], [])), "pending": []}
+                    "runs": repr(([], [], [])), "pending": []}
         try:
             con = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=5)
         except sqlite3.Error:
@@ -793,6 +795,7 @@ class Server:
             rows = con.execute("SELECT id, status, updated_at FROM proposals WHERE vault = ? AND rel_path LIKE "
                                "'plans/%' ORDER BY id", (project,)).fetchall()
             runs = con.execute("SELECT * FROM plan_runs WHERE project = ? ORDER BY id", (project,)).fetchall()
+            planned = con.execute("SELECT id, status, pauses, updated_at FROM plannings WHERE project = ? ORDER BY id", (project,)).fetchall()
             tasks = con.execute("SELECT t.* FROM plan_tasks t JOIN plan_runs r ON r.id = t.plan_run_id "
                                 "WHERE r.project = ? ORDER BY t.plan_run_id, t.idx", (project,)).fetchall()
         except sqlite3.Error:  # a schema older than this code: the next connect() migrates it
@@ -800,7 +803,7 @@ class Server:
         finally:
             con.close()
         return {"project": project, "main": self._main(), "context": repr(ctx), "plans": repr((rows, runs)),
-                "runs": repr((runs, tasks)), "pending": [r[0] for r in rows if r[1] == "pending"]}
+                "runs": repr((runs, tasks, planned)), "pending": [r[0] for r in rows if r[1] == "pending"]}
 
     def check_changes(self) -> list[str]:
         """Compare the queue with the last look; send context_changed, plans_changed, runs_changed for what moved."""
@@ -825,6 +828,11 @@ class Server:
             self.ui.send(p.RunsChanged(fp["project"]))
             sent.append("runs_changed")
         return sent
+
+    def planning_changed(self) -> None:
+        """From the planner's threads: a step, a pause, or a plan."""
+        self.check_changes()
+        self.wake_feed()
 
     # The activity feed (commit 17a)
     def wake_feed(self) -> None:
@@ -939,7 +947,7 @@ class Server:
     # Idle and exit
     def idle_due(self) -> bool:
         # a run waiting on a prompt nobody can see is idle
-        working = (self.busy and not self.ui.waiting()) or self.chatting or self.orchestrator.busy()
+        working = (self.busy and not self.ui.waiting()) or self.chatting or self.orchestrator.busy() or self.planner.busy()
         return not self.tabs and not working and self.clock() - self.last_active >= self.idle_s
 
     def check_idle(self) -> bool:
@@ -961,6 +969,7 @@ class Server:
         prompt is declined, and a plan run or goal stops as interrupted, to resume later."""
         self.closing = True
         self.ui.cancel()
+        self.planner.close(timeout)  # ★ Claude ends with daedalus
         self.orchestrator.close()
         for w in (self.worker, *list(self.beside), self.orchestrator.worker):
             if w is not None and w.is_alive():
@@ -1254,7 +1263,7 @@ async def _handle(server: Server, ws: WebSocket, msg: p.Message) -> None:
         if text and not server.say(text, typed=said):
             await ws.send_json(p.Error("Busy: wait for the current reply or command, or press stop.").to_json())
     elif isinstance(msg, p.Command):
-        line = msg.line.strip()
+        line = msg.line.lstrip()  # ★ its end as he typed it: /plan and /change keep his words to the letter
         if not line.startswith("/"):
             await ws.send_json(p.Error("A command starts with /.").to_json())
         elif not server.command(line):
@@ -1337,8 +1346,8 @@ _ID = re.compile(r"^[0-9a-z]{4,40}$")
 _SET = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 ACTIONS = ("context_add", "context_rm", "context_use", "context_save", "context_clear", "context_pick",
            "context_undo", "context_delete", "change", "approve", "reject", "run", "resume", "wt_merge", "discard", "agent_new", "answer", "correct",
-           "ask_claude", "undo", "promote", "checked", "fix", "check_lint", "answer_resume", "update", "checkup", "setup", "owns", "takeback")
-BESIDE = ("agent_new", "change", "answer", "correct", "ask_claude", "undo", "promote", "takeback", "reject", "checked", "context_add", "context_rm", "context_use",
+           "ask_claude", "undo", "promote", "checked", "fix", "check_lint", "answer_resume", "update", "checkup", "setup", "owns", "takeback", "plan", "planning_again", "planning_stop", "planning_drop")
+BESIDE = ("plan", "planning_again", "planning_stop", "planning_drop", "agent_new", "change", "answer", "correct", "ask_claude", "undo", "promote", "takeback", "reject", "checked", "context_add", "context_rm", "context_use",
           "context_save", "context_delete", "context_clear", "context_pick", "context_undo", "checkup")  # these run while a plan does: an agent may be waiting for one
 BESIDE_CARDS = ("answer_question",)
 LIVE_ACTIONS = ("run", "resume", "fix", "update")  # their output goes to the chat and the live view, as a typed /run's does
@@ -1356,6 +1365,13 @@ def _words(text: str) -> str:
     lines = [" ".join(re.sub(r"[\x00-\x1f\x7f]", " ", ln).split()) if not ln.startswith(("  ", "\t")) else
              re.sub(r"[\x00-\x08\x0a-\x1f\x7f]", "", ln).rstrip() for ln in text.splitlines()]
     return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
+
+
+def _exactly(text: Any, what: str) -> str:
+    """★ What he asks Claude for, to the letter. It's refused, never tidied."""
+    if not isinstance(text, str) or not text.strip() or len(text) > planning.MAX_WORDS or "\0" in text:
+        raise ActionRefused(f"{what}, in at most {planning.MAX_WORDS:,} characters.")
+    return text
 
 
 def _resume_after(server: Server, item: str) -> str:
@@ -1453,9 +1469,18 @@ def action_line(server: Server, name: str, args: dict) -> tuple[str, tuple[str, 
         plan, text = args["plan"], args["text"]
         if not isinstance(plan, str) or not _REF.match(plan):
             raise ActionRefused("plan: a plan reference like <slug>-v<N>")
-        if not isinstance(text, str) or not (text := _words(text)) or len(text) > planning.MAX_WORDS:
-            raise ActionRefused(f"Say what should be different, in at most {planning.MAX_WORDS:,} characters.")
-        return f"/change {plan} {text}", None
+        return f"/change {plan} {_exactly(text, 'Say what should be different')}", None
+    if name == "plan":  # commit 23e: what he wants built
+        _keys(args, {"text"})
+        return f"/plan {_exactly(args['text'], 'Say what you want to build')}", None
+    if name in ("planning_again", "planning_drop"):
+        _keys(args, {"id"})
+        if not isinstance(args["id"], str) or not _ID.match(args["id"]):
+            raise ActionRefused("id: a request's id")
+        return f"/planning {name.removeprefix('planning_')} {args['id']}", None
+    if name == "planning_stop":
+        _keys(args, set(), {"id"})
+        return "/planning stop", None
     if name == "approve":
         _keys(args, {"plan", "accept", "new_decisions"})
         plan = args["plan"]

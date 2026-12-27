@@ -48,6 +48,10 @@ daedalus/
 │   │   ├── workspace.py      # commit 17b: the workspace's graph, agent cards and windows; read-only
 │   │   ├── newagent.py       # commit 23c: what "Add an agent" offers, and what would surprise Mohamed; read-only
 │   │   ├── plainplan.py      # commit 23d: a plan in plain words: what it adds, who does it, in which order, and what it costs; read-only
+│   │   ├── planner.py        # commit 23e: a plan the orchestrator and Claude write together: the rounds, the pauses, and what each of Claude's calls does
+│   │   ├── briefing.py       # commit 23e: the orchestrator's part in it: the briefing, its answers, its look at the plan, and Claude's instructions
+│   │   ├── connection.py     # commit 23e: the six tools Claude has while it plans, over HTTP for one conversation
+│   │   ├── looking.py        # commit 23e: the read tools of the picker and the briefing; read-only
 │   │   ├── planpage.py       # commit 20a: the Plans page, every plan and one plan, from the records, with what he can do about it (20b); read-only
 │   │   ├── panels.py         # what more than one part of the page shows (commit 14b): Claude's set, its reads, a plan, the worktrees, a note; read-only
 │   │   └── picker.py         # commit 16b: the bar that picks what Claude sees: read tools and propose_context, for the picker profile
@@ -62,6 +66,7 @@ daedalus/
 │   │   ├── agent.py          # tool specs, the 12-round tool loop, reasoning_content kept in history
 │   │   ├── deepseek.py       # OpenAI SDK client for DeepSeek: streaming, accumulation, errors, retries
 │   │   ├── meter.py          # token estimates, worst-case cap check, the meter line, interrupted calls
+│   │   ├── claude.py         # commit 23e: Claude Code as a child: its environment, its command, the check of its start-up message, and its end
 │   │   ├── ledger.py         # spend ledger (SQLite, WAL): reservations, spent(), caps
 │   │   ├── pricing.py        # the price table, peak windows (UTC), cost(), worst_case()
 │   │   ├── prompts.py        # the byte-stable system prompt

@@ -454,7 +454,7 @@ def precedent(ctx: Context) -> Iterator[Finding]:
         if d.typed != "plan" or d.fm.get("status") != "accepted":
             continue
         spec = _wikilink(d.fm.get("spec"))
-        if spec is None or not ctx.resolve(d, spec).resolved:
+        if (spec is None or not ctx.resolve(d, spec).resolved) and not (spec is None and d.fm.get("asked")):  # one from his own words has none
             yield _f("precedent", d, d.rel, d.key_line("spec"), f"the spec {d.fm.get('spec')!r} doesn't resolve",
                      "point spec at the note the plan was written to, or restore that note")
         for i, dec in enumerate(d.fm.get("decisions") or [], 1):

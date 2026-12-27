@@ -1230,6 +1230,14 @@ Mohamed started it on scratch2 and asked Claude Code to run it. Claude Code pres
 - **The text itself is in `tests/web/test_plain_text.py`**, for him to read: a plan in ten states, a decision of every kind.
 - Queue schema v20.
 
+### 2026-12-27 — Commit 23e: the orchestrator and Claude write a plan together
+
+- **`/plan <words>` starts it** (the page's own box comes in 23f). The orchestrator chooses what Claude needs, Daedalus starts Claude Code headless on Mohamed's own login, Claude asks what's unclear and hands a plan in, and the orchestrator looks at it, three rounds at most. What they couldn't settle is at the top of the plan. "Ask for changes" goes on in the same Claude session.
+- **Claude gets six tools and nothing else**, over a connection made for one conversation. The start-up message is checked, not only the flags. Read once from the real `claude` 2.1.358, with the API's address pointing nowhere so it used nothing: exactly the six tools, only our connection, `apiKeySource: none`, model `claude-opus-5-6`. `tests/web/fake_claude.py` plays its part in the tests.
+- **Every stop is a pause with an item** that says why, and only Try again goes on.
+- Queue schema v21. New: `terminal/claude.py`, `app/planner.py`, `app/briefing.py`, `app/connection.py`, `app/looking.py`, `docs/spec/planning.md`.
+- **Found on the way:** the `lint` tool in coder mode named a module that was never imported, so it always failed. Fixed, with a test.
+
 ## Key decisions
 
 - ★ **The page decides places, since only it knows the stage's size** (commit 23a). The server says what each agent is for; the same input always gives the same places. (17b had the server decide.)
@@ -1420,6 +1428,10 @@ Mohamed started it on scratch2 and asked Claude Code to run it. Claude Code pres
 - ★ **Plain words are checked twice and never lost** (23d). On the way in, so the writer can fix them, and when shown, whatever let them through. After two failures the text is made from the records and labelled, so he always gets the item.
 - ★ **A plan's first option is what its tasks build** (23d), and every new decision needs a choice. So approving without changing anything is always the plan as written.
 - **"Suggested" is a claim** (23d), so it needs a basis that still holds when the page is shown.
+- ★ **Claude's start-up message is checked, and its flags aren't trusted** (23e). A flag can change its meaning in an update; a list of tools can't lie about what's on it. The child's environment is a list of what it may have, for the same reason: a new way to switch the login has to be let in, not kept out.
+- ★ **A plan carries his words, not a spec note** (23e), as `asked`, written by the server to the letter. Making him approve a spec note first would have put a step back that this commit takes away.
+- ★ **The orchestrator never settles a choice for Claude** (23e). An answer about one needs an accepted decision or his own words, and the server checks. What it would have picked isn't passed on either, or it would end up in the plan as if it had been decided.
+- **A round is a plan that passed the server's checks and was looked at** (23e). A plan sent back for a missing test costs no round, because no model looked at it. Claude's 40 turns and 10 minutes are what limits those.
 
 ## From Mohamed
 

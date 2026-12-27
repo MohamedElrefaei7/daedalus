@@ -157,9 +157,10 @@ for _schema in PARAMETERS.values():
 # The picker (commit 16b): no toolset tools at all; every tool it has is its actor's (app.picker).
 PROFILES: dict[str, tuple[str, ...]] = {"chat": toolset.AGENT_NAMES, "coder": toolset.CODER_NAMES, "answer": toolset.ANSWER_NAMES,
                                         "ui": toolset.AGENT_NAMES + ("act",) + toolset.ORCHESTRATOR_NAMES, "picker": (),
+                                        "planning": ("read_note", "read_code"),  # and its actor's: looking, and one thing to hand in (app.briefing)
                                         "event": toolset.READ_NAMES + ("act",) + toolset.ORCHESTRATOR_NAMES}
 ACTOR_TOOLS = ("act",) + toolset.ORCHESTRATOR_NAMES  # their spec and their running come from the actor, never from toolset
-ACTOR_PROFILES = ("ui", "event", "picker")  # the profiles that run tools through a front end's actor, and only they
+ACTOR_PROFILES = ("ui", "event", "picker", "planning")  # the profiles that run tools through a front end's actor, and only they
 
 
 def tools_for(profile: str) -> list[dict[str, Any]]:
@@ -176,7 +177,7 @@ TOOLSETS: dict[str, list[dict[str, Any]]] = {profile: tools_for(profile) for pro
 TOOLS = TOOLSETS["chat"]
 # Who a profile's conversation is in the activity feed (commit 17a), unless a loop around it already said.
 FEED_NAMES = {"chat": "orchestrator", "ui": "orchestrator", "event": "orchestrator", "coder": roles.DEFAULT, "answer": roles.DEFAULT,
-              "picker": "picker"}
+              "picker": "picker", "planning": "orchestrator"}
 PROPOSING = ("propose_note", "propose_edit", "propose_lesson", "ask_user")
 DRAFTING = ("propose_note", "propose_edit", "propose_lesson")  # commit 16e: in the browser, each gets its card
 ENDS_TURN = ("ask_user", "report_already_satisfied", "ask", "reply")
@@ -345,7 +346,7 @@ class Agent:
         if profile not in PROFILES:
             raise ValueError(f"unknown agent profile {profile!r}")
         if (profile in ACTOR_PROFILES) != (actor is not None):
-            raise ValueError("the ui, event and picker profiles, and only they, run tools through an actor")
+            raise ValueError("the ui, event, picker and planning profiles, and only they, run tools through an actor")
         if profile == "coder" and session.worktree is None:
             raise ValueError("the coder profile needs a session with a worktree")
         self.session = session

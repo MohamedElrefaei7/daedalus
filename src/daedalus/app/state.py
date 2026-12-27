@@ -21,10 +21,11 @@ from daedalus.core.session import Session
 from daedalus.core.state import set_active
 from daedalus.sandbox import runner as sandbox_runner
 from daedalus.sandbox import venv as venvs
+from daedalus.core.errors import ProposalError
 from daedalus.sandbox.errors import SandboxError
 from daedalus.sandbox.exec import spawn, stop_asked
 from daedalus.terminal import loop as goal_loop
-from daedalus.terminal import asking, closing, fixes, obsidian, planrun, prompts, uptodate
+from daedalus.terminal import asking, closing, fixes, linting, obsidian, planrun, prompts, uptodate
 from daedalus.terminal.agent import Agent
 from daedalus.terminal.config import Config
 from daedalus.terminal.deepseek import DeepSeek, DeepSeekError
@@ -85,6 +86,7 @@ class App:
         # cancelled, or that one expired or went stale. DeepSeek gets them at the top of its next message.
         self.card_results: list[str] = []
         # The orchestrator between his messages (commit 19b): its event turns, and one line about each for the chat.
+        self.planner: Any = None  # app.planner.Planner, where the front end can start Claude and show it (commit 23e)
         self.orchestrator: Any = None  # app.orchestrator.Orchestrator, where the front end shows several agents
         self.event_notes: list[str] = []
         self.running_changed: Callable[[], None] = lambda: None  # a plan started or ended running here
@@ -385,9 +387,17 @@ class App:
             how = describe.setup("owns_typed", agent=i.agent, owns=" ".join(i.better)) if i.better else i.how  # there's no field here
             self.say(describe.setup_line(i.state, i.text, how), styles.get(i.state, ""), soft_wrap=True)
 
-    def planning_wanted(self) -> None:
-        """He asked Claude for something. Claude finds it when he next talks to it."""
-        self.say(describe.CHANGING)
+    def planning_wanted(self, asked: str) -> None:
+        """He asked Claude for something (``planning.ask``). Where this front end can start Claude, it does (commit 23e); otherwise, or when it's
+        busy with something else, his request waits, and Claude's app finds it."""
+        if self.planner is None:
+            self.say(describe.CHANGING)
+            return
+        try:
+            self.planner.start(asked)
+            self.say(describe.PLANNING_STARTED)
+        except ProposalError as e:
+            self.say(f"{describe.sentence(e)} {describe.CHANGING_WAITS}")
 
     def run_plan(self, plan_ref: str) -> None:
         if self.coding is not None:

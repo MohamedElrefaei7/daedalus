@@ -336,6 +336,7 @@ SETUP_MARKS = {"ok": "✓", "note": "·", "problem": "✗", "unknown": "?"}
 SETUP = {
     "heading": "What a plan needs from this project", "again": "Check again", "save": "Save", "open": "Open its note",
     "owns_label": "The files it may write, with a space between them",
+    "claude": "Plans are written by Claude Code on this computer, on your own Claude plan. That counts toward your normal Claude usage, never toward today's cap.",
     "do_lock": "Do it", "do_commands": "Do it",
     "git_ok": "git has a commit to start from", "git_none": "This git repository has no commit yet",
     "git_none_how": "Commit something first: each plan works on a copy of the last commit.",
@@ -438,6 +439,92 @@ PLAIN_WORDS = {"one_choice": "One choice for you", "choices": "{n} choices for y
                "change_hint": "What should be different?", "send": "Send to Claude", "never_mind": "Never mind", "pick": "Pick an answer to each choice first.",
                "open": "Open it", "suggested": "Suggested", "but": "But:", "why": "Why this one:"}
 CHANGING = "Claude hasn't picked it up yet. It will when you next talk to it."
+CHANGING_NOW = "Claude and the orchestrator are working on the new version."
+CHANGING_WAITS = "What you asked for is kept: start it from the plan's page."
+CHANGING_PAUSED = "The new version is paused. Your list says why, and goes on with it."
+
+# Planning with Claude (commit 23e). ★ One plain line for each step; the full text is kept beside it.
+ALREADY_PLANNING = "Claude is planning something already. One at a time: wait for it, or stop it first"
+PLANNING_STARTED = "Claude and the orchestrator are planning it. The plan waits for you when it's done."
+PLANNING_STOPS = "Planning is stopping."
+PLANNING_DROPPED = "It won't be planned. Your words are kept in the records."
+CLAUDE_STARTED, CLAUDE_GOES_ON = "Started planning", "Went on where it was"
+CLAUDE_READ_ONE = "Read something more"
+FOR_HIM = "Nothing settles that yet, so it's a choice for you"
+DOESNT_KNOW = "It didn't know, so Claude looks for itself"
+LOOKS_AGAIN = "The project changed in the meantime, so Claude looks again"
+PLAN_IS_READY = "The plan is ready for you"
+NOBODY_LOOKED = "The orchestrator couldn't check this plan, so read it with more care."
+OPEN_POINT = {"asked": "Something you asked for may be missing.", "test": "Something new in it may not be tested well enough.",
+              "decision": "Something in it may go against one of your decisions."}
+UNSETTLED = {"heading": "What isn't settled", "who": "The orchestrator and Claude couldn't settle this between them, so look at it first."}
+
+
+def _aloud(text: str, before: str, otherwise: str) -> str:
+    from daedalus.core import plain
+
+    return f"{before} “{text}”" if plain.ok(text, "why") else otherwise
+
+
+def claude_asked(question: str) -> str:
+    return _aloud(question, "Asked:", "Asked the orchestrator something")
+
+
+def orchestrator_answered(answer: str) -> str:
+    return _aloud(answer, "Answered:", "Answered it")
+
+
+def chose(files: int, notes: int) -> str:
+    what = " and ".join(plural(n, w) for n, w in ((files, "file"), (notes, "note")) if n)
+    return f"Chose what Claude needs: {what}" if what else "Found nothing in the project that Claude needs first"
+
+
+def claude_wrote(title: str, n: int) -> str:
+    return _aloud(title, "Wrote a plan:", "Wrote a plan") if n == 1 else f"Wrote the plan again, version {n} of at most 3"
+
+
+def went_back(n: int) -> str:
+    return f"Sent it back: {plural(n, 'thing')} to put right"
+
+
+def looked(found: Any) -> str:
+    if found is None:
+        return "Couldn't check it"
+    return f"Checked it: {plural(len(found), 'thing')} still open, at the top of the plan" if found else "Checked it against what you asked for"
+
+
+# ★ Why planning is paused: (heading, what it means). Each pause ends only when he says so.
+PLANNING_PAUSED = {
+    "missing": ("Claude isn't on this computer", "Planning starts Claude Code, and it isn't installed here. Install it, sign in, then try again."),
+    "signed_out": ("Claude needs you to sign in", "Open a terminal, type claude auth login, and sign in with your Claude plan. Then try again."),
+    "not_his_plan": ("Claude isn't on your Claude plan", "It would have used a key or another provider, so it was stopped before it did anything. In a terminal, type claude auth login."),
+    "tools": ("Claude was stopped: its tools weren't right", "It started with other tools than the ones for planning. Nothing it said was used."),
+    "time": ("Planning took too long", "It was stopped after {minutes} minutes. What Claude has so far is kept."),
+    "turns": ("Planning took too many steps", "It was stopped after {turns} steps. What Claude has so far is kept."),
+    "usage": ("Your Claude usage is out", "Planning is paused{until}. Nothing tries again by itself."),
+    "budget": ("Planning is paused by a spending limit", "The orchestrator reached its limit for this plan, or for today. More detail says which."),
+    "error": ("Planning is paused: the orchestrator couldn't be reached", "Nothing was lost. Try again when you like."),
+    "ended": ("Claude stopped before the plan was done", "Nothing was lost. More detail has what it said."),
+    "closed": ("Planning stopped when Daedalus closed", "Nothing was lost. Try again to go on with it."),
+    "stopped": ("You stopped the planning", "Go on with it when you like, or leave it."),
+}
+PLANNING_BUTTONS = {"again": "Try again", "start": "Have Claude start", "stop": "Stop planning", "drop": "Don't plan it"}
+YOUR_WORDS = "What you asked for"
+PLANNED_HEADING, PLANNED_WHY = "A plan is ready: {title}", "Read what it does. Nothing is built until you approve it."
+PLANNED_OPEN = "Its first part says what they couldn't settle. Nothing is built until you approve it."
+
+
+def planning_paused(p: Any, limits: tuple[int, int]) -> tuple[str, str]:
+    from .planpage import when
+
+    heading, why = PLANNING_PAUSED.get(p.paused_for or "", PLANNING_PAUSED["ended"])
+    return heading, why.format(minutes=limits[0], turns=limits[1], until=f" until {when(p.until)}" if p.until else "")
+
+
+def planned_by(model: str | None, rounds: int) -> str:
+    if not model:
+        return ""
+    return f"Claude wrote it ({model}), and the orchestrator looked at it {'once' if rounds == 1 else 'twice' if rounds == 2 else f'{rounds} times'}."
 
 
 def sent_back_to_claude(decisions: int) -> str:
@@ -1180,7 +1267,7 @@ ORCHESTRATOR_OUT = "Out of its budget for this plan: questions come straight to 
 # What waits for him, in plain words (commit 23d). ★ What kind it is comes from the records.
 YOUR_CALL, WENT_WRONG, READY, KEEP = "Your call", "Something went wrong", "Ready to merge", "Worth keeping?"
 FROM_RECORDS, FROM_TASKS = "Written from the records", "Written from the task list"
-MORE = {"title": "More detail", "asked": "Who asked, in their words", "touches": "What it touches", "alone": "Why nobody else could answer",
+MORE = {"title": "More detail", "asked_for": "What you asked for", "asked": "Who asked, in their words", "touches": "What it touches", "alone": "Why nobody else could answer",
         "records": "From the records", "also": "Answers it suggested that couldn't be shown", "saved": "What your answer becomes", "claude": "What Claude suggests",
         "whole": "What would be saved", "rests": "What the suggestion rests on", "from": "Where it came from"}
 OWN_ANSWER = "Or tell it what you want instead"
@@ -1277,6 +1364,7 @@ def cap_why(spent: float, cap: float, free: bool) -> str:
 CHECKIN_WHY = "It wants to know how to go on. More detail has what it did so far."
 CLASH_WORDS = "Main changed in the same places since this plan was built, so it can't be merged. Plan it again on what's in main now."
 FAILED_WORDS = "This plan couldn't be finished. Read how its run went, find out what was wrong with the plan, and change it."
+BUTTONS_WORDS = (CLASH_WORDS, FAILED_WORDS)  # what a button asks Claude for: he pressed it, and didn't write it
 ITEM_WORDS = {"more": MORE["title"], "suggested": SUGGESTED, "but": BUT, "why": WHY_THIS, "open": "Open it", "claude": MORE["claude"], "send": "Send"}
 
 

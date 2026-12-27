@@ -17,7 +17,7 @@ from typing import Any, Iterable
 from . import activity, messages, plain, queue
 from .messages import OPEN, PASSED, WAITING, Message, MessageError
 
-DECISION, PRACTICE, MERGE, CHECKIN, LINT, CAP, FAILED = queue.ITEM_KINDS
+DECISION, PRACTICE, MERGE, CHECKIN, LINT, CAP, FAILED, PLANNING, PLANNED = queue.ITEM_KINDS
 MAX_SUMMARY = plain.LIMITS["why"]
 MAX_OPTIONS = 4
 MAX_TITLE = 70

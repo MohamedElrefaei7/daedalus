@@ -225,7 +225,7 @@ export function createPlans({ doc, box, api, act, stop, go, openNote, openPlan, 
     const out = [];
     if (asking) {
       const f = field(w.change_hint);
-      out.push(f, press(w.send, "btn go", () => can.live && !!f.value.trim(), "change", () => ({ plan: change.plan, text: f.value.trim() })),
+      out.push(f, press(w.send, "btn go", () => can.live && !!f.value.trim(), "change", () => ({ plan: change.plan, text: f.value })),
         button(doc, w.never_mind, "btn", () => { asking = false; again(); }));
       later(() => f.focus());
     } else {
@@ -281,13 +281,14 @@ export function createPlans({ doc, box, api, act, stop, go, openNote, openPlan, 
   }
 
   function actions(d) {
-    const { words, setup, run, merge, update, discard, stop: stops, note } = d.actions;
+    const { words, setup, run, merge, update, discard, planning, stop: stops, note } = d.actions;
     const out = [];
     controls.page = [];
     if (stops !== undefined && ["run", "resume"].includes(working)) { // it began: the page now follows it
       working = null;
       said.textContent = "";
     }
+    if (planning) out.push(row(...planning.map((x) => press(x.label, "btn", () => can.live, x.name, () => x.args)))); // his request about this plan
     if (setup) { // what it needs from the project, before he approves or runs it
       checkup.show(setup);
       const bad = setup.stuck || setup.rows.some((r) => r.better);
@@ -321,6 +322,7 @@ export function createPlans({ doc, box, api, act, stop, go, openNote, openPlan, 
       button(doc, d.words.back, "btn", () => go("/plans")), el(doc, "p", `status ${d.tone}`, d.label), el(doc, "h1", "", d.plain.title), el(doc, "p", "one", d.plain.one),
       ...(d.plain.now ? [el(doc, "p", "", d.plain.now)] : []), ...(d.plain.made ? [el(doc, "p", "dim small", d.plain.made)] : []),
       ...(d.newer ? [a("linkish", d.newer.ref, d.newer.text)] : [])]],
+    ["unsettled", (d) => d.unsettled, (d) => (d.unsettled ? [el(doc, "h2", "warn", d.unsettled.heading), el(doc, "p", "dim", d.unsettled.who), lines(d.unsettled.lines)] : [])],
     ["adds", (d) => [d.plain.adds, d.plain.groups], adds],
     ["choose", (d) => d.plain.choices, choices],
     ["waiting"],
@@ -330,6 +332,8 @@ export function createPlans({ doc, box, api, act, stop, go, openNote, openPlan, 
   ];
   // What's under "More detail": the tasks, the files, the tests, the tries, and what Claude was given.
   const MORE = [
+    ["asked_for", (d) => [d.asked_for, d.by], (d) => [...(d.asked_for ? [el(doc, "h2", "", d.asked_for.heading), ...d.asked_for.words.map((w) => el(doc, "div", "code his", w))] : []),
+      ...(d.by ? [el(doc, "p", "dim", d.by)] : [])]],
     ["what", (d) => [d.why, d.problem, d.output, d.summary, d.spec], (d) => {
       const more = el(doc, "p", "plan-links");
       more.append(button(doc, d.words.whole, "linkish", () => openPlan(d.ref)));
