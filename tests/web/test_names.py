@@ -17,7 +17,7 @@ from test_loop import plain, proj  # noqa: F401  (a fixture)
 from test_several import BEARER
 from web_helpers import action, client, make_server, tab
 
-from daedalus.app import describe, layout, workspace
+from daedalus.app import describe, workspace
 from daedalus.core import context
 
 WORDS = ("schedule", "timetable", "router", "transfer", "alerts", "ranking", "fares", "stops", "geometry", "saved_trips", "realtime", "i18n", "db")
@@ -26,18 +26,17 @@ DIRS = ("src/api", "src/web/components", "src/routing/walk", "docs", "tests/inte
 
 
 def generated(seed: int) -> dict:
-    """A project as /api/graph gives it: the real layout, with names as long as real ones."""
+    """A project as /api/graph gives it, with names as long as real ones."""
     r = random.Random(seed)
     folders = {}
     for d in r.sample(DIRS, r.randint(1, len(DIRS))) + [f"src/pkg{n:02d}" for n in range(r.choice([0, 0, 0, 12, 40]))]:
         many = r.random() < .03
         folders[f"{d}/"] = [f"{d}/{'_'.join(r.choices(WORDS, k=r.randint(1, 5)))}_{k}.py" for k in range(450 if many else r.randint(1, 40))]
     agents = ["orchestrator", "backend", "tests", *(f"agent-{n}" for n in range(r.randint(0, 7)))]
-    at = layout.place(folders, agents)
-    return {"project": "alpha", "you": at["you"], "agents": at["agents"], "links": [], "folders": [
-        {"id": f, "at": at["folders"][f], "collapsed": len(files) > workspace.COLLAPSE_AT,
+    return {"project": "alpha", "agents": {a: {} for a in agents}, "links": [], "folders": [
+        {"id": f, "collapsed": len(files) > workspace.COLLAPSE_AT,
          "name": describe.folder_label(f.rstrip("/"), len(files), len(files) > workspace.COLLAPSE_AT),
-         "files": [{"id": x, "name": x.rpartition("/")[2], "note": False, "off": at["files"][x]} for x in files]}
+         "files": [{"id": x, "name": x.rpartition("/")[2], "note": False} for x in files]}
         for f, files in sorted(folders.items())]}
 
 

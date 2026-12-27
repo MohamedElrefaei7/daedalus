@@ -1199,8 +1199,16 @@ Mohamed started it on scratch2 and asked Claude Code to run it. Claude Code pres
 - **The two web tests that failed once** had one cause. The server says "done" and "the list changed" in either order, and the tests read past the second and waited for another. Under load it failed in 2 of 2 runs. `agents_when` looks at the last one read first. Also found: a test that ran a plan without closing its server left an orchestrator's turn running, which wrote into the next test's records (`every_server_ends_with_its_test`); and two ids of one millisecond could sort the wrong way round, which could also have hidden a note's change from "not checked by you" (`queue.new_id`). Two more tests were wrong in the same way, and one was a real flaw: a test read a run's state before its check-in was there; another could stop the second task in the middle of a try; and the last look at the code style was kept by the project's name alone, so a second vault of that name was shown the first one's. After that the web suite passed 30 times out of 30, in a random order each time, with eight busy loops beside it (563 tests a run).
 - Queue schema v19 (`plan_lints`).
 
+### 2026-12-27 — Commit 23a: a clear graph
+
+- **Nothing sits on anything.** Folders and files are round the edge, the agents share the middle, and each sits near the files its role covers. Places moved from the server (`app/layout.py`, gone) to `static/seats.js`, because whether two things touch depends on the stage's real size, which only the page knows.
+- **Measured on the prototype's project, 20 folders and 104 files, at 15 sizes.** Before: with 6 agents, 18 overlaps at 7 of the sizes; with 10 agents, 64 overlaps, at every size. After: none in all 30, at least 18 px from any agent's circle to a file and 58 px between two circles. Ten agents are drawn at 0.55 to 0.8 of full size (0.43 to 1 before).
+- **Files join through their folders.** At rest there's one faint line per pair of linked folders. Pointing at a file or a folder lights its real links with the names at both ends.
+- Two agents too close made a line turn 33°, so agents now sit 108 px apart where there's room, then 82, then 58.
+
 ## Key decisions
 
+- ★ **The page decides places, since only it knows the stage's size** (commit 23a). The server says what each agent is for; the same input always gives the same places. (17b had the server decide.)
 - ★ **A test may say it passes from the start, and then that's said wherever the plan is** (commit 23.0). The default stays "fails first".
 - ★ **What agents are given is looked at before every call, not once per conversation** (commit 23.0): taking a lesson back has to work on an agent already at work.
 - ★ **The daily cap is held by checking each call, not by keeping a task's whole budget free** (commit 22g).
@@ -1212,7 +1220,7 @@ Mohamed started it on scratch2 and asked Claude Code to run it. Claude Code pres
 - ★ **Agents write working notes without a click; what decides, accepts or merges stays Mohamed's** (commit 19c). A free write takes every step an approved one does, is marked unchecked, and can be undone.
 - ★ **The orchestrator answers only from what's accepted, and a question reaches Mohamed whatever happens to it** (commit 19b).
 - ★ **Agents' work meets on the plan's branch, checked together, one at a time; only Mohamed's click takes it to main** (commit 18c).
-- ★ **The workspace draws and decides nothing** (commit 17b): positions come from one layout module, sentences from `describe.py`, and every act goes through the cards, prompts and commands that already existed. Only the orchestrator takes a message, checked on the server.
+- ★ **The workspace draws and decides nothing** (commit 17b): positions come from one module, sentences from `describe.py`, and every act goes through the cards, prompts and commands that already existed. Only the orchestrator takes a message, checked on the server.
 - ★ **The activity feed is recorded at the core, says who from context, and never stops an agent** (commit 17a). It holds no file contents and no absolute paths.
 - ★ **One command layer, two front ends** (commit 14a). Every slash command is registered once in `daedalus.app.commands` and reaches a screen only through `emit`, `confirm` and `stream`; the REPL and the browser dispatch through the same registry, and a parity test fails if either accepts a command the other doesn't.
 - ★ **Panels change nothing themselves** (commit 14b): every panel action is a slash command through the one registry, and the approval tick is checked on the server.

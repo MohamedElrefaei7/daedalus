@@ -38,7 +38,8 @@ function rows() {
   };
 }
 
-// `names`: [{id, rank, x, y, w, up}], `taken`: boxes that are there whatever happens. Returns what shows: id -> {x, y, box}.
+// `names`: [{id, rank, x, y, w, up, either}], `taken`: boxes that are there whatever happens. `either`: above its file or
+// beside it will do, if there's no room beneath. Returns what shows: id -> {x, y, box}.
 export function fit(names, W, H, taken = []) {
   const used = rows();
   taken.forEach(used.add);
@@ -46,8 +47,9 @@ export function fit(names, W, H, taken = []) {
   const inOrder = [[], [], [], []];
   for (const n of names) inOrder[n.rank].push(n);
   for (const n of inOrder.flat()) {
-    const at = spot(n, W, H);
-    if (!used.free(at.box)) continue;
+    const at = [n, ...(n.either ? [{ ...n, up: 12 }, ...[1, -1].map((s) => ({ ...n, x: n.x + s * (n.w / 2 + 12), up: -5 }))] : [])]
+      .map((s) => spot(s, W, H)).find((s) => used.free(s.box));
+    if (!at) continue;
     used.add(at.box);
     out.set(n.id, at);
   }

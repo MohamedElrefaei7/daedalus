@@ -29,21 +29,11 @@ const turn = (p, q, r) => (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] 
 export const cross = (a, b, c, d) => turn(a, b, c) * turn(a, b, d) < 0 && turn(c, d, a) * turn(c, d, b) < 0;
 const finish = (steps) => { for (;;) { const s = steps.next(); if (s.done) return s.value; } };
 
-// How big the agents are drawn: the biggest at which a line still fits between every two of them. `spots`: [[x, y, size]].
-export function zoom(spots, most) {
-  let k = most;
-  for (let i = 0; i < spots.length; i += 1) {
-    for (let j = i + 1; j < spots.length; j += 1) {
-      k = Math.min(k, (dist(spots[i], spots[j]) - 2 * MARGIN) / (REACH * (spots[i][2] + spots[j][2]) + LANE));
-    }
-  }
-  return Math.max(0.3, k);
-}
 export const circle = (at, scale) => ({ c: at, r: REACH * scale + MARGIN });
 
 // The circles in this line's world, `give` px smaller. ★ A file inside an agent's circle can still be reached: the circle
 // shrinks for it alone, and gives more, so the line needn't hook round to it.
-export const around = (S, E, circles, give = 0) => circles.map((o) => ({ c: o.c, r: Math.min(o.r - give, dist(S, o.c) - 2, dist(E, o.c) - 2 - 1.5 * give) }))
+export const around = (S, E, circles, give = 0) => circles.map((o) => ({ ...o, r: Math.min(o.r - give, dist(S, o.c) - 2, dist(E, o.c) - 2 - 1.5 * give) }))
   .filter((o) => o.r > 4);
 
 // The same line as `n` points, evenly far apart.
@@ -167,7 +157,7 @@ export function inWay(S, E, circles) {
 // counting as 55 px more. `size`: the stage's.
 export function* bestWay(S, E, circles, lines, size) {
   const O = around(S, E, circles);
-  const hit = inWay(S, E, O).slice(0, SIDES);
+  const hit = inWay(S, E, O).sort((a, b) => (a.soft || 0) - (b.soft || 0)).slice(0, SIDES); // in the order they're met, agents first
   if (!hit.length) return spaced([S, E]);
   const far = dist(S, E) || 1;
   const [nx, ny] = [-(E[1] - S[1]) / far, (E[0] - S[0]) / far];
@@ -333,15 +323,15 @@ export function createRouter(now = () => performance.now()) {
         }()), (way) => { line.way = way; });
       }
     },
-    setLinks(list) { // [key, from, to]
+    setLinks(list) { // [key, from, to, the circles it goes round if it can: the other folders]
       const wanted = new Set(list.map(([key]) => key));
       for (const key of [...links.keys()]) if (!wanted.has(key)) links.delete(key);
-      for (const [key, S, E] of list) {
+      for (const [key, S, E, also = []] of list) {
         const at = `${S}~${E}`;
         if (links.get(key)?.ends === at) continue;
         const link = { ends: at, L: null };
         links.set(key, link);
-        add(2, key, bestLink(S, E), (L) => { link.L = L; });
+        add(2, key, bestLink(S, E, also), (L) => { link.L = L; });
       }
     },
     link: (key) => links.get(key)?.L || null,
@@ -391,10 +381,11 @@ export function createRouter(now = () => performance.now()) {
     settled: (key) => !!lines.get(key)?.goal && lines.get(key).mix >= 1 && !jobs.some((j) => j.key === key),
     waiting: () => jobs.length,
   };
-  function* bestLink(S, E) {
-    const way = yield* bestWay(S, E, world.all, [], world.size);
-    const O = around(S, E, world.all);
-    return inWay(S, E, O).length ? yield* tighten(way, O, null, null) : [S, E];
+  function* bestLink(S, E, also) {
+    const circles = [...also.map((o) => ({ ...o, soft: 1 })), ...world.all]; // ★ agents last: the last push is theirs
+    const way = yield* bestWay(S, E, circles, [], world.size);
+    const O = around(S, E, circles);
+    return inWay(S, E, O).length ? yield* tighten(way, O, null, null, true, world.size) : [S, E];
   }
   return router;
 }

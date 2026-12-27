@@ -15,7 +15,7 @@ from test_planrun import RED, make_plan, task
 from test_run_integrity import CONFTEST
 from web_helpers import agents_when, TOKEN, client, idle_after_job, make_server, say, spy_registry, tab, until
 
-from daedalus.app import describe, errors, layout, workspace
+from daedalus.app import describe, errors, workspace
 from daedalus.core import activity
 from daedalus.web import server as srv_mod
 
@@ -33,9 +33,8 @@ def act(agent: str, name: str, kind: str | None, target: str | None, say_: str =
             span.say("tool", say_)
 
 
-def spots(g: dict) -> dict[str, tuple]:
-    return {f["id"]: (*fo["at"], *f["off"]) for fo in g["folders"] for f in fo["files"]} | \
-        {fo["id"]: tuple(fo["at"]) for fo in g["folders"]}
+def drawn_in(g: dict) -> set[str]:
+    return {f["id"] for fo in g["folders"] for f in fo["files"]}
 
 
 # The graph ------------------------------------------------------------------------------------------
@@ -70,30 +69,20 @@ def test_no_secrets_file_is_drawn(gworld) -> None:
 def test_a_file_an_agent_just_made_is_drawn_before_its_on_main(gworld) -> None:
     act("backend", "write_code", "file", "src/brand/new.py")
     act("backend", "read_code", "file", "/etc/passwd")
-    at = spots(workspace.graph(gworld.session))
+    at = drawn_in(workspace.graph(gworld.session))
     assert "src/brand/new.py" in at and not [f for f in at if "outside" in f or "passwd" in f]
 
 
-def test_positions_never_jump(gworld) -> None:
-    """Break 4 target: a file added to one folder moves nothing in any other."""
+def test_the_graph_says_how_many_files_each_agent_is_for(gworld) -> None:
+    """Commit 23a: the page seats an agent near them (tests/web/test_seats.py). It's told no places, and they're the same every time."""
     code_world(gworld)
-    before = spots(workspace.graph(gworld.session))
-    assert before == spots(workspace.graph(gworld.session)), "the same files, the same places"
-    write_raw(gworld.alpha_repo, "src/scratch2/aaa.py", "A = 1\n")
-    write_note(gworld.alpha, "decisions/aaa.md", "decision", "# First\n")
+    for n in (1, 2):
+        write_raw(gworld.alpha_repo, f"tests/test_{n}.py", "")
     git_commit_all(gworld.alpha_repo)
-    after = spots(workspace.graph(gworld.session))
-    assert "src/scratch2/aaa.py" in after and "alpha:decisions/aaa.md" in after
-    changed = {workspace.folder_of(f) for f, p in before.items() if after[f] != p}
-    assert changed <= {"src/scratch2/", "alpha:decisions/"}, "files in other folders moved"
-
-
-def test_every_place_is_on_the_stage_and_agents_never_share_one() -> None:
-    for n in (1, 3, 12, 40):
-        at = layout.place({f"d{i:02}/": [f"d{i:02}/f{k}.py" for k in range(5)] for i in range(n)}, ["a", "b", "c"])
-        assert all(0.03 < x < .97 and .03 < y < .97 for x, y in at["folders"].values())
-        assert len({tuple(p) for p in at["folders"].values()}) == n
-        assert len({tuple(p) for p in at["agents"].values()}) == 3
+    g = workspace.graph(gworld.session)
+    assert g["agents"] == {"orchestrator": {}, "backend": {"src/": 1, "src/scratch2/": 3, "src/scratch2/util/": 2}, "tests": {"tests/": 2}}
+    assert g == workspace.graph(gworld.session)
+    assert not [k for fo in g["folders"] for k in ("at", "off") if k in fo or any(k in f for f in fo["files"])]
 
 
 def test_two_thousand_files_are_one_shape_with_a_count(gworld) -> None:
@@ -171,19 +160,6 @@ def test_deepseek_cant_add_an_agent() -> None:
 
     assert acts.MOHAMEDS == ("/agent", "/owns", "/correct", "/claude", "/undo", "/checked", "/takeback")
     assert not [a.name for a in acts.ACTS.values() if "/agent" in a.commands or a.name.startswith("agent")]
-
-
-def test_agents_sit_evenly_round_the_orchestrator() -> None:
-    import math
-
-    for n in range(1, 11):
-        at = layout.team([f"a{i}" for i in range(n)])
-        assert at["a0"] == list(layout.MIDDLE) and len({tuple(p) for p in at.values()}) == n
-        ring = [(x * layout.OVAL, y) for a, (x, y) in at.items() if a != "a0"]
-        gaps = [math.dist(p, q) for p, q in zip(ring, ring[1:] + ring[:1])]
-        assert n < 6 or max(gaps) < 1.2 * min(gaps), "evenly"
-        assert not [p for a, p in at.items() if a != "a0" and p[1] > layout.MIDDLE[1] and abs(p[0] - .5) < .05], \
-            "none in the way of the line to Mohamed"
 
 
 def test_claude_leaves_after_ten_minutes(gworld) -> None:

@@ -28,6 +28,7 @@ Where each section went, in its old order:
 | Lint (commit 15) | 4,447 | [lint.md](lint.md#lint-commit-15) |
 | The activity feed (commit 17a) | 3,955 | [workspace.md](workspace.md#the-activity-feed-commit-17a) |
 | The workspace (commit 17b) | 5,888 | [workspace.md](workspace.md#the-workspace-commit-17b) |
+| A clear graph (commit 23a) | 2,030 | [workspace.md](workspace.md#a-clear-graph-commit-23a) |
 | The Plans page (commit 20a) | 2,593 | [workspace.md](workspace.md#the-plans-page-commit-20a) |
 | What Claude sees, and what each agent is working from (commit 21b) | 1,960 | [workspace.md](workspace.md#what-claude-sees-and-what-each-agent-is-working-from-commit-21b) |
 | Never say what isn't known (commit 22a) | 1,943 | [lint.md](lint.md#never-say-what-isnt-known-commit-22a) |

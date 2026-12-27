@@ -12,8 +12,6 @@ from pathlib import Path
 
 import pytest
 
-from daedalus.app import layout
-
 TEAM = ["orchestrator", "accessibility", "backend", "database", "docs", "pipeline", "routing", "security", "tests", "web"]
 DIRS = ("src/auth", "src/api", "src/models", "src/db", "src/pipeline", "src/routing", "infra", "practices", "tests/routing", "tests/api",
         "tests/web", "web/pages", "web/components", "web/styles", "logs", "components", "docs", "concepts", "decisions", "plans")
@@ -23,12 +21,11 @@ STAGES = {"1440": (1440, 640), "1440 low": (1440, 440), "1100": (1100, 560), "88
 def project(each: int) -> dict:
     """A project of 20 folders with `each` files, as /api/graph gives it."""
     folders = {f"{d}/": [f"{d}/file_{i}.py" for i in range(each)] for d in DIRS}
-    at = layout.place(folders, TEAM)
     files = [f for v in folders.values() for f in v]
-    return {"project": "alpha", "you": at["you"], "agents": at["agents"],
+    return {"project": "alpha", "agents": {a: {} for a in TEAM},
             "links": [[files[i * 7 % len(files)], files[(i * 31 + 13) % len(files)]] for i in range(20 if each == 5 else 400)],
-            "folders": [{"id": f, "name": f, "at": at["folders"][f], "collapsed": False,
-                         "files": [{"id": x, "name": x, "off": at["files"][x], "note": False} for x in v]} for f, v in folders.items()]}
+            "folders": [{"id": f, "name": f, "collapsed": False,
+                         "files": [{"id": x, "name": x, "note": False} for x in v]} for f, v in folders.items()]}
 
 
 def watch(each: int, size: tuple[int, int], minutes: float, timed: bool = False) -> dict:

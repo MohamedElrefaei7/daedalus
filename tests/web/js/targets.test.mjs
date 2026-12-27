@@ -4,8 +4,8 @@ import assert from "node:assert/strict";
 
 import { folderFor, indexGraph, resolve } from "../../../src/daedalus/web/static/targets.js";
 
-const folder = (id, ...files) => ({ id, name: id, at: [0, 0], collapsed: false,
-  files: files.map((f) => ({ id: id === "./" ? f : `${id}${f}`, name: f.replace(/\.md$/, ""), note: id.includes(":"), off: [0, 0] })) });
+const folder = (id, ...files) => ({ id, name: id, collapsed: false,
+  files: files.map((f) => ({ id: id === "./" ? f : `${id}${f}`, name: f.replace(/\.md$/, ""), note: id.includes(":") })) });
 const ix = indexGraph({ project: "alpha", links: [], folders: [
   folder("./", "daedalus.toml"), folder("alpha:", "CONTEXT.md"), folder("alpha:decisions/", "cache.md"),
   folder("alpha:plans/", "mathx-v1.md", "mathx-v2.md"), folder("shared:practices/", "small.md"),

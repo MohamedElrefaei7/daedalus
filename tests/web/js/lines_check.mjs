@@ -44,7 +44,7 @@ function points(d) {
   const router = createRouter(timed ? cpu : (() => { let steps = 0; return () => (steps += 0.4); })());
   const graph = createGraph({ doc, svg, router, still: { matches: false }, later() {}, onAgent() {}, onPress() {}, onUnknown() {}, feed: { of: (a) => slots.get(a) } });
   graph.setGraph(given);
-  graph.setAgents(Object.entries(given.agents).map(([slug, at]) => ({ slug, name: slug, at, asking: false, from: { files: [] }, doing: "" })));
+  graph.setAgents(Object.keys(given.agents).map((slug) => ({ slug, name: slug, asking: false, from: { files: [] }, doing: "" })));
   const open = new Map(team.map((a) => [a, []])); // what each does, and until when
   let n = 0;
   const out = { lines: 0, samples: 0, through: 0, own: 0, crossings: 0, kink: 0, off: 0, flips: 0, slowest: 0, unreached: 0, outside: 0, wires: 0, examples: [] };

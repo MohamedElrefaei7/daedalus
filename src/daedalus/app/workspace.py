@@ -1,6 +1,6 @@
 """What the workspace shows (commit 17b): the graph's files and links, the agents' cards, and their windows.
 
-Read-only. Every sentence comes from ``describe`` and every position from ``layout``; the page only draws.
+Read-only. Every sentence comes from ``describe`` and the page decides every position (``static/seats.js``).
 """
 
 from __future__ import annotations
@@ -9,13 +9,13 @@ import time
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from daedalus.core import activity, context, freenotes, index, items as items_, lint as linting, messages, planruns, queue, roles
+from daedalus.core import activity, context, freenotes, index, items as items_, lint as linting, messages, planruns, policy, queue, roles
 from daedalus.core.policy import secret_match
 from daedalus.core.registry import SHARED_NAME
 from daedalus.core.session import Session
 from daedalus.terminal import ledger
 
-from . import describe, errors, layout, panels
+from . import describe, errors, panels
 
 COLLAPSE_AT = 400  # a folder with more files is one shape with a count
 LOOK_BACK = 5000  # how many of an agent's actions a reference is looked for in
@@ -90,17 +90,23 @@ def graph(session: Session) -> dict[str, Any]:
     folders: dict[str, list[str]] = {}
     for f in sorted(known):
         folders.setdefault(folder_of(f), []).append(f)
-    at = layout.place(folders, team(session))
     out = []
     for folder in sorted(folders):
         collapsed = len(folders[folder]) > COLLAPSE_AT
         name = _folder_name(folder, session.active)
-        out.append({"id": folder, "at": at["folders"][folder], "collapsed": collapsed,
+        out.append({"id": folder, "collapsed": collapsed,
                     "name": describe.folder_label(name, len(folders[folder]), collapsed),
                     "files": [{"id": f, "name": f.rpartition(":")[2].rpartition("/")[2].removesuffix(".md"),
-                               "note": ":" in f, "off": at["files"][f]} for f in folders[folder]]})
+                               "note": ":" in f} for f in folders[folder]]})
     return {"project": session.active, "folders": out, "links": _links(session, known, folders),
-            "agents": at["agents"], "you": at["you"]}
+            "agents": _near(session, folders)}
+
+
+def _near(session: Session, folders: dict[str, list[str]]) -> dict[str, dict[str, int]]:
+    """Every agent here, and how many of each folder's files its role covers: the page seats it near them (``static/seats.js``)."""
+    owns = {r.slug: r.owns for r in roles.load(session)}
+    return {slug: {folder: n for folder, inside in sorted(folders.items())
+                   if (n := sum(":" not in f and policy.path_matches(f, owns.get(slug, ())) for f in inside))} for slug in team(session)}
 
 
 # The agents -----------------------------------------------------------------------------------------
@@ -192,7 +198,6 @@ def agents(session: Session, *, cards: int = 0, questions: tuple[str | None, ...
     to_merge = {state["agent"]: i.id for i in items_.waiting(project) if i.kind == items_.MERGE and (state := fixes.of_item(i.ref))}
     age = _claude_age(project)
     team_now = roles.load(session)
-    at = layout.team([r.slug for r in team_now] + (["claude"] if age is not None else []))
     run, tasks, then = _working_on(session)
     names = {r.slug: r.name for r in team_now if r.slug != ORCHESTRATOR}
     held = activity.holding(project)  # ★ from what is in each one's conversation, not from what it did lately
@@ -236,7 +241,7 @@ def agents(session: Session, *, cards: int = 0, questions: tuple[str | None, ...
         busy = any(e["plan_run"] is None for e in acts) if r.slug == ORCHESTRATOR else bool(acts) and not whom
         out.append({"slug": r.slug, "name": r.name, "specialty": r.specialty, "working": busy, "asking": asking,
                     "doing": now, "state": state, "tone": tone, "lint": errors.card(lint, r.slug, free and not acts and r.active and not r.problems, to_merge.get(r.slug, "")),
-                    "about": describe.about(r.slug, r.specialty), "at": at[r.slug], "from": _listed(held.get(r.slug, []))})
+                    "about": describe.about(r.slug, r.specialty), "from": _listed(held.get(r.slug, []))})
     count = describe.chipping(sum(a["working"] for a in out), len(out))
     if age is not None:
         name, specialty = describe.CLAUDE
@@ -244,7 +249,7 @@ def agents(session: Session, *, cards: int = 0, questions: tuple[str | None, ...
         out.append({"slug": "claude", "name": name, "specialty": specialty, "working": bool(acts), "asking": False,
                     "doing": acts[-1]["label"] if acts else describe.CLAUDE_QUIET, "state": describe.ago(age.total_seconds()),
                     "tone": "good" if acts else "dim", "lint": {"text": "", "lines": [], "fix": "", "check": "", "merge": "", "item": ""}, "about": describe.about("claude", specialty),
-                    "at": at["claude"], "from": _claudes(session)})
+                    "from": _claudes(session)})
     return {"project": project, "agents": out, "waiting": waiting, "waiting_text": describe.waiting_for_you(waiting),
             "count": count, "count_said": f"{count} {describe.CHIPPING}"}
 

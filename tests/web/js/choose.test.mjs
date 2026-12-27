@@ -6,9 +6,9 @@ import { chosen, createChooser } from "../../../src/daedalus/web/static/choose.j
 import { indexGraph } from "../../../src/daedalus/web/static/targets.js";
 import { button, click, fakeDoc, find } from "./fakedom.mjs";
 
-const file = (id) => ({ id, name: id, off: [0, 0], note: id.includes(":") });
+const file = (id) => ({ id, name: id, note: id.includes(":") });
 const folder = (id, files, collapsed = false) => ({ id, name: id, collapsed, files: files.map(file) });
-const ix = indexGraph({ project: "a", links: [], agents: {}, you: [0, 0], folders: [
+const ix = indexGraph({ project: "a", links: [], agents: {}, folders: [
   folder("./", ["uv.lock"]), folder("src/", ["src/a.py", "src/b.py"]), folder("src/deep/", ["src/deep/c.py"]),
   folder("big/", ["big/1", "big/2"], true), folder("a:", ["a:CONTEXT.md"]), folder("a:plans/", ["a:plans/p.md"])] });
 const SEEN = { button: "Claude sees 1 file", files: { "src/a.py": "You chose it." }, folders: [], now: "1 file, about 9 tokens.", over: false,

@@ -171,9 +171,13 @@ function onActivity(m) {
 new ResizeObserver(() => requestAnimationFrame(() => { graph.redraw(); paint(); })).observe($("stage"));
 // What lies over the graph: no name shows half beneath it.
 const lids = [$("see"), $("pick"), $("behind"), document.querySelector(".key")];
+const fixed = [$("see"), document.querySelector(".key")]; // always there, so no agent sits beneath them
+let always = [];
 const covering = new ResizeObserver(() => {
   const at = $("graph").getBoundingClientRect();
-  graph.setCovers(lids.map((e) => e.getBoundingClientRect()).filter((r) => r.width).map((r) => ({ x: r.x - at.x, y: r.y - at.y, w: r.width, h: r.height })));
+  const boxes = (list) => list.map((e) => e.getBoundingClientRect()).filter((r) => r.width).map((r) => ({ x: r.x - at.x, y: r.y - at.y, w: r.width, h: r.height }));
+  if (!$("stage").classList.contains("see")) always = boxes(fixed); // choosing hides the legend, and moves no agent
+  graph.setCovers(boxes(lids), always);
 });
 for (const e of [...lids, $("stage")]) covering.observe(e);
 document.fonts.load("16px Michroma", "CODER").catch(() => {});

@@ -1,7 +1,7 @@
 // Lines go round the agents (commit 22f): each piece by itself. The whole page's lines are measured in lines_check.mjs.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { BIG, REACH, arc, bend, best, circle, createRouter, dist, shape, zoom } from "../../../src/daedalus/web/static/routes.js";
+import { BIG, REACH, arc, bend, best, circle, createRouter, dist, shape } from "../../../src/daedalus/web/static/routes.js";
 import { createGraph } from "../../../src/daedalus/web/static/graph.js";
 import { createSlots } from "../../../src/daedalus/web/static/slots.js";
 import { all, fakeDoc } from "./fakedom.mjs";
@@ -42,15 +42,6 @@ test("★ a file inside an agent's circle can still be reached", () => {
   }
 });
 
-test("★ the orchestrator's circle is as much bigger as it's drawn, and agents shrink until lines fit between them", () => {
-  assert.ok(Math.abs((circle([0, 0], BIG).r - circle([0, 0], 1).r) - REACH * (BIG - 1)) < 1e-9);
-  const spots = [[500, 300, BIG], [620, 300, 1], [380, 300, 1]];
-  const k = zoom(spots, 1);
-  assert.ok(k < 1);
-  assert.ok(120 - circle([0, 0], k * BIG).r - circle([0, 0], k).r > 10, "no line fits between the orchestrator and its neighbour");
-  assert.equal(zoom([[0, 0, BIG], [900, 0, 1]], 1), 1);
-});
-
 test("★ a line that has to change shape eases from the old curve to the new one, over about half a second", () => {
   const router = createRouter(() => 0);
   router.setWorld(SIZE, new Map([["a", { c: [100, 300], r: 60 }]]));
@@ -73,11 +64,11 @@ function page(ask = "tests") {
   const doc = fakeDoc();
   const svg = doc.createElement("svg");
   Object.assign(svg, { clientWidth: 1440, clientHeight: 640 });
-  const agents = { orchestrator: [0.5, 0.46], backend: [0.27, 0.3], tests: [0.73, 0.3], docs: [0.27, 0.7], ...(ask === "web" ? { web: [0.73, 0.62] } : {}) };
+  const agents = { orchestrator: {}, backend: {}, tests: {}, docs: {}, ...(ask !== "tests" ? { web: {} } : {}) };
   const slots = new Map(Object.keys(agents).map((a) => [a, createSlots(() => 0)]));
   const graph = createGraph({ doc, svg, still: { matches: false }, later() {}, onAgent() {}, onPress() {}, onUnknown() {}, feed: { of: (a) => slots.get(a) } });
-  graph.setGraph({ project: "p", you: [0.5, 1], agents, links: [], folders: [{ id: "src/", name: "src", at: [0.1, 0.5], collapsed: false, files: [1, 2, 3].map((n) => ({ id: `src/${n}.py`, name: `${n}.py`, off: [20 * n, 30] })) }] });
-  graph.setAgents(Object.entries(agents).map(([slug, at]) => ({ slug, name: slug, at, asking: false, from: { files: [] }, doing: "" })));
+  graph.setGraph({ project: "p", agents, links: [], folders: [{ id: "src/", name: "src", collapsed: false, files: [1, 2, 3].map((n) => ({ id: `src/${n}.py`, name: `${n}.py` })) }] });
+  graph.setAgents(Object.keys(agents).map((slug) => ({ slug, name: slug, asking: false, from: { files: [] }, doing: "" })));
   slots.get("backend").start({ span: "1", kind: "ask", target_kind: "agent", target: ask });
   slots.get("backend").start({ span: "2", kind: "read", target_kind: "file", target: "src/1.py" });
   slots.get("docs").start({ span: "3", kind: "read", target_kind: "file", target: "src/2.py" });
@@ -109,10 +100,14 @@ test("★ hovering an agent quiets the rest, but never who it's talking to", () 
 });
 
 test("★ an arrow points the way its line sets off, not straight at the target", () => {
-  const { agent, graph } = page("web"); // the orchestrator is in between
+  const { agent, graph } = page("docs"); // the orchestrator is in between
+  const at = graph.seated().agents;
+  const [from, to, o] = ["backend", "docs", "orchestrator"].map((a) => at.get(a));
+  const off = Math.abs((to[0] - from[0]) * (o[1] - from[1]) - (to[1] - from[1]) * (o[0] - from[0])) / dist(from, to);
+  assert.ok(off < REACH * BIG, "the orchestrator has to be in between for this to say anything");
   const turns = agent("backend").children.filter((e) => e.tag === "polygon" && /act-ask/.test(e.className)).map((e) => Number(e.attrs.transform.match(/rotate\((-?[\d.]+)/)[1]));
-  const straight = Math.atan2(0.46 * 640 - 0.3 * 640, 0.5 * 1440 - 0.27 * 1440) * 180 / Math.PI;
-  const [x, y] = graph.beam("backend~web").slice(1).split("Q")[0].split(" ").map(Number);
-  assert.ok(Math.abs(((turns[0] - straight + 540) % 360) - 180) > 8, "it points straight at an agent its line goes round");
-  assert.ok(Math.abs(Math.atan2(y - 0.3 * 640, x - 0.27 * 1440) * 180 / Math.PI - turns[0]) < 1, "its line starts somewhere else");
+  const angle = (x, y) => Math.atan2(y - from[1], x - from[0]) * 180 / Math.PI;
+  const [x, y] = graph.beam("backend~docs").slice(1).split("Q")[0].split(" ").map(Number);
+  assert.ok(Math.abs(((turns[0] - angle(...to) + 540) % 360) - 180) > 8, "it points straight at an agent its line goes round");
+  assert.ok(Math.abs(angle(x, y) - turns[0]) < 1, "its line starts somewhere else");
 });

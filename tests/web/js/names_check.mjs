@@ -28,7 +28,7 @@ for await (const line of createInterface({ input: process.stdin })) {
     const svg = doc.createElement("svg");
     Object.assign(svg, { clientWidth: W, clientHeight: H });
     const files = g.folders.flatMap((f) => (f.collapsed ? [] : f.files.map((x) => x.id)));
-    const agents = Object.entries(g.agents).map(([slug, at]) => ({ slug, name: slug, at, asking: false, from: { files: [] },
+    const agents = Object.keys(g.agents).map((slug) => ({ slug, name: slug, asking: false, from: { files: [] },
       doing: "Waiting for you: Should a saved trip keep the fares it had when it was saved, or look them up again?" }));
     let acts = [];
     let hidden = 0;

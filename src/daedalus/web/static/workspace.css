@@ -83,7 +83,12 @@ progress::-moz-progress-bar { background: var(--ring); }
 .key { position: absolute; right: 16px; bottom: 10px; display: flex; gap: 16px; font-size: 13px; pointer-events: none; }
 .key span::before { content: ""; display: inline-block; width: 20px; border-top: 3px solid var(--c); vertical-align: middle; margin-inline-end: 6px; }
 
-.lk { fill: none; stroke: currentColor; stroke-width: 1; opacity: .1; }
+.lk { fill: none; stroke: currentColor; stroke-width: 1; opacity: .14; }
+.road { opacity: .1; }
+/* what a file he points at is really linked to (commit 23a) */
+.tr { fill: none; stroke: currentColor; stroke-width: 1.6; opacity: .6; pointer-events: none; }
+.tie .nd { opacity: .95; }
+.tie .nl { opacity: 1; }
 .nd { fill: currentColor; opacity: .24; transition: opacity .4s, r .4s, fill .4s; }
 .grab { fill: transparent; }
 .note { cursor: pointer; }
@@ -113,7 +118,8 @@ progress::-moz-progress-bar { background: var(--ring); }
 .see .some .nd { opacity: .7; stroke: var(--ring); stroke-width: 2; }
 .see .set .nd { opacity: 1; fill: var(--ring); }
 .see .set .nl { opacity: 1; font-weight: 600; }
-.see .n:focus-visible .grab { stroke: var(--focus); stroke-width: 2; }
+.n { outline: none; }
+.n:focus-visible .grab { stroke: var(--focus); stroke-width: 2; }
 .all { font-size: 13px; fill: currentColor; text-decoration: underline; paint-order: stroke; stroke: var(--stage); stroke-width: 5px; stroke-linejoin: round; }
 .all:focus-visible { fill: var(--focus); }
 .tip.why { font-weight: 400; fill: var(--dim); }
