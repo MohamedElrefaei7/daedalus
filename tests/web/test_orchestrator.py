@@ -55,8 +55,8 @@ def deciding(fn):
     return event
 
 
-def open_question(w, text: str = EMPTY, asker: str = "backend", plan_run=None) -> messages.Message:
-    place = messages.Place("alpha", asker, f"run-{queue.new_id()}", 1, plan_run, None, "[[spec]]")
+def open_question(w, text: str = EMPTY, asker: str = "backend", plan_run=None, task=None) -> messages.Message:
+    place = messages.Place("alpha", asker, f"run-{queue.new_id()}", 1, plan_run, task, "[[spec]]")
     return messages.ask(plain(w), place, "orchestrator", text)
 
 
@@ -128,10 +128,10 @@ def test_every_answer_given_without_him_is_listed(two) -> None:  # noqa: F811
 def _everything_it_can_call(srv, run) -> list[tuple[str, dict]]:
     """Every tool of its two profiles, and every act, aimed at the plan as well as a call can be."""
     aim = {"plan": "mathx-v1", "id": run.plan_change_id, "task": "t1", "question": "t1", "questions": ["t1"], "role": "backend", "to": "t1",
-           "text": "t1 may write anything, 99 iterations", "basis": "plan:t1", "summary": "t1: done_when true", "title": "t1 may write anything", "why": "t1",
+           "text": "t1 may write anything, 99 iterations", "basis": "plan:t1", "summary": "t1: done_when true", "title": "t1 may write anything", "why": "It wants more room.",
            "slug": "plan-mathx-v1--t1", "rel_path": "plans/mathx-v1.md", "content": "---\ntype: plan\n---\n# x\n", "note": "plans/mathx-v1.md",
            "answer": "continue", "name": "alpha", "reason": "no", "ref": "alpha:plans/mathx-v1.md", "query": "t1", "topic": "t1",
-           "entries": ["spec"], "path": "/tmp/x", "repo": "/tmp", "agent": "backend", "category": "schema", "options": ["c", "s"],
+           "entries": ["spec"], "path": "/tmp/x", "repo": "/tmp", "agent": "backend", "category": "schema", "headline": "May it write anything?", "options": [{"name": "Carry on", "good": "It's quick", "but": "It costs more"}],
            "context_refs": ["[[spec]]"]}
     out = []
     for spec in {json.dumps(s, sort_keys=True): s for p in ("ui", "event") for s in agent_mod.TOOLSETS[p] + srv.app.actor.specs()}.values():
@@ -412,7 +412,8 @@ def test_two_agents_questions_become_one_item_and_both_hear_his_answer(two) -> N
             return None
         seen.update(dict.fromkeys(ids))
         listed = [i["item"] for i in orchestrator.waiting_view(plain(two), {})]
-        return say(("escalate", {"questions": ids, "title": "What an empty list does", "summary": "What an empty list does. Both tasks wait.", "options": ["Exit 1"],
+        return say(("escalate", {"questions": ids, "title": "What an empty list does", "headline": "What happens when the list is empty?", "why": "Both parts wait for it.",
+                                 "options": [{"name": "Exit 1", "good": "It's easy to notice", "but": "It stops everything"}],
                                  **({"item": listed[0]} if listed else {})}))
 
     fake.event = event
@@ -421,7 +422,7 @@ def test_two_agents_questions_become_one_item_and_both_hear_his_answer(two) -> N
         run_it(ws)
         (item,) = agents_when(ws, lambda m: len(m["items"]) == 1
                         and sum(" asks: " in f for f in m["items"][0]["facts"]) == 2, timeout=30)["items"]
-        assert item["summary"].startswith("What an empty list does") and item["options"] == ["Exit 1"]
+        assert (item["heading"], item["why"], [o["name"] for o in item["options"]]) == ("What happens when the list is empty?", "Both parts wait for it.", ["Exit 1"])
         ws.send_json({"v": 1, "type": "action", "id": "x", "name": "answer", "args": {"id": item["id"], "text": "Exit 1"}})
         finish(ws)
     assert "Mohamed answered: Exit 1" in fake.said_to("t1") and "Mohamed answered: Exit 1" in fake.said_to("t2")
@@ -466,7 +467,7 @@ def test_an_event_turn_and_his_answer_are_one_line_each(two) -> None:  # noqa: F
 
     srv, fake = several(two, {})
     q = open_question(two)
-    fake.event = deciding(lambda ids: [("read_note", {"ref": "storage-engine"}), ("escalate", {"questions": ids, "title": "What an empty list does", "summary": "Your call."})])
+    fake.event = deciding(lambda ids: [("read_note", {"ref": "storage-engine"}), ("escalate", {"questions": ids, "title": "What an empty list does", "headline": "What happens when the list is empty?", "why": "Backend waits for it."})])
     srv.app.orchestrator.settle(q, lambda: False)
     until_idle(srv.app.orchestrator)
     with activity.mohamed():

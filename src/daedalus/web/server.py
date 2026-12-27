@@ -63,7 +63,7 @@ from daedalus import secrets
 from daedalus.app import acts, commands, describe, errors, frontend, newagent, panels, picker, planpage, refs, startup, waiting, workspace
 from daedalus.app.orchestrator import Orchestrator
 from daedalus.app.state import App
-from daedalus.core import activity, context, items, messages, planruns, playbook, plans, queue, roles, worktree
+from daedalus.core import activity, context, items, messages, planning, planruns, playbook, plans, queue, roles, worktree
 from daedalus.core.ingest import MAX_INPUT_BYTES
 from daedalus.core.registry import SHARED_NAME, RegistryError, load_registry
 from daedalus.core.state import StateError, load_session, set_active
@@ -681,8 +681,8 @@ class Server:
             return self.run_job(run_live, lambda result: self.ui.send(p.ActionDone(aid, name, result is not None,
                                                                                     "")))
 
-        if name == "answer_resume":
-            return self._answer_and_resume(aid, line, then)
+        if then:
+            return self._and_then_run(aid, name, line, preset, then)
 
         def fn() -> tuple[str, bool, str]:
             with self.ui.capturing(preset, beside=beside) as cap:
@@ -696,12 +696,13 @@ class Server:
 
         return self.run_beside(fn, after) if beside else self.run_job(fn, after)
 
-    def _answer_and_resume(self, aid: str, line: str, then: str) -> bool:
-        """★ His answer first, with how it went on the item; then the plan goes on, shown live like any run (commit 22b)."""
+    def _and_then_run(self, aid: str, name: str, line: str, preset: tuple[str, str] | None, then: str) -> bool:
+        """★ His answer (commit 22b) or his approval (23d) first, with how it went where he pressed; then the plan runs, shown live like any
+        run. If the first didn't go through, nothing runs."""
         def fn() -> None:
-            with self.ui.capturing(None) as cap:
+            with self.ui.capturing(preset) as cap:
                 commands.dispatch(self.app, line, self.registry)
-            self.ui.send(p.ActionDone(aid, "answer_resume", not cap.failed, cap.html))
+            self.ui.send(p.ActionDone(aid, name, not cap.failed, cap.html))
             if not cap.failed:
                 commands.dispatch(self.app, then, self.registry)
 
@@ -1266,7 +1267,7 @@ async def _handle(server: Server, ws: WebSocket, msg: p.Message) -> None:
     elif isinstance(msg, p.Action):
         try:
             line, preset = action_line(server, msg.name, msg.args)
-            then = f"/run {_resume_after(server, msg.args['id'])}" if msg.name == "answer_resume" else ""
+            then = f"/run {_resume_after(server, msg.args['id'])}" if msg.name == "answer_resume" else _start_after(server, msg, preset)
         except ActionRefused as e:
             await ws.send_json(p.Error(str(e)).to_json())
             await ws.send_json(p.ActionDone(msg.id[:64], msg.name[:64], False,
@@ -1335,9 +1336,9 @@ class ActionRefused(ValueError):
 _ID = re.compile(r"^[0-9a-z]{4,40}$")
 _SET = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 ACTIONS = ("context_add", "context_rm", "context_use", "context_save", "context_clear", "context_pick",
-           "context_undo", "context_delete", "approve", "reject", "run", "resume", "wt_merge", "discard", "agent_new", "answer", "correct",
+           "context_undo", "context_delete", "change", "approve", "reject", "run", "resume", "wt_merge", "discard", "agent_new", "answer", "correct",
            "ask_claude", "undo", "promote", "checked", "fix", "check_lint", "answer_resume", "update", "checkup", "setup", "owns", "takeback")
-BESIDE = ("agent_new", "answer", "correct", "ask_claude", "undo", "promote", "takeback", "reject", "checked", "context_add", "context_rm", "context_use",
+BESIDE = ("agent_new", "change", "answer", "correct", "ask_claude", "undo", "promote", "takeback", "reject", "checked", "context_add", "context_rm", "context_use",
           "context_save", "context_delete", "context_clear", "context_pick", "context_undo", "checkup")  # these run while a plan does: an agent may be waiting for one
 BESIDE_CARDS = ("answer_question",)
 LIVE_ACTIONS = ("run", "resume", "fix", "update")  # their output goes to the chat and the live view, as a typed /run's does
@@ -1366,6 +1367,14 @@ def _resume_after(server: Server, item: str) -> str:
     if not ref:
         raise ActionRefused("The plan can't go on with this answer alone, so nothing was saved. Look at the card again.")
     return ref
+
+
+def _start_after(server: Server, msg: p.Action, preset: tuple[str, str] | None) -> str:
+    """★ "Approve and start" (commit 23d) runs exactly the plan it approves, and only when it approves it as it is (``preset``)."""
+    if msg.name != "approve" or "picks" not in msg.args or preset is None:
+        return ""
+    slug, n = plans._parse_rel(queue.get(msg.args["plan"]).rel_path) or ("", 0)
+    return f"/run {slug}-v{n}"
 
 
 def _paths(value: Any) -> list[str]:
@@ -1425,6 +1434,28 @@ def action_line(server: Server, name: str, args: dict) -> tuple[str, tuple[str, 
         if not isinstance(anyway, bool):
             raise ActionRefused("anyway: true or false")
         return f"/context pick {args['id']}" + (" --anyway" if anyway else ""), None
+    if name == "approve" and "picks" in args:  # commit 23d: Approve and start, with what he picked
+        _keys(args, {"plan", "picks"})
+        plan, picks = args["plan"], args["picks"]
+        if not isinstance(plan, str) or not _ID.match(plan):
+            raise ActionRefused("plan: a proposal id")
+        if not isinstance(picks, list) or not all(isinstance(p, int) and not isinstance(p, bool) and 0 < p < 10 for p in picks):
+            raise ActionRefused("Pick an answer to each choice first.")  # ★ the page's button waits for it too
+        try:
+            rec, d = queue.get(plan), panels.plan_detail(server.app.session, plan)
+            chosen = plans.picked(server.app.session, plans.view(rec.content, rec.rel_path), picks)
+        except (panels.PanelError, queue.ProposalError) as e:
+            raise ActionRefused(str(e)) from None
+        back = any(o.changes_tasks for _, o in chosen)  # ★ then nothing is approved and nothing runs
+        return f"/approve {plan}" + (f" --pick {','.join(map(str, picks))}" if picks else ""), None if back else (d["question"], "y")
+    if name == "change":  # commit 23d: his words, for Claude
+        _keys(args, {"plan", "text"})
+        plan, text = args["plan"], args["text"]
+        if not isinstance(plan, str) or not _REF.match(plan):
+            raise ActionRefused("plan: a plan reference like <slug>-v<N>")
+        if not isinstance(text, str) or not (text := _words(text)) or len(text) > planning.MAX_WORDS:
+            raise ActionRefused(f"Say what should be different, in at most {planning.MAX_WORDS:,} characters.")
+        return f"/change {plan} {text}", None
     if name == "approve":
         _keys(args, {"plan", "accept", "new_decisions"})
         plan = args["plan"]

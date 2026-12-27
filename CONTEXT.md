@@ -1221,6 +1221,15 @@ Mohamed started it on scratch2 and asked Claude Code to run it. Claude Code pres
 - **The template has a first "How this agent works"**, since a role without one is invalid. A vault from before 23c gets the package's text for it.
 - **A finding on the way:** the test for a wrong token first passed with the token check taken out. It connected without the full address, so the Host check had turned it away. It now asserts the code it's closed with.
 
+### 2026-12-27 — Commit 23d: plain words
+
+- **A plan's page and card say what gets added and by whom, in order.** Claude writes the words, the records give the order, the states and the cost. "Approve and start" is one press; tasks, files, tests and tries are under "More detail".
+- **A decision says its kind, the question, why, and what each option gives and costs.** Failed plans, and finished ones that can't be merged, are items now, with "Have Claude change the plan".
+- **`core/plain.py` catches garble**: paths, code, ids, Daedalus's own words, too many characters. One text goes back once with every reason; the second time it's worded from the records and labelled. It can't judge whether a sentence is true or clear.
+- **His picks count.** One that changes the tasks starts nothing: his choices become decisions and the plan goes back to Claude (`/change`, `core/planning.py`).
+- **The text itself is in `tests/web/test_plain_text.py`**, for him to read: a plan in ten states, a decision of every kind.
+- Queue schema v20.
+
 ## Key decisions
 
 - ★ **The page decides places, since only it knows the stage's size** (commit 23a). The server says what each agent is for; the same input always gives the same places. (17b had the server decide.)
@@ -1408,6 +1417,9 @@ Mohamed started it on scratch2 and asked Claude Code to run it. Claude Code pres
 - The shared vault's `.gitignore` also ignores `.daedalus/`, because the naming contract says per-vault runtime state is git-ignored in every vault.
 - Template defaults are tested: `status: draft`, `source: human`, `created: "{{date}}"`, empty lists as `[]`, valid-typed goal placeholders, and a body that starts with `# {{title}}`.
 - `uv.lock` is committed. Since commit 2 the project builds with hatchling from a `src/` layout, and `uv sync --extra dev` installs it editable.
+- ★ **Plain words are checked twice and never lost** (23d). On the way in, so the writer can fix them, and when shown, whatever let them through. After two failures the text is made from the records and labelled, so he always gets the item.
+- ★ **A plan's first option is what its tasks build** (23d), and every new decision needs a choice. So approving without changing anything is always the plan as written.
+- **"Suggested" is a claim** (23d), so it needs a basis that still holds when the page is shown.
 
 ## From Mohamed
 

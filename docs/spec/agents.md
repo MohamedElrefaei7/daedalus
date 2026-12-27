@@ -46,7 +46,7 @@ An agent at work has two tools for the others (`core.messages`, `terminal.asking
 
 - **It wakes for events, and never polls:** an agent's question, a task done, failed or at a check-in, a plan started, resumed or ended. Events that are waiting together share one turn. ★ **One turn at a time, and Mohamed's message goes before any event turn that hasn't started** (`Lane`).
 - ★ **An event turn never gets the chat.** It's told the plan, its tasks as they stand, its decisions, what happened, and what already waits for him (an item with no summary comes with its facts). Its prompt (the `event` profile) is a preamble, `PLAYBOOK.md`, and the "How this agent works" of its role note, with no `CONTEXT.md`. A line about each event turn goes with Mohamed's next message, so it knows what it did.
-- **Its tools**, in the chat and in an event turn: the read tools, `find_precedent`, `act` (16a, unchanged; an event turn can't run the free acts that move his session), and `answer(question, text, basis)`, `escalate(questions, title, summary, options, item)`, `save_for_claude(question, why)`, `tell(role, text)`, `brief(text)`, `read_messages()`, `summarize(item, summary)`, `order(items)`, `write_note` and `edit_note` (commit 19c). None changes a task, its limits or its checks, or answers a check-in (`test_nothing_it_calls_changes_a_task_or_answers_a_checkin` calls every one).
+- **Its tools**, in the chat and in an event turn: the read tools, `find_precedent`, `act` (16a, unchanged; an event turn can't run the free acts that move his session), and `answer(question, text, basis)`, `escalate(questions, title, headline, why, options, suggested, item)`, `save_for_claude(question, why)`, `tell(role, text)`, `brief(text)`, `read_messages()`, `summarize(item, headline, why, options)`, `order(items)`, `write_note` and `edit_note` (commit 19c). None changes a task, its limits or its checks, or answers a check-in (`test_nothing_it_calls_changes_a_task_or_answers_a_checkin` calls every one).
 - ★ **No answer without a basis** (`check_basis`): `plan:<task or heading>`, an accepted decision or practice (`gate.check_basis`), or, for a fact, `file:<path>`. Without one the answer is refused and it's told to escalate.
 - ★ **A question reaches Mohamed whatever happens to it.** An event turn has 60 seconds and the asker waits at most 90. After an error, a stall, silence, or a spent budget, `items.hand_over` makes the question his, in one transaction and with no model.
 - **Budget:** `[agents] orchestrator_budget` in `daedalus.toml`, default $0.25 per plan run, inside the daily cap (its calls carry the run id `orchestrator-<plan run>`). Once it's spent, event turns stop, its card says so, and Mohamed can still talk to it.
@@ -57,7 +57,7 @@ An agent at work has two tools for the others (`core.messages`, `terminal.asking
 
 While a plan runs, Mohamed can talk to the orchestrator, answer and correct (`status.talk`); the project can't change until it stops. The terminal has no event turns: there, and in `/code`, a question for the orchestrator goes straight to him.
 
-**One list** (commit 19c). Everything that waits for him is an item, of six kinds, each made by the server when its record appears (`waiting.sync` follows the records):
+**One list** (commit 19c). Everything that waits for him is an item, of seven kinds, each made by the server when its record appears (`waiting.sync` follows the records):
 
 | Kind | Its facts | His buttons |
 |---|---|---|
@@ -66,6 +66,7 @@ While a plan runs, Mohamed can talk to the orchestrator, answer and correct (`st
 | lint (commit 21a) | each error in what only he changes, with its suggested fix | none: he fixes it in Obsidian |
 | cap (commit 22.0) | what's spent, what's paused, when it starts again, how to raise it | Resume, only once there's room; none raises the cap |
 | merge | tasks done, the final suite's own numbers, files changed, notes written, answers given without him | Merge, naming the plan: "Merge login" (`/wt merge`), or Bring up to date while it conflicts with `main`. A finished Fix has one too, with its own facts |
+| failed (commit 23d) | the plan's run: which task stopped, its tries, its last error | Have Claude change the plan, or his own words for Claude (`/change`) |
 | check-in | as the check-in's panel | exactly its choices, answered by its id |
 
 - ★ **No press lands on the wrong item** (commit 22b, `static/decisions.js`). A card that opens in place of the one he just answered takes no press for 1 second (`HOLD_MS`), and the page scrolls so none of its buttons is under the pointer.
@@ -74,7 +75,7 @@ While a plan runs, Mohamed can talk to the orchestrator, answer and correct (`st
 - ★ **A suggested answer is whole** (`items.unfinished`): the one he presses is saved word for word, so `escalate` refuses an option with a blank, an instruction to him or a question. One of more than a line goes to the field first, and so does any that would also resume the plan.
 - ★ **A decision made from an answer can be found later** (`accept._decide`). Its title is the orchestrator's (`escalate`'s `title`, at most 70 characters), shown on the item before he answers; without one the server makes it from the question (`accept.title_from`), never cut in a word. The file is named from the title. What he was offered and didn't take is under "Rejected options", and Consequences names the tasks and files it affected, or says nothing is recorded yet.
 - ★ **After an answer the work goes on** (`waiting.after`). If the answer is all the plan was stopped for, the item offers **Answer and resume** (the action `answer_resume`: `/answer`, then `/run`, and the server checks again that nothing else is needed). Otherwise the item says exactly what's still needed, with a button to it.
-- ★ **An item is there at once, with its facts.** The orchestrator's summary (at most 400 characters) comes later or not at all; after 60 seconds the item says "No summary".
+- ★ **An item is there at once, with its facts.** Until the orchestrator's words come, and if they never do, its headline and why are made from the records and say so (commit 23d, [plain.md](plain.md)). A merge or failed item leaves the list while a request to change its plan waits for Claude.
 - ★ **The orchestrator can word an item (`summarize`), group questions (`escalate`) and order the list (`order`).** It can't remove an item, answer one, or hide a question that's in one.
 - ★ **A merge item is there only when its plan's run is `done`** and not merged. Lessons are practice items, at most 3 per plan run. A check-in's item lives as long as its prompt.
 

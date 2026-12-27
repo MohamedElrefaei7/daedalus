@@ -74,7 +74,7 @@ def test_whats_left_is_beside_merge_and_never_stops_the_plan(planned) -> None:
     """Break 23.0/4 target: both tries come to nothing."""
     _srv, _fake, run, item = go(planned, turn(), turn())
     left = next(f for f in item["facts"] if "Lint still finds" in f)
-    assert "1 error the plan added" in left and "tests/test_c.py:1: I001" in left and left in item["short"], "it's behind Show all"
+    assert "1 error the plan added" in left and "tests/test_c.py:1: I001" in left and {"ok": False, "text": "1 code style error left, listed under More detail"} in item["checks"]
     assert "UNSORTED" in show(planned, run, "tests/test_c.py") and [b["name"] for b in item["buttons"]] == ["wt_merge"]
 
 
@@ -96,4 +96,4 @@ def test_with_nothing_left_nobody_is_asked_and_it_says_it_was_checked(planned) -
 def test_a_linter_that_cant_run_at_the_end_is_said_and_not_called_clean(planned, monkeypatch) -> None:
     monkeypatch.setattr(planrun.lastlint, "look", lambda *a, **k: planrun.lastlint.Left((), "it timed out"))
     _srv, _fake, _run, item = go(planned)
-    assert "Lint couldn't check the finished code: it timed out" in item["short"] and not any("nothing the plan added" in f for f in item["facts"])
+    assert "Lint couldn't check the finished code: it timed out" in item["facts"] and {"ok": False, "text": "The code style couldn't be checked"} in item["checks"] and not any("nothing the plan added" in f for f in item["facts"])

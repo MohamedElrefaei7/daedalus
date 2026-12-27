@@ -47,6 +47,7 @@ daedalus/
 │   │   ├── errors.py         # commit 21a: whose lint errors are whose, each in exactly one place; read-only
 │   │   ├── workspace.py      # commit 17b: the workspace's graph, agent cards and windows; read-only
 │   │   ├── newagent.py       # commit 23c: what "Add an agent" offers, and what would surprise Mohamed; read-only
+│   │   ├── plainplan.py      # commit 23d: a plan in plain words: what it adds, who does it, in which order, and what it costs; read-only
 │   │   ├── planpage.py       # commit 20a: the Plans page, every plan and one plan, from the records, with what he can do about it (20b); read-only
 │   │   ├── panels.py         # what more than one part of the page shows (commit 14b): Claude's set, its reads, a plan, the worktrees, a note; read-only
 │   │   └── picker.py         # commit 16b: the bar that picks what Claude sees: read tools and propose_context, for the picker profile
@@ -105,6 +106,8 @@ daedalus/
 │       ├── worktree.py       # agent worktrees: create, list, diff, commit, merge (yours), drop
 │       ├── goals.py          # goal notes and plan tasks: the launch rule, done_when under rule 7, pytest counts, honest-done guards
 │       ├── plans.py          # plans from Claude: validate_plan (every error at once), submit, revise, status, list, approve_plan
+│       ├── plain.py          # commit 23d: what a text he reads may say: lengths, garble, and wording made from the records
+│       ├── planning.py       # commit 23d: what he asked Claude to plan or to change, in his words, until a plan comes of it
 │       ├── planruns.py       # plan run state in the queue (schema v5): runs, tasks, stored baselines, the run lock
 │       ├── context.py        # context sets (commit 13): entries, the store, read_context, where_is, the read log, read windows
 │       ├── alive.py          # commit 18a: which daedalus processes are still running

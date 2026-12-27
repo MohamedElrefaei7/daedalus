@@ -159,7 +159,7 @@ def test_a_decision_that_wasnt_followed_is_in_the_merge_facts_and_doesnt_block(d
     (item,) = [i for i in waiting.listed(srv.app.session) if i["kind"] == "merge"]
     first = item["facts"][0]
     assert first.startswith("Not followed, as the orchestrator judges it (t1)") and "ValueError" in first and PRINTS in first
-    assert first in item["short"], "it's behind Show all"
+    assert item["checks"][0] == {"ok": False, "text": "1 of your 2 decisions wasn't followed, as the orchestrator judges it. 1 of your 2 decisions couldn't be checked"}
     assert [b["name"] for b in item["buttons"]] == ["wt_merge"], "it's his to decide"
     (row,) = [d for d in planpage.detail(srv.app.session, "mathx-v1")["decisions"] if "empty" in d["text"]]
     assert row["verdict"] == "Not followed, as the orchestrator judges it."

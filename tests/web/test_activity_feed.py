@@ -96,11 +96,11 @@ ASKED = "00000000000000000000aq"  # the question the orchestrator's tools are ab
 ITEM = "00000000000000000000it"
 UI_TOOLS = {
     **CHAT, **NOTES,
-    "summarize": ({"item": ITEM, "summary": "Which database?"}, ("state", None, None)),
+    "summarize": ({"item": ITEM, "headline": "Which database?", "why": "Backend waits for it."}, ("state", None, None)),
     "order": ({"items": [ITEM]}, ("state", None, None)),
     "act": ({"command": "lint", "args": {}}, ("state", "command", "lint")),
     "answer": ({"question": ASKED, "text": "SQLite", "basis": "[[storage-engine]]"}, ("answer", "agent", "backend")),
-    "escalate": ({"questions": [ASKED], "title": "Which database", "summary": "Which?"}, ("ask", "agent", "mohamed")),
+    "escalate": ({"questions": [ASKED], "title": "Which database", "headline": "Which database?", "why": "Backend waits for it."}, ("ask", "agent", "mohamed")),
     "save_for_claude": ({"question": ASKED, "why": "it planned this"}, ("ask", "agent", "claude")),
     "tell": ({"role": "tests", "text": "It's add()."}, ("ask", "agent", "tests")),
     "read_messages": ({}, ("read", None, None)),

@@ -21,7 +21,7 @@ from typing import Any, Callable
 
 import yaml
 
-from daedalus.core import accept, activity, context, freenotes, items, messages, notes, plans, queue, roles, worktree
+from daedalus.core import accept, activity, context, freenotes, items, messages, notes, planning, plans, queue, roles, worktree
 from daedalus.core.apply import apply, diff, is_plan_proposal, pending, reject
 from daedalus.core.goals import GoalError
 from daedalus.core.ingest import ingest
@@ -89,7 +89,9 @@ HELP = """\
 /pending               proposals waiting for you
 /plans                 Claude's plans: pending (with their versions), approved, and rejected
 /diff <id>             what a proposal would change (a plan: its decisions first, then its tasks)
-/approve <id>          apply a proposal and commit it (a plan: shows its decisions and asks first)
+/approve <id> [--pick 1,2]  apply a proposal and commit it (a plan: shows its decisions and asks first;
+                       --pick: which option of each of its choices)
+/change <plan> <words> what should be different in a plan: it goes back to Claude, and its next version waits for you
 /run <plan>            run an approved plan's tasks on agent/plan-<slug>-v<N>; again to resume a stop
 /runs [plan]           how a plan run went: each task's status, iterations, cost, checks, and stop
 /reject <id> <reason>  reject a proposal
@@ -1022,26 +1024,41 @@ def decisions_table(app: App, pv: plans.PlanView, stems: dict[int, str] | None =
 
 @command("/approve")
 def approve(app: App, a: Args) -> None:
-    change_id = _id(a.rest, "/approve <id>")
-    if is_plan_proposal(queue.get(change_id)):
-        approve_plan(app, change_id)
+    words = a.words
+    if len(words) not in (1, 3) or (len(words) == 3 and words[1] != "--pick"):
+        raise ValueError("usage: /approve <id> [--pick <n>,<n>…]")
+    picks = [int(n) for n in words[2].split(",")] if len(words) == 3 and re.fullmatch(r"\d+(,\d+)*", words[2]) else None
+    if len(words) == 3 and picks is None:
+        raise ValueError("--pick takes one number for each of the plan's choices, such as 1,2")
+    if is_plan_proposal(queue.get(words[0])):
+        approve_plan(app, words[0], picks)
     else:
-        p = apply(app.session, change_id)
+        p = apply(app.session, words[0])
         app.plain(f"applied {p.id}: {p.vault}:{p.rel_path} in commit {p.commit_sha[:7]}")
 
 
-def approve_plan(app: App, change_id: str) -> None:
-    """/approve on a plan: re-check it, show the decisions again, and write nothing without an explicit y."""
+def approve_plan(app: App, change_id: str, picks: list[int] | None = None) -> None:
+    """/approve on a plan: re-check it, show the decisions again, and write nothing without an explicit y. ``picks``: what he chose on the
+    page. ★ One that changes the tasks starts nothing: the plan goes back to Claude, with his choices saved as decisions."""
+    rec = queue.get(change_id)
+    chosen = plans.picked(app.session, plans.view(rec.content, rec.rel_path), picks)
+    if any(o.changes_tasks for _, o in chosen):
+        done, refs = plans.choose_otherwise(app.session, change_id, picks or [])
+        app.say(describe.sent_back_to_claude(len(refs)), "green")
+        for ref in refs:
+            app.say_path("  ", ref)
+        app.planning_wanted()
+        return
     app.check_setup()
     try:
-        prep = plans.prepare_approval(app.session, change_id, daily_cap=app.cfg.cap())
+        prep = plans.prepare_approval(app.session, change_id, daily_cap=app.cfg.cap(), picks=picks)
     except plans.PlanInvalid as e:
         app.say(f"error: {e.target}", "red")
         for err in e.errors:
             app.say(f"  {err}", "red")
         return
     n = decisions_table(app, prep.view, {d.index: d.stem for d in prep.decisions})
-    question = panels.approval_question(n, prep.slug, prep.version)  # the panel's tick answers this
+    question = panels.approval_question(n, prep.slug, prep.version)  # the page's own press answers this
     try:
         answer = app.ask_line(question, frontend.YES_NO).strip().lower()
     except (EOFError, KeyboardInterrupt):
@@ -1049,13 +1066,24 @@ def approve_plan(app: App, change_id: str) -> None:
     if answer != "y":
         app.plain(f"not approved; {change_id} stays pending. Nothing was written.")
         return
-    done = plans.approve_plan(app.session, change_id, daily_cap=app.cfg.cap())
+    done = plans.approve_plan(app.session, change_id, daily_cap=app.cfg.cap(), picks=picks)
     app.say(f"approved plan {done.slug} v{done.version} in commit {done.commit_sha[:7]}:")
     for ref in (done.plan_ref, *done.decision_refs):
         app.say_path("  ", ref)
     if done.decision_refs:
         app.say(f"{len(done.decision_refs)} new decision(s) are now precedent. /run {done.slug} runs its tasks.",
                 "green")
+
+
+@command("/change")
+def change(app: App, a: Args) -> None:
+    """★ Mohamed's alone (commit 23d): what he wants different in a plan, in his own words. It goes to Claude."""
+    ref, _, words = a.rest.partition(" ")
+    if not ref or not words.strip():
+        raise ValueError("usage: /change <plan> <what should be different>")
+    planning.change(app.session, ref, words.strip())
+    app.say(describe.sent_back_to_claude(0), "green")
+    app.planning_wanted()
 
 
 @command("/reject")

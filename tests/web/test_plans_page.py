@@ -51,7 +51,7 @@ def test_the_status_and_the_tasks_are_the_records_whatever_the_brief_says(two, o
     card, page = the_card(two), planpage.detail(plain(two), "mathx-v1")
     assert card["status"] == page["status"] == "revise", "the page took the brief's word for the status"
     assert [t["state"].split(":")[0] for t in page["tasks"]] == ["Failed", "Done"], "the task list took the brief's word"
-    assert "Failed" in card["tasks"][0] and page["stands"]["text"] == "All done. Every task passed.", "and the brief is shown, as its words"
+    assert [r["state"] for g in card["groups"] for r in g["rows"]] == ["Done", "Stopped after 1 try"] and page["stands"]["text"] == "All done. Every task passed.", "and the brief is shown, as its words"
     assert "1 of 1 try" in page["tasks"][0]["facts"] and "$" in page["tasks"][0]["facts"]
     (tried,) = page["tasks"][0]["tries"]
     assert "not done" in tried["text"] and [g["text"] for g in tried["guards"] if not g["held"]] == [
@@ -69,7 +69,6 @@ def test_a_brief_from_before_the_latest_try_says_so(two, one_failed) -> None:  #
     old = planpage.detail(plain(two), "mathx-v1")["stands"]
     assert old["stale"] and "before the latest try" in old["note"], "an old summary doesn't say it's old"
     assert old["text"].startswith("1 of 2 tasks done."), "the old summary is still what's read"
-    assert "before the latest try" in the_card(two)["stands_note"], "nor does its card"
 
 
 def test_a_summary_from_before_main_moved_is_old_everywhere(two) -> None:  # noqa: F811
@@ -80,20 +79,18 @@ def test_a_summary_from_before_main_moved_is_old_everywhere(two) -> None:  # noq
     run = planruns.latest("alpha")
     (item,) = [i for i in waiting.listed(srv.app.session) if i["kind"] == "merge"]
     items.set_brief(run.id, "Ready for you.")
-    items.summarize("alpha", item["id"], "Merge it.")
+    items.summarize("alpha", item["id"], items.worded("It's finished", "Merge it."))
 
     def shown() -> tuple[str, str, str]:
         (i,) = [i for i in waiting.listed(srv.app.session) if i["kind"] == "merge"]
-        return planpage.detail(srv.app.session, "mathx-v1")["stands"]["text"], waiting.brief(srv.app.session), i["summary"]
+        return planpage.detail(srv.app.session, "mathx-v1")["stands"]["text"], waiting.brief(srv.app.session), i["why"]
 
     assert shown() == ("Ready for you.", "Ready for you.", "Merge it.")
     commit_later(two, "vault/logs/x.md", "a note\n")
     assert shown() == ("Ready for you.", "Ready for you.", "Merge it."), "a note isn't code"
     commit_later(two, "src/other.py", "X = 1\n")
     said, window, mine = shown()
-    assert said.startswith("2 of 2 tasks done") and window == mine == "", "a summary from before main moved is shown as if it held"
-    (item,) = [i for i in waiting.listed(srv.app.session) if i["kind"] == "merge"]
-    assert "before main's code changed" in item["summary_note"] and "before main's code changed" in the_card(two)["stands_note"]
+    assert said.startswith("2 of 2 tasks done") and window == "" and mine == "A tiny CLI you can run.", "a summary from before main moved is shown as if it held"
 
 
 def commit_later(w, rel: str, text: str) -> None:
@@ -185,9 +182,9 @@ def test_waiting_and_rejected_plans_and_the_order_of_the_page(gworld, fake) -> N
     assert the_card(gworld)["status"] == "pending"
     reject(first.id, "too big")
     (card,) = planpage.cards(gworld.session)["cards"]
-    assert card["status"] == "rejected" and card["finished"] and "too big" in card["why"]
+    assert card["status"] == "rejected" and card["finished"] and "too big" in card["now"]
     order = list(describe.PLAN_STATUSES)
-    assert order[:10] == ["needs_you", "setup", "progress", "ready", "unchecked", "conflict", "revise", "pending", "merged", "rejected"]
+    assert order[:11] == ["needs_you", "setup", "progress", "ready", "unchecked", "conflict", "revise", "pending", "changing", "merged", "rejected"]
 
 
 # Only this project's, and only to look at -----------------------------------------------------------------------------

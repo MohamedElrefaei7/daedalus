@@ -53,7 +53,7 @@ def test_a_title_is_text_everywhere(gworld, fake) -> None:
     with client(srv) as c:
         (row,) = c.get("/api/plan_cards", headers=BEARER).json()["cards"]
         d = c.get("/api/plan_page?plan=mathx-v1", headers=BEARER).json()
-    assert row["title"] == EVIL and d["title"] == EVIL, "the raw string: the page sets it with textContent"
+    assert row["title"] == d["title"] == d["plain"]["title"] == '<img src=x onerror=" the code ">', "markup is characters, and code is garble"
 
 
 def guard_names_in_the_code() -> set[str]:

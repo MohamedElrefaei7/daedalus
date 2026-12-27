@@ -800,7 +800,7 @@ NEVER_CONTROLS = ("answering a check-in", "the acceptance tick", "typing a branc
 
 
 # ★ Commands with no act on purpose (commit 18b): roles are Mohamed's, so DeepSeek can't even prepare a card for one.
-MOHAMEDS = ("/agent", "/owns", "/correct", "/claude", "/undo", "/checked", "/takeback")
+MOHAMEDS = ("/agent", "/owns", "/change", "/correct", "/claude", "/undo", "/checked", "/takeback")
 
 
 def uncovered(registry: dict | None = None) -> list[str]:

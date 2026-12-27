@@ -1078,10 +1078,11 @@ def manifest(session: Session, entries: Iterable[Entry]) -> dict[str, Any]:
 
 def questions_waiting(session: Session) -> dict[str, Any]:
     """What Mohamed or the orchestrator saved for Claude (commit 19c), if anything."""
-    from . import items
+    from . import items, planning
 
-    n = items.unanswered_by_claude(session.active)
-    return {"questions_waiting": f"{n} saved for you: read open_questions, and suggest_answer to each"} if n else {}
+    n, asked = items.unanswered_by_claude(session.active), len(planning.waiting(session.active))
+    return {**({"questions_waiting": f"{n} saved for you: read open_questions, and suggest_answer to each"} if n else {}),
+            **({"plans_wanted": f"Mohamed asked for {asked} in Daedalus: list_plans has it in his own words"} if asked else {})}
 
 
 def allowed_commands(session: Session) -> dict[str, Any]:

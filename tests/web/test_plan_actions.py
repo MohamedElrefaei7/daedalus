@@ -76,7 +76,7 @@ def test_two_plans_that_pass_alone_and_fail_together_never_both_reach_main(pair)
     assert not done["ok"] and "tests/test_sum.py::test_sum" in said(done)
     assert page["status"] == "revise" and "tests/test_sum.py::test_sum" in page["problem"] and "FAILED" in page["output"]
     assert not git(w.alpha_repo, "status", "--porcelain", "--untracked-files=no").strip()
-    assert planruns.get(other.id).stop_reason == "needs_revision" and not waiting.listed(plain(w))
+    assert planruns.get(other.id).stop_reason == "needs_revision" and [(i["kind"], i["plan"]) for i in waiting.listed(plain(w))] == [("failed", "other-v1")]
     assert not list(Path(worktree.get("alpha", other.wt_slug).path).parent.glob("merge-*")), "the temporary copy was left"
 
 
@@ -145,10 +145,10 @@ def test_a_plan_that_conflicts_with_main_is_never_ready_and_names_the_files(pair
     assert (page["status"], page["label"]) == ("conflict", "Conflicts with main") and "src/a.py" in page["why"]
     assert "merge" not in page["actions"]
     (card,) = [c for c in planpage.cards(plain(w))["cards"] if c["ref"] == "one-v1"]
-    assert card["status"] == "conflict" and "src/a.py" in card["why"]
+    assert card["status"] == "conflict" and "main changed in the same places since" in card["now"]
     (item,) = [i for i in waiting.listed(plain(w)) if "one plan" in i["heading"]]
     assert "Merge" not in item["heading"] and "src/a.py" in item["facts"][0]
-    assert [b["label"] for b in item["buttons"]] == ["Bring up to date"]
+    assert [o["name"] for o in item["options"]] == ["Bring it up to date", "Have Claude change the plan"]
     before = head(w.alpha_repo)
     with pytest.raises(RunError, match="src/a.py"):
         closing.merge(plain(w), one, Truth())
@@ -300,16 +300,16 @@ def test_every_action_on_the_page_runs_its_command_through_the_registry(pair) ->
                                                   "tasks": [task("t1", after=[])]}, "Why.", daily_cap=1.0).proposal
     ready = act_of(w, "one-v1")
     waits = act_of(w, "third-v1")
-    assert waits["approve"] == {"id": p.id, "new": 0, "tick": describe.approval_tick(0)}
+    assert waits["approve"] == {"id": p.id} and waits["change"] == {"plan": "third-v1"}
     reached: list[tuple[str, str]] = []
     # Every command only notes that it was reached: whatever changes anyway went round it.
     srv = make_server(w, ByTask({}), registry={n: commands.Command(n, lambda app, a: reached.append((a.name, a.rest))) for n in commands.REGISTRY})
     with client(srv) as c, tab(c) as (ws, _):
         for n, (name, args) in enumerate([
-                ("approve", {"plan": p.id, "accept": True, "new_decisions": 0}), ("reject", {"plan": p.id, "reason": "too big"}),
+                ("approve", {"plan": p.id, "picks": []}), ("change", {"plan": "third-v1", "text": "fewer parts"}), ("reject", {"plan": p.id, "reason": "too big"}),
                 ("wt_merge", {"slug": ready["merge"]["slug"]}), ("discard", {"plan": "one-v1", "typed": "one-v1"})]):
             action(ws, name, args, aid=f"a{n}")
-    assert reached == [("/approve", p.id), ("/reject", f"{p.id} too big"), ("/wt", "merge plan-one-v1"),
+    assert reached == [("/approve", p.id), ("/run", "third-v1"), ("/change", "third-v1 fewer parts"), ("/reject", f"{p.id} too big"), ("/wt", "merge plan-one-v1"),
                        ("/wt", "drop plan-one-v1 --force")], "an action went round the command layer"
     assert len(worktree.records("alpha")) == 2 and queue.get(p.id).status == "pending"
 

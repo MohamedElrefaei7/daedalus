@@ -14,11 +14,11 @@ from contextlib import closing
 from dataclasses import dataclass
 from typing import Any, Iterable
 
-from . import activity, messages, queue
+from . import activity, messages, plain, queue
 from .messages import OPEN, PASSED, WAITING, Message, MessageError
 
-DECISION, PRACTICE, MERGE, CHECKIN, LINT, CAP = queue.ITEM_KINDS
-MAX_SUMMARY = 400
+DECISION, PRACTICE, MERGE, CHECKIN, LINT, CAP, FAILED = queue.ITEM_KINDS
+MAX_SUMMARY = plain.LIMITS["why"]
 MAX_OPTIONS = 4
 MAX_TITLE = 70
 MAX_BRIEF = 1_200
@@ -33,7 +33,7 @@ class Item:
     task: str | None
     ref: str | None
     summary: str | None
-    options: tuple[str, ...]
+    options: tuple[str, ...]  # each one's name, which is what's saved word for word when he presses it
     position: int
     status: str
     claude_why: str | None
@@ -42,13 +42,16 @@ class Item:
     created_at: str
     updated_at: str
     title: str | None = None  # of the decision his answer becomes
+    headline: str | None = None  # commit 23d: the question, or the problem itself
+    suggested: dict[str, Any] | None = None  # {option, why, ref}: ★ never without something he can check
+    choices: tuple[dict[str, str], ...] = ()  # the options whole: {name, good, but}
 
     @property
     def open(self) -> bool:
         return self.status == "open"
 
 
-_COLS = tuple(Item.__dataclass_fields__)
+_COLS = tuple(f for f in Item.__dataclass_fields__ if f != "choices")
 
 
 def _rows(where: str, args: Iterable[Any] = (), con: Any = None) -> list[Item]:
@@ -57,7 +60,12 @@ def _rows(where: str, args: Iterable[Any] = (), con: Any = None) -> list[Item]:
         with closing(queue.connect()) as own:
             return _rows(where, args, own)
     found = [dict(zip(_COLS, r)) for r in con.execute(sql, tuple(args))]
-    return [Item(**{**d, "options": tuple(json.loads(d["options"]))}) for d in found]
+    out = []
+    for d in found:
+        choices = tuple(o if isinstance(o, dict) else {"name": o, "good": "", "but": ""} for o in json.loads(d["options"]))  # a string: before 23d
+        out.append(Item(**{**d, "options": tuple(o["name"] for o in choices), "choices": choices,
+                           "suggested": json.loads(d["suggested"]) if d["suggested"] else None}))
+    return out
 
 
 def get(item: str) -> Item:
@@ -147,24 +155,52 @@ def titled(title: Any) -> str:
     return text
 
 
-def _worded(summary: Any, options: Any) -> tuple[str, list[str]]:
-    text = messages._text(summary, "the summary", MAX_SUMMARY)
-    if not isinstance(options or [], list) or not all(isinstance(o, str) and o.strip() for o in options or []):
-        raise MessageError("options is a list of answers he could give")
-    if len(options or []) > MAX_OPTIONS:
-        raise MessageError(f"at most {MAX_OPTIONS} options")
-    opts = [messages._text(o, "an option", 200) for o in options or []]
-    if wrong := [f"{o!r}: {why}" for o in opts if (why := unfinished(o))]:
-        raise MessageError("an option is saved word for word as his decision, so each has to be a whole answer. " + "; ".join(wrong)
-                           + ". Rewrite it, or leave it out: he has a field for his own answer")
-    return text, opts
+@dataclass(frozen=True)
+class Words:
+    """The orchestrator's plain words for one thing that waits for him (commit 23d), checked."""
+
+    headline: str
+    why: str
+    options: tuple[dict[str, str], ...] = ()
+    suggested: dict[str, Any] | None = None
 
 
-def escalate(project: str, questions: list[str], summary: str, options: list[str] | None = None,
-             item: str | None = None, title: str | None = None) -> Item:
+class NotPlain(MessageError):
+    """★ Words he couldn't read. The writer is told exactly what's wrong; after ``plain.TRIES`` the item goes to him without them."""
+
+    def __init__(self, message: str, problems: list[str]) -> None:
+        super().__init__(message)
+        self.problems = problems
+
+
+def worded(headline: Any, why: Any, options: Any = None, suggested: Any = None, basis: Any = None) -> Words:
+    """``basis``: (reference, why not) for what a suggestion rests on. ★ Without one that holds there's no suggestion."""
+    options = options or []
+    wrong = plain.decision_problems(headline, why, options, suggested)
+    if isinstance(options, list) and len(options) > MAX_OPTIONS:
+        wrong.append(f"options: at most {MAX_OPTIONS}")
+    for o in options if isinstance(options, list) else ():
+        if isinstance(o, dict) and isinstance(o.get("name"), str) and (bad := unfinished(o["name"])):
+            wrong.append(f"options: {o['name']!r} is saved word for word as his decision, so it has to be a whole answer: {bad}. Rewrite it, or "
+                         "leave it out: he has a field for his own answer")
+    ref, no = basis(suggested["basis"]) if isinstance(suggested, dict) and "basis" in suggested and basis else ("", "")
+    if no:
+        wrong.append(f"suggested.basis: {no}")
+    if wrong:
+        raise NotPlain("Mohamed couldn't read this, so it isn't on his list yet. " + "; ".join(wrong), wrong)
+    return Words(headline.strip(), why.strip(), tuple({k: o[k].strip() for k in ("name", "good", "but")} for o in options),
+                 {"option": suggested["option"], "why": suggested["why"].strip(), "ref": ref} if suggested else None)
+
+
+def _put(con: Any, item: str, w: Words, title: str | None = None) -> None:
+    con.execute("UPDATE items SET headline = ?, summary = ?, options = ?, suggested = ?, title = COALESCE(?, title), updated_at = ? WHERE id = ?",
+                (w.headline, w.why, json.dumps(w.options), json.dumps(w.suggested) if w.suggested else None, title, activity.now(), item))
+
+
+def escalate(project: str, questions: list[str], words: Words | None, item: str | None = None, title: str | None = None) -> Item:
     """The orchestrator puts questions to Mohamed as one item: new ones, ones he already has, or both. ★ Every question
-    stays in its item's facts, whatever the summary says. ``title``: what the decision will be called."""
-    text, opts = _worded(summary, options)
+    stays in its item's facts, whatever the words say. ``words`` None: he gets it with words made from the records. ``title``: what
+    the decision will be called."""
     called = titled(title) if title is not None else None
     if not isinstance(questions, list) or not questions:
         raise MessageError("questions names at least one question's id")
@@ -186,8 +222,8 @@ def escalate(project: str, questions: list[str], summary: str, options: list[str
         for m in found:
             con.execute("UPDATE messages SET status = ?, item = ?, updated_at = ? WHERE id = ?",
                         (WAITING, into, activity.now(), m.id))
-        con.execute("UPDATE items SET summary = ?, options = ?, title = COALESCE(?, title), updated_at = ? WHERE id = ?",
-                    (text, json.dumps(opts), called, activity.now(), into))
+        if words is not None:
+            _put(con, into, words, called)
         # An item whose every question moved into this one. ★ The questions are all still here.
         con.execute("UPDATE items SET status = 'gone' WHERE project = ? AND status = 'open' AND kind = 'decision' AND "
                     "NOT EXISTS (SELECT 1 FROM messages WHERE item = items.id)", (project,))
@@ -259,7 +295,7 @@ def standing(project: str, kind: str, needed: bool) -> None:
         add(project, kind, kind)
     elif had and had[0].open != needed:
         with closing(queue.connect()) as con:
-            con.execute("UPDATE items SET status = ?, summary = NULL, created_at = ?, updated_at = ? WHERE id = ?",
+            con.execute("UPDATE items SET status = ?, headline = NULL, summary = NULL, created_at = ?, updated_at = ? WHERE id = ?",
                         ("open" if needed else "gone", activity.now(), activity.now(), had[0].id))
 
 
@@ -276,12 +312,13 @@ def drop_checkins() -> None:
 
 # Its words and its place: all the orchestrator can change ---------------------------------------------------------
 
-def summarize(project: str, item: str, summary: str) -> Item:
-    text = messages._text(summary, "the summary", MAX_SUMMARY)
-    if get(item).project != project or not get(item).open:
+def summarize(project: str, item: str, words: Words) -> Item:
+    i = get(item)
+    if i.project != project or not i.open:
         raise MessageError(f"{item} isn't waiting for Mohamed")
-    with closing(queue.connect()) as con:
-        con.execute("UPDATE items SET summary = ?, updated_at = ? WHERE id = ?", (text, activity.now(), item))
+    if words.options and i.kind not in (DECISION, FAILED):
+        raise MessageError("only a question or a plan that went wrong has options of yours; the others have their own buttons")
+    _transaction(lambda con: _put(con, item, words))
     return get(item)
 
 

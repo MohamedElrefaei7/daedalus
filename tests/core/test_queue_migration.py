@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 import sqlite3
 
 import pytest
@@ -437,6 +438,7 @@ def v10(state_root, monkeypatch):
 
 
 V19_OBJECTS = {"plan_lints"}
+V20_OBJECTS = {"plain_tries", "plannings", "plannings_by_project", "planning_statuses"}
 V13_OBJECTS = {"messages", "message_kinds", "message_statuses", "messages_by_project", "messages_by_run",
                "items", "item_kinds", "item_statuses", "items_by_project", "briefs", "basis_kinds",
                "note_writes", "note_writes_by_run"}
@@ -453,7 +455,7 @@ def test_v10_to_v11_adds_the_picker_tables_and_keeps_every_row(v10) -> None:
         statuses = [r[0] for r in con.execute("SELECT name FROM context_pick_statuses ORDER BY name")]
     after = all_table_sql(v10)
     assert {k: v for k, v in after.items() if k in ddl} == ddl, "no table changes"
-    assert set(after) - set(ddl) == {*PICK_TABLES, "context_picks_by_project", *V13_OBJECTS, *V14_OBJECTS, *V19_OBJECTS}
+    assert set(after) - set(ddl) == {*PICK_TABLES, "context_picks_by_project", *V13_OBJECTS, *V14_OBJECTS, *V19_OBJECTS, *V20_OBJECTS}
     assert statuses == sorted(queue.PICK_STATUSES)
     assert _context_rows(v10) == ctx_before and _plan_rows(v10) == plan_before
     assert dump(v10) == {**before, "user_version": queue.SCHEMA_VERSION}
@@ -502,7 +504,7 @@ def test_v11_to_v12_adds_two_stop_reasons_and_changes_no_table(v11) -> None:
         assert con.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         assert con.execute("SELECT COUNT(*) FROM task_stop_reasons WHERE name = 'integration'").fetchone()[0] == 1
         assert con.execute("SELECT COUNT(*) FROM run_stop_reasons WHERE name = 'needs_revision'").fetchone()[0] == 1
-    assert {k: v for k, v in all_table_sql(v11).items() if k not in V13_OBJECTS | V14_OBJECTS | V19_OBJECTS} == ddl
+    assert {k: v for k, v in all_table_sql(v11).items() if k not in V13_OBJECTS | V14_OBJECTS | V19_OBJECTS | V20_OBJECTS} == ddl
     assert (_plan_rows(v11), _context_rows(v11), _picks(v11)) == (plan_before, ctx_before, picks)
     assert dump(v11) == {**before, "user_version": queue.SCHEMA_VERSION}
 
@@ -539,7 +541,7 @@ def test_v12_to_v13_adds_the_messages_and_keeps_every_row(v12) -> None:
         assert con.execute("PRAGMA foreign_key_check").fetchall() == []
         assert con.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
     after = all_table_sql(v12)
-    assert {k: v for k, v in after.items() if k in ddl} == ddl and set(after) - set(ddl) == V13_OBJECTS | V14_OBJECTS | V19_OBJECTS
+    assert {k: v for k, v in after.items() if k in ddl} == ddl and set(after) - set(ddl) == V13_OBJECTS | V14_OBJECTS | V19_OBJECTS | V20_OBJECTS
     assert (_plan_rows(v12), _context_rows(v12), _picks(v12)) == rows
     assert dump(v12) == {**before, "user_version": queue.SCHEMA_VERSION}
 
@@ -584,8 +586,9 @@ def _messages(path):
 
 
 def _but_titles(ddl):
-    """v17 (commit 22b) adds one column to items, and nothing else to any table; v19 adds a table of its own."""
-    return {k: v.replace(", title TEXT)", ")") if k == "items" else v for k, v in ddl.items() if k not in V19_OBJECTS}
+    """v17 (commit 22b) adds one column to items, and nothing else to any table; v19 adds a table of its own; v20 (23d) two columns to items and
+    its own tables."""
+    return {k: re.sub(r"(?:, (?:title|headline|suggested) TEXT)+\)$", ")", v) if k == "items" else v for k, v in ddl.items() if k not in V19_OBJECTS | V20_OBJECTS}
 
 
 def test_v13_to_v14_adds_the_checks_and_keeps_every_row(v13) -> None:
@@ -644,7 +647,7 @@ def test_v14_to_v15_adds_the_lint_item_and_changes_no_table(v14) -> None:
     with queue.connect() as con:
         assert con.execute("PRAGMA foreign_key_check").fetchall() == []
         assert con.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
-    assert _but_titles(all_table_sql(v14)) == ddl and _kinds(v14) == (kinds | {"lint", "cap"}, checks)
+    assert _but_titles(all_table_sql(v14)) == ddl and _kinds(v14) == (kinds | {"lint", "cap", "failed"}, checks)
     assert (_plan_rows(v14), _context_rows(v14), _picks(v14), _messages(v14)) == rows
     assert dump(v14) == {**before, "user_version": queue.SCHEMA_VERSION}
 
@@ -679,7 +682,7 @@ def test_v15_to_v16_adds_the_cap_item_and_changes_no_table(state_root, monkeypat
     with queue.connect() as con:
         assert con.execute("PRAGMA foreign_key_check").fetchall() == []
         assert con.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
-    assert _but_titles(all_table_sql(v15)) == ddl and _kinds(v15)[0] == kinds | {"cap"}
+    assert _but_titles(all_table_sql(v15)) == ddl and _kinds(v15)[0] == kinds | {"cap", "failed"}
     assert (_plan_rows(v15), _context_rows(v15), _picks(v15), _messages(v15)) == rows
     assert dump(v15) == {**before, "user_version": queue.SCHEMA_VERSION}
 
@@ -763,7 +766,7 @@ def test_v18_to_v19_adds_the_lint_table_and_keeps_every_row(v18) -> None:
         assert con.execute("PRAGMA foreign_key_check").fetchall() == []
         assert con.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
     after = all_table_sql(v18)
-    assert {k: v for k, v in after.items() if k in ddl} == ddl and set(after) - set(ddl) == V19_OBJECTS
+    assert _but_titles(after) == _but_titles(ddl) and set(after) - set(ddl) == V19_OBJECTS | V20_OBJECTS
     assert (_plan_rows(v18), _context_rows(v18), _picks(v18), _messages(v18)) == rows
     assert dump(v18) == {**before, "user_version": queue.SCHEMA_VERSION}
 
@@ -783,3 +786,45 @@ def test_a_failed_v19_migration_leaves_the_file_at_v18(v18, monkeypatch) -> None
         queue.connect()
     monkeypatch.setattr(queue.sqlite3, "connect", real_connect)
     assert dump(v18) == before and all_table_sql(v18) == ddl
+
+
+# v19 → v20 (commit 23d): a headline and a suggestion for his items, what was sent back for not being plain, and what he asked Claude to plan. -----
+
+@pytest.fixture
+def v19(state_root, monkeypatch) -> Path:
+    monkeypatch.setattr(queue, "_reconciling", True)
+    build_queue(queue.queue_path(), 19, proposals=sample_proposals((*V3_STATUSES, "superseded")), extra_sql=(
+        f"INSERT INTO items ({V13_ITEM}, title) VALUES ('i9', 'alpha', 'decision', NULL, 't1', NULL, 'Which one?', '[]', 1, 'open', NULL, NULL, NULL, 'x', 'x', 'T')",))
+    return queue.queue_path()
+
+
+def test_v19_to_v20_adds_the_plain_words_and_keeps_every_row(v19) -> None:
+    before, ddl, rows = dump(v19), all_table_sql(v19), (_plan_rows(v19), _context_rows(v19), _picks(v19), _messages(v19))
+    assert all(rows) and "failed" not in _kinds(v19)[0] and "headline" not in ddl["items"]
+    with queue.connect() as con:
+        assert con.execute("PRAGMA foreign_key_check").fetchall() == []
+        assert con.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+        assert {tuple(r) for r in con.execute("SELECT headline, suggested FROM items")} == {(None, None)}
+        assert {r[0] for r in con.execute("SELECT name FROM planning_statuses")} == set(queue.PLANNING_STATUSES)
+    after = all_table_sql(v19)
+    assert {k: v for k, v in after.items() if k in ddl and k != "items"} == {k: v for k, v in ddl.items() if k != "items"}
+    assert set(after) - set(ddl) == V20_OBJECTS and "failed" in _kinds(v19)[0]
+    assert (_plan_rows(v19), _context_rows(v19), _picks(v19), _messages(v19)) == rows
+    assert dump(v19) == {**before, "user_version": queue.SCHEMA_VERSION}
+
+
+def test_a_failed_v20_migration_leaves_the_file_at_v19(v19, monkeypatch) -> None:
+    before, ddl, kinds = dump(v19), all_table_sql(v19), _kinds(v19)
+    real_connect = sqlite3.connect
+
+    class _Fails(sqlite3.Connection):
+        def execute(self, sql, *args):
+            if "PRAGMA foreign_key_check" in sql:
+                raise sqlite3.OperationalError("injected: disk I/O error")
+            return super().execute(sql, *args)
+
+    monkeypatch.setattr(queue.sqlite3, "connect", lambda *a, **k: real_connect(*a, factory=_Fails, **k))
+    with pytest.raises(sqlite3.OperationalError, match="injected"):
+        queue.connect()
+    monkeypatch.setattr(queue.sqlite3, "connect", real_connect)
+    assert dump(v19) == before and all_table_sql(v19) == ddl and _kinds(v19) == kinds

@@ -44,7 +44,7 @@ from .errors import (  # re-exported: callers import these from daedalus.core.qu
 
 STATE_ROOT = Path("~/.local/state/daedalus").expanduser()
 MAX_CONTENT_BYTES = 256 * 1024
-SCHEMA_VERSION = 19
+SCHEMA_VERSION = 20
 
 KINDS = ("create", "edit")
 STATUSES = ("pending", "applying", "applied", "rejected", "stale", "failed", "superseded")
@@ -72,8 +72,10 @@ PICK_STATUSES = ("proposed", "over_cap", "applied", "undone")
 MESSAGE_KINDS = ("ask", "tell")
 MESSAGE_STATUSES = ("open", "passed", "waiting", "answered", "closed", "sent")
 BASIS_KINDS = ("plan", "decision", "practice", "fact")
-ITEM_KINDS = ("decision", "practice", "merge", "checkin", "lint", "cap")  # what waits for Mohamed (core.items)
+ITEM_KINDS = ("decision", "practice", "merge", "checkin", "lint", "cap", "failed")  # what waits for Mohamed (core.items)
 ITEM_STATUSES = ("open", "done", "gone")
+# v20 (commit 23d): what Mohamed asked Claude to plan, or to change in a plan (core.planning).
+PLANNING_STATUSES = ("waiting", "done", "dropped")
 
 
 def reference_values() -> dict[str, tuple[str, ...]]:
@@ -96,6 +98,7 @@ def reference_values() -> dict[str, tuple[str, ...]]:
         "basis_kinds": BASIS_KINDS,
         "item_kinds": ITEM_KINDS,
         "item_statuses": ITEM_STATUSES,
+        "planning_statuses": PLANNING_STATUSES,
     }
 
 
@@ -270,6 +273,30 @@ _CHECK_TABLES = (
 )
 # v17 (commit 22b): what a decision will be called, in the orchestrator's words.
 _ITEM_TITLES = ("ALTER TABLE items ADD COLUMN title TEXT",)
+# v20 (commit 23d): a decision in plain words, how often a writer was told its words can't be shown, and what he asked Claude for.
+_PLAIN_TABLES = (
+    "ALTER TABLE items ADD COLUMN headline TEXT",   # the question or the problem itself; summary is why he's asked
+    "ALTER TABLE items ADD COLUMN suggested TEXT",  # JSON: {option, why, basis, ref}, its basis checked
+    """CREATE TABLE plain_tries (
+        what      TEXT PRIMARY KEY,
+        n         INTEGER NOT NULL,  -- texts sent back because he couldn't have read them
+        fields    INTEGER NOT NULL,  -- what was wrong in them, altogether
+        templated INTEGER NOT NULL,  -- fields made from the records in the end
+        open      INTEGER NOT NULL,  -- 0 once a text was taken
+        at        TEXT NOT NULL
+    )""",
+    """CREATE TABLE plannings (
+        id         TEXT PRIMARY KEY,
+        project    TEXT NOT NULL,
+        plan       TEXT,          -- the plan to change, <slug>-v<N>; NULL for a new one
+        words      TEXT NOT NULL, -- his own
+        status     TEXT NOT NULL REFERENCES planning_statuses (name),
+        made       TEXT,          -- the plan that came of it
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    )""",
+    "CREATE INDEX plannings_by_project ON plannings (project, status)",
+)
 # v19 (commit 23.0): what lint said of a plan's finished code.
 _LINT_TABLES = (
     """CREATE TABLE plan_lints (
@@ -526,6 +553,9 @@ def _ensure_schema(con: sqlite3.Connection) -> None:
                 con.execute(ddl)
         if version < 19:  # a table added, nothing rebuilt
             for ddl in _LINT_TABLES:
+                con.execute(ddl)
+        if version < 20:  # columns and tables added, nothing rebuilt
+            for ddl in _PLAIN_TABLES:
                 con.execute(ddl)
         for ddl in _INDEXES:
             con.execute(ddl)

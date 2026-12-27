@@ -46,9 +46,9 @@ def bring(w, *tries, runner=None, then=lambda ws: None):
     """His click, as the page sends it. Returns what came back, the server and the model."""
     srv, fake = several(w, {"update": [r for calls in tries for r in turn(*calls)]}, runner)
     (item,) = [i for i in waiting.listed(plain(w)) if i["kind"] == items.MERGE]
-    assert [b["label"] for b in item["buttons"]] == ["Bring up to date"]
+    assert [o["name"] for o in item["options"]] == ["Bring it up to date", "Have Claude change the plan"]
     with client(srv) as c, tab(c) as (ws, _):
-        done = action(ws, item["buttons"][0]["name"], item["buttons"][0]["args"])
+        done = action(ws, item["options"][0]["do"], item["options"][0]["args"])
         then(ws)
     return done, srv, fake
 

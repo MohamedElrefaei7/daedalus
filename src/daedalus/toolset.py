@@ -14,7 +14,7 @@ import logging
 import re
 from typing import Any
 
-from daedalus.core import accept, activity, context, freenotes, gate, items, messages, planruns, plans, policy, queue, roles, tools
+from daedalus.core import accept, activity, context, freenotes, gate, items, messages, plain, planruns, plans, policy, queue, roles, tools
 from daedalus.core.codelint import LINTERS
 from daedalus.core.schema import DESIGN_CATEGORIES
 from daedalus.core.notes import NoteSchemaError
@@ -348,6 +348,8 @@ def _submitted(s: Session, r: plans.Submitted) -> dict[str, Any]:
                        "rejecting it.")}
     if r.superseded:
         out["superseded"] = r.superseded
+    if r.templated:  # ★ it reached him, and not in Claude's words
+        out["not_in_your_words"] = {"why": "These couldn't be shown twice, so Mohamed reads ones made from the task list, labelled so.", "fields": list(r.templated)}
     if gone := roles.missing(s):
         out["not_installed"] = [f"{line}. Tell Mohamed: until it is, the agents work without it" for line in gone]
     return out
@@ -364,7 +366,7 @@ def _reads(s: Session, reader: context.Reader | None) -> dict[str, Any]:
 def submit_plan(s: Session, source: str, slug: str, frontmatter: dict[str, Any], body: str,
                 daily_cap: float | None = None, reader: context.Reader | None = None) -> dict[str, Any]:
     try:
-        return _submitted(s, plans.submit(s, source, slug, frontmatter, body, daily_cap, **_reads(s, reader)))
+        return _submitted(s, plans.submit(s, source, slug, frontmatter, body, daily_cap, plain_words=True, **_reads(s, reader)))
     except plans.PlanInvalid as e:  # every error, as data: one round trip gives Claude all it must fix
         return _invalid(e, "submit_plan")
 
@@ -372,7 +374,7 @@ def submit_plan(s: Session, source: str, slug: str, frontmatter: dict[str, Any],
 def revise_plan(s: Session, source: str, plan_ref: str, frontmatter: dict[str, Any], body: str,
                 daily_cap: float | None = None, reader: context.Reader | None = None) -> dict[str, Any]:
     try:
-        return _submitted(s, plans.revise(s, source, plan_ref, frontmatter, body, daily_cap, **_reads(s, reader)))
+        return _submitted(s, plans.revise(s, source, plan_ref, frontmatter, body, daily_cap, plain_words=True, **_reads(s, reader)))
     except plans.PlanInvalid as e:
         return _invalid(e, "revise_plan")
 
@@ -492,6 +494,7 @@ def run(s: Session, argv: list[str]) -> dict[str, Any]:
             **({"note": "output was cut to its last part"} if out_cut or err_cut else {})}
 
 
+_P = plain.LIMITS
 # Descriptions, written for the model. Both front ends use these words.
 DESCRIPTIONS = {
     "get_scope": (
@@ -648,8 +651,19 @@ DESCRIPTIONS = {
         "ONLY these keys (type, status, created, source, supersedes, context_used, and refused_reads are set by the "
         "server; never pass them): "
         "title: what the plan is called, one line, at most 80 characters, e.g. \"Add a div command\". "
-        "summary: 1 to 400 characters in plain language about what changes for Mohamed, not how it's built, e.g. "
-        "\"You can divide two numbers from the CLI; dividing by zero gives a clear error instead of a crash.\" "
+        "★ Mohamed reads title, summary, each task's adds, choices, leaves_alone and not_included in ten seconds, without knowing the code. Write "
+        "them in everyday words for whoever uses the project: no file paths, function or test names, ids, code marks, wiki links or Daedalus's own "
+        "words (t1, red test, baseline, worktree). They're checked, and you're told exactly what to put right; after a second time he gets words made "
+        "from your task list instead. Everything else stays as exact as before: it's one press away for him, and the agents work from it. "
+        f"summary: one sentence about what the project does for its users once this is in, at most {_P['summary']} characters, e.g. "
+        "\"You can divide two numbers, and dividing by zero says what went wrong.\" "
+        f"leaves_alone: one line on what stays as it is, at most {_P['line']} characters. not_included: a list of what somebody might expect and won't get, "
+        "one line each, [] if nothing. "
+        "choices: one for every decision whose basis is \"new\", [] if there are none: {decision (its number in decisions, from 1), question (what he has "
+        f"to choose, at most {_P['headline']}), options, suggested?}}. options are 2 to 4 of {{name (at most {_P['option']}), good (what's good about it), but (what it costs "
+        f"him; at most {_P['good']} each), changes_tasks}}: the FIRST is what your tasks build; changes_tasks is true when the tasks would have to change if he "
+        "picks it, and then the plan comes back to you before anything runs. suggested is {why, basis}, for the first option only, and basis is something "
+        "he can check: a \"[[wikilink]]\" to a decision or practice he accepted, the plan's spec, or \"file:<path>\". Leave it out if you have none. "
         "spec: a wikilink to the spec note in the active vault, e.g. \"[[mathx-cli-spec]]\". "
         "decisions: a list of {category, choice, basis, consequences?}, one per design choice the plan makes; "
         "consequences (optional, non-empty if given) says what follows from the choice and goes into the decision "
@@ -658,7 +672,8 @@ DESCRIPTIONS = {
         "an accepted note in this project's decisions/ or an accepted shared practice) or \"new\" when there is "
         "none. Proposed, draft, superseded, ambiguous, missing, and pulled-project notes are refused. Every 'new' "
         "decision becomes binding when he approves the plan, so he sees them first. "
-        "tasks: a non-empty list of {id, agent, after, goal, summary, files, red_test, done_when, max_iterations, "
+        f"tasks: a non-empty list of {{id, agent, after, goal, summary, adds (what there will be once it's done, at most {_P['adds']} characters: \"A sign-in page\", "
+        "not \"Implement auth views\"), files, red_test, done_when, max_iterations, "
         "budget_usd, protected?, red_test_note?}: id t1, t2, ... unique; "
         "agent the one who does it, by its name in the agents list (read_context's manifest and plan_status have it, "
         "with each one's specialty, the files it owns and the programs it can run): every file in files must be one it "
@@ -691,7 +706,8 @@ DESCRIPTIONS = {
         "linter's name, with its settings file in files)."
     ),
     "revise_plan": (
-        "Submits the next version of a plan, usually after Mohamed rejected it (plan_status gives his reason). "
+        "Submits the next version of a plan, usually after Mohamed rejected it (plan_status gives his reason) or asked for changes "
+        "(mohamed_asked_to_change there, and mohamed_asked_for in list_plans, in his own words). "
         "plan_ref is the plan's slug, its proposal id, or <slug>-v<N>, and must be the latest version. Takes the "
         "same complete frontmatter and body as submit_plan (the whole plan, not a diff; red_test is a list of "
         "path.py or path.py::test_name) and validates it the same way. It's queued as plans/<slug>-v<N+1>.md with supersedes: [[<slug>-v<N>]]; if v<N> is still pending it's "
@@ -723,7 +739,7 @@ DESCRIPTIONS = {
     ),
     "list_plans": (
         "Read-only. The active project's plans: pending ones (id, slug, version, task count, each decision marked "
-        "cited or NEW, and the version chain), approved ones, and rejected ones not yet revised (with the reason)."
+        "cited or NEW, and the version chain), approved ones, and rejected ones not yet revised (with the reason); and what Mohamed asked you to plan or change."
     ),
     "lint": (
         "Read-only. Runs the project's linter, and daedalus's note checks, on what this work changed, and says which errors "

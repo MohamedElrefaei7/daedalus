@@ -21,8 +21,8 @@ class Eye {
 const press = (b, at) => b.listeners.click({ isTrusted: true, timeStamp: at, preventDefault() {}, stopPropagation() {} });
 afterEach(() => watchWith(undefined));
 
-const item = { id: "m", kind: "merge", label: "Ready to merge", heading: "m?", summary: "", summary_note: "", source: "", facts: ["x"], short: ["x"],
-  more: "", options: [], buttons: [{ label: "Merge", name: "wt_merge", args: { slug: "s" } }], field: false };
+const item = { id: "a", plan: "", kind: "merge", label: "Ready to merge", heading: "Login is finished", why: "s", made: "", checks: [], wait: "", options: [], field: "", own: null, after: {}, more: [],
+  buttons: [{ label: "Merge", name: "wt_merge", args: { slug: "plan-login-v1" } }], words: { more: "More detail" } };
 
 test("a press 0.9 seconds after the button appears does nothing, and one after a second counts", () => { // commit 23.0, break 3
   watchWith(Eye);

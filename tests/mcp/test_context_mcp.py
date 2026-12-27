@@ -10,7 +10,7 @@ sys.path.insert(0, str(Path(__file__).parents[1] / "core"))
 
 from conftest import git_commit_all, write_note, write_raw  # noqa: E402
 from mcp_helpers import WHY, run, write_state  # noqa: E402
-from test_plans import BODY, good, plan_world  # noqa: E402
+from test_plans import BODY, plan_world, plainly  # noqa: E402
 
 from daedalus.core import context, plans, queue  # noqa: E402
 from daedalus.core.session import Session  # noqa: E402
@@ -109,8 +109,8 @@ def test_context_used_is_set_by_the_server(mcp, mworld) -> None:
             await mcp.ok("read_code", {"rel_path": "src/mathx.py", "reason": "t1 changes it"})
             await mcp.ok("read_note", {"ref": "storage-engine", "reason": "the precedent the plan cites"})
             refused = await mcp.ok("submit_plan", {"slug": "mathx", "body": BODY,
-                                                   "frontmatter": {**good(), "context_used": []}})
-            ok = await mcp.ok("submit_plan", {"slug": "mathx", "frontmatter": good(), "body": BODY})
+                                                   "frontmatter": {**plainly(), "context_used": []}})
+            ok = await mcp.ok("submit_plan", {"slug": "mathx", "frontmatter": plainly(), "body": BODY})
             return refused, ok
 
     refused, ok = run(go())
@@ -130,9 +130,9 @@ def test_plans_must_read_what_they_change_over_mcp(mcp, mworld) -> None:
     async def go():
         async with mcp:
             await mcp.ok("read_context")
-            first = await mcp.ok("submit_plan", {"slug": "mathx", "frontmatter": good(), "body": BODY})
+            first = await mcp.ok("submit_plan", {"slug": "mathx", "frontmatter": plainly(), "body": BODY})
             await mcp.ok("read_code", {"rel_path": "src/mathx.py", "reason": "the plan's t1 changes it"})
-            second = await mcp.ok("submit_plan", {"slug": "mathx", "frontmatter": good(), "body": BODY})
+            second = await mcp.ok("submit_plan", {"slug": "mathx", "frontmatter": plainly(), "body": BODY})
             return first, second
 
     first, second = run(go())
@@ -148,7 +148,7 @@ def test_read_context_starts_a_new_window(mcp, mworld) -> None:
         async with mcp:
             await mcp.ok("read_code", {"rel_path": "src/mathx.py", "reason": "before the window"})
             await mcp.ok("read_context")
-            return await mcp.ok("submit_plan", {"slug": "mathx", "frontmatter": good(), "body": BODY})
+            return await mcp.ok("submit_plan", {"slug": "mathx", "frontmatter": plainly(), "body": BODY})
 
     out = run(go())
     assert out["status"] == "invalid" and "src/mathx.py exists and hasn't been read" in out["errors"][0]
@@ -162,7 +162,7 @@ def test_windows_are_per_project_over_mcp(mcp, mworld) -> None:
     write_raw(mworld.gamma.parent, "tests/test_mathx.py", "def test_add():\n    pass\n")
     write_note(mworld.gamma, "concepts/mathx-cli-spec.md", "concept", "# gamma's spec\n", related=["[[secret]]"])
     git_commit_all(mworld.gamma.parent)
-    fm = {**good(), "decisions": []}
+    fm = {**plainly(), "decisions": [], "choices": []}
 
     async def go():
         async with mcp:
@@ -185,7 +185,7 @@ def test_refused_reads_are_logged_over_mcp_and_the_plan_keeps_them_apart(mcp, mw
             await mcp.refused("read_code", {"rel_path": "config/.env.local", "reason": "the key"})
             await mcp.refused("read_code", {"rel_path": "src/mathx.py"})
             await mcp.ok("read_code", {"rel_path": "src/mathx.py", "reason": "t1 changes it"})
-            ok = await mcp.ok("submit_plan", {"slug": "mathx", "frontmatter": good(), "body": BODY})
+            ok = await mcp.ok("submit_plan", {"slug": "mathx", "frontmatter": plainly(), "body": BODY})
             return ctx, ok
 
     ctx, ok = run(go())

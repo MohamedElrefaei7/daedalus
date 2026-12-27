@@ -422,6 +422,13 @@ V16_TABLES = (*V15_TABLES, "INSERT INTO item_kinds VALUES ('cap')")
 V17_TABLES = (*V16_TABLES, "ALTER TABLE items ADD COLUMN title TEXT")
 # v18 (commit 22e), frozen: v17 plus the stop for a project that isn't ready.
 V18_TABLES = (*V17_TABLES, "INSERT INTO task_stop_reasons VALUES ('setup')", "INSERT INTO run_stop_reasons VALUES ('setup')")
+V19_TABLES = (*V18_TABLES, """CREATE TABLE plan_lints (
+        plan_run TEXT PRIMARY KEY REFERENCES plan_runs (id),
+        found    INTEGER NOT NULL,  -- errors the plan had added, before they went back to their agents
+        left     TEXT NOT NULL,     -- JSON: the ones still there
+        problem  TEXT,              -- why it couldn't be checked
+        at       TEXT NOT NULL
+    )""")
 SAMPLE_MESSAGE_ROWS_V13 = (
     "INSERT INTO items VALUES ('i1', 'alpha', 'decision', NULL, 't1', NULL, 'Which one?', '[]', 1, 'open', NULL, NULL, NULL, 'x', 'x')",
     "INSERT INTO briefs VALUES ('r1', 'Going well.', 'x')",
@@ -433,7 +440,7 @@ DDL = {3: (V3_PROPOSALS, *CHANGESETS, INDEX), 4: (V4_PROPOSALS, *CHANGESETS, IND
        5: (V4_PROPOSALS, *CHANGESETS, INDEX, *V5_PLAN_RUNS), 6: (V4_PROPOSALS, *CHANGESETS, INDEX, *V6_PLAN_RUNS),
        7: (V4_PROPOSALS, *CHANGESETS, INDEX, *V7_PLAN_RUNS), 8: V8_TABLES, 9: V9_TABLES, 10: V10_TABLES,
        11: V11_TABLES, 12: V12_TABLES, 13: V13_TABLES, 14: V14_TABLES, 15: V15_TABLES,
-       16: V16_TABLES, 17: V17_TABLES, 18: V18_TABLES}
+       16: V16_TABLES, 17: V17_TABLES, 18: V18_TABLES, 19: V19_TABLES}
 SAMPLE_ROWS = {5: SAMPLE_PLAN_ROWS, 6: SAMPLE_PLAN_ROWS_V6, 7: SAMPLE_PLAN_ROWS_V7, 8: SAMPLE_PLAN_ROWS_V7,
                9: (*SAMPLE_PLAN_ROWS_V7, *SAMPLE_CONTEXT_ROWS_V9),
                10: (*SAMPLE_PLAN_ROWS_V7, *SAMPLE_CONTEXT_ROWS_V10),

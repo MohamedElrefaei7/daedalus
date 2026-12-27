@@ -243,6 +243,35 @@ dialog:not(.duo) #decisions, dialog:not(.duo) #grip, dialog:not(.duo) .pane h2, 
 .it-body h4 { margin: 18px 0 6px; font-size: 14px; font-weight: 600; color: var(--dim); }
 .it-body h4:first-child { margin-top: 0; }
 .item-facts, .item-claude:not(:empty) { margin-top: 18px; }
+/* plain words (commit 23d) */
+.item .why, .plan .one { max-width: 68ch; margin: 0 0 10px; font-size: 16px; line-height: 1.55; overflow-wrap: anywhere; }
+.small { font-size: 13px; }
+.item .checks { margin: 0 0 4px; padding: 0; list-style: none; line-height: 1.6; }
+.item .checks .ok::before { content: "✓ "; color: var(--good); }
+.item .checks .warn::before { content: "! "; font-weight: 600; color: var(--warn); }
+.opt { display: block; width: 100%; max-width: 68ch; margin: 10px 0 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--raise); color: inherit; font: inherit; line-height: 1.45; text-align: left; overflow-wrap: anywhere; cursor: pointer; }
+.opt:hover:enabled, label.opt:hover, .opt:has(:checked) { border-color: var(--dim); }
+.opt em { margin-left: 10px; font-size: 13px; font-style: normal; color: var(--good); }
+.opt span { display: block; margin-top: 3px; font-size: 15px; }
+.opt input { margin: 0 8px 0 0; }
+.basis { display: block; margin: 2px 0 0 14px; font-size: 14px; }
+.item-wait { margin: 12px 0 0; font-size: 15px; }
+.more { margin-top: 16px; }
+.more > summary { min-height: 32px; cursor: pointer; font-weight: 600; }
+.more h4 { margin: 14px 0 4px; }
+.plan fieldset { margin: 0 0 18px; padding: 0; border: 0; }
+.plan legend { padding: 0; font-weight: 600; font-size: 17px; }
+.plan h3 { margin: 16px 0 4px; font-size: 15px; color: var(--dim); }
+div.adds-row { display: grid; grid-template-columns: 120px minmax(0, 1fr) auto; gap: 4px 14px; padding: 8px 0; border-top: 1px solid var(--line); }
+div.adds-row .what, div.adds-row .who { overflow-wrap: anywhere; }
+div.adds-row .state { font-size: 14px; }
+.page .adds-row { display: block; margin-top: 7px; font-size: 13px; }
+.page .adds-row .who { margin: 0 6px 0 0; }
+.page .adds-row .state { display: none; }
+.plan .bar:not([hidden]) { position: sticky; bottom: 0; z-index: 2; margin: 18px 0 0; padding: 12px 0 4px; border-top: 1px solid var(--line); background: var(--bg); }
+.waits:not(:has([data-id])) { display: none; } /* nothing about this plan waits for him */
+.plan .bar:not(:has(.act-row)) { position: static; border: 0; }
+@media (max-width: 640px) { div.adds-row { grid-template-columns: minmax(0, 1fr) auto; } div.adds-row .what { grid-column: 1 / -1; grid-row: 2; } }
 .item .said, .answered .said { max-width: 68ch; white-space: pre-wrap; }
 .facts, .card-facts { margin: 0; padding-inline-start: 18px; }
 .facts li, .card-facts li { margin-bottom: 4px; }
@@ -253,6 +282,7 @@ dialog:not(.duo) #decisions, dialog:not(.duo) #grip, dialog:not(.duo) .pane h2, 
 .choices, .card-buttons, .card-reject { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 18px; }
 .own { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; margin-top: 10px; }
 .own textarea { flex: 1 1 150px; }
+.own textarea::placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .item-next:not(:empty) { margin-top: 12px; font-size: 14px; }
 .linkish { padding: 4px 0; text-decoration: underline; color: var(--dim); }
 .answered + .answered { margin-top: 18px; }
@@ -342,7 +372,8 @@ input[type="text"], textarea { flex: 1; width: 100%; font-family: inherit; font-
 }
 
 /* the Plans page (commit 20a) */
-#plans { flex: 1; overflow: auto; padding: 24px max(16px, 4vw) 48px; font-size: 16px; line-height: 1.6; }
+#plans { flex: 1; overflow: auto; padding: 24px max(16px, 4vw) 0; font-size: 16px; line-height: 1.6; }
+#plans::after { content: ""; display: block; height: 48px; } /* not padding: what sticks to the bottom would stop above it */
 #plans h1 { margin: 0 0 18px; font-size: 26px; line-height: 1.2; }
 #plans h2 { margin: 32px 0 10px; font-size: 18px; line-height: 1.3; }
 .plan-list .search { display: block; width: min(360px, 100%); margin-bottom: 20px; }
@@ -360,7 +391,8 @@ input[type="search"] { font-family: inherit; font-size: 16px; line-height: 1.4; 
 .finished { margin-top: 32px; }
 .finished > summary { margin-bottom: 16px; }
 .plan { max-width: 860px; margin: 0 auto; }
-#plans .plan h1 { margin: 18px 0 8px; }
+#plans .plan h1 { margin: 6px 0 8px; }
+.plan p.status { margin: 18px 0 0; }
 .plan p { max-width: 68ch; margin: 0 0 8px; overflow-wrap: anywhere; }
 .plan .said { white-space: pre-wrap; }
 .plan .status { font-weight: 600; }

@@ -412,7 +412,7 @@ def collect_why(output: str) -> str:
 # ★ Every status a plan can have, in the page's order: what it's called, and its tone.
 PLAN_STATUSES = {"needs_you": ("Needs you", "warn"), "setup": ("Setup needed", "warn"), "progress": ("In progress", "good"), "ready": ("Ready to merge", "good"),
                  "unchecked": ("Not checked against main", "warn"), "conflict": ("Conflicts with main", "warn"),
-                 "revise": ("Needs revision", "warn"), "pending": ("Waiting for approval", "warn"), "merged": ("Merged", "dim"),
+                 "revise": ("Something went wrong", "warn"), "pending": ("Waiting for your approval", "warn"), "changing": ("Going back to Claude", "dim"), "merged": ("Merged", "dim"),
                  "rejected": ("Rejected", "dim"), "discarded": ("Discarded", "dim")}
 PLAN_FINISHED = ("merged", "rejected", "discarded")
 PLAN_REPLACED = "Replaced by a newer version"
@@ -428,6 +428,95 @@ PLAN_WORDS = {"back": "All plans", "stands": "Where it stands", "tasks": "What w
               "files": "What changed", "reads": "What Claude read while planning", "versions": "Versions", "whole": "Read the whole plan",
               "spec": "Read what it was asked for", "log": "Read its log", "diff": "Line by line", "source": "The plan's raw text", "output": "What the tests said", "no_tries": "No tries yet.", "open_note": "Open the note",
               "asked": "What it was given"}
+# A plan in plain words (commit 23d). The words Claude wrote are checked by core.plain; these are the page's own.
+WHO_ADDS, HOW_FAR = "What it adds, and who does it", "What it adds, and how far it is"
+GROUPS_AFTER = ("Added", "Stopped", "Not started")
+APPROVED_NOT_RUN = "You approved it. It hasn't started."
+CHANGES_TASKS = "Picking this sends the plan back to Claude first."
+PLAIN_WORDS = {"one_choice": "One choice for you", "choices": "{n} choices for you", "follows": "Your decisions it follows", "leaves": "What it leaves alone",
+               "not": "Not part of this plan:", "more": "More detail", "start": "Approve and start", "back": "Send it back to Claude", "change": "Ask for changes",
+               "change_hint": "What should be different?", "send": "Send to Claude", "never_mind": "Never mind", "pick": "Pick an answer to each choice first.",
+               "open": "Open it", "suggested": "Suggested", "but": "But:", "why": "Why this one:"}
+CHANGING = "Claude hasn't picked it up yet. It will when you next talk to it."
+
+
+def sent_back_to_claude(decisions: int) -> str:
+    saved = f" What you chose is saved as {plural(decisions, 'decision')}." if decisions else ""
+    return f"It goes back to Claude, and nothing runs. The new version waits for you.{saved}"
+
+
+def group_name(n: int, of: int, tasks: int, at_once: int) -> str:
+    """★ "At the same time" is said only of parts that don't wait for each other, and only when that many may work at once."""
+    together = "" if tasks < 2 else "at the same time" if at_once >= tasks else f"up to {at_once} at a time" if at_once > 1 else "one after the other"
+    if of == 1:
+        return together[:1].upper() + together[1:]
+    first = "First" if n == 0 else "Last" if n == of - 1 else "Then"
+    return first + (f", {together}" if together else "")
+
+
+def part_state(status: str | None, reason: str | None, tries: int, waits: bool) -> tuple[str, str]:
+    """How far one part is, in words for somebody who doesn't know the code."""
+    if waits and status in ("running", "stopped"):
+        return "Waiting for you", "warn"
+    if status in ("done", "satisfied_at_base"):
+        return ("Done" if status == "done" else "It was there already"), "good"
+    if status == "running":
+        return "Working", "good"
+    if status == "failed":
+        return f"Stopped after {plural(tries, 'try', 'tries')}", "warn"
+    if status == "stopped":
+        return {"daily_cap": "Paused: today's cap is used up", "setup": "Waiting for the project's setup", "interrupted": "Paused"}.get(str(reason), "Paused"), "warn"
+    return "Not started", "dim"
+
+
+def plan_now(status: str, done: int, total: int, busy: list[tuple[str, str]], why: str, run: Any) -> str:
+    """★ Where a plan is, from the records: never more than they hold."""
+    parts = "Everything is done." if done == total else f"{done} of {plural(total, 'part')} {'is' if done == 1 else 'are'} done."
+    if status == "merged":
+        return f"It's in main since {_day(run.updated_at)}."
+    if status == "ready":
+        return f"{parts} It only needs your merge."
+    if status == "progress":
+        at = "; ".join(f"{who} is on “{what}”" for who, what in busy[:3])
+        return parts + (f" {at}." if at else "")
+    if status == "conflict":
+        return f"{parts} But main changed in the same places since, so it can't be merged yet."
+    if status == "unchecked":
+        return f"{parts} But nobody could check whether it fits what's in main now."
+    if status == "discarded":
+        return "Its work was thrown away."
+    if status == "changing":
+        return CHANGING
+    if status == "revise":
+        return f"{parts} " + ("But some tests fail once it's all put together." if done == total else "It stopped, and can't go on as it is.")
+    return f"{parts} {why.rstrip('.')}." if why else parts
+
+
+def _day(at: str) -> str:
+    from datetime import datetime
+
+    t = datetime.fromisoformat(at.replace("Z", "+00:00")).astimezone()
+    return f"{t:%B} {t.day}"
+
+
+def _about(minutes: float) -> str:
+    if minutes < 1:
+        return "less than a minute"
+    n = round(minutes) if minutes < 10 else 5 * round(minutes / 5)
+    return plural(n, "minute")
+
+
+def plan_costs(minutes: float | None, past: int, budget: float) -> str:
+    """★ A time only when this project's past plans say so."""
+    most = f"up to ${budget:.2f}"
+    return most[:1].upper() + most[1:] if minutes is None else f"About {_about(minutes)}, going by {plural(past, 'finished plan')} here, {most}"
+
+
+def plan_spent(minutes: float, spent: float, budget: float, over: bool) -> str:
+    said = f"{_about(minutes)} and ${spent:.2f}"
+    return said[:1].upper() + said[1:] if over else f"{said[:1].upper() + said[1:]} so far, up to ${budget:.2f}"
+
+
 STANDS_MADE = "Made from the records. The orchestrator hasn't summed this plan up."
 NO_SUCH_PLAN = "There's no plan called {ref} in this project."
 CLAUDE_NOT_YET = "Claude hasn't answered yet."
@@ -449,10 +538,6 @@ OLD_TRY = "the latest try finished"
 OLD_MERGED = "the plan was merged"
 OLD_UPDATED = "the plan was brought up to date"
 OLD_MAIN = "main's code changed"
-
-
-def summary_old(why: str) -> str:
-    return f"The orchestrator's summary is old: it's from before {why}. These are the facts."
 
 
 # Lessons and practices he kept (commit 23.0)
@@ -541,7 +626,7 @@ def version_line(n: int, here: bool, status: str, why: str) -> str:
     return f"Version {n}{' (this one)' if here else ''}: {why if status == 'rejected' else label}"
 
 
-PLAN_ACTIONS = {"approve": "Approve", "reject": "Reject", "why_not": "Why not?", "run": "Run", "resume": "Resume", "stop": "Stop all",
+PLAN_ACTIONS = {"drop": "Don't build this plan", "reject": "Turn it down", "why_not": "Why not?", "run": "Run", "resume": "Resume", "stop": "Stop all",
                 "discard": "Discard this plan's work", "working": "Working on it…"}
 REVISE_HINT = "Ask Claude to read this run and revise the plan."
 RUN_ELSEWHERE = "It's running from another window or a terminal, so stop it there."
@@ -1092,9 +1177,143 @@ ORCHESTRATOR_SPENT = "The orchestrator has used its budget for this plan, so thi
 ORCHESTRATOR_LATE = "The orchestrator took too long, so this comes straight to you."
 ORCHESTRATOR_SILENT = "The orchestrator didn't settle it, so this comes straight to you."
 ORCHESTRATOR_OUT = "Out of its budget for this plan: questions come straight to you"
-SUMMARY_WRITING = "The orchestrator is writing a summary"
-SUMMARY_NONE = "No summary"
-KIND_LABELS = {"decision": "Decision", "practice": "Shared practice", "merge": "Merge", "checkin": "Check-in", "lint": "Lint", "cap": "Daily cap"}
+# What waits for him, in plain words (commit 23d). ★ What kind it is comes from the records.
+YOUR_CALL, WENT_WRONG, READY, KEEP = "Your call", "Something went wrong", "Ready to merge", "Worth keeping?"
+FROM_RECORDS, FROM_TASKS = "Written from the records", "Written from the task list"
+MORE = {"title": "More detail", "asked": "Who asked, in their words", "touches": "What it touches", "alone": "Why nobody else could answer",
+        "records": "From the records", "also": "Answers it suggested that couldn't be shown", "saved": "What your answer becomes", "claude": "What Claude suggests",
+        "whole": "What would be saved", "rests": "What the suggestion rests on", "from": "Where it came from"}
+OWN_ANSWER = "Or tell it what you want instead"
+SUGGESTED, BUT, WHY_THIS = "Suggested", "But:", "Why this one:"
+
+
+def why_asked(who: Sequence[str]) -> str:
+    return f"{listed(who)} can't go on without an answer, and no other agent gave one."
+
+
+def who_waits(held: Sequence[str], running: bool, others: bool) -> str:
+    """★ What stands still until he answers, from the tasks as they are. ``others``: something else is being worked on right now."""
+    if not held:
+        return ""
+    waits = f"{listed(held)} {'waits' if len(held) == 1 else 'wait'} for your answer."
+    return waits + (" The others keep working." if others else " Nothing else is being worked on." if running else " The plan is stopped until then.")
+
+
+def and_more(n: int) -> str:
+    return f"It's {n + 1} questions that need the same answer."
+
+
+def finished_heading(title: str) -> str:
+    return f"{title} is finished"
+
+
+def clash_heading(title: str) -> str:
+    return f"{title} can't be merged yet"
+
+
+CLASH_WHY = "Since it was built, main changed in the same places. Somebody has to settle which of the two counts, and test it again."
+UNCHECKED_WHY = "It's done, but nobody could check whether it still fits what's in main."
+HAVE_CLAUDE = {"name": "Have Claude change the plan", "good": "You'll see the new version before anything runs.", "but": "Nothing more is built until then."}
+UPDATE_OPTION = {"name": "Bring it up to date", "good": "An agent settles it, and all the tests run again.", "but": "It takes another try, and costs a little."}
+
+
+def times(n: int) -> str:
+    return {1: "once", 2: "twice"}.get(n, f"{n} times")
+
+
+def failed_heading(title: str) -> str:
+    return f"{title} couldn't be finished"
+
+
+def failed_why(who: str, tries: int, what: str, done: int, total: int) -> str:
+    return f"{who} tried {times(tries)} and stopped. It was working on: {what.rstrip('.')}. {done} of {plural(total, 'part')} " \
+           f"{'is' if done == 1 else 'are'} done."
+
+
+FAILED_SUITE = "Every part is done, but some tests fail once it's all put together. More detail has what they said."
+KEEP_CHECKS = ("If you keep it, every agent in every project gets it", "You can take it back at any time")
+KEEP_WHY = "An agent learned this while it worked, and thinks it holds for other projects too."
+SUITE_OK = "All the tests pass, with everything the plan added"
+KEPT_TESTS = "Every test that passed before still passes"
+
+
+def followed_check(followed: int, against: int, total: int) -> tuple[bool, str]:
+    """★ As the orchestrator judges it, and said so. One it couldn't tell, or nobody checked, is neither."""
+    judged = "as the orchestrator judges it"
+    if followed == total:
+        return True, f"{'Your decision was' if total == 1 else f'All {total} of your decisions were'} followed, {judged}"
+    unknown = total - followed - against
+    of = "Your decision" if total == 1 else f"{{}} of your {total} decisions"
+    out = [f"{of.format(n)} {'was' if n == 1 else 'were'}n't followed, {judged}" if what else f"{of.format(n)} couldn't be checked"
+           for n, what in ((against, True), (unknown, False)) if n]
+    return False, ". ".join(out)
+
+
+def lint_check(got: Any) -> tuple[bool, str] | None:
+    if got is None:
+        return None
+    if got.problem:
+        return False, "The code style couldn't be checked"
+    return (False, f"{plural(len(got.left), 'code style error')} left, listed under More detail") if got.left else (True, "The code style check found nothing the plan added")
+
+
+def not_failing_check(n: int) -> str:
+    return f"{plural(n, 'test')} passed from the start, so nothing showed {'it' if n == 1 else 'them'} failing first"
+
+
+LINT_WHY = "They're in notes only you may change: decisions, plans, agents or shared notes. More detail has each one, with how to fix it."
+
+
+def lint_plain_heading(n: int) -> str:
+    return f"{plural(n, 'mistake')} in notes only you can fix"
+
+
+def cap_why(spent: float, cap: float, free: bool) -> str:
+    from daedalus.terminal.meter import dollars
+
+    return f"${spent:.2f} of today's {dollars(cap)} is spent." + (" There's room again now." if free else " It starts again at midnight, or when you raise it. More detail says how.")
+
+
+CHECKIN_WHY = "It wants to know how to go on. More detail has what it did so far."
+CLASH_WORDS = "Main changed in the same places since this plan was built, so it can't be merged. Plan it again on what's in main now."
+FAILED_WORDS = "This plan couldn't be finished. Read how its run went, find out what was wrong with the plan, and change it."
+ITEM_WORDS = {"more": MORE["title"], "suggested": SUGGESTED, "but": BUT, "why": WHY_THIS, "open": "Open it", "claude": MORE["claude"], "send": "Send"}
+
+
+def checkin_why(panel: str, facts: list[str]) -> str:
+    """The loop's own reason, and how far it is."""
+    if panel == "checkin":
+        return ". ".join(f.removeprefix("Why now: ").rstrip(".") for f in facts[:2]) + "."
+    return facts[0] if facts else CHECKIN_WHY
+
+
+def tests_check(suite: str | None) -> list[tuple[bool, str]]:
+    """★ That they all pass is said only when the last run of the whole suite says so."""
+    text = suite or ""
+    if re.search(r"\b(?:failed|errors?)\b", text):
+        return [(False, f"The last run of all the tests says: {one_line(text, 120)}")]
+    m = re.search(r"(\d+) passed", text)
+    return [(True, f"{'The one test passes' if m[1] == '1' else f'All {int(m[1]):,} tests pass'}, with everything the plan added" if m else SUITE_OK), (True, KEPT_TESTS)]
+
+
+def changed_tests_check(n: int) -> str:
+    return f"{plural(n, 'existing test file')} {'was' if n == 1 else 'were'} changed"
+
+
+def main_checked(again: bool) -> str:
+    return "Main changed since it was tested, so all the tests run once more before it's merged" if again else "It was tested with what's in main now"
+
+
+def fix_why(who: str, clash: bool) -> str:
+    return f"{who} fixed mistakes a check had found in its files. " + ("Main changed in the same places since, so it can't be merged." if clash else "Nothing else was asked of it.")
+
+
+def failed_some(done: int, total: int) -> str:
+    return f"{done} of {plural(total, 'part')} {'is' if done == 1 else 'are'} done, and the plan can't go on as it is."
+
+
+def failed_task(t: Any) -> str:
+    return f"{t.task_id}: {t.summary}. {task_state(t.status, t.stop_reason)[0]}, {plural(t.iterations, 'try', 'tries')}" + (f". {t.text}" if t.text else "")
 
 
 # What an answer given without Mohamed rests on. "fact": a file shows it, and nothing was chosen.
@@ -1110,11 +1329,10 @@ def decision_heading(who: list[str]) -> str:
     return f"{' and '.join(who)} {'need' if len(who) > 1 else 'needs'} a decision from you"
 
 
-OPEN_PLAN = "Open the plan's page"
+OPEN_PLAN = "Read the plan"
 CLAUDE_ASKED = "Saved for Claude. Ask it which questions are waiting."
 SUITE_PASSED = "Tests: the full suite passed when the plan finished"
 PRACTICE_HEADING = "A lesson from this work. Keep it for every project?"
-SHORT_LINES = 6  # an open card's facts show at most this many lines until "Show all" (commit 20.0)
 
 
 # What an answer does (commit 22b).
@@ -1141,34 +1359,6 @@ def checkin_comes_back(tasks: list[str]) -> str:
 def merge_button(what: str) -> str:
     """★ A merge names what it merges, on the button itself: the next card's is never taken for this one's."""
     return f"Merge {what}"
-
-
-def merge_title(plan: str) -> str:
-    return f"Merge “{plan}” into main"
-
-
-def asked_by(who: list[str]) -> str:
-    return f"Asked by {' and '.join(who)}"
-
-
-def question_title(texts: list[str]) -> str:
-    """A decision's closed line: the question itself, and how many more are in it. ★ Each is whole in the facts."""
-    more = len(texts) - 1
-    return one_line(texts[0], 200) + (f" (and {more} more)" if more else "")
-
-
-def short_facts(facts: list[str], whole: int = 0) -> tuple[list[str], str]:
-    """The facts to show first, and what "Show all" says: ★ how many lines aren't shown. The first ``whole`` facts
-    (what agents asked) are never cut."""
-    out, room, hidden = [], SHORT_LINES, 0
-    for n, fact in enumerate(facts):
-        lines = fact.split("\n")
-        take = len(lines) if n < whole else max(0, min(room, len(lines)))
-        if take:
-            out.append("\n".join(lines[:take]))
-        room -= take
-        hidden += len(lines) - take
-    return out, f"Show all ({plural(hidden, 'more line')})" if hidden else ""
 
 
 def merge_facts(tasks: list[Any], suite: str | None, stat: str, notes: list[str], answered: int,
@@ -1446,10 +1636,6 @@ def fix_conflicts(files: Iterable[str]) -> str:
             "throw it away, then press Fix again")
 
 
-def conflict_title(plan: str) -> str:
-    return f"“{plan}” conflicts with main"
-
-
 def fix_title(agent: str, n: int, clash: bool = False) -> str:
     if clash:
         return f"{agent}'s fix of {plural(n, 'lint error')} conflicts with main"
@@ -1467,10 +1653,6 @@ def fix_facts(given: list[dict[str, Any]], stat: str, tests: list[str], notes: l
         out.append(f"Notes it changed: {', '.join(notes)}")
     out += [g[:1].upper() + g[1:] for g in guards] + [f"Fixed: {g['text']}" for g in given]
     return out + ([f"Each file:\n{stat}"] if stat else [])
-
-
-def lint_item_heading(n: int) -> str:
-    return f"{plural(n, 'lint error')} only you can fix"
 
 
 # The daily cap stopped work (commit 22.0).
@@ -1499,7 +1681,6 @@ def cap_facts(spent: float, cap: float, paused: list[str], where: tuple[Any, boo
             f"It counts at once{'' if own else ', and the file can be made if it isn’t there'}. Only you can."]
 
 
-LINT_ITEM_SOURCE = "In decisions, plans, roles, goals or shared notes"
 
 
 def not_installed(programs: tuple[str, ...], project: str) -> str:

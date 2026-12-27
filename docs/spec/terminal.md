@@ -13,7 +13,7 @@ Part of the build contract ([CLAUDE.md](../../CLAUDE.md)). A section named here 
 - `/checkup`, `/setup lock|commands`, `/owns <agent> <files>…` (commit 22e);
 - `/fix <agent>` (commit 21a); `/update <plan>` (commit 22c); `/goal <note> [agent]`, `/goal resume [guidance]`, `/goal list`, `/review lessons`;
 - `/context`, `/context add <entry>… [--with-code]`, `/context rm <entry>…`, `/context clear`, `/context save <name>`, `/context use <name>`, `/context delete <name>`, `/context list`, `/context log`, `/context adopt` (commit 13; below);
-- `/cost`, `/pending`, `/plans`, `/diff <id>`, `/approve <id>`, `/reject <id> <reason>`, `/run <plan>`, `/runs [plan]`, `/lint [project] [--all]`, `/help`, `/quit`.
+- `/cost`, `/pending`, `/plans`, `/diff <id>`, `/approve <id> [--pick 1,2]`, `/change <plan> <what should be different>`, `/reject <id> <reason>`, `/run <plan>`, `/runs [plan]`, `/lint [project] [--all]`, `/help`, `/quit`.
 
 `daedalus` isn't on your PATH: run it as `uv run --directory ~/code/daedalus daedalus [project]`, or `… daedalus ui [project]` for the browser (below). Since commit 14a the commands are the command layer's (`daedalus.app`), shared with the browser.
 

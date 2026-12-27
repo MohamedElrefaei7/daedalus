@@ -385,6 +385,10 @@ class App:
             how = describe.setup("owns_typed", agent=i.agent, owns=" ".join(i.better)) if i.better else i.how  # there's no field here
             self.say(describe.setup_line(i.state, i.text, how), styles.get(i.state, ""), soft_wrap=True)
 
+    def planning_wanted(self) -> None:
+        """He asked Claude for something. Claude finds it when he next talks to it."""
+        self.say(describe.CHANGING)
+
     def run_plan(self, plan_ref: str) -> None:
         if self.coding is not None:
             raise ValueError("leave coder mode (/code off) before running a plan")

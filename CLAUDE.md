@@ -52,6 +52,7 @@ This file is what every session needs. The detail is in `docs/spec/`, by topic, 
 | [sandbox.md](docs/spec/sandbox.md) | You touch how a command runs, `daedalus.toml`, environments, worktrees, or the code tools. |
 | [loop.md](docs/spec/loop.md) | You touch a try, a baseline, a guard, a check-in, or how a run is resumed. |
 | [agents.md](docs/spec/agents.md) | You touch roles, `ask` and `tell`, the orchestrator, the list that waits for Mohamed, or working notes. |
+| [plain.md](docs/spec/plain.md) | You touch any text Mohamed reads about a plan or a decision, who writes it, his picks, or asking for changes. |
 | [plans.md](docs/spec/plans.md) | You touch a plan's schema, approval, `/run`, joining, merging, the full suite, or the checkup. |
 
 `CONTEXT.md` is the running log, the key decisions and Up Next. Every commit adds to it. A commit that changes how something works also changes that section in `docs/spec/`.

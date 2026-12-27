@@ -436,15 +436,6 @@ def test_what_the_page_does_goes_through_the_command_layer(gworld, fake) -> None
                     "picker_ask"}, "a new way to act needs a test here"  # 16b's bar: test_seen, test_picker
 
 
-def test_a_long_list_of_facts_says_how_much_isnt_shown() -> None:
-    """Break 5's other half: the count is the server's, and what an agent asked is never cut."""
-    facts = [f"fact {n}" for n in range(5)] + ["Each file:\n a\n b\n c"]
-    assert describe.short_facts(facts) == ([*facts[:5], "Each file:"], "Show all (3 more lines)")
-    assert describe.short_facts(facts[:5]) == (facts[:5], "")
-    asked = "Backend asks:\n" + "\n".join("abcdefgh")
-    assert describe.short_facts([asked, "About src/a.py"], whole=1) == ([asked], "Show all (1 more line)")
-
-
 def test_a_reply_reads_as_text() -> None:
     assert describe.plain_reply("## Now\n\n**Tests** is on `t1`, 2**3 = 8, **two\nlines**") == \
         "Now\n\nTests is on `t1`, 2**3 = 8, **two\nlines**"

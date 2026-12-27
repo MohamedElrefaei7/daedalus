@@ -1,0 +1,49 @@
+"""What Mohamed reads, as text (commit 23d): a plan's page and a card in Decisions, in the order the page shows them. A plain module, so
+that the tests' expected text can be read on its own.
+
+``○`` is an option, ``●`` the one that's picked already, ``[ ]`` a button, ``▸`` something closed, ``▭`` a field."""
+
+from __future__ import annotations
+
+from typing import Any
+
+
+def _option(o: dict[str, Any], mark: str) -> list[str]:
+    out = [f"{mark} {o['name']}" + ("   (Suggested)" if o["why"] else "")]
+    out += [f"    {o['good']}"] if o["good"] else []
+    out += [f"    But: {o['but']}"] if o["but"] else []
+    out += [f"    Why this one: {o['why']}" + ("  [Open it]" if o["ref"] else "")] if o["why"] else []
+    return out + ([f"    {o['note']}"] if o.get("note") else [])
+
+
+def plan_text(d: dict[str, Any]) -> str:
+    """``d``: what /api/plan_page answers."""
+    p, w = d["plain"], d["plain_words"]
+    out = [d["label"].upper(), p["title"], p["one"], *filter(None, [p["now"], p["made"] and f"({p['made']})"]), "", p["adds"]]
+    for g in p["groups"]:
+        out += [f"  {g['name']}"] if g["name"] else []
+        out += [f"    {r['who']}: {r['what']}" + (f"  ({r['state']})" if r["state"] else "") for r in g["rows"]]
+    if p["choices"]:
+        out += ["", w["one_choice"] if len(p["choices"]) == 1 else w["choices"].replace("{n}", str(len(p["choices"])))]
+        for c in p["choices"]:
+            out += [f"  {c['question']}", *(f"  {ln}" for n, o in enumerate(c["options"], 1) for ln in _option(o, "●" if c["picked"] == n else "○"))]
+    if p["follows"]:
+        out += ["", w["follows"], *(f"  - {f['text']}" for f in p["follows"])]
+    if p["leaves"] or p["not"]:
+        out += ["", w["leaves"], *([f"  {p['leaves']}"] if p["leaves"] else []), *([f"  {w['not']}", *(f"  - {x}" for x in p["not"])] if p["not"] else [])]
+    a = d["actions"]
+    buttons = [*([a["run"]["label"]] if a.get("run") else []), *([a["merge"]["label"]] if a.get("merge") else []), *([a["update"]["label"]] if a.get("update") else [])]
+    out += ["", *(f"[{b}]" for b in buttons), f"▸ {w['more']}", " ".join([*([f"[{w['start']}]"] if a.get("approve") else []), *([f"[{w['change']}]"] if a.get("change") else []), p["cost"]])]
+    return "\n".join(out)
+
+
+def item_text(i: dict[str, Any]) -> str:
+    """``i``: one of the list's items, as the ``agents`` message sends it."""
+    out = [i["label"].upper(), i["heading"], i["why"], *([f"({i['made']})"] if i["made"] else [])]
+    out += [f"  {'✓' if c['ok'] else '!'} {c['text']}" for c in i["checks"]]
+    out += [ln for o in i["options"] for ln in _option(o, "○")]
+    if i.get("confirm"):
+        out.append(" ".join(f"[{c}]" for c in i["confirm"]["choices"]))
+    out += [" ".join(f"[{b['label']}]" for b in i["buttons"])] if i["buttons"] else []
+    out += [f"▭ {i['field']}"] if i["field"] else []
+    return "\n".join([*out, *([i["wait"]] if i["wait"] else []), *([f"▸ {i['words']['more']}: " + ", ".join(m["title"] for m in i["more"])] if i["more"] else [])])

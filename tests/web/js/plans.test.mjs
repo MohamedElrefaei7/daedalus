@@ -9,13 +9,21 @@ import { all, button, byClass, click, fakeDoc, find, seen } from "./fakedom.mjs"
 const EVIL = '<img src=x onerror="alert(1)">';
 const WORDS = { heading: "Plans", search: "Search plans", stands: "Where it stands", tasks: "Tasks", empty: "No plans yet.", none_found: "No plan matches that.", finished: "" };
 const card = (ref, more = {}) => ({ ref, title: `Plan ${ref}`, summary: "adds a thing", status: "ready", label: "Ready to merge", tone: "good",
-  why: "", stands: "1 of 1 task done.", stands_note: "", tasks: ["Add it: Done"], finished: false, ...more });
+  now: "", groups: [{ name: "First", rows: [{ id: "t1", who: "Backend", what: "A way to add", state: "Done", tone: "good" }] }], finished: false, ...more });
 const PAGE = { back: "All plans", stands: "Where it stands", tasks: "Tasks", waiting: "Waiting for you", decisions: "Decisions", no_decisions: "None.",
   answered: "Answered without you", saved: "Saved for Claude", notes: "Notes", files: "What changed", reads: "What Claude read", versions: "Versions",
   whole: "Read the whole plan", spec: "Read what it was asked for", no_tries: "No tries yet.", open_note: "Open the note", asked: "What it was given",
   log: "Read its log", diff: "Line by line", source: "The plan's raw text", output: "What the tests said" };
-const ACTIONS = { approve: "Approve", reject: "Reject", why_not: "Why not?", run: "Run", resume: "Resume", stop: "Stop all", discard: "Discard this plan's work", working: "Working on it…" };
-const detail = (more = {}) => ({ ref: "x-v1", title: "X", summary: "adds x", label: "In progress", tone: "good", why: "", words: PAGE, newer: null, spec: "[[spec]]",
+const ACTIONS = { drop: "Don't build this plan", reject: "Turn it down", why_not: "Why not?", run: "Run", resume: "Resume", stop: "Stop all", discard: "Discard this plan's work", working: "Working on it…" };
+const PLAIN_WORDS = { one_choice: "One choice for you", choices: "{n} choices for you", follows: "Your decisions it follows", leaves: "What it leaves alone", not: "Not part of this plan:",
+  more: "More detail", start: "Approve and start", back: "Send it back to Claude", change: "Ask for changes", change_hint: "What should be different?", send: "Send to Claude",
+  never_mind: "Never mind", pick: "Pick an answer to each choice first.", open: "Open it", suggested: "Suggested", but: "But:", why: "Why this one:" };
+const plain = (more = {}) => ({ title: "X", one: "People can add numbers.", now: "", made: "", adds: "What it adds, and who does it", cost: "Up to $0.30", choices: [], follows: [], leaves: "", not: [],
+  groups: [{ name: "First", rows: [{ id: "t1", who: "Backend", what: "A way to add", state: "", tone: "" }] },
+    { name: "Last", rows: [{ id: "t2", who: "Tests", what: "Checks for it", state: "", tone: "" }] }], ...more });
+const choice = (more = {}) => ({ question: "How is it saved?", picked: 1, options: [{ name: "Two stops", good: "It's short", but: "No time", note: "", why: "You chose it before", ref: "[[stops]]" },
+  { name: "With the time", good: "It's exact", but: "It gets old", note: "Picking this sends the plan back to Claude first.", why: "", ref: "" }], ...more });
+const detail = (more = {}) => ({ plain: plain(), plain_words: PLAIN_WORDS, ref: "x-v1", title: "X", summary: "adds x", label: "In progress", tone: "good", why: "", words: PAGE, newer: null, spec: "[[spec]]",
   stands: { text: "1 of 2 done", note: "The orchestrator wrote this", stale: false }, decisions: [], without_you: [], saved: [], notes: [], files: [], files_note: "Nothing yet",
   reads: { heading: "Claude read 1 file", refused: [], outside: [], inside_text: "", inside: [] }, versions: [],
   problem: "", output: "", source: "", actions: { words: ACTIONS, note: "" },
@@ -24,7 +32,7 @@ const detail = (more = {}) => ({ ref: "x-v1", title: "X", summary: "adds x", lab
 
 async function page(answers) {
   const doc = fakeDoc(), box = doc.createElement("main"), went = [], opened = [], did = [];
-  const plans = createPlans({ doc, box, act: (name, args) => did.push([name, args]), stop: () => did.push(["stop"]), go: (p) => went.push(p), openNote: (r) => opened.push(["note", r]), openPlan: (r) => opened.push(["plan", r]),
+  const plans = createPlans({ doc, box, later: (fn) => fn(), act: (name, args) => did.push([name, args]), stop: () => did.push(["stop"]), go: (p) => went.push(p), openNote: (r) => opened.push(["note", r]), openPlan: (r) => opened.push(["plan", r]),
     openWindow: (a, p) => opened.push(["window", a, p]),
     api: async (path) => {
       const got = answers[path.split("?")[0]];
@@ -69,20 +77,37 @@ test("with no plans it says how to get one", async () => {
   assert.match(seen(w.box), /No plans yet\./);
 });
 
-test("everything from a plan is text: markup stays characters", async () => { // break 5; fakedom throws on any HTML
-  const w = await page({ "/api/plan_cards": { cards: [card("a", { title: EVIL, summary: EVIL, stands: EVIL, tasks: [EVIL] })], words: WORDS },
-    "/api/plan_page": detail({ title: EVIL, summary: EVIL, stands: { text: EVIL, note: "", stale: false }, decisions: [{ text: EVIL, ref: null }],
+test("everything from a plan is text: markup stays characters", async () => { // break 5, and 23d's break 8; fakedom throws on any HTML
+  const rows = [{ id: "t1", who: EVIL, what: EVIL, state: EVIL, tone: "" }];
+  const w = await page({ "/api/plan_cards": { cards: [card("a", { title: EVIL, summary: EVIL, now: EVIL, groups: [{ name: "First", rows }] })], words: WORDS },
+    "/api/plan_page": detail({ plain: plain({ title: EVIL, one: EVIL, now: EVIL, made: EVIL, cost: EVIL, leaves: EVIL, not: [EVIL], groups: [{ name: EVIL, rows }], follows: [{ text: EVIL, ref: "" }],
+        choices: [choice({ question: EVIL, options: [{ name: EVIL, good: EVIL, but: EVIL, note: EVIL, why: EVIL, ref: "" }] })] }), actions: { words: ACTIONS, note: "", approve: { id: "p1" } },
+      stands: { text: EVIL, note: "", stale: false }, decisions: [{ text: EVIL, ref: null }],
       saved: [{ question: EVIL, answer: EVIL }], files: [{ path: "a.py", text: "a.py: 1 added" }] }),
     "/api/plan_file": { lines: [{ kind: "add", text: `+${EVIL}` }], cut: "" } });
   await w.plans.show({ view: "plans" });
-  assert.equal(seen(w.box).split(EVIL).length, 6, "markup in a plan isn't shown as its characters");
+  assert.equal(seen(w.box).split(EVIL).length - 1, 7, "markup in a plan isn't shown as its characters"); // the title twice
   await w.plans.show({ view: "plan", ref: "x-v1" });
+  assert.equal(seen(w.box).split(EVIL).length - 1, 18, "a plain field isn't shown as its characters");
+  byClass(w.box, "more").open = true;
   const file = byClass(w.box, "file");
   file.open = true;
   file.listeners.toggle();
   await new Promise((r) => { setTimeout(r); });
   assert.ok(seen(w.box).includes(`+${EVIL}`));
-  assert.equal(all(w.box, (e) => e.tag === "img").length, 0);
+  assert.equal(all(w.box, (e) => ["img", "script"].includes(e.tag)).length, 0);
+});
+
+test("a plan's page says what it adds first, and the rest is one press away", async () => {
+  const w = await page({ "/api/plan_page": detail({ plain: plain({ follows: [{ text: "Errors go to the reader", ref: "[[errors]]" }], leaves: "Saving stays as it is.", not: ["Taking away"] }) }) });
+  await w.plans.show({ view: "plan", ref: "x-v1" });
+  assert.equal(seen(w.box), "All plans|In progress|X|People can add numbers.|What it adds, and who does it|First|Backend|A way to add|Last|Tests|Checks for it|Waiting for you|Nothing.|"
+    + "Your decisions it follows|Errors go to the reader |Open it|What it leaves alone|Saving stays as it is.|Not part of this plan:|Taking away|More detail");
+  const more = byClass(w.box, "more");
+  more.open = true;
+  await w.plans.refresh();
+  assert.ok(byClass(w.box, "more").open, "an update closed what he was reading");
+  assert.match(seen(more), /Where it stands\|1 of 2 done/);
 });
 
 test("a plan's page keeps what he opened when something else changes, and its links only open views", async () => {
@@ -98,10 +123,10 @@ test("a plan's page keeps what he opened when something else changes, and its li
   click(button(w.box, "Read the whole plan"));
   click(button(w.box, "All plans"));
   assert.deepEqual([w.opened, w.went], [[["window", "backend", "r:t1:1"], ["plan", "x-v1"]], ["/plans"]]);
-  answers["/api/plan_page"] = detail({ label: "Needs revision", tone: "warn" });
+  answers["/api/plan_page"] = detail({ label: "Something went wrong", tone: "warn" });
   await w.plans.refresh();
   assert.equal(byClass(w.box, "task"), task, "the task he was reading was built again");
-  assert.match(seen(w.box), /Needs revision/);
+  assert.match(seen(w.box), /Something went wrong/);
   answers["/api/plan_page"] = new Error("There's no plan called x-v1 in this project.");
   await w.plans.refresh();
   assert.match(seen(w.box), /no plan called x-v1/);
@@ -111,35 +136,65 @@ test("a plan's page keeps what he opened when something else changes, and its li
 });
 
 const LIVE = { live: true, actions: true };
-async function planPage(actions) {
-  const answers = { "/api/plan_page": detail({ actions: { words: ACTIONS, note: "", ...actions } }) };
+async function planPage(actions, said = {}) {
+  const answers = { "/api/plan_page": detail({ plain: plain(said), actions: { words: ACTIONS, note: "", ...actions } }) };
   const w = await page(answers);
   await w.plans.show({ view: "plan", ref: "x-v1" });
   w.plans.setEnabled(LIVE);
-  return { ...w, answers, tick: () => find(w.box, (e) => e.tag === "input" && e.type === "checkbox"), text: (hint) => find(w.box, (e) => e.tag === "input" && e.attrs["aria-label"] === hint) };
+  return { ...w, answers, text: (hint) => find(w.box, (e) => e.tag === "input" && e.attrs["aria-label"] === hint) };
 }
 
-test("approving needs his tick, rejecting needs his reason, and each asks the server once", async () => {
-  const w = await planPage({ approve: { id: "p1", new: 2, tick: "I accept these 2 new decisions as precedent" } });
-  const yes = button(w.box, "Approve"), no = button(w.box, "Reject");
-  assert.deepEqual([yes.disabled, no.disabled], [true, true], "Approve works without the tick");
-  click(yes);
-  assert.deepEqual(w.did, []);
-  w.tick().checked = true;
-  w.tick().listeners.input();
-  assert.equal(yes.disabled, false);
-  click(yes, false);
+test("Approve and start sends what he picked, and one that changes the tasks says it goes back to Claude instead", async () => { // 23d's break 6
+  const w = await planPage({ approve: { id: "p1" }, change: { plan: "x-v1" } }, { choices: [choice()] });
+  const radio = (n) => all(w.box, (e) => e.type === "radio")[n];
+  assert.match(seen(w.box), /One choice for you\|How is it saved\?\|.*Two stops\|Suggested\|It's short\|But: No time\|Why this one: You chose it before/);
+  const before = radio(1);
+  click(button(w.box, "Approve and start"), false);
   assert.deepEqual(w.did, [], "a click he didn't make counted");
-  click(yes);
-  click(yes);
-  assert.deepEqual(w.did, [["approve", { plan: "p1", accept: true, new_decisions: 2 }]]);
+  radio(1).listeners.change();
+  assert.equal(radio(1), before, "the choice he's on was built again, and the keyboard lost its place");
+  assert.equal(button(w.box, "Approve and start"), undefined, "it says it starts, and it won't");
+  click(button(w.box, "Send it back to Claude"));
+  assert.deepEqual(w.did, [["approve", { plan: "p1", picks: [2] }]]);
   assert.match(seen(w.box), /Working on it…/);
   assert.ok(w.plans.done("approve", false, "The spec has moved."));
   assert.match(seen(w.box), /The spec has moved\./);
+  radio(0).listeners.change();
+  click(button(w.box, "Approve and start"));
+  click(button(w.box, "Approve and start"));
+  assert.deepEqual(w.did.slice(1), [["approve", { plan: "p1", picks: [1] }]], "it asked the server twice");
+});
+
+test("with no suggestion nothing is picked for him, and Approve waits for his answer", async () => {
+  const w = await planPage({ approve: { id: "p1" } }, { choices: [choice({ picked: 0 })] });
+  assert.equal(button(w.box, "Approve and start").disabled, true, "Approve works before he has chosen");
+  assert.match(seen(w.box), /Pick an answer to each choice first\./);
+  assert.equal(all(w.box, (e) => e.type === "radio" && e.checked).length, 0);
+});
+
+test("asking for changes sends his words, and turning a plan down needs his reason", async () => {
+  const w = await planPage({ approve: { id: "p1" }, drop: { id: "p1" }, change: { plan: "x-v1" } });
+  click(button(w.box, "Ask for changes"));
+  const f = w.text("What should be different?");
+  assert.equal(f.doc.activeElement, f);
+  assert.equal(button(w.box, "Send to Claude").disabled, true);
+  f.value = " fewer parts ";
+  f.listeners.input();
+  await w.plans.refresh();
+  assert.equal(w.text("What should be different?"), f, "what he was typing was cleared");
+  click(button(w.box, "Send to Claude"));
+  assert.deepEqual(w.did.pop(), ["change", { plan: "x-v1", text: "fewer parts" }]);
+  w.plans.done("change", true, "It goes back to Claude.");
+  assert.ok(button(w.box, "Ask for changes") && seen(w.box).includes("It goes back to Claude."));
+  const drop = byClass(w.box, "drop").children[0];
+  drop.open = true;
+  drop.listeners.toggle();
+  const no = button(w.box, "Turn it down");
+  assert.equal(no.disabled, true);
   w.text("Why not?").value = " too big ";
   w.text("Why not?").listeners.input();
   click(no);
-  assert.deepEqual(w.did[1], ["reject", { plan: "p1", reason: "too big" }]);
+  assert.deepEqual(w.did.pop(), ["reject", { plan: "p1", reason: "too big" }]);
 });
 
 test("discarding work that isn't in main waits for the plan's name, and what he typed survives a change", async () => {

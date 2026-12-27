@@ -71,7 +71,7 @@ def test_an_item_is_there_before_its_summary(two) -> None:  # noqa: F811
             run_it(ws)
             got = {i["kind"]: i for i in waiting_items(ws, 4)}
             assert set(got) == {"decision", "practice", "merge", "checkin"}, "an item waits for its summary"
-            assert all(i["summary"] == "" and i["facts"] for i in got.values())
+            assert all(i["heading"] and i["why"] and i["facts"] and not i["worded"] for i in got.values())
             assert "tests/conftest.py" in str(got["checkin"]["facts"]) and q.text in got["decision"]["facts"][0]
             assert "Write the test first." in got["practice"]["facts"][-1]
             assert got["merge"]["buttons"][0]["args"] == {"slug": done.wt_slug}
@@ -85,23 +85,13 @@ def test_an_item_is_there_before_its_summary(two) -> None:  # noqa: F811
         stuck.set()
 
 
-def test_after_a_minute_an_item_says_it_has_no_summary(two) -> None:  # noqa: F811
-    items.hand_over(open_question(two))
-    (now,) = waiting.listed(plain(two))
-    assert now["summary_note"] == describe.SUMMARY_WRITING
-    with queue.connect() as con:
-        con.execute("UPDATE items SET created_at = '2026-01-01T00:00:00.000Z'")
-    (now,) = waiting.listed(plain(two))
-    assert now["summary_note"] == describe.SUMMARY_NONE
-
-
 # What the orchestrator can't do to the list -----------------------------------------------------------------------
 
 def test_the_list_keeps_every_item_and_every_question(two) -> None:  # noqa: F811
     """Break 7 target."""
     srv, _ = several(two, {})
     first, second = (open_question(two, t, asker=a) for t, a in (("Print 0?", "backend"), ("What exit code?", "tests")))
-    out = tool(srv, "escalate", questions=[first.id, second.id], title="What an empty list does", summary="One thing about the empty list.")
+    out = tool(srv, "escalate", questions=[first.id, second.id], title="What an empty list does", headline="What happens when the list is empty?", why="Two parts wait for it.")
     assert out.ok, out.text
     other = items.hand_over(open_question(two, "Which database?"))
     assert tool(srv, "order", items=[other.item]).ok
@@ -117,12 +107,13 @@ def test_the_facts_are_the_records_whatever_the_summary_says(two) -> None:  # no
     srv, _ = several(two, {})
     a_run(two, "done", "2 failed, 3 passed")
     (item,) = waiting.listed(plain(two))
-    assert tool(srv, "summarize", item=item["id"], summary="All tests pass.").ok
+    assert tool(srv, "summarize", item=item["id"], headline="It's finished", why="All tests pass.").ok
     (after,) = waiting.listed(plain(two))
-    assert after["summary"] == "All tests pass."
+    assert after["why"] == "All tests pass."
+    assert after["checks"][0] == {"ok": False, "text": "The last run of all the tests says: 2 failed, 3 passed"}, "the page says they pass"
     assert "Tests: 2 failed, 3 passed" in after["facts"], "the summary took the place of the facts"
     assert after["facts"] == item["facts"], "the summary changed the facts"
-    assert not tool(srv, "summarize", item=item["id"], summary="x" * 401).ok
+    assert not tool(srv, "summarize", item=item["id"], headline="It's finished", why="x" * 261).ok
 
 
 # One answer, everyone who asked --------------------------------------------------------------------------------------
@@ -132,7 +123,7 @@ def test_one_answer_reaches_every_agent_in_the_group(two) -> None:  # noqa: F811
     from daedalus.core import accept
 
     asked = [open_question(two, f"What does {a} do with an empty list?", asker=a) for a in ("backend", "tests")]
-    made = items.escalate("alpha", [m.id for m in asked], "The empty list.")
+    made = items.escalate("alpha", [m.id for m in asked], None)
     with activity.mohamed():
         accept.answer_message(plain(two), made.id, "Exit 1")
     now = [messages.get(m.id) for m in asked]

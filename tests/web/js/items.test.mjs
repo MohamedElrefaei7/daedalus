@@ -4,36 +4,65 @@ import assert from "node:assert/strict";
 
 import { createAnswered, createItems } from "../../../src/daedalus/web/static/items.js";
 import { stepNode } from "../../../src/daedalus/web/static/windows.js";
-import { button, click, fakeDoc, find, seen } from "./fakedom.mjs";
+import { all, button as named, byClass, click, fakeDoc, find, seen } from "./fakedom.mjs";
 import { controls } from "../../../src/daedalus/web/static/session.js";
 
-const item = (id, more = {}) => ({ id, kind: "decision", label: "Decision", heading: `${id}?`, summary: "", summary_note: "No summary",
-  source: "Asked by Backend", facts: [`Backend (t1) asks: <b>${id}</b>`], short: [`Backend (t1) asks: <b>${id}</b>`], more: "", options: ["Exit 1"], buttons: [], field: true, ...more });
+// an option is a button with more than its name in it
+const button = (node, name) => named(node, name) || find(node, (e) => e.className === "opt" && e.children[0].textContent === name);
 
-const LONG = ["2 of 2 tasks done", "Each file:\n a | 1\n b | 2\n c | 3"];
+const WORDS = { more: "More detail", suggested: "Suggested", but: "But:", why: "Why this one:", open: "Open it", claude: "What Claude suggests", send: "Send" };
+const option = (id, name, more = {}) => ({ name, good: "It's easy to spot", but: "It's one more thing to know", why: "", ref: "", do: "answer", args: { id, text: name }, ...more });
+const item = (id, more = {}) => ({ id, kind: "decision", label: "Your call", heading: `${id}?`, why: "Backend can't go on.", made: "", checks: [], options: [option(id, "Exit 1")],
+  field: "Or tell it what you want instead", own: null, wait: "Only Backend waits.", buttons: [], claude: "", claude_note: "", saved_as: "", after: {}, words: WORDS,
+  more: [{ title: "Who asked, in their words", lines: [`Backend (t1) asks: <b>${id}</b>`] }], ...more });
 
-test("an open item always shows the summary and the facts, each labelled, and one never replaces the other", () => { // break 4
+test("an open card says why, what each answer costs and who waits, and the records are one press away, whole", () => { // break 4
   const items = createItems(fakeDoc(), () => {});
-  const [{ body, small, title }] = items.update([item("a")]);
-  assert.deepEqual([small, title], ["Decision. Asked by Backend", "a?"]);
-  assert.match(seen(body), /Orchestrator's summary\|No summary/);
-  assert.match(seen(body), /From the records\|Backend \(t1\) asks: <b>a<\/b>/, "as text, whole");
-  items.update([item("a", { summary: "All tests pass", summary_note: "" })]);
-  assert.match(seen(body), /Orchestrator's summary\|All tests pass/);
-  assert.match(seen(body), /From the records\|Backend \(t1\) asks: <b>a<\/b>/, "an open card shows the summary without the facts");
+  const [{ body, small, title }] = items.update([item("a", { checks: [{ ok: false, text: "2 tests changed" }] })]);
+  assert.deepEqual([small, title], ["Your call", "a?"]);
+  assert.match(seen(body), /^Backend can't go on\.\|2 tests changed\|Exit 1\|It's easy to spot\|But: It's one more thing to know\|Send\|Only Backend waits\./);
+  const more = byClass(body, "more");
+  assert.ok(!more.open, "the records are open before he asks for them");
+  assert.match(more.textContent, /More detail\|?.*Backend \(t1\) asks: <b>a<\/b>/s, "as text, whole");
+  more.open = true;
+  items.update([item("a", { why: "Another reason", made: "Written from the records", more: [{ title: "From the records", lines: ["Each file:\n a | 1\n b | 2"] }] })]);
+  assert.ok(more.open && byClass(body, "more") === more, "an update closed what he was reading");
+  assert.match(seen(body), /Another reason\|Written from the records/, "the page doesn't say who wrote it");
+  assert.match(more.textContent, /b \| 2/);
 });
 
-test("long facts say how much isn't shown, and Show all shows it", () => { // break 5
-  const items = createItems(fakeDoc(), () => {});
-  const long = item("m", { facts: LONG, short: [LONG[0]], more: "Show all (4 more lines)" });
-  const [{ body }] = items.update([long]);
-  assert.ok(!seen(body).includes("b | 2"));
-  const more = button(body, "Show all (4 more lines)");
-  assert.ok(more, "the list doesn't say how much is hidden");
-  more.listeners.click({ isTrusted: true });
-  assert.ok(seen(body).includes("b | 2") && !button(body, "Show all (4 more lines)"));
-  items.update([{ ...long, summary: "a word" }]);
-  assert.ok(seen(body).includes("b | 2"), "and it stays open when the item changes");
+test("every plain field of a decision is text: markup stays characters", () => { // 23d's break 8; fakedom throws on any HTML
+  for (const evil of ["<script>alert(1)</script>", '<img src=x onerror="alert(1)">']) {
+    const items = createItems(fakeDoc(), () => {});
+    const [{ body, small, title }] = items.update([item("a", { label: evil, heading: evil, why: evil, made: evil, wait: evil, field: evil, claude: evil, claude_note: evil,
+      checks: [{ ok: true, text: evil }], options: [option("a", evil, { good: evil, but: evil, why: evil, ref: "" })], buttons: [{ label: evil, do: "answer", args: { id: "a" } }],
+      more: [{ title: evil, lines: [evil] }] })]);
+    assert.deepEqual([small, title], [evil, evil]);
+    assert.equal(all(body, (e) => ["script", "img"].includes(e.tag)).length, 0);
+    byClass(body, "more").open = true;
+    assert.equal(seen(body).split(evil).length - 1, 13, "a plain field isn't shown as its characters");
+  }
+});
+
+test("only an option with a reason he can check is Suggested, and what it rests on opens", () => {
+  const opened = [], items = createItems(fakeDoc(), () => {}, undefined, null, null, (ref) => opened.push(ref));
+  const [{ body }] = items.update([item("a", { options: [option("a", "Exit 1"), option("a", "Print nothing", { why: "You chose it for the reader", ref: "[[quiet]]" })] })]);
+  assert.equal(all(body, (e) => e.tag === "em").length, 1);
+  assert.match(seen(body), /Print nothing\|Suggested\|.*Why this one: You chose it for the reader/);
+  click(button(body, "Open it"));
+  assert.deepEqual(opened, ["[[quiet]]"]);
+});
+
+test("for a plan that went wrong, his own words go to Claude, by the plan", () => {
+  const sent = [], items = createItems(fakeDoc(), (name, args) => sent.push([name, args]));
+  const [{ body }] = items.update([item("f", { own: { do: "change", args: { plan: "x-v1" } }, options: [option("f", "Have Claude change the plan", { do: "change", args: { plan: "x-v1", text: "Find out why" } })] })]);
+  items.setEnabled(true);
+  click(byClass(body, "opt"));
+  items.done("f", false, "no");
+  const form = find(body, (e) => e.tag === "form");
+  form.children[0].value = "Use one file";
+  form.listeners.submit({ isTrusted: true, preventDefault() {} });
+  assert.deepEqual(sent, [["change", { plan: "x-v1", text: "Find out why" }], ["change", { plan: "x-v1", text: "Use one file" }]]);
 });
 
 test("an answer names its own item, wherever the list has moved it, on a real click only", () => { // break 6
@@ -56,7 +85,7 @@ test("an answer of more than one line, and one that also starts the plan, are re
   const sent = [], opened = [], doc = fakeDoc();
   const items = createItems(doc, (name, args) => sent.push([name, args]), undefined, (ref) => opened.push(ref), (id) => opened.push(id));
   const long = "Exit 1.\nSay why on stderr.", after = { resume: "x-v1", both: "Answer and resume", only: "Only answer", text: "" };
-  const [a, b, c] = items.update([item("a", { options: [long, "Exit 1"] }), item("b", { after, saved_as: "Your answer is saved as the decision “B”." }),
+  const [a, b, c] = items.update([item("a", { options: [option("a", long), option("a", "Exit 1")] }), item("b", { after, saved_as: "Your answer is saved as the decision “B”." }),
     item("c", { plan: "x-v1", plan_text: "Open the plan's page", after: { text: "The plan still waits for “b?”.", open: "b", button: "Open the other question" } })]).map((x) => x.body);
   items.setEnabled(true);
   const field = (n) => find(n, (e) => e.tag === "textarea");
@@ -115,9 +144,9 @@ test("Claude's suggestion is labelled as its own, and a check-in gets exactly it
   items.setEnabled(true);
   const [a, c] = items.update([
     item("a", { claude: "<b>Exit 1</b>", buttons: [{ label: "Use Claude's answer", name: "answer", args: { id: "a", text: "Exit 1" } }] }),
-    item("c", { field: false, options: [], confirm: { id: "p7", panel: "checkin", choices: ["c", "r", "s"] } })]).map((x) => x.body);
-  assert.match(a.textContent, /Claude suggests\|<b>Exit 1<\/b>/);
-  assert.match(a.textContent, /From the records\|Backend/, "beside the facts, not in them");
+    item("c", { field: "", options: [], confirm: { id: "p7", panel: "checkin", choices: ["c", "r", "s"] } })]).map((x) => x.body);
+  assert.match(a.textContent, /What Claude suggests\|?<b>Exit 1<\/b>/);
+  assert.ok(!byClass(a, "more").textContent.includes("Exit 1"), "beside the records, not in them");
   button(a, "Use Claude's answer").listeners.click({ isTrusted: true });
   button(c, "Stop").listeners.click({ isTrusted: false });
   button(c, "Redirect").listeners.click({ isTrusted: true });

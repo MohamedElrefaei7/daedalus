@@ -9,7 +9,7 @@ sys.path.insert(0, str(Path(__file__).parents[1] / "core"))  # test_plans' fixtu
 
 from mcp_helpers import CONTEXT_TOOLS, PLAN_TOOLS, QUESTION_TOOLS, TOOLS, run  # noqa: E402
 from mcp_helpers import run as run_  # noqa: E402
-from test_plans import BODY, good, plan_world  # noqa: E402
+from test_plans import BODY, plan_world, plainly  # noqa: E402
 
 from daedalus import toolset  # noqa: E402
 from daedalus.core import activity, queue  # noqa: E402
@@ -50,8 +50,8 @@ def test_nothing_lands_before_approval(mcp, mworld) -> None:
 
     async def go():
         async with mcp:
-            v1 = await mcp.ok("submit_plan", {"slug": "mathx", "frontmatter": good(), "body": BODY})
-            v2 = await mcp.ok("revise_plan", {"plan_ref": "mathx", "frontmatter": good(), "body": "Second go."})
+            v1 = await mcp.ok("submit_plan", {"slug": "mathx", "frontmatter": plainly(), "body": BODY})
+            v2 = await mcp.ok("revise_plan", {"plan_ref": "mathx", "frontmatter": plainly(), "body": "Second go."})
             return v1, v2
 
     v1, v2 = run(go())
@@ -66,7 +66,7 @@ def test_nothing_lands_before_approval(mcp, mworld) -> None:
 
 def test_an_invalid_plan_returns_every_error_and_queues_nothing(mcp, mworld) -> None:
     plan_world(mworld)
-    fm = good()
+    fm = plainly()
     fm["source"] = "human"
     fm["tasks"][0]["max_iterations"] = 11
     fm["decisions"][0]["category"] = "storage"
@@ -74,7 +74,7 @@ def test_an_invalid_plan_returns_every_error_and_queues_nothing(mcp, mworld) -> 
     async def go():
         async with mcp:
             bad = await mcp.ok("submit_plan", {"slug": "mathx", "frontmatter": fm, "body": BODY})
-            forced = await mcp.refused("submit_plan", {"slug": "mathx", "frontmatter": good(), "body": BODY,
+            forced = await mcp.refused("submit_plan", {"slug": "mathx", "frontmatter": plainly(), "body": BODY,
                                                        "source": "human"})
             return bad, forced
 
@@ -91,11 +91,11 @@ def test_a_rejection_reaches_claude_and_the_revision_supersedes(mcp, mworld) -> 
 
     async def go():
         async with mcp:
-            v1 = await mcp.ok("submit_plan", {"slug": "mathx", "frontmatter": good(), "body": BODY})
+            v1 = await mcp.ok("submit_plan", {"slug": "mathx", "frontmatter": plainly(), "body": BODY})
             reject(v1["id"], "make the CLI task protect a CLI test I'll write")  # what /reject calls
             status = await mcp.ok("plan_status", {"plan_ref": "mathx"})
             listed = await mcp.ok("list_plans")
-            v2 = await mcp.ok("revise_plan", {"plan_ref": v1["id"], "frontmatter": good(), "body": BODY})
+            v2 = await mcp.ok("revise_plan", {"plan_ref": v1["id"], "frontmatter": plainly(), "body": BODY})
             after = await mcp.ok("plan_status", {"plan_ref": v1["id"]})
             unknown = await mcp.refused("plan_status", {"plan_ref": "nope"})
             return v1, status, listed, v2, after, unknown
@@ -128,7 +128,7 @@ def test_read_runs_over_daedalus_mcp(mcp, mworld) -> None:
 
     plan_world(mworld)
     with activity.mohamed():  # set-up, not a call of Claude's
-        p = plans.submit(mworld.session, "claude", "mathx", good(), BODY, daily_cap=1.0).proposal
+        p = plans.submit(mworld.session, "claude", "mathx", plainly(), BODY, daily_cap=1.0).proposal
 
     async def go():
         async with mcp:

@@ -16,7 +16,7 @@ export function matching(cards, typed) {
 // show, in which order.
 export const settled = (shown, next, over) => (over && shown.length ? shown : next);
 
-export function createPlans({ doc, box, api, act, stop, go, openNote, openPlan, openWindow, waiting, checkup }) {
+export function createPlans({ doc, box, api, act, stop, go, openNote, openPlan, openWindow, waiting, checkup, later = (fn) => setTimeout(fn, 0) }) {
   let at = { view: "work" };
   let asked = 0; // only the newest answer is shown
   const a = (cls, ref, ...kids) => {
@@ -60,12 +60,17 @@ export function createPlans({ doc, box, api, act, stop, go, openNote, openPlan, 
     });
   }
 
-  function sheet(c, words) {
+  // Who adds what, in order (commit 23d). ★ The groups, the order and how far each part is are the server's, from the tasks.
+  const addLine = (cls, r) => {
+    const line = el(doc, cls === "adds" ? "div" : "span", "adds-row");
+    line.append(el(doc, "b", "who", r.who), el(doc, "span", "what", r.what), ...(r.state ? [el(doc, "span", `state ${r.tone}`, r.state)] : []));
+    return line;
+  };
+
+  function sheet(c) {
     const page = el(doc, "span", "page");
-    page.append(el(doc, "strong", "", c.title), el(doc, "span", "", c.summary), el(doc, "em", "", words.stands), el(doc, "span", "", c.stands));
-    if (c.stands_note) page.append(el(doc, "span", "dim", c.stands_note));
-    page.append(el(doc, "em", "", words.tasks), ...c.tasks.map((t) => el(doc, "span", "", t)));
-    return [page, el(doc, "b", "", c.title), el(doc, "span", c.tone, c.label), el(doc, "small", "dim", c.why)];
+    page.append(el(doc, "strong", "", c.title), el(doc, "span", "one", c.summary), ...c.groups.flatMap((g) => g.rows.map((r) => addLine("", r))));
+    return [page, el(doc, "b", "", c.title), el(doc, "span", c.tone, c.label), ...(c.now ? [el(doc, "small", "dim", c.now)] : [])];
   }
 
   function showList() {
@@ -75,10 +80,10 @@ export function createPlans({ doc, box, api, act, stop, go, openNote, openPlan, 
     for (const c of got.cards) {
       const sig = JSON.stringify(c);
       const v = sheets.get(c.ref);
-      if (!v) sheets.set(c.ref, { sig, node: mark(a("doc", c.ref, ...sheet(c, words)), "plan", c.ref, c.title) });
+      if (!v) sheets.set(c.ref, { sig, node: mark(a("doc", c.ref, ...sheet(c)), "plan", c.ref, c.title) });
       else if (v.sig !== sig) {
         v.sig = sig;
-        v.node.replaceChildren(...sheet(c, words));
+        v.node.replaceChildren(...sheet(c));
       }
     }
     heading.textContent = words.heading;
@@ -123,6 +128,7 @@ export function createPlans({ doc, box, api, act, stop, go, openNote, openPlan, 
     d.addEventListener("toggle", () => {
       opened.set(key, d.open);
       if (d.open) build();
+      allow();
     });
     return d;
   }
@@ -170,10 +176,11 @@ export function createPlans({ doc, box, api, act, stop, go, openNote, openPlan, 
 
   // What he can do about this plan. ★ Every button is an action the server checks again and runs as a command.
   let can = { live: false, actions: false };
-  let controls = []; // [element, () => whether it may be used now]
+  const controls = { page: [], bar: [] }; // each part's own, as [element, () => whether it may be used now]
+  let part = "page"; // whose are being made
   let working = null; // the action he's waiting for, on this plan
   const said = el(doc, "p", "acted"); // how the last one went
-  const allow = () => { for (const [node, ok, always] of controls) node.disabled = (working !== null && !always) || !ok(); };
+  const allow = () => { for (const [node, ok, always] of [...controls.page, ...controls.bar]) node.disabled = (working !== null && !always) || !ok(); };
   const press = (label, cls, ok, name, args) => {
     const b = carefulButton(doc, label, cls, () => {
       if (b.disabled) return;
@@ -183,7 +190,7 @@ export function createPlans({ doc, box, api, act, stop, go, openNote, openPlan, 
       allow();
       act(name, args());
     });
-    controls.push([b, ok]);
+    controls[part].push([b, ok]);
     return b;
   };
   const typedText = new Map(); // what he has typed, kept when something else on the page changes
@@ -194,7 +201,7 @@ export function createPlans({ doc, box, api, act, stop, go, openNote, openPlan, 
     i.addEventListener("input", () => { typedText.set(hint, i.value); allow(); });
     i.placeholder = hint;
     i.setAttribute("aria-label", hint);
-    controls.push([i, () => can.live]);
+    controls[part].push([i, () => can.live]);
     return i;
   };
   const row = (...kids) => {
@@ -203,10 +210,80 @@ export function createPlans({ doc, box, api, act, stop, go, openNote, openPlan, 
     return r;
   };
 
-  function actions(d) {
-    const { words, setup, approve, run, merge, update, discard, stop: stops, note } = d.actions;
+  // The bar that stays in view: approving with what he picked, or asking for changes (commit 23d).
+  const picks = new Map(); // question -> the option he picked, from 1
+  let asking = false; // the field for what should be different is open
+  const pickOf = (c) => picks.get(c.question) ?? c.picked;
+
+  function bar(d) {
+    const { approve, change } = d.actions;
+    const w = d.plain_words;
+    const all = d.plain.choices;
+    controls.bar = [];
+    if (!approve && !change) return [said];
+    part = "bar";
     const out = [];
-    controls = [];
+    if (asking) {
+      const f = field(w.change_hint);
+      out.push(f, press(w.send, "btn go", () => can.live && !!f.value.trim(), "change", () => ({ plan: change.plan, text: f.value.trim() })),
+        button(doc, w.never_mind, "btn", () => { asking = false; again(); }));
+      later(() => f.focus());
+    } else {
+      const picked = all.every(pickOf);
+      const back = all.some((c) => pickOf(c) && c.options[pickOf(c) - 1].note); // ★ then nothing starts: it goes to Claude
+      if (approve) out.push(press(back ? w.back : w.start, "btn go", () => can.actions && picked, "approve", () => ({ plan: approve.id, picks: all.map(pickOf) })));
+      if (change) {
+        const ask = button(doc, w.change, "btn", () => { asking = true; again(); });
+        controls.bar.push([ask, () => can.live]);
+        out.push(ask);
+      }
+      out.push(el(doc, "span", "dim", approve && !picked ? w.pick : d.plain.cost));
+    }
+    part = "page";
+    return [said, row(...out)];
+  }
+
+  function choices(d) {
+    const w = d.plain_words;
+    const all = d.plain.choices;
+    if (!all.length) return [];
+    return [el(doc, "h2", "", all.length === 1 ? w.one_choice : w.choices.replace("{n}", all.length)), ...all.map((c, n) => {
+      const set = el(doc, "fieldset");
+      set.append(el(doc, "legend", "", c.question), ...c.options.map((o, i) => {
+        const label = el(doc, "label", "opt");
+        const r = el(doc, "input");
+        Object.assign(r, { type: "radio", name: `choice-${n}`, checked: pickOf(c) === i + 1 });
+        r.addEventListener("change", () => { picks.set(c.question, i + 1); again(); });
+        label.append(r, el(doc, "b", "", o.name), ...(o.why ? [el(doc, "em", "", w.suggested)] : []), ...(o.good ? [el(doc, "span", "", o.good)] : []),
+          ...(o.but ? [el(doc, "span", "dim", `${w.but} ${o.but}`)] : []), ...(o.why ? [el(doc, "span", "dim", `${w.why} ${o.why}`)] : []),
+          ...(o.note ? [el(doc, "span", "warn", o.note)] : []));
+        if (!o.ref) return label;
+        const both = el(doc, "div");
+        both.append(label, button(doc, w.open, "linkish basis", () => openNote(o.ref)));
+        return both;
+      }));
+      return set;
+    })];
+  }
+
+  const adds = (d) => [el(doc, "h2", "", d.plain.adds), ...d.plain.groups.flatMap((g) => [...(g.name ? [el(doc, "h3", "", g.name)] : []),
+    ...g.rows.map((r) => addLine("adds", r))])];
+
+  function follows(d) {
+    const w = d.plain_words;
+    const { follows: his, leaves, not } = d.plain;
+    return [...(his.length ? [el(doc, "h2", "", w.follows), lines(his.map((x) => {
+      const li = el(doc, "li", "", x.text);
+      if (x.ref) li.append(" ", button(doc, w.open, "linkish", () => openNote(x.ref)));
+      return li;
+    }))] : []), ...(leaves || not.length ? [el(doc, "h2", "", w.leaves), ...(leaves ? [el(doc, "p", "", leaves)] : []),
+      ...(not.length ? [el(doc, "p", "dim", w.not), lines(not)] : [])] : [])];
+  }
+
+  function actions(d) {
+    const { words, setup, run, merge, update, discard, stop: stops, note } = d.actions;
+    const out = [];
+    controls.page = [];
     if (stops !== undefined && ["run", "resume"].includes(working)) { // it began: the page now follows it
       working = null;
       said.textContent = "";
@@ -216,21 +293,9 @@ export function createPlans({ doc, box, api, act, stop, go, openNote, openPlan, 
       const bad = setup.stuck || setup.rows.some((r) => r.better);
       out.push(fold(`setup ${bad}`, "part", [setup.heading], () => [checkup.box], bad));
     }
-    if (approve) {
-      const label = el(doc, "label", "tick");
-      const tick = el(doc, "input");
-      tick.type = "checkbox";
-      label.append(tick, ` ${approve.tick}`);
-      controls.push([tick, () => can.live]);
-      const why = field(words.why_not);
-      out.push(row(label, press(words.approve, "btn go", () => can.actions && tick.checked, "approve",
-        () => ({ plan: approve.id, accept: tick.checked, new_decisions: approve.new }))),
-      row(why, press(words.reject, "btn", () => can.live && !!why.value.trim(), "reject", () => ({ plan: approve.id, reason: why.value.trim() }))));
-      tick.addEventListener("input", allow);
-    }
     if (stops) {
       const b = button(doc, words.stop, "btn", () => stop());
-      controls.push([b, () => can.live, true]); // ★ Stop works whatever else is on its way
+      controls.page.push([b, () => can.live, true]); // ★ Stop works whatever else is on its way
       out.push(row(b));
     }
     if (run) {
@@ -244,32 +309,37 @@ export function createPlans({ doc, box, api, act, stop, go, openNote, openPlan, 
         const typed = discard.type ? field(discard.type) : null;
         const b = press(words.discard, "btn", () => can.actions && (!typed || typed.value.trim() === discard.type), "discard",
           () => ({ plan: discard.plan, ...(typed ? { typed: typed.value.trim() } : {}) }));
-        allow();
         return [el(doc, "p", "", discard.note), row(...(typed ? [typed] : []), b)];
       }));
     }
-    out.push(said);
-    allow();
     return out;
   }
 
   // [section, what it shows, how]. ★ Nothing here is worked out on the page.
   const SECTIONS = [
-    ["top", (d) => [d.title, d.label, d.tone, d.why, d.problem, d.output, d.summary, d.newer, d.words], (d) => {
-      const back = button(doc, d.words.back, "btn", () => go("/plans"));
+    ["top", (d) => [d.plain.title, d.label, d.tone, d.plain.one, d.plain.now, d.plain.made, d.newer, d.words], (d) => [
+      button(doc, d.words.back, "btn", () => go("/plans")), el(doc, "p", `status ${d.tone}`, d.label), el(doc, "h1", "", d.plain.title), el(doc, "p", "one", d.plain.one),
+      ...(d.plain.now ? [el(doc, "p", "", d.plain.now)] : []), ...(d.plain.made ? [el(doc, "p", "dim small", d.plain.made)] : []),
+      ...(d.newer ? [a("linkish", d.newer.ref, d.newer.text)] : [])]],
+    ["adds", (d) => [d.plain.adds, d.plain.groups], adds],
+    ["choose", (d) => d.plain.choices, choices],
+    ["waiting"],
+    ["follows", (d) => [d.plain.follows, d.plain.leaves, d.plain.not], follows],
+    ["actions", (d) => d.actions, actions],
+    ["bar", (d) => [d.actions.approve, d.actions.change, d.plain.choices, asking || [d.plain.cost, ...picks]], bar],
+  ];
+  // What's under "More detail": the tasks, the files, the tests, the tries, and what Claude was given.
+  const MORE = [
+    ["what", (d) => [d.why, d.problem, d.output, d.summary, d.spec], (d) => {
       const more = el(doc, "p", "plan-links");
       more.append(button(doc, d.words.whole, "linkish", () => openPlan(d.ref)));
       if (d.spec) more.append(button(doc, d.words.spec, "linkish", () => openNote(d.spec)));
-      return [back, el(doc, "h1", "", d.title), el(doc, "p", `status ${d.tone}`, d.label), ...(d.why ? [el(doc, "p", "dim", d.why)] : []),
-        ...(d.problem ? [el(doc, "p", "", d.problem)] : []),
-        ...(d.output ? [fold("output", "", [d.words.output], () => [el(doc, "div", "code mono", d.output)])] : []),
-        ...(d.newer ? [a("linkish", d.newer.ref, d.newer.text)] : []), el(doc, "p", "", d.summary), more];
+      return [...(d.why ? [el(doc, "p", "dim", d.why)] : []), ...(d.problem ? [el(doc, "p", "", d.problem)] : []),
+        ...(d.output ? [fold("output", "", [d.words.output], () => [el(doc, "div", "code mono", d.output)])] : []), more];
     }],
-    ["actions", (d) => d.actions, actions],
     ["stands", (d) => d.stands, (d) => [el(doc, "h2", "", d.words.stands), el(doc, "p", "said", d.stands.text),
       el(doc, "p", d.stands.stale ? "warn" : "dim", d.stands.note)]],
     ["tasks", (d) => d.tasks, (d) => [el(doc, "h2", "", d.words.tasks), ...d.tasks.map((t) => task(t, d))]],
-    ["waiting"],
     ["decisions", (d) => d.decisions, (d) => [el(doc, "h2", "", d.words.decisions), ...(d.decisions.length ? [lines(d.decisions.map((x) => {
       const li = el(doc, "li");
       li.append(x.text);
@@ -295,11 +365,21 @@ export function createPlans({ doc, box, api, act, stop, go, openNote, openPlan, 
         code.append(...v.diff.map((l) => el(doc, "div", l.kind, l.text)));
         return [code];
       })] : [])])] : [])],
+    ["drop", (d) => d.actions.drop, (d) => (d.actions.drop ? [fold("drop", "part", [d.actions.words.drop], () => { // not this plan at all: nobody changes it
+      const { words, drop } = d.actions;
+      const why = field(words.why_not);
+      return [row(why, press(words.reject, "btn", () => can.actions && !!why.value.trim(), "reject", () => ({ plan: drop.id, reason: why.value.trim() })))];
+    })] : [])],
     ["source", (d) => d.source, (d) => [fold("source", "part", [d.words.source], () => [el(doc, "div", "code mono", d.source)])]],
   ];
+  const more = el(doc, "details", "more");
+  const moreTitle = el(doc, "summary");
+  const moreBody = el(doc, "div");
+  more.append(moreTitle, moreBody);
+  const again = () => shown && showPlan(shown);
   const waitingTitle = el(doc, "h2");
   const answeredTitle = el(doc, "h2");
-  const own = { waiting: el(doc, "section"), answered: el(doc, "section") };
+  const own = { waiting: el(doc, "section", "waits"), answered: el(doc, "section") };
   own.waiting.append(waitingTitle, mine.box);
   own.answered.append(answeredTitle, mine.answered);
 
@@ -310,6 +390,11 @@ export function createPlans({ doc, box, api, act, stop, go, openNote, openPlan, 
     if (!shown || shown.ref !== d.ref) {
       parts.clear();
       opened.clear();
+      picks.clear();
+      controls.page = [];
+      controls.bar = [];
+      asking = false;
+      more.open = false;
       working = null;
       said.textContent = "";
       typedText.clear();
@@ -320,9 +405,9 @@ export function createPlans({ doc, box, api, act, stop, go, openNote, openPlan, 
     waitingTitle.textContent = d.words.waiting;
     answeredTitle.textContent = d.words.answered;
     const stay = steady(page);
-    const nodes = SECTIONS.map(([key, what, make]) => {
+    const put = (list) => list.map(([key, what, make]) => {
       if (!what) return own[key];
-      const sig = JSON.stringify(what(d));
+      const sig = JSON.stringify(what(d)) ?? "";
       if (parts.get(key)?.sig !== sig) { // ★ only what changed is built again, so what he's reading stays
         const node = parts.get(key)?.node || el(doc, "section", key);
         node.replaceChildren(...make(d));
@@ -331,6 +416,11 @@ export function createPlans({ doc, box, api, act, stop, go, openNote, openPlan, 
       }
       return parts.get(key).node;
     });
+    arrange(moreBody, put(MORE));
+    moreTitle.textContent = d.plain_words.more;
+    const nodes = put(SECTIONS);
+    nodes.splice(-1, 0, more); // the bar is last, so it can stay in view
+    allow();
     arrange(page, nodes, own.waiting);
     own.answered.hidden = !d.without_you.length;
     mine.setAnswered(d.without_you);
@@ -381,6 +471,10 @@ export function createPlans({ doc, box, api, act, stop, go, openNote, openPlan, 
       said.className = `acted ${ok ? "" : "warn"}`;
       said.textContent = text;
       settle(shown);
+      if (ok && name === "change") {
+        asking = false;
+        again();
+      }
       allow();
       return true;
     },

@@ -1,7 +1,7 @@
-// What waits for Mohamed, and what was answered without him (commit 19b; the cards' layout is 20.0's), as the bodies of
-// the Decisions panel's cards. ★ An open card always shows the orchestrator's summary and the server's facts, each
-// labelled, and says how many lines of the facts it isn't showing. The server sends every word and every button, and it's
-// all text here. ★ A button carries its item's id, never its place. A body is changed in place, so what he types stays.
+// What waits for Mohamed, and what was answered without him, as the bodies of the Decisions panel's cards. Since commit 23d an open
+// card says, in plain words: why he's asked, what was checked, the options with what each is good for and what it costs, and
+// who waits. Everything from the records is one press away. The server sends every word and every button, and it's all text
+// here. ★ A button carries its item's id, never its place. A body is changed in place, so what he types stays.
 import { carefulButton } from "./careful.js";
 import { button, el, grow } from "./dom.js";
 import { choiceButtons } from "./runs.js";
@@ -42,28 +42,22 @@ function form(doc, { label, hint, submit, only = null }) {
 }
 
 // act(name, args, item): a command of Mohamed's, through the server. confirm(id, answer): his answer to a check-in.
-export function createItems(doc, act, confirm = () => {}, openPlan = null, openItem = null) {
-  const open = new Map(); // id -> {body, parts, fixed, controls, shown, all, busy}
+export function createItems(doc, act, confirm = () => {}, openPlan = null, openItem = null, openNote = null) {
+  const open = new Map(); // id -> {body, parts, fixed, controls, shown, busy}
   let enabled = false;
 
   function build(item) {
     const body = el(doc, "div", "item");
-    const says = el(doc, "div", "item-says");
-    const facts = el(doc, "div", "item-facts");
-    const claude = el(doc, "div", "item-claude");
-    const choices = el(doc, "div", "choices");
-    const told = el(doc, "div", "item-told");
-    body.append(says, facts, claude, choices);
+    const parts = { says: el(doc, "div", "item-says"), claude: el(doc, "div", "item-claude"), choices: el(doc, "div", "opts"), wait: el(doc, "p", "dim item-wait"),
+      next: el(doc, "div", "item-next"), told: el(doc, "div", "item-told"), more: el(doc, "details", "more"), records: el(doc, "div") };
     const send = (name) => (text) => go(item.id, () => act(name, { id: item.id, text }, item.id));
-    const next = el(doc, "div", "item-next");
-    const own = item.field ? form(doc, { label: "Send", hint: "Or write your own answer", only: send("answer"),
-      submit: (text) => send(open.get(item.id).resume ? "answer_resume" : "answer")(text) }) : null;
-    if (own) body.append(own.row);
-    body.append(next);
-    body.append(told);
+    const other = item.own; // his words go somewhere else than into an answer: to Claude, for a plan
+    const own = item.field ? form(doc, { label: item.words.send, hint: item.field, only: other ? null : send("answer"),
+      submit: (text) => (other ? go(item.id, () => act(other.do, { ...other.args, text }, item.id)) : send(open.get(item.id).resume ? "answer_resume" : "answer")(text)) }) : null;
+    parts.more.append(el(doc, "summary", "", item.words.more), parts.records);
     const link = openPlan && item.plan ? button(doc, item.plan_text, "linkish", () => openPlan(item.plan)) : null;
-    if (link) body.append(link);
-    return { body, own, link, resume: "", parts: { says, facts, claude, choices, next, told }, fixed: own ? own.controls : [], controls: [], shown: "", all: false, busy: false };
+    body.append(parts.says, parts.claude, parts.choices, ...(own ? [own.row] : []), parts.wait, parts.next, parts.told, parts.more, ...(link ? [link] : []));
+    return { body, own, link, resume: "", parts, fixed: own ? own.controls : [], controls: [], shown: "", busy: false };
   }
 
   const able = (v) => { for (const c of v.controls) c.disabled = !enabled || v.busy; };
@@ -76,15 +70,24 @@ export function createItems(doc, act, confirm = () => {}, openPlan = null, openI
     run();
   }
 
-  function showFacts(v, item) {
-    const whole = v.all || !item.more;
-    const lines = (whole ? item.facts : item.short).map((f) => el(doc, "li", f.includes("\n") ? "fact mono" : "fact", f));
-    const list = el(doc, "ul", "facts");
-    list.append(...lines);
-    v.parts.facts.replaceChildren(el(doc, "h4", "", "From the records"), list, ...(whole ? [] : [button(doc, item.more, "linkish", () => { // ★ how many
-      v.all = true;
-      showFacts(v, item);
-    })]));
+  function details(v, item) { // ★ whole, and never opened or closed by an update
+    const lines = (m) => {
+      const list = el(doc, "ul", "facts");
+      list.append(...m.lines.map((f) => el(doc, "li", f.includes("\n") ? "fact mono" : "fact", f)));
+      return [el(doc, "h4", "", m.title), list];
+    };
+    v.parts.records.replaceChildren(...item.more.flatMap(lines));
+    v.parts.more.hidden = !item.more.length;
+  }
+
+  // One option: its name, what's good about it, what it costs, and why it's suggested. The whole of it is the button.
+  function option(o, item, press) {
+    const b = press("", o.do, o.args);
+    b.className = "opt";
+    b.append(el(doc, "b", "", o.name), ...(o.why ? [el(doc, "em", "", item.words.suggested)] : []), ...(o.good ? [el(doc, "span", "", o.good)] : []),
+      ...(o.but ? [el(doc, "span", "dim", `${item.words.but} ${o.but}`)] : []), ...(o.why ? [el(doc, "span", "dim", `${item.words.why} ${o.why}`)] : []));
+    b.setAttribute("aria-label", [o.name, o.why && item.words.suggested, o.good, o.but && `${item.words.but} ${o.but}`, o.why && `${item.words.why} ${o.why}`].filter(Boolean).join(". "));
+    return o.why && o.ref && openNote ? [b, button(doc, item.words.open, "linkish basis", () => openNote(o.ref))] : [b]; // what it rests on, for him to check
   }
 
   function fill(v, item) {
@@ -92,18 +95,23 @@ export function createItems(doc, act, confirm = () => {}, openPlan = null, openI
     if (text === v.shown) return;
     v.shown = text;
     v.busy = false;
-    const { says, claude, choices } = v.parts;
-    says.replaceChildren(el(doc, "h4", "", "Orchestrator's summary"),
-      el(doc, "div", item.summary ? "said" : "dim", item.summary || item.summary_note));
-    showFacts(v, item);
-    claude.replaceChildren(...(item.claude ? [el(doc, "h4", "", "Claude suggests"), el(doc, "div", "said", item.claude)] : []),
+    const { says, claude, choices, wait } = v.parts;
+    const checks = el(doc, "ul", "checks");
+    checks.append(...item.checks.map((c) => el(doc, "li", c.ok ? "ok" : "warn", c.text)));
+    says.replaceChildren(el(doc, "p", "why", item.why), ...(item.made ? [el(doc, "p", "dim small", item.made)] : []), ...(item.checks.length ? [checks] : []));
+    details(v, item);
+    wait.textContent = item.wait;
+    wait.hidden = !item.wait;
+    claude.replaceChildren(...(item.claude ? [el(doc, "h4", "", item.words.claude), el(doc, "div", "said", item.claude)] : []),
       ...(item.claude_note ? [el(doc, "div", "dim", item.claude_note)] : []));
     const after = item.after || {};
     v.resume = after.resume || "";
     if (v.own) {
-      v.own.ok.textContent = v.resume ? after.both : "Send";
-      v.own.second.textContent = after.only || "";
-      v.own.second.hidden = !v.resume;
+      v.own.ok.textContent = v.resume ? after.both : item.words.send;
+      if (v.own.second) {
+        v.own.second.textContent = after.only || "";
+        v.own.second.hidden = !v.resume;
+      }
     }
     const lead = after.open === "plan" ? openPlan && (() => openPlan(item.plan)) : after.open && openItem && (() => openItem(after.open));
     if (v.link) v.link.hidden = after.open === "plan"; // it's the button beside what's still needed
@@ -114,13 +122,15 @@ export function createItems(doc, act, confirm = () => {}, openPlan = null, openI
       if (name === "answer" && v.own && (v.resume || args.text.includes("\n") || args.text.length > ONE_LINE)) v.own.put(args.text);
       else go(item.id, () => act(name, args, item.id));
     });
-    const made = [...item.options.map((o) => press(o, "answer", { id: item.id, text: o })),
-      ...item.buttons.map((b) => press(b.label, b.name, b.args)),
+    const options = item.options.flatMap((o) => option(o, item, press));
+    const made = [...item.buttons.map((b) => press(b.label, b.name, b.args)),
       ...(item.confirm ? choiceButtons(item.confirm.panel, item.confirm.choices) : []) // ★ exactly the check-in's choices
         .map((c) => carefulButton(doc, c.label, "btn", () => confirm(item.confirm.id, c.value)))];
-    if (made.length) made[0].className = "btn go";
-    choices.replaceChildren(...made);
-    v.controls = [...made, ...v.fixed];
+    if (made.length && !options.length) made[0].className = "btn go";
+    const row = el(doc, "div", "choices");
+    row.append(...made);
+    choices.replaceChildren(...options, ...(made.length ? [row] : []));
+    v.controls = [...options.filter((b) => b.className === "opt"), ...made, ...v.fixed];
     able(v);
   }
 
@@ -131,7 +141,7 @@ export function createItems(doc, act, confirm = () => {}, openPlan = null, openI
       return items.map((i) => {
         if (!open.has(i.id)) open.set(i.id, build(i));
         fill(open.get(i.id), i);
-        return { id: i.id, small: i.source ? `${i.label}. ${i.source}` : i.label, title: i.heading, body: open.get(i.id).body };
+        return { id: i.id, small: i.label, title: i.heading, body: open.get(i.id).body };
       });
     },
     wait(id) { // it was answered somewhere else on the page: his answer is on its way

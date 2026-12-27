@@ -26,9 +26,11 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Iterator
 
 from daedalus import toolset
-from daedalus.core import activity, gate, items, messages, planruns, plans, tools
+from daedalus.core import activity, gate, items, messages, plain, planruns, plans, tools
 from daedalus.core import items as store
+from daedalus.core.errors import ProposalError
 from daedalus.core.messages import ORCHESTRATOR, Message, MessageError
+from daedalus.core.policy import PolicyError
 from daedalus.sandbox.config import orchestrator_budget
 from daedalus.terminal import followed
 from daedalus.terminal.agent import PARAMETERS, SOURCE, Agent, Events, ToolOutcome, cap_result
@@ -57,6 +59,20 @@ def _spec(name: str, description: str, required: tuple[str, ...], **props: Any) 
         "type": "object", "properties": props, "required": list(required)}}}
 
 
+_OPTIONS = {"type": "array", "maxItems": items.MAX_OPTIONS, "items": {"type": "object", "properties": {"name": _STR, "good": _STR, "but": _STR},
+                                                                          "required": ["name", "good", "but"]}}
+_SUGGESTED = {"type": "object", "properties": {"option": {"type": "integer", "description": "which option, from 1"}, "why": _STR, "basis": _STR},
+              "required": ["option", "why", "basis"]}
+_L = plain.LIMITS
+PLAIN_WORDS = (f"Mohamed reads this without knowing the code, in ten seconds: headline is the question or the problem itself, at most {_L['headline']} "
+               f"characters; why is why he's being asked and what depends on it, one or two sentences, at most {_L['why']}. Everyday words: no file "
+               "paths, no function, test or task names, no ids, no code marks. It's checked, and you're told what to put right. ")
+OPTIONS_WORDS = (f"options are answers he could give: name (at most {_L['option']} characters) is saved word for word as his decision when he presses "
+                 "it, so each is a whole answer, with no blank for him to fill, no instruction to him and no question; good is what's good about it, "
+                 f"and but is what it costs him (at most {_L['good']} each). Leave out one you can't finish: he has a field for his own. suggested is "
+                 "the option you'd take, why, and the basis he can check: '[[an accepted decision or shared practice]]', 'plan:<task id or heading>' or "
+                 "'file:<path>'. Leave it out if you have none. ")
+
 SPECS = [
     _spec("answer", "Answers an agent's question. ★ Only with a basis, which is checked: 'plan:<task id>' or 'plan:<a "
           "heading in the plan>' when the plan settles it; '[[an accepted decision or shared practice]]' when that does; or, "
@@ -65,16 +81,11 @@ SPECS = [
           ("question", "text", "basis"), question={**_STR, "description": "the question's id"},
           text={**_STR, "description": "the answer, in a few sentences"}, basis=_STR),
     _spec("escalate", "Puts one or more agents' questions to Mohamed as one item, for a choice nothing accepted settles. "
-          "Put questions that need the same answer together; his one answer goes to every agent that asked. summary is what "
-          "he reads first: what has to be decided and what depends on it, at most "
-          f"{items.MAX_SUMMARY} characters. title is what the decision will be called, on his list now and in the vault for good: "
-          f"what it settles, in at most {items.MAX_TITLE} characters, such as 'What stats does with an empty list'. options are answers he could "
-          "give, and the one he presses is saved word for word: each is a whole answer, with no blank for him to fill, no instruction to him and no "
-          "question. Leave out one you can't finish: he has a field for his own. He sees the exact questions beside it. "
-          "To add a question to an item he already has, give that item's id.",
-          ("questions", "title", "summary"), title=_STR, questions={"type": "array", "items": _STR, "description": "the questions' ids"},
-          summary=_STR, options={"type": "array", "items": _STR, "maxItems": items.MAX_OPTIONS},
-          item={**_STR, "description": "an item he already has"}),
+          "Put questions that need the same answer together; his one answer goes to every agent that asked. title is what the decision will "
+          f"be called in the vault for good: what it settles, in at most {items.MAX_TITLE} characters, such as 'What stats does with an empty "
+          "list'. " + PLAIN_WORDS + OPTIONS_WORDS + "To add a question to an item he already has, give that item's id.",
+          ("questions", "title", "headline", "why"), title=_STR, questions={"type": "array", "items": _STR, "description": "the questions' ids"},
+          headline=_STR, why=_STR, options=_OPTIONS, suggested=_SUGGESTED, item={**_STR, "description": "an item he already has"}),
     _spec("save_for_claude", "Keeps an agent's question for Claude, who planned this and can suggest an answer when Mohamed "
           "next talks to it. The question still goes to Mohamed, and he decides.", ("question", "why"),
           question={**_STR, "description": "the question's id"}, why={**_STR, "description": "what Claude could help with"}),
@@ -84,9 +95,10 @@ SPECS = [
           f"done, what's next. At most {items.MAX_BRIEF:,} characters.", ("text",), text=_STR),
     _spec("read_messages", "Reads what the agents asked and told each other in the current plan, what's still open, and what "
           "waits for Mohamed.", ()),
-    _spec("summarize", "Writes your summary of one thing that waits for Mohamed: what it is, what depends on it, what you'd "
-          f"look at first. At most {items.MAX_SUMMARY} characters. The facts from the records stay beside it.",
-          ("item", "summary"), item={**_STR, "description": "the item's id"}, summary=_STR),
+    _spec("summarize", "Writes the headline and the why of one thing that waits for Mohamed. The facts from the records stay beside them, and what "
+          "you write never replaces one. headline, why, options and suggested are as in escalate. Give options only for a plan that went wrong: "
+          "each is what he'd ask Claude to do about it.", ("item", "headline", "why"), item={**_STR, "description": "the item's id"}, headline=_STR, why=_STR,
+          options=_OPTIONS, suggested=_SUGGESTED),
     _spec("order", "Puts the named items first in Mohamed's list, in that order. The others stay, after them.", ("items",),
           items={"type": "array", "items": _STR}),
     *({"type": "function", "function": {"name": n, "description": toolset.description(n, SOURCE, "ui"),
@@ -459,13 +471,34 @@ class Orchestrator:
         return {"answered": m.id, "basis": rests_on, "kind": kind,
                 "message": f"{m.asker} goes on with it. Mohamed can see and correct it."}
 
-    def _escalate(self, questions: list[str], title: str, summary: str, options: list[str] | None = None,
-                  item: str | None = None) -> dict[str, Any]:
+    def _words(self, what: str, m: Message | None, headline: str, why: str, options: Any, suggested: Any) -> items.Words | None:
+        """★ His words for it, or None when the orchestrator couldn't find any twice: the item reaches him with ones made from the records."""
+        def basis(text: Any) -> tuple[str, str]:
+            try:
+                return check_basis(self.session(m.plan_run if m else None), m or _nobody(self.app.session.active, self._run()), str(text))[0], ""
+            except (tools.ReadError, Refused, ProposalError, PolicyError, OSError, ValueError, LookupError) as e:
+                return "", re.sub(r" If nothing accepted settles it.*", "", str(e)).rstrip(".") + ". Leave suggested out if there's no basis"
+        try:
+            words = items.worded(headline, why, options, suggested, basis)
+        except items.NotPlain as e:
+            wrong = len(e.problems)
+            if plain.failed(what, wrong) < plain.TRIES:
+                raise
+            words = None
+        plain.settled(what, templated=wrong if words is None else 0)
+        return words
+
+    def _escalate(self, questions: list[str], title: str, headline: str, why: str, options: list[Any] | None = None,
+                  suggested: dict[str, Any] | None = None, item: str | None = None) -> dict[str, Any]:
         project = self.app.session.active
-        made = items.escalate(project, questions, summary, options, item, title)
+        if not isinstance(questions, list) or not questions:
+            raise MessageError("questions names at least one question's id")
+        asked = [self._question(q) for q in questions]
+        words = self._words(f"question {asked[0].id}", asked[0], headline, why, options, suggested)
+        made = items.escalate(project, questions, words, item, title)
         self.did.append(f"put {len(questions)} question{'s' if len(questions) != 1 else ''} to Mohamed (item {made.id})")
         return {"item": made.id, "questions": [m.id for m in messages.in_item(made.id)],
-                "message": "It's in Mohamed's list, with the exact questions. His answer goes to every agent that asked."}
+                "message": ("It's in Mohamed's list, with the exact questions. " if words else TAKEN_AS_IS) + "His answer goes to every agent that asked."}
 
     def _save_for_claude(self, question: str, why: str) -> dict[str, Any]:
         m = items.hand_over(self._question(question))
@@ -498,10 +531,14 @@ class Orchestrator:
     def _edit_note(self, **args: Any) -> dict[str, Any]:
         return self._keep("edit_note", args)
 
-    def _summarize(self, item: str, summary: str) -> dict[str, Any]:
-        i = items.summarize(self.app.session.active, item, summary)
+    def _summarize(self, item: str, headline: str, why: str, options: list[Any] | None = None,
+                   suggested: dict[str, Any] | None = None) -> dict[str, Any]:
+        words = self._words(f"item {item}", None, headline, why, options, suggested)
+        if words is None:
+            return {"item": item, "message": TAKEN_AS_IS}
+        i = items.summarize(self.app.session.active, item, words)
         self.did.append(f"summed up an item ({i.kind})")
-        return {"item": i.id, "message": "Mohamed sees it beside the facts."}
+        return {"item": i.id, "message": "Mohamed sees it above the facts."}
 
     def _order(self, items: list[str]) -> dict[str, Any]:  # noqa: A002 - the tool's own word for them
         now = store.order(self.app.session.active, items)
@@ -527,6 +564,16 @@ class _Spent(Exception):
     pass
 
 
+TAKEN_AS_IS = "He has it, with words made from the records: yours couldn't be shown twice. Don't send it again. "
+
+
+def _nobody(project: str, run: planruns.PlanRun | None) -> Message:
+    """What a suggestion's basis is checked for when no agent asked: the plan it's about."""
+    now = activity.now()
+    return Message(**{**dict.fromkeys(Message.__dataclass_fields__), "id": "", "project": project, "plan_run": run.id if run else None, "text": "a suggestion",
+                      "about": (), "created_at": now, "updated_at": now})
+
+
 def message_view(m: Message) -> dict[str, Any]:
     out = {"id": m.id, "from": m.asker, "to": m.asked, "kind": m.kind, "task": m.task, "text": m.text,
            "about": list(m.about), "status": m.status, "passed_on_because": m.passed_why, "answer": m.answer,
@@ -535,14 +582,14 @@ def message_view(m: Message) -> dict[str, Any]:
 
 
 def waiting_view(session: Any, prompts: dict[str, Any]) -> list[dict[str, Any]]:
-    """His list, as it's told: an item it hasn't summed up comes with its facts, the same ones he sees."""
+    """His list, as it's told: an item it hasn't written a headline for comes with its facts, the same ones he sees."""
     from . import waiting
 
     out = []
     for i in waiting.listed(session, prompts):
-        said = {"item": i["id"], "kind": i["kind"], "summary": i["summary"] or None,
+        said = {"item": i["id"], "kind": i["kind"], "headline": i["heading"] if i["worded"] else None, "why": i["why"] if i["worded"] else None,
                 "questions": [{"id": m.id, "from": m.asker, "text": m.text} for m in messages.in_item(i["id"])]}
-        if not i["summary"]:
+        if not i["worded"]:
             said["facts"] = [tools_cut(f, FACT_CHARS) for f in i["facts"]]
         out.append(said)
     return out
@@ -574,7 +621,7 @@ def event_message(session: Any, run_id: str | None, batch: list[Event], prompts:
         if said := items.brief(run_id):
             parts.append(f"## Your summary so far\n\n{said}")
     if waits := waiting_view(session, prompts or {}):
-        parts.append("## What waits for Mohamed (sum up an item that has no summary)\n\n" + json.dumps(waits, ensure_ascii=False, indent=1))
+        parts.append("## What waits for Mohamed (summarize one that has no headline)\n\n" + json.dumps(waits, ensure_ascii=False, indent=1))
     asked = [messages.get(e.question) for e in batch if e.question]
     parts.append("## What happened\n\n" + "\n".join(f"- {e.text}" for e in batch))
     if asked:

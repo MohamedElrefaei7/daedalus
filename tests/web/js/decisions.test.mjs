@@ -82,8 +82,9 @@ test("the window and a plan's page show one list: answered in either, it's answe
     places.add(createDecisions({ doc, box, empty: "Nothing.", scroller: null, act: places.act, openNote() {} }), plan);
     return box;
   };
-  const item = (id, plan) => ({ id, plan, kind: "decision", label: "Decision", source: "Asked by Backend", heading: `${id}?`, summary: "s", summary_note: "",
-    facts: [`fact ${id}`], short: [`fact ${id}`], more: "", options: ["Exit 1"], buttons: [], field: true });
+  const item = (id, plan) => ({ id, plan, kind: "decision", label: "Your call", heading: `${id}?`, why: "s", made: "", checks: [], wait: "", own: null, buttons: [], after: {},
+    options: [{ name: "Exit 1", good: "g", but: "b", why: "", ref: "", do: "answer", args: { id, text: "Exit 1" } }], field: "Or", more: [], words: { more: "", but: "" } });
+  const button = (node, name) => find(node, (e) => e.className === "opt" && e.children[0].textContent === name);
   const [win, page] = [place(), place(() => "x-v1")];
   places.set({ first: [], items: [item("a", "x-v1"), item("b", "y-v1")], without_you: [] });
   places.setEnabled(true);

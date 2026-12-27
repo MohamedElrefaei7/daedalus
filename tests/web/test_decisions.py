@@ -16,6 +16,11 @@ from daedalus.app import describe, waiting
 from daedalus.core import accept, activity, items, lint, messages, planruns
 
 TITLE = "What stats does with an empty list"
+SAID = {"headline": "What happens when the list is empty?", "why": "Nobody has decided it, and the first part waits for it."}
+
+
+def options(*names: str) -> list[dict]:
+    return [{"name": n, "good": "It's easy to notice", "but": "Somebody has to know about it"} for n in names]
 
 
 def decided(w) -> dict[str, str]:
@@ -36,11 +41,11 @@ def test_an_option_that_isnt_a_whole_answer_is_refused(two, option) -> None:  # 
     """Break 2 target: what he presses is saved word for word."""
     srv, _ = several(two, {})
     q = open_question(two)
-    out = tool(srv, "escalate", questions=[q.id], title=TITLE, summary="Your call.", options=["Exit 1", option])
+    out = tool(srv, "escalate", questions=[q.id], title=TITLE, **SAID, options=options("Exit 1", option))
     assert not out.ok, f"{option!r} would be saved as his decision"
     assert option in out.text and "Exit 1'" not in out.text and "Rewrite it, or leave it out" in out.text
     assert messages.get(q.id).item is None and not items.waiting("alpha"), "a refused item was made anyway"
-    assert tool(srv, "escalate", questions=[q.id], title=TITLE, summary="Your call.", options=["Exit 1"]).ok
+    assert tool(srv, "escalate", questions=[q.id], title=TITLE, **SAID, options=options("Exit 1")).ok
 
 
 @pytest.mark.parametrize("option", [
@@ -59,9 +64,9 @@ def test_a_decision_is_named_by_its_title_and_keeps_what_he_didnt_take(two) -> N
     plan(two)
     run = a_stopped_run(two)
     q = asked_in(two, run, "t1", "Plan mathx v1 task t1, open question (not settled by precedent): what should stats do when the list is empty?")
-    assert tool(srv, "escalate", questions=[q.id], title=TITLE, summary="Your call.", options=["Exit 1", "Print 0", "Print nothing"]).ok
+    assert tool(srv, "escalate", questions=[q.id], title=TITLE, **SAID, options=options("Exit 1", "Print 0", "Print nothing")).ok
     (item,) = waiting.listed(plain(two))
-    assert item["heading"] == TITLE and TITLE in item["saved_as"], "he can't see what it will be called"
+    assert item["heading"] == SAID["headline"] and TITLE in item["saved_as"], "he can't see what it will be called"
     assert q.text in item["facts"][0], "the title took the question's place"
     before = decided(two)
     with activity.mohamed():
@@ -80,7 +85,7 @@ def test_a_decision_is_named_by_its_title_and_keeps_what_he_didnt_take(two) -> N
 def test_his_own_answer_turns_down_every_option_and_keeps_its_lines(two) -> None:  # noqa: F811
     srv, _ = several(two, {})
     q = open_question(two)
-    assert tool(srv, "escalate", questions=[q.id], title=TITLE, summary="Your call.", options=["Exit 1", "Print 0"]).ok
+    assert tool(srv, "escalate", questions=[q.id], title=TITLE, **SAID, options=options("Exit 1", "Print 0")).ok
     before = decided(two)
     with client(srv) as c, tab(c) as (ws, _):
         assert action(ws, "answer", {"id": messages.get(q.id).item, "text": "Exit 2.\n\n## Why\n- it's a usage error"})["ok"]
@@ -109,7 +114,7 @@ def test_a_title_the_server_makes_is_never_cut_in_a_word(question, title) -> Non
 @pytest.mark.parametrize("title", ["x" * 71, "What should it do?", "<name>", "", "—"])
 def test_a_title_that_names_nothing_is_refused(two, title) -> None:  # noqa: F811
     srv, _ = several(two, {})
-    assert not tool(srv, "escalate", questions=[open_question(two).id], title=title, summary="Your call.").ok
+    assert not tool(srv, "escalate", questions=[open_question(two).id], title=title, **SAID).ok
     assert not items.waiting("alpha")
 
 
@@ -167,7 +172,7 @@ def test_one_that_needs_more_than_the_answer_says_what_with_its_button(two) -> N
         assert not done["ok"] and "nothing was saved" in done["html"], "the server took the page's word for it"
     assert decided(two) == before and items.get(a.item).open
     planruns.set_run(run.id, "failed", reason="needs_revision", text="t2 failed")
-    (first, _) = waiting.listed(plain(two))
+    first = next(i for i in waiting.listed(plain(two)) if i["id"] == a.item)
     assert first["after"]["text"] == describe.PLAN_ENDED and first["after"]["open"] == "plan"
 
 
