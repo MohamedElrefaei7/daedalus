@@ -1247,8 +1247,16 @@ Mohamed started it on scratch2 and asked Claude Code to run it. Claude Code pres
 - Gone: `app/picker.py`, `static/choose.js`. New: `static/talk.js`, `tests/web/test_planning_page.py`.
 - **Found on the way:** a briefing didn't say when nobody had checked a note an agent wrote; now it does. An agent that joined while another page was open was drawn at no place. A test pressed Merge while the plan it had just approved was still starting, so it could fail when that took a moment; now it waits.
 
+### 2026-12-27 — What 23's live check found first: agents cut off without a word
+
+- **The finding.** Planning with Claude worked three times out of three. Then the tests agent failed all four tries of a step, writing nothing. In each, its last reply was 8,000 tokens of thinking: exactly the limit on one reply. Daedalus never looked at why a reply ended, so it recorded "no changes", and nobody was told, Mohamed, the orchestrator and Claude included.
+- **Fixed.** A reply that was cut off is never taken for an answer. The turn goes on with four times the room, and if that's cut off too, it's said in the verdict, the log, the plan's page and `read_runs`, and the next try is told to write a small part first. The usual limit stays at 8,000, because every call reserves its worst case and a fix's whole budget is $0.05.
+- **Also fixed:** lint asked for a `spec` on plans made from Mohamed's own words, which need none. Two approved plans in scratch2 got one added.
+- The rest of the live check is still open.
+
 ## Key decisions
 
+- ★ **A reply that was cut off isn't an answer, and more room is given only after one was** (after 23). Raising the limit for every call would make each one reserve four times as much, and stop small budgets early.
 - ★ **The page decides places, since only it knows the stage's size** (commit 23a). The server says what each agent is for; the same input always gives the same places. (17b had the server decide.)
 - ★ **A test may say it passes from the start, and then that's said wherever the plan is** (commit 23.0). The default stays "fails first".
 - ★ **What agents are given is looked at before every call, not once per conversation** (commit 23.0): taking a lesson back has to work on an agent already at work.

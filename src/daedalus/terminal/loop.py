@@ -854,6 +854,8 @@ class Loop:
         if state.get("cut"):
             parts.append(_section("You had begun this try when today's money ran out", (
                 "Go on from what's in the worktree. Changed so far, and not checked yet: " + ", ".join(state["carried"]))))
+        if state["iterations"] and state["iterations"][-1].get("cut_off"):
+            parts.append(_section("Your last try was cut off", describe.CUT_OFF_BEFORE))
         if inbox:
             parts.append(_section("From the other agents since your last turn", inbox_text(inbox)))
         if state.get("lint") and (state["lint"]["errors"] or state["lint"]["warnings"] or state["lint"]["problem"]):
@@ -959,7 +961,7 @@ class Loop:
             "n": n, "nn": nn, "at": None, "plan": _reply_field(reply, "PLAN"), "summary": _reply_field(reply, "DONE"),
             "next": _reply_field(reply, "NEXT"), "edits": edits, "config": config, "commit": None,
             "exit_code": None, "counts": None, "guards": [], "done": False,
-            "rounds_stopped": bool(turn and turn.stopped), "after_join_failed": join_failed,
+            "rounds_stopped": bool(turn and turn.stopped), "cut_off": bool(turn and turn.cut_off), "after_join_failed": join_failed,
         }
         claimed = turn is not None and turn.claimed  # the goal already holds, says the agent: verified, not trusted
         if claimed:
@@ -982,6 +984,8 @@ class Loop:
                         "there.", "yellow")
             return "paused"
         state.pop("unchecked", None)
+        if record.get("cut_off") and not record["done"]:  # ★ said wherever the verdict is: the log, the plan's page, read_runs
+            record["verdict"] = f"{describe.CUT_OFF_TRY}; {record.get('verdict', '')}".removesuffix("; ")
         edits, config = record["edits"], record["config"]
         record["summary"] = record["summary"] or _one_line(", ".join(edits) or "no changes", 60)
         self._log(state, record, reply, capped)

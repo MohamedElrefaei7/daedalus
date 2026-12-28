@@ -19,7 +19,7 @@ import yaml
 
 from .links import Link, extract_links
 from .policy import Authorized, Op, authorize
-from .schema import (LINK_KEYS, LIST_KEYS, PROJECT_TYPED_FOLDERS, SCHEMA, SHARED_TYPED_FOLDERS, STRING_LIST_KEYS, enums,
+from .schema import (LINK_KEYS, LIST_KEYS, PROJECT_TYPED_FOLDERS, SCHEMA, SHARED_TYPED_FOLDERS, STRING_LIST_KEYS, enums, spared,
                      required_keys)
 from .session import Area, Session
 
@@ -110,7 +110,7 @@ def validate(frontmatter: dict[str, Any], note_type: str, folder: str | None = N
     errors += [
         f"missing key '{k}' required for type '{note_type}'"
         for k in SCHEMA["extra"].get(note_type, [])
-        if k not in frontmatter and not (k == "spec" and "asked" in frontmatter)  # a plan from his own words (commit 23e)
+        if k not in frontmatter and not spared(k, frontmatter)
     ]
     if "type" in frontmatter and frontmatter["type"] != note_type:
         where = f"notes in {folder}/" if folder else "this note"

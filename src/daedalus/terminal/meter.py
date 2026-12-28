@@ -25,6 +25,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any, Callable, Iterable
 
+from daedalus.app import describe
 from daedalus.core import activity
 
 from . import ledger
@@ -167,6 +168,8 @@ def metered_call(*args: Any, **kwargs: Any) -> tuple[Reply, Reading]:
             span.say("tool", str(e))
             raise
         span.say("agent", reply.content)
+        if reply.cut_off:
+            span.say("tool", describe.CUT_OFF)
         return reply, reading
 
 
@@ -177,21 +180,34 @@ def _metered_call(
     now: Callable[[], dt.datetime] = ledger.utc_now,
     run_id: str | None = None,
     run_cap: float | None = None,
+    room: int | None = None,
 ) -> tuple[Reply, Reading]:
-    """One capped, metered, ledgered streaming call. Raises CapExceeded, DeepSeekError, or Interrupted."""
+    """One capped, metered, ledgered streaming call. Raises CapExceeded, DeepSeekError, or Interrupted.
+
+    ``room``: a longer reply than usual, after one that was cut off. ★ If what's left of the money can't cover that at worst, the
+    call is made with the usual limit instead: room is never a reason to stop."""
     when, who = now(), activity.who() or activity.UNKNOWN
     peak = is_peak(when)
     chars = request_chars(messages, tools)
     input_tokens = meter.tokens(chars)
-    worst = worst_case(input_tokens, cfg.max_tokens, cfg.model, when)
     today_before = ledger.spent(since_utc=ledger.start_of_day(when))
 
     # The cap check and the reservation, before any network I/O.
-    row_id = ledger.reserve(
-        session_id=session_id, model=cfg.model, when=when, peak=peak, input_tokens=input_tokens,
-        max_tokens=cfg.max_tokens, worst_case=worst, daily_cap=cfg.cap(),
-        run_id=run_id, run_cap=run_cap,
-    )
+    def reserve(max_tokens: int) -> int:
+        return ledger.reserve(
+            session_id=session_id, model=cfg.model, when=when, peak=peak, input_tokens=input_tokens,
+            max_tokens=max_tokens, worst_case=worst_case(input_tokens, max_tokens, cfg.model, when), daily_cap=cfg.cap(),
+            run_id=run_id, run_cap=run_cap,
+        )
+
+    limit = max(room or 0, cfg.max_tokens)
+    try:
+        row_id = reserve(limit)
+    except ledger.CapExceeded:
+        if limit == cfg.max_tokens:
+            raise
+        limit = cfg.max_tokens
+        row_id = reserve(limit)
 
     def estimate(reply: Reply) -> tuple[Usage, Decimal, Reading]:
         usage = _streamed_usage(meter, input_tokens, reply)
@@ -201,7 +217,7 @@ def _metered_call(
 
     try:
         ledger.sending(row_id)
-        stream = ds.open_stream(model=cfg.model, messages=messages, tools=tools, max_tokens=cfg.max_tokens,
+        stream = ds.open_stream(model=cfg.model, messages=messages, tools=tools, max_tokens=limit,
                                 reasoning_effort=cfg.reasoning_effort)
     except BaseException:
         ledger.cancel(row_id)  # never answered with a stream: nothing was billed

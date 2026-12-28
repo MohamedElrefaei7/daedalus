@@ -68,6 +68,12 @@ SHARED_TYPED_FOLDERS = {
 }
 
 
+def spared(key: str, frontmatter: dict) -> bool:
+    """★ A plan made from Mohamed's own words has them as ``asked``, and needs no spec note (commit 23e). Asked wherever a note's
+    required keys are checked, so writing a plan and lint can't disagree about it."""
+    return key == "spec" and "asked" in frontmatter
+
+
 def required_keys(note_type: str) -> list[str]:
     """Base keys plus the extra keys for ``note_type``."""
     optional = SCHEMA["optional"].get(note_type, [])

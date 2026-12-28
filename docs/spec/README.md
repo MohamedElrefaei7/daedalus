@@ -16,7 +16,7 @@ Where each section went, in its old order:
 | Rule | 79 | [CLAUDE.md](../../CLAUDE.md#rule), whole |
 | Writes: proposals, the queue, apply | 6,471 | [policy.md](policy.md#writes-proposals-the-queue-apply) |
 | daedalus-mcp | 4,501 | [mcp.md](mcp.md#daedalus-mcp) |
-| The terminal: `daedalus` | 12,619 | [terminal.md](terminal.md#the-terminal-daedalus) |
+| The terminal: `daedalus` | 13,292 | [terminal.md](terminal.md#the-terminal-daedalus) |
 | One command layer (commit 14a) | 3,706 | [browser.md](browser.md#one-command-layer-commit-14a) |
 | The browser: `daedalus ui` (commit 14a) | 8,342 | [browser.md](browser.md#the-browser-daedalus-ui-commit-14a) |
 | Actions through chat (commit 16a) | 6,745 | [chat.md](chat.md#actions-through-chat-commit-16a) |
@@ -24,7 +24,7 @@ Where each section went, in its old order:
 | Ask about what you select (commits 16d and 21c) | 1,826 | [chat.md](chat.md#ask-about-what-you-select-commits-16d-and-21c) |
 | What the page may do (commit 14b) | 4,889 | [browser.md](browser.md#what-the-page-may-do-commit-14b) |
 | The words on the page (commit 16c) | 860 | [browser.md](browser.md#the-words-on-the-page-commit-16c) |
-| Lint (commit 15) | 4,606 | [lint.md](lint.md#lint-commit-15) |
+| Lint (commit 15) | 4,727 | [lint.md](lint.md#lint-commit-15) |
 | The activity feed (commit 17a) | 3,994 | [workspace.md](workspace.md#the-activity-feed-commit-17a) |
 | The workspace (commit 17b) | 7,746 | [workspace.md](workspace.md#the-workspace-commit-17b) |
 | A clear graph (commit 23a) | 2,015 | [workspace.md](workspace.md#a-clear-graph-commit-23a) |
@@ -41,7 +41,7 @@ Where each section went, in its old order:
 | Uploads: `/add` | 3,836 | [terminal.md](terminal.md#uploads-add) |
 | The sandbox: running commands | 10,043 | [sandbox.md](sandbox.md#the-sandbox-running-commands) |
 | Worktrees and coder mode | 5,650 | [sandbox.md](sandbox.md#worktrees-and-coder-mode) |
-| The coding loop: `/goal` | 11,005 | [loop.md](loop.md#the-coding-loop-goal) |
+| The coding loop: `/goal` | 11,268 | [loop.md](loop.md#the-coding-loop-goal) |
 | Plans from Claude | 11,006 | [plans.md](plans.md#plans-from-claude) |
 | Agent roles (commit 18b) | 3,646 | [agents.md](agents.md#agent-roles-commit-18b) |
 | Messages between agents (commit 19a) | 2,576 | [agents.md](agents.md#messages-between-agents-commit-19a) |

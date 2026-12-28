@@ -10,6 +10,8 @@
   any later tool calls in the same reply get a "not run" result.
 * Each tool result is capped at 60,000 characters, with a note when cut.
 * At most 12 tool rounds per user turn; then the turn stops and says so.
+* ★ A reply that was cut off at max_tokens is never taken for an answer: nothing in it runs, and the model is told and goes
+  on with more room (ROOM times the usual). Cut off again, the turn ends and says so.
 * Refusals (PolicyError and friends) go back to the model as the tool
   result, naming the rule, so it can adjust. They don't end the turn.
 * Schema errors that read_note reports are also surfaced to the user.
@@ -180,6 +182,11 @@ FEED_NAMES = {"chat": "orchestrator", "ui": "orchestrator", "event": "orchestrat
 PROPOSING = ("propose_note", "propose_edit", "propose_lesson", "ask_user")
 DRAFTING = ("propose_note", "propose_edit", "propose_lesson")  # commit 16e: in the browser, each gets its card
 ENDS_TURN = ("ask_user", "report_already_satisfied", "ask", "reply")
+ROOM, MOST_TOKENS = 4, 393_216  # a reply after one that was cut off may be this many times longer; the API's own limit
+SPOKEN = ("chat", "ui")  # Mohamed reads these replies as they come
+CUT_OFF = ("[From Daedalus, not Mohamed] Your last reply was cut off: it reached the limit on one reply, which counts your thinking. "
+           "Nothing in it was kept and nothing ran. Think briefly, and act now. If you're writing files, write a small part "
+           "first with one tool call, then add to it in the next ones.")
 NOT_RUN = "Not run: ask_user ended this turn. Wait for Mohamed's answer."
 NOT_RUN_CLAIM = "Not run: report_already_satisfied ended this turn. The loop verifies the claim now."
 NOT_RUN_ASK = "Not run: ask ended this turn. Go on when the answer comes."
@@ -332,6 +339,7 @@ class TurnResult:
     question: dict[str, Any] | None = None  # ask's result: the turn waits for its answer (commit 19a)
     reply: dict[str, Any] | None = None  # reply's result, when an answering call ended its turn
     card: dict[str, Any] | None = None  # act's result, when a card ended the turn
+    cut_off: bool = False  # its last reply reached the limit, so it hadn't finished
 
 
 class Agent:
@@ -394,11 +402,17 @@ class Agent:
     def one_shot(self, system: str, user: str) -> str:
         """One metered call outside the conversation, with no tools: it can't act, and history is untouched."""
         with activity.acting_unless_set(self.feed_name, self.session):
-            reply, reading = metered_call(self.ds, self.meter, self.cfg, self.session_id,
-                                          [{"role": "system", "content": system}, {"role": "user", "content": user}],
-                                          None, run_id=self.run_id, run_cap=self.run_cap)
+            for room in (None, self._room()):
+                reply, reading = metered_call(self.ds, self.meter, self.cfg, self.session_id,
+                                              [{"role": "system", "content": system}, {"role": "user", "content": user}],
+                                              None, run_id=self.run_id, run_cap=self.run_cap, room=room)
+                if not reply.cut_off:
+                    break
         log.info("session %s one-shot call: %s", self.session_id, render(reading))
         return reply.content.strip()
+
+    def _room(self) -> int:
+        return min(ROOM * self.cfg.max_tokens, MOST_TOKENS)
 
     def messages(self) -> list[dict[str, Any]]:
         return [{"role": "system", "content": self.system}, *self.history]
@@ -417,16 +431,29 @@ class Agent:
         mark, had = len(self.history), self.held
         self.history.append({"role": "user", "content": text})
         try:
-            rounds = 0
+            rounds, cuts, room = 0, 0, None
             while True:
                 ev.call_start()
                 self._still_given()
                 reply, reading = metered_call(
                     self.ds, self.meter, self.cfg, self.session_id, self.messages(), self.tools,
-                    on_reading=ev.reading, on_delta=ev.delta, run_id=self.run_id, run_cap=self.run_cap,
+                    on_reading=ev.reading, on_delta=ev.delta, run_id=self.run_id, run_cap=self.run_cap, room=room,
                 )
                 ev.call_done(reply, reading)
-                log.info("session %s call: %s", self.session_id, render(reading))
+                log.info("session %s call: %s%s", self.session_id, render(reading), " (cut off)" if reply.cut_off else "")
+                if reply.cut_off:
+                    if self.profile in SPOKEN and reply.content.strip() and not reply.tool_calls:
+                        self.history.append(reply.message())  # Mohamed has read this much of it: it's said, not begun again
+                        ev.stopped(describe.ANSWER_CUT_OFF)
+                        return TurnResult(reply.content, rounds, False, cut_off=True)
+                    # ★ Its thinking and a half-written call go: neither is whole, and a call that isn't would be refused.
+                    cuts, room = cuts + 1, self._room()
+                    self.history.append({"role": "user", "content": CUT_OFF})
+                    if cuts > 1:
+                        ev.stopped(describe.CUT_OFF_TWICE)
+                        return TurnResult("", rounds, False, cut_off=True)
+                    continue
+                cuts = 0
                 self.history.append(reply.message())
                 calls = reply.ordered_tool_calls()
                 if not calls:

@@ -76,8 +76,9 @@ def split(text: str, n: int) -> list[str]:
 
 
 def reply_chunks(content: str = "", reasoning: str = "", tool_calls: list[dict] | None = None,
-                 use: dict | None = None, pieces: int = 3) -> list[dict]:
-    """A whole response: role, reasoning pieces, content pieces, tool-call pieces, then the usage chunk."""
+                 use: dict | None = None, pieces: int = 3, cut: bool = False) -> list[dict]:
+    """A whole response: role, reasoning pieces, content pieces, tool-call pieces, then the usage chunk. ``cut``: it reached
+    max_tokens, so its last tool call isn't whole either."""
     out = [chunk({"role": "assistant", "content": ""})]
     out += [chunk({"reasoning_content": p}) for p in split(reasoning, pieces)] if reasoning else []
     out += [chunk({"content": p}) for p in split(content, pieces)] if content else []
@@ -89,7 +90,9 @@ def reply_chunks(content: str = "", reasoning: str = "", tool_calls: list[dict] 
                                           "function": {"name": tc["name"], "arguments": parts[0]}}]}))
         out += [chunk({"tool_calls": [{"index": tc.get("index", i), "function": {"arguments": p}}]})
                 for p in parts[1:]]
-    finish = "tool_calls" if tool_calls else "stop"
+    if cut and tool_calls:
+        out.pop()
+    finish = "length" if cut else "tool_calls" if tool_calls else "stop"
     out.append(chunk({"content": ""}, finish, use or usage()))
     return out
 

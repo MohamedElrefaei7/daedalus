@@ -14,7 +14,7 @@ Each finding has a check id, a severity, the vault and path, a line where there 
 | `link-ambiguous` | error | A wikilink matching more than one note in its scope. |
 | `link-root` | error | A wikilink to `AGENTS.md`, `CONTEXT.md` or a template. |
 | `fm-list` | error | A list key (`schema.LIST_KEYS`) that isn't a YAML list, or has a non-string or stringified-list item. |
-| `fm-required` | error | A typed note missing a key its type's package template has. |
+| `fm-required` | error | A typed note missing a key its type's package template has. ★ A plan with `asked` (made from Mohamed's own words) needs no `spec`: `schema.spared`, which writing a plan asks too. |
 | `fm-value` | error | `created` isn't a date; `status` or `source` isn't allowed; `type` disagrees with the folder. |
 | `name-question` | error | A question note without the `q-` prefix. |
 | `name-plan` | error | A file in `plans/` not named `<slug>-v<N>.md`, or whose title isn't `# <slug> v<N>`. |

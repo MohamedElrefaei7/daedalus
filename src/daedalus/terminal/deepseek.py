@@ -68,6 +68,11 @@ class Reply:
     usage: Usage | None = None  # None until the final chunk arrives
     prompt_tokens: int | None = None
 
+    @property
+    def cut_off(self) -> bool:
+        """It reached max_tokens, which counts its thinking too: what it was writing isn't whole."""
+        return self.finish_reason == "length"
+
     def ordered_tool_calls(self) -> list[ToolCall]:
         return [self.tool_calls[i] for i in sorted(self.tool_calls)]
 

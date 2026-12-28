@@ -346,7 +346,7 @@ def fm_required(ctx: Context) -> Iterator[Finding]:
     keys = _template_keys()
     for d in _typed(ctx):
         need = keys.get(d.typed) or schema.required_keys(d.typed)
-        missing = [k for k in need if k not in d.fm]
+        missing = [k for k in need if k not in d.fm and not schema.spared(k, d.fm)]
         if missing:
             yield _f("fm-required", d, d.rel, 1, f"a {d.typed} note needs {', '.join(missing)}",
                      f"add the missing propert{'y' if len(missing) == 1 else 'ies'} (see templates/{d.typed}.md)")

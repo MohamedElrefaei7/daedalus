@@ -411,3 +411,12 @@ def test_a_plan_with_its_own_title_has_it_as_its_h1(world) -> None:
     p.write_text(old.replace("source:", "title: Ship the app\nsummary: The app ships.\nsource:", 1))
     (f,) = world.lint()
     assert (f.check, f.message) == ("name-plan", "the title is '# app v1', not '# Ship the app'")
+
+
+def test_a_plan_from_his_own_words_needs_no_spec(world) -> None:
+    """★ Writing one never asks for a spec, so lint doesn't either. (It did after 23e, and the message got approved plans edited.)"""
+    plan = [*BASE, "title: A calculator", "summary: You can add.", "decisions: []", "tasks: []"]
+    _raw_note(world.vault, "plans/calc-v1.md", [("type: plan" if x.startswith("type:") else x) for x in [*plan, "asked: [Make a calculator]"]], "# Calc\n")
+    _raw_note(world.vault, "plans/other-v1.md", [("type: plan" if x.startswith("type:") else x) for x in plan], "# Other\n")
+    found = [f for f in world.lint() if f.check == "fm-required"]
+    assert [f.path for f in found] == ["plans/other-v1.md"] and "spec" in found[0].message, "with neither, it's still said"

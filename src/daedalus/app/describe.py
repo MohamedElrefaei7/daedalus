@@ -685,12 +685,23 @@ def task_line(agent: str, tries: int, most: Any, cost: float, budget: Any, after
     return " · ".join(parts)
 
 
+# A reply that reached the limit on one reply, which counts the model's thinking: never shown as if the agent had finished.
+CUT_OFF = "Its reply was cut off at the limit on one reply, so nothing in it was used"
+CUT_OFF_TWICE = "Stopped: its reply was cut off twice at the limit on one reply, the second time with more room."
+ANSWER_CUT_OFF = "The answer stops here because it reached the limit on one reply. Ask it to go on."
+CUT_OFF_TRY = "its reply was cut off twice at the limit on one reply, before it finished"
+CUT_OFF_BEFORE = ("Your reply reached the limit on one reply, which counts your thinking, and then again with more room, so what you were "
+                  "writing was lost. Don't work everything out first. Write the smallest useful part to your file with your first "
+                  "tool calls, then add to it a piece at a time: what's in the file is kept, whatever happens next.")
+
+
 def try_sentence(i: dict[str, Any]) -> str:
     """One try: what the agent said it did, and how it ended."""
     if i.get("interrupted"):
         return f"Try {i['n']}: stopped before its checks ran"
     end = "done" if i.get("done") else "not done"
-    return f"Try {i['n']}, {end}: {one_line(i.get('summary'), 300) or 'it said nothing about it'}"
+    cut = f". {CUT_OFF_TRY[:1].upper()}{CUT_OFF_TRY[1:]}" if i.get("cut_off") else ""
+    return f"Try {i['n']}, {end}: {one_line(i.get('summary'), 300) or 'it said nothing about it'}{cut}"
 
 
 def open_window(name: str) -> str:
