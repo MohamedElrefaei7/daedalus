@@ -12,6 +12,7 @@ from dataclasses import replace
 import httpx2
 import pytest
 from core_conftest import git, git_commit_all, write_note
+from fakes import reply_chunks, usage
 from parallel import writes
 from test_loop import plain, proj, turn  # noqa: F401  (proj is a fixture)
 from test_parallel import plan, show, two  # noqa: F401  (two is a fixture)
@@ -19,7 +20,7 @@ from test_planrun import statuses
 from test_several import finish, run_it, several
 from web_helpers import action, client, tab
 
-from daedalus.app import describe, planpage, waiting
+from daedalus.app import describe, orchestrator, planpage, waiting
 from daedalus.core import planruns
 from daedalus.terminal import followed, ledger, planrun
 from daedalus.terminal import loop as goal_loop
@@ -225,6 +226,52 @@ def test_with_no_budget_left_it_says_so_and_calls_nobody(decided) -> None:
     srv.app.run_plan("mathx")
     assert planruns.latest("alpha").status == "done" and not fake.judged
     assert describe.ORCHESTRATOR_OUT_JUDGE in facts(srv)[0]
+
+
+def cut_first(times: int, then, about: str = ""):
+    """A judge whose first ``times`` replies about a change with ``about`` in it reach the limit while it's still thinking. Two tasks
+    are checked in either order."""
+    left = [times]
+
+    def judge(said: str):
+        if left[0] and about in said:
+            left[0] -= 1
+            return reply_chunks(reasoning="Let me look at every line. " * 5, use=usage(completion=8000, reasoning=8000), cut=True)
+        return then(said)
+    return judge
+
+
+def test_a_check_that_was_cut_off_is_made_again_with_more_room(decided) -> None:
+    """★ In 23's live check one reached the limit thinking, and the biggest step of the plan was never checked."""
+    plan(decided)
+    srv, fake, run = run_plan(decided, turn(*writes(a=OBEYS)), cut_first(1, says(ValueError="followed"), about=OBEYS))
+    assert facts(srv)[0].startswith("Followed"), "a reply that was cut off was the end of the check"
+    calls = list(zip(fake.judged, fake.judge_limits, strict=True))
+    assert [n for said, n in calls if OBEYS in said] == [8000, 32000]
+    assert [n for said, n in calls if OBEYS not in said] == [8000], "more room is only for after a cut-off"
+
+
+def test_a_check_cut_off_twice_says_so(decided) -> None:
+    plan(decided)
+    srv, fake, run = run_plan(decided, turn(*writes(a=OBEYS)), cut_first(99, says()))
+    assert run.status == "done", "finished work waits for nothing"
+    first = facts(srv)[0]
+    assert first.startswith("Not checked against") and describe.JUDGE_CUT_OFF in first
+    assert len(fake.judged) == 2 * len(set(fake.judged)), "each check is made twice at most"
+
+
+def test_the_second_check_has_its_own_time_and_lets_others_go_first(decided, monkeypatch) -> None:
+    """★ Thinking up to the limit takes half of an event turn's time, so what's left of it wouldn't do for a longer answer."""
+    plan(decided)
+    lane, made = [], []
+    real_turn, real_timed = orchestrator.Lane.turn, orchestrator._Timed
+    monkeypatch.setattr(orchestrator.Lane, "turn", lambda self, **kw: lane.append(1) or real_turn(self, **kw))
+    monkeypatch.setattr(orchestrator, "_Timed", lambda *a: made.append(a[2]) or real_timed(*a))
+    srv, fake = several(decided, {"t1": [], "t2": []})
+    fake.judge = cut_first(1, lambda _said: "It does.")
+    assert srv.app.orchestrator.judge("r1", "t1", followed.SYSTEM, "the change") == "It does."
+    assert len(lane) == 2, "the orchestrator was held through both"
+    assert len(made) == 2 and made[1] > made[0], "the second had only what the first left"
 
 
 def test_a_change_too_long_to_read_isnt_cut_and_isnt_judged() -> None:

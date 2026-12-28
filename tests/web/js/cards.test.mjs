@@ -62,6 +62,18 @@ test("Do it waits for the card's control: the acceptance tick, or the branch typ
   assert.equal(v.doIt.disabled, false);
 });
 
+test("the field for the branch's name has a line of its own, and typing the name enables Do it", () => {
+  const doc = fakeDoc();
+  const branch = "agent/plan-calc-command-v1";
+  const v = buildCard(doc, { ...MERGE, control: { kind: "typed", branch, label: `${branch} has work that isn't merged` } }, () => {});
+  const field = doc.all.find((e) => e.placeholder === branch);
+  const line = doc.all.find((e) => e.className.split(" ").includes("card-control"));
+  assert.ok(line.className.split(" ").includes("typed"), "beside so long a label it has no width");
+  field.value = branch;
+  field.listeners.input();
+  assert.equal(v.doIt.disabled, false);
+});
+
 test("only a real click sends, and it sends a card_response with the control's value", () => {
   const sent = [];
   const v = buildCard(fakeDoc(), { ...MERGE, control: { kind: "typed", branch: "agent/x", label: "type it" } },

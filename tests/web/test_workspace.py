@@ -396,6 +396,14 @@ def test_the_colours_mohamed_chose() -> None:
     assert ".beam.act-ask" not in css, "an asking line is dashed and moves like the others"
 
 
+def test_the_field_on_a_card_isnt_squeezed_by_its_label() -> None:
+    """In 23's live check it was 30 pixels wide with no room for a letter: beside a long label, a field gives way first."""
+    css = (srv_mod.STATIC / "workspace.css").read_text()
+    assert ".card-control.typed { display: block; }" in css, "the field shares its line with a label that takes all of it"
+    assert css.index(".card-control.typed {") > css.index(".card-control {")
+    assert re.search(r'^input\[type="text"\], textarea \{[^}]*width: 100%', css, re.M), "on its own line it's still not the line's width"
+
+
 def test_the_page_never_parses_html() -> None:
     """Break 8's other half: only the drawer inserts HTML, and only the server's rendering of a note."""
     for name in WORKSPACE_FILES:

@@ -184,6 +184,12 @@ DRAFTING = ("propose_note", "propose_edit", "propose_lesson")  # commit 16e: in 
 ENDS_TURN = ("ask_user", "report_already_satisfied", "ask", "reply")
 ROOM, MOST_TOKENS = 4, 393_216  # a reply after one that was cut off may be this many times longer; the API's own limit
 SPOKEN = ("chat", "ui")  # Mohamed reads these replies as they come
+
+
+def more_room(cfg: Config) -> int:
+    """The limit on the reply after one that was cut off."""
+    return min(ROOM * cfg.max_tokens, MOST_TOKENS)
+
 CUT_OFF = ("[From Daedalus, not Mohamed] Your last reply was cut off: it reached the limit on one reply, which counts your thinking. "
            "Nothing in it was kept and nothing ran. Think briefly, and act now. If you're writing files, write a small part "
            "first with one tool call, then add to it in the next ones.")
@@ -402,7 +408,7 @@ class Agent:
     def one_shot(self, system: str, user: str) -> str:
         """One metered call outside the conversation, with no tools: it can't act, and history is untouched."""
         with activity.acting_unless_set(self.feed_name, self.session):
-            for room in (None, self._room()):
+            for room in (None, more_room(self.cfg)):
                 reply, reading = metered_call(self.ds, self.meter, self.cfg, self.session_id,
                                               [{"role": "system", "content": system}, {"role": "user", "content": user}],
                                               None, run_id=self.run_id, run_cap=self.run_cap, room=room)
@@ -410,9 +416,6 @@ class Agent:
                     break
         log.info("session %s one-shot call: %s", self.session_id, render(reading))
         return reply.content.strip()
-
-    def _room(self) -> int:
-        return min(ROOM * self.cfg.max_tokens, MOST_TOKENS)
 
     def messages(self) -> list[dict[str, Any]]:
         return [{"role": "system", "content": self.system}, *self.history]
@@ -447,7 +450,7 @@ class Agent:
                         ev.stopped(describe.ANSWER_CUT_OFF)
                         return TurnResult(reply.content, rounds, False, cut_off=True)
                     # ★ Its thinking and a half-written call go: neither is whole, and a call that isn't would be refused.
-                    cuts, room = cuts + 1, self._room()
+                    cuts, room = cuts + 1, more_room(self.cfg)
                     self.history.append({"role": "user", "content": CUT_OFF})
                     if cuts > 1:
                         ev.stopped(describe.CUT_OFF_TWICE)

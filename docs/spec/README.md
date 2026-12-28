@@ -16,10 +16,10 @@ Where each section went, in its old order:
 | Rule | 79 | [CLAUDE.md](../../CLAUDE.md#rule), whole |
 | Writes: proposals, the queue, apply | 6,471 | [policy.md](policy.md#writes-proposals-the-queue-apply) |
 | daedalus-mcp | 4,501 | [mcp.md](mcp.md#daedalus-mcp) |
-| The terminal: `daedalus` | 13,292 | [terminal.md](terminal.md#the-terminal-daedalus) |
+| The terminal: `daedalus` | 13,389 | [terminal.md](terminal.md#the-terminal-daedalus) |
 | One command layer (commit 14a) | 3,706 | [browser.md](browser.md#one-command-layer-commit-14a) |
 | The browser: `daedalus ui` (commit 14a) | 8,342 | [browser.md](browser.md#the-browser-daedalus-ui-commit-14a) |
-| Actions through chat (commit 16a) | 6,745 | [chat.md](chat.md#actions-through-chat-commit-16a) |
+| Actions through chat (commit 16a) | 6,808 | [chat.md](chat.md#actions-through-chat-commit-16a) |
 | One-click approvals (commit 16e) | 3,700 | [chat.md](chat.md#one-click-approvals-commit-16e) |
 | Ask about what you select (commits 16d and 21c) | 1,826 | [chat.md](chat.md#ask-about-what-you-select-commits-16d-and-21c) |
 | What the page may do (commit 14b) | 4,889 | [browser.md](browser.md#what-the-page-may-do-commit-14b) |
@@ -33,7 +33,7 @@ Where each section went, in its old order:
 | The Plans page (commit 20a) | 2,748 | [workspace.md](workspace.md#the-plans-page-commit-20a) |
 | What each agent is working from (commit 21b) | 717 | [workspace.md](workspace.md#what-each-agent-is-working-from-commit-21b) |
 | Claude on the graph (commit 23f) | 838 | [workspace.md](workspace.md#claude-on-the-graph-commit-23f) |
-| Never say what isn't known (commit 22a) | 2,828 | [lint.md](lint.md#never-say-what-isnt-known-commit-22a) |
+| Never say what isn't known (commit 22a) | 3,038 | [lint.md](lint.md#never-say-what-isnt-known-commit-22a) |
 | Lint once more after a plan's last task (commit 23.0) | 863 | [lint.md](lint.md#lint-once-more-after-a-plans-last-task-commit-230) |
 | Fix: errors nobody is working on (commit 21a) | 1,878 | [lint.md](lint.md#fix-errors-nobody-is-working-on-commit-21a) |
 | The Obsidian bridge: `/open`, `/here` | 3,381 | [terminal.md](terminal.md#the-obsidian-bridge-open-here) |

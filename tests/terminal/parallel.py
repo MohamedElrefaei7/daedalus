@@ -80,6 +80,7 @@ class ByTask(FakeDeepSeek):
         super().__init__()
         self.scripts, self.lock = {k: list(v) for k, v in scripts.items()}, threading.Lock()
         self.judge, self.judged = None, []  # what the orchestrator says of a finished change (commit 22a): text -> its answer
+        self.judge_limits: list[int] = []  # the limit each of those calls was made with
         self.asked: list[tuple[str, str]] = []  # (the task, everything said but the system prompt)
 
     def handler(self, request: httpx2.Request) -> httpx2.Response:
@@ -88,8 +89,9 @@ class ByTask(FakeDeepSeek):
         body = json.loads(request.content)
         if "tools" not in body and str(body["messages"][0]["content"]).startswith("You check whether a finished change"):
             self.judged.append(body["messages"][1]["content"])
+            self.judge_limits.append(body["max_tokens"])
             r = self.judge(self.judged[-1]) if self.judge is not None else '{"decisions": []}'
-            return r if isinstance(r, httpx2.Response) else _stream(reply_chunks(r))
+            return r if isinstance(r, httpx2.Response) else _stream(r if isinstance(r, list) else reply_chunks(r))
         with self.lock:
             self.requests.append(request)
             if "tools" not in body:

@@ -33,9 +33,10 @@ from daedalus.core.messages import ORCHESTRATOR, Message, MessageError
 from daedalus.core.policy import PolicyError
 from daedalus.sandbox.config import orchestrator_budget
 from daedalus.terminal import followed
-from daedalus.terminal.agent import PARAMETERS, SOURCE, Agent, Events, ToolOutcome, cap_result
+from daedalus.terminal.agent import PARAMETERS, SOURCE, Agent, Events, ToolOutcome, cap_result, more_room
+from daedalus.terminal.deepseek import Reply
 from daedalus.terminal.ledger import CapExceeded
-from daedalus.terminal.meter import Interrupted, metered_call
+from daedalus.terminal.meter import Interrupted, metered_call, render
 
 from . import describe
 
@@ -376,8 +377,17 @@ class Orchestrator:
         self.app.event_notes.append(describe.event_record([e.text for e in batch], self.did, why))
 
     def judge(self, run_id: str, task: str, system: str, user: str) -> str:
-        """One call with no tools, on its own budget for the plan: does a finished change follow what was decided (commit 22a)?
-        ★ It only says what it thinks: it can't act, and what it says changes no check. It waits its turn like any event turn."""
+        """Does a finished change follow what was decided (commit 22a)? One call with no tools, on the orchestrator's own budget for the
+        plan. ★ It only says what it thinks: it can't act, and what it says changes no check. A reply that was cut off is no answer:
+        it's asked once more, with more room. Each call waits its turn like any event turn and has its own time, so between the two
+        Mohamed's messages and the agents' questions go first."""
+        for room in (None, more_room(self.app.cfg)):
+            reply = self._judge(run_id, task, system, user, room)
+            if not reply.cut_off:
+                return reply.content
+        raise followed.NotChecked(describe.JUDGE_CUT_OFF)
+
+    def _judge(self, run_id: str, task: str, system: str, user: str, room: int | None) -> Reply:
         if run_id in self.spent:
             raise followed.NotChecked(describe.ORCHESTRATOR_OUT_JUDGE)
         app = self.app
@@ -389,10 +399,12 @@ class Orchestrator:
                 reply, reading = metered_call(app.ds, app.agent.meter, app.cfg, app.session_id,
                                               [{"role": "system", "content": system}, {"role": "user", "content": user}], None,
                                               on_reading=view.reading, on_delta=view.delta, run_id=f"orchestrator-{run_id}",
-                                              run_cap=orchestrator_budget(app.session.active_repo))
+                                              run_cap=orchestrator_budget(app.session.active_repo), room=room)
                 view.call_done(reply, reading)
-                span.say("agent", describe.judged_turn(task))
-                return reply.content
+                log.info("the check of %s against what was decided: %s%s", task, render(reading), " (cut off)" if reply.cut_off else "")
+                if not reply.cut_off:
+                    span.say("agent", describe.judged_turn(task))
+                return reply
             except CapExceeded as e:
                 if e.cap == "goal":
                     self.spent.add(run_id)

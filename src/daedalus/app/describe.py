@@ -1505,6 +1505,7 @@ JUDGE_TOO_MANY = "there were too many decisions to check at once"
 JUDGE_BEFORE = "it finished before Daedalus checked this"
 JUDGE_NOBODY = "the terminal has no orchestrator to check it"
 JUDGE_LATE = "the orchestrator took too long"
+JUDGE_CUT_OFF = "the orchestrator's answer was cut off twice at the limit on one reply"
 VERDICT_LATER = "Not checked yet: the work isn't finished."
 ORCHESTRATOR_OUT_JUDGE = "the orchestrator has used its budget for this plan"
 

@@ -67,7 +67,7 @@ export function buildCard(doc, card, send) {
     label.append(box2, el("span", "", card.control.label));
     box.append(label);
   } else if (card.control && card.control.kind === "typed") {
-    const label = el("label", "card-control");
+    const label = el("label", "card-control typed"); // the field is on its own line: beside so long a label it had no width
     const input = doc.createElement("input");
     input.type = "text";
     input.autocomplete = "off";

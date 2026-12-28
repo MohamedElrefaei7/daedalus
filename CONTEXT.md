@@ -1254,6 +1254,13 @@ Mohamed started it on scratch2 and asked Claude Code to run it. Claude Code pres
 - **Also fixed:** lint asked for a `spec` on plans made from Mohamed's own words, which need none. Two approved plans in scratch2 got one added.
 - The rest of the live check is still open.
 
+### 2026-12-27 — What 23's live check found next: a check that was cut off, and a field nobody could type in
+
+- **The plan went through.** Version 3 of the calculator, with the tests in two steps, finished with every step done on its first try: 148 tests, about four minutes, about $0.05 with the orchestrator's calls.
+- **The first fix missed a call.** The orchestrator's check of a finished change against what was decided makes its own call. On the plan's biggest step it reached the limit thinking. The page said the answer couldn't be read, so nothing false was said, but nothing was checked. It's now asked once more with more room, and if that's cut off too, that's the reason given.
+- **A drop card couldn't be answered.** The field for the branch's name shared a line with a long label, and was 30 pixels wide with no room for a letter. It has its own line now. The tests had only ever set its value, never measured it.
+- **Also seen, not changed:** a plan's tests can all pass while a stated rule fails: `.5 + 1` gives 6 in the calculator, since nothing tried a leading dot. Obsidian rewrote two approved plan notes when they were opened, and those uncommitted changes blocked a merge. After Mohamed discarded version 1 on its page, the orchestrator still told him nothing had been removed.
+
 ## Key decisions
 
 - ★ **A reply that was cut off isn't an answer, and more room is given only after one was** (after 23). Raising the limit for every call would make each one reserve four times as much, and stop small budgets early.

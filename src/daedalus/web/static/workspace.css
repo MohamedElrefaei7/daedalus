@@ -267,6 +267,8 @@ div.adds-row .state { font-size: 14px; }
 .card-facts li { white-space: pre-wrap; }
 .card-badge { font-size: 13px; color: var(--warn); }
 .card-control { display: flex; gap: 8px; align-items: center; margin-top: 12px; }
+.card-control.typed { display: block; }
+.card-control.typed input { margin-top: 8px; }
 .card button, .question button { border: 1px solid var(--dim); border-radius: 8px; padding: 6px 14px; min-height: 38px; }
 .card .card-do, .question button:first-child { background: var(--ink); color: var(--bg); }
 .card-says { margin-top: 12px; font-size: 14px; color: var(--dim); }
