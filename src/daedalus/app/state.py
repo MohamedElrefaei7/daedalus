@@ -527,7 +527,7 @@ class App:
         run = planruns.for_worktree(project, slug)
         if run is None:
             r = worktree.drop(self.session.registry, project, slug, force=force)
-            self.plain(f"dropped {r.path} and {r.branch}")
+            self.plain(f"dropped {r.path} and {r.branch}" if r is not None else describe.no_copy(slug))
             return
         gone = closing.discard(self.session, run, force)
         self.plain(describe.discarded_line(f"{run.slug}-v{run.version}", [c.branch for c in gone]))

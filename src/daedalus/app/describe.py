@@ -931,6 +931,10 @@ def discard_refused(ref: str, lost: list[str], slug: str) -> str:
     return f"{ref} has work that isn't in main: {'; '.join(lost)}. Nothing was discarded. /wt drop {slug} --force throws it away."
 
 
+def no_copy(slug: str) -> str:
+    return f"There's no copy called {slug}, or it's gone already. Nothing was removed."
+
+
 def discarded_line(ref: str, branches: list[str]) -> str:
     return f"Discarded {ref}'s work: {', '.join(branches) or 'nothing was left of it'}"
 

@@ -138,8 +138,7 @@ def discard(session: Session, run: PlanRun, force: bool = False) -> list[Copy]:
     if lost := [c for c in mine if c.unsaved]:
         if not force:
             raise RunError(describe.discard_refused(f"{run.slug}-v{run.version}", [describe.copy_line(c) for c in lost], run.wt_slug))
-    for c in mine:
-        worktree.drop(session.registry, session.active, c.slug, force=force)
+    mine = [c for c in mine if worktree.drop(session.registry, session.active, c.slug, force=force) is not None]  # one pressed twice is said once
     if not run.closed:
         planruns.set_run(run.id, "failed", reason="needs_revision", text=describe.DISCARDED)
         for t in planruns.tasks(run.id):
@@ -172,8 +171,8 @@ def tidy(session: Session, run: PlanRun | None = None, busy: str | None = None) 
         if c.unsaved or c.slug == busy or not planned:
             kept.append(c)
             continue
-        worktree.drop(session.registry, session.active, c.slug)
-        removed.append(c)
+        if worktree.drop(session.registry, session.active, c.slug) is not None:  # else another window removed it, and said so
+            removed.append(c)
     return removed, kept
 
 

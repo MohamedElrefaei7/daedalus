@@ -110,6 +110,7 @@ daedalus/
 │       ├── items.py          # commit 19b: what waits for Mohamed: one row each, no facts stored
 │       ├── freenotes.py      # commit 19c: the working notes agents write without a click, their mark, and Undo
 │       ├── ingest.py         # /add: local documents into sources/ as markdown (MarkItDown)
+│       ├── samenote.py       # commit 24b: whether a note still says what it said when it was committed
 │       ├── worktree.py       # agent worktrees: create, list, diff, commit, merge (yours), drop
 │       ├── goals.py          # goal notes and plan tasks: the launch rule, done_when under rule 7, pytest counts, honest-done guards
 │       ├── plans.py          # plans from Claude: validate_plan (every error at once), submit, revise, status, list, approve_plan

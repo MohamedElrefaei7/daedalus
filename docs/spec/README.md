@@ -8,7 +8,7 @@ Where each section went, in its old order:
 |---|---|---|
 | Where Daedalus is going (commit 17.0) | 2,012 | [CLAUDE.md](../../CLAUDE.md#where-daedalus-is-going-commit-170), whole |
 | ★ Naming contract | 444 | [CLAUDE.md](../../CLAUDE.md#-naming-contract), whole |
-| Repo layout | 17,014 | [layout.md](layout.md#repo-layout) |
+| Repo layout | 17,127 | [layout.md](layout.md#repo-layout) |
 | Templates are the source of truth | 421 | [vaults.md](vaults.md#templates-are-the-source-of-truth) |
 | Path policy | 6,102 | [policy.md](policy.md#path-policy) |
 | Search index | 1,196 | [vaults.md](vaults.md#search-index) |
@@ -40,7 +40,7 @@ Where each section went, in its old order:
 | The design-decision gate | 6,369 | [decisions.md](decisions.md#the-design-decision-gate) |
 | Uploads: `/add` | 3,939 | [terminal.md](terminal.md#uploads-add) |
 | The sandbox: running commands | 10,043 | [sandbox.md](sandbox.md#the-sandbox-running-commands) |
-| Worktrees and coder mode | 5,650 | [sandbox.md](sandbox.md#worktrees-and-coder-mode) |
+| Worktrees and coder mode | 6,830 | [sandbox.md](sandbox.md#worktrees-and-coder-mode) |
 | The coding loop: `/goal` | 11,268 | [loop.md](loop.md#the-coding-loop-goal) |
 | Plans from Claude | 11,006 | [plans.md](plans.md#plans-from-claude) |
 | Agent roles (commit 18b) | 3,646 | [agents.md](agents.md#agent-roles-commit-18b) |

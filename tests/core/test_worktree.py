@@ -206,3 +206,80 @@ def test_commit_needs_an_active_recorded_worktree_and_something_to_commit(gworld
         worktree.commit(coding(gworld, made), "x")
     with pytest.raises(WorktreeError, match="needs a message"):
         worktree.commit(coding(gworld, made), "  ")
+
+
+# Removing a copy at the wrong moment (commit 24b) --------------------------------------------------------------------------------
+
+def test_two_removals_at_once_end_quietly_with_one_record(gworld, caplog) -> None:
+    """Break 5 target."""
+    import threading
+
+    for n in range(5):
+        slug = f"twice-{n}"
+        rec = worktree.create(gworld.session, slug).record
+        start, got = threading.Barrier(2), []
+
+        def remove() -> None:
+            start.wait()
+            try:
+                got.append(worktree.drop(gworld.registry, "alpha", slug))
+            except Exception as e:  # noqa: BLE001 - what the page would log
+                got.append(e)
+
+        both = [threading.Thread(target=remove) for _ in range(2)]
+        for t in both:
+            t.start()
+        for t in both:
+            t.join(30)
+        assert sorted(got, key=str) == [None, rec], f"the second removal is an error: {got}"
+        assert not Path(rec.path).exists() and slug not in worktree.records("alpha")
+    assert not caplog.records
+
+
+@pytest.mark.parametrize("when", ["before", "meanwhile"])
+def test_a_copy_that_vanishes_holds_nothing_and_is_no_error(gworld, monkeypatch, when) -> None:
+    """What the log had: ``unmerged`` looked at a folder that was there a moment ago."""
+    import shutil
+
+    rec = worktree.create(gworld.session, "gone").record
+    real = worktree._dirty
+    if when == "before":
+        shutil.rmtree(rec.path)
+    else:
+        def dirty(repo):
+            shutil.rmtree(rec.path, ignore_errors=True)
+            return real(repo)
+        monkeypatch.setattr(worktree, "_dirty", dirty)
+    assert worktree.unmerged(gworld.alpha_repo, rec) == (0, 0)
+    assert worktree.changes("alpha", "gone") == []
+    assert [i.state for i in worktree.list_worktrees(gworld.registry, "alpha")] == ["missing"]
+    assert worktree.drop(gworld.registry, "alpha", "gone") == rec, "one that's gone already is still taken off the list, once"
+    assert worktree.drop(gworld.registry, "alpha", "gone") is None
+
+
+@pytest.mark.skipif(not os.geteuid(), reason="root may remove anything")
+def test_a_removal_that_is_refused_is_never_reported_as_done(gworld) -> None:
+    """Break 6 target."""
+    rec = worktree.create(gworld.session, "locked").record
+    locked = Path(rec.path) / "vault"
+    locked.chmod(0o555)
+    try:
+        with pytest.raises(WorktreeError, match="couldn't be removed.*Permission denied"):
+            worktree.drop(gworld.registry, "alpha", "locked", force=True)
+        assert Path(rec.path).exists() and "locked" in worktree.records("alpha"), "it's still there, and nothing says so"
+    finally:
+        locked.chmod(0o755)
+
+
+@pytest.mark.skipif(not os.geteuid(), reason="root may look anywhere")
+def test_a_copy_that_cant_be_looked_at_isnt_gone(gworld) -> None:
+    rec = worktree.create(gworld.session, "shut").record
+    shut = Path(rec.path).parent
+    shut.chmod(0)
+    try:
+        for look in (lambda: worktree.unmerged(gworld.alpha_repo, rec), lambda: worktree.drop(gworld.registry, "alpha", "shut", force=True)):
+            with pytest.raises(WorktreeError):
+                look()
+    finally:
+        shut.chmod(0o755)
+    assert "shut" in worktree.records("alpha")

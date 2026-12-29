@@ -1300,6 +1300,15 @@ What 23's live check found about the orchestrator's words. Each cause was looked
 - **Planning steps** say what was read. ★ There was no index with a description of each file, so it's read from the top of the file itself. Steps from before this commit are worded by their folder when they're shown.
 - **Decisions the prompt didn't specify:** the two lists became one, so one button can clear all of it. What he kept in the last ten minutes is still a card of its own, with "Got it" on it, and the button for all leaves it alone. A plan's page still shows every answer it was given, without "Got it". A lesson he cleared is cleared in every project, because the shared vault is in all of them. The file of a new decision is still named from the short title. A question that comes with its background keeps it in the title up to 160 characters; past that the title is the sentence that asks. Changing existing titles waits for his word (`/titles save`), because it writes in his vault. A description of one word is only the file's name again, so then the folder is named. "Asked the orchestrator something" went the same way.
 
+### 2026-12-29 — Commit 24b: Obsidian, and removing a copy at the wrong moment
+
+- **What Obsidian changes in a plan note**, from the real pair of 23's live check (`tests/core/from_obsidian/`): only its properties, never its text. Lists and tasks go from one line to one item a line, single quotes become double ones or none, and `created` loses its quotes, which makes it a date instead of a text. Read as values, everything is the same.
+- ★ **Opening it isn't what does that.** `spread-command-six-agents-v2` was open in Obsidian too, with the same one-line lists, and wasn't touched. Both notes that were rewritten have one property more, `spec: "[[mathx-cli-spec]]"`, added at the end. So Obsidian most likely writes them all again when one is added or edited. That's read from the files, not tried on purpose; step 3 of the live check tries it.
+- **So the merge compares what the note says.** The added `spec` is a real edit, and still blocks the merge: now it says so. In 23's live check that merge would have been held up all the same, with the reason in plain words. `daedalus.toml`, which had lost a blank line, isn't a note and blocks as before.
+- **Removing a copy**: the traceback came from a look at a folder that went away between two lines. Both sides are safe now, and a removal that's refused is still an error.
+- **Decisions the prompt didn't specify:** the comparison is for every note in `vault/`, not only plans. A property written twice counts as unreadable, because it says two things. A note he staged counts as changed, because git won't merge over it. A list in another order is a change; properties in another order aren't. `/wt drop` of a name nobody knows says there's no such copy, instead of an error, because it can't be told from one that's just gone.
+- **Found, not fixed:** a removal that's refused halfway can leave a folder that git no longer lists. The next try then says it's still there, and the folder has to be deleted by hand.
+
 ## Key decisions
 
 - ★ **A reply that was cut off isn't an answer, and more room is given only after one was** (after 23). Raising the limit for every call would make each one reserve four times as much, and stop small budgets early.
@@ -1497,6 +1506,7 @@ What 23's live check found about the orchestrator's words. Each cause was looked
 - **A round is a plan that passed the server's checks and was looked at** (23e). A plan sent back for a missing test costs no round, because no model looked at it. Claude's 40 turns and 10 minutes are what limits those.
 - ★ **The orchestrator starts planning with his messages, never its own words** (23f). It says how many it needs, and the server takes them from what he typed. What it could get wrong is then only how much, and he sees his words on the panel.
 - ★ **What the orchestrator knows about a plan is read, never remembered** (24.0). Better wording in the prompt wouldn't have helped: in both cases the new fact wasn't there. It's added to each call and not kept, so there's never an old copy to believe.
+- ★ **An edit is what a note says, not its bytes** (24b), and what can't be read is an edit. The other way round would let a broken note through.
 - ★ **The orchestrator chooses what Claude sees, not Mohamed** (23f), and he sees what it chose, with why, on the plan. This replaces the sets of commit 13; the soft boundary and the read log stay as they were.
 
 ## From Mohamed
@@ -1526,7 +1536,7 @@ What he asked for, in his words or close to them. An item stays until it's in an
 The overhaul (commit 17.0; direction in CLAUDE.md, "Where Daedalus is going"), in this order:
 
 1. **23: plain words, a clear graph, and planning with Claude** is in (23.0 to 23f), and so are the two fixes its live check led to. What that check didn't record is at the end of its log entry.
-2. **24: loose ends from 23's live check** (24.0, 24a, 24b). 24.0 and 24a are in.
+2. **24: loose ends from 23's live check** (24.0, 24a, 24b). All three are in; what's left is his live check.
 3. **25: a Versions page** with its own version control agent, decisions written for a director, and an overview strip. What he asked for is under "From Mohamed". Not started: he's still choosing how decisions should look.
 4. **Then the first real project**, start to finish. If it isn't all Python, running its tests and lint comes first. The checkup on that project comes before anything else.
 5. **Later:** a frontend agent, which needs JavaScript support in the sandbox and in the "done" checks.

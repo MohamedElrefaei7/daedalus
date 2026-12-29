@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import fcntl
 import json
+import logging
 import os
 import secrets
 import shutil
@@ -34,7 +35,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Iterator
 
-from . import gitrefs, queue
+from . import gitrefs, queue, samenote
 from .registry import PROJECT_NAME, Registry
 from .session import Session
 from .vaultio import write_lock
@@ -44,6 +45,7 @@ BRANCH_PREFIX = "agent/"
 TRAILER = "Daedalus-Worktree"
 VAULT = "vault"
 GIT_TIMEOUT_S = 60.0
+log = logging.getLogger("daedalus.worktree")
 
 
 class WorktreeError(Exception):
@@ -127,6 +129,50 @@ def _commit_at(repo: Path, start: str) -> str:
 
 def _dirty(repo: Path | str) -> list[str]:
     return [line for line in _out(repo, "status", "--porcelain", "--untracked-files=all").splitlines() if line]
+
+
+def _gone(path: Path | str) -> bool:
+    """★ Whether there's nothing there. A folder that can't be looked at isn't gone: ``is_dir`` would say it is."""
+    try:
+        os.lstat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return True
+    except OSError:
+        pass
+    return False
+
+
+def _dirty_in(copy: str) -> list[str]:
+    """What isn't committed in one of the agents' copies. One that somebody else removes meanwhile holds nothing (commit 24b); any
+    other failure is still one."""
+    if _gone(copy):
+        return []
+    try:
+        return _dirty(copy)
+    except WorktreeError:
+        if _gone(copy):
+            return []
+        raise
+
+
+def _edited(repo: Path) -> list[tuple[str, list[str]]]:
+    """What isn't committed in your checkout: ``(path, what a note says now that it didn't)``. ★ A note that says the same, written another
+    way, isn't in it (commit 24b, ``samenote``). Only one that's in your last commit, and that nobody staged, can be."""
+    out = []
+    lines = iter(_out(repo, "status", "--porcelain", "-z", "--untracked-files=all").split("\0"))
+    for line in filter(None, lines):
+        rel, said = line[3:], []
+        if "R" in line[:2] or "C" in line[:2]:
+            next(lines, None)  # what it was called before
+        if line[:2] == " M" and _under_vault(rel) and rel.endswith(".md"):
+            try:
+                said = samenote.changes(_out(repo, "show", f"HEAD:{rel}"), repo / rel)
+            except UnicodeDecodeError:
+                said = [samenote.UNREADABLE]
+            if not said:
+                continue
+        out.append((rel, said))
+    return out
 
 
 def _ahead(repo: Path, branch: str) -> int:
@@ -247,12 +293,12 @@ def list_worktrees(registry: Registry, project: str) -> list[Info]:
     known = {os.path.realpath(w["worktree"]): w for w in _git_worktrees(repo)}
     rows: list[Info] = []
     for slug, rec in recs.items():
-        here = os.path.realpath(rec.path) in known and Path(rec.path).is_dir()
-        if not here:
+        dirty = _dirty_in(rec.path)
+        if os.path.realpath(rec.path) not in known or _gone(rec.path):
             rows.append(Info(slug, rec.branch, rec.path, None, None, "missing"))
             continue
         ahead = _ahead(repo, rec.branch) if _branch_exists(repo, rec.branch) else None
-        rows.append(Info(slug, rec.branch, rec.path, ahead, bool(_dirty(rec.path)), "ok"))
+        rows.append(Info(slug, rec.branch, rec.path, ahead, bool(dirty), "ok"))
     recorded = {os.path.realpath(r.path) for r in recs.values()}
     for path, w in sorted(known.items()):
         if path == main or path in recorded:
@@ -286,7 +332,7 @@ def uncommitted(session: Session) -> list[str]:
 def changes(project: str, slug: str) -> list[str]:
     """The worktree's uncommitted changes, as `git status --porcelain` lines; empty if clean or missing."""
     rec = get(project, slug)
-    return _dirty(rec.path) if Path(rec.path).is_dir() else []
+    return _dirty_in(rec.path)
 
 
 def commit(session: Session, message: str) -> str:
@@ -399,6 +445,8 @@ def _remove_temporary(repo: Path, tmp: Path) -> None:
         shutil.rmtree(tmp, ignore_errors=True)
         if not gone:  # git still lists it
             _git(repo, "worktree", "prune", check=False)
+        if not _gone(tmp):
+            log.error("the temporary copy %s couldn't be removed; the next start tries again", tmp)
 
 
 def sweep_temporary(repo: Path, project: str, prefixes: tuple[str, ...]) -> None:
@@ -483,17 +531,17 @@ def _code_changed_at(repo: str, head: str) -> int | None:
 def unmerged(repo: Path, rec: Record) -> tuple[int, int]:
     """What a copy holds that your checkout's HEAD doesn't: ``(commits, uncommitted files)``."""
     return (_ahead(repo, rec.branch) if _branch_exists(repo, rec.branch) else 0,
-            len(_dirty(rec.path)) if Path(rec.path).is_dir() else 0)
+            len(_dirty_in(rec.path)))
 
 
 def check_merge(registry: Registry, project: str, slug: str) -> tuple[Path, Record]:
     """What has to hold before agent/<slug> can merge: a clean checkout, something to merge, and none of it in vault/."""
     rec = get(project, slug)
     repo = _repo(registry, project)
-    dirty = _dirty(repo)
-    if dirty:
-        raise WorktreeError(f"{repo} has uncommitted changes ({len(dirty)} paths, e.g. {dirty[0][3:]}); commit "
-                            "or stash them first, so a merge can't mix with them")
+    if dirty := _edited(repo):
+        said = " ".join(f"{rel} was edited: {'; '.join(what)}." for rel, what in dirty if what)
+        raise WorktreeError(f"{repo} has uncommitted changes ({len(dirty)} paths, e.g. {dirty[0][0]}); commit "
+                            f"or stash them first, so a merge can't mix with them.{f' {said} Your edit is still there.' if said else ''}")
     if _ahead(repo, rec.branch) == 0:
         raise WorktreeError(f"{rec.branch} has no commits that aren't already in HEAD")
     touched = [p for p in _out(repo, "diff", "--name-only", "-z", "--no-renames", f"HEAD...{rec.branch}").split("\0") if p]
@@ -514,13 +562,13 @@ def merge(registry: Registry, project: str, slug: str, since: str | None = None,
         if (since is not None and code_commits(repo, since, "HEAD")) or (head is not None and head_of(repo, rec.branch) != head):
             raise WorktreeError("main changed while this was being tested, so nothing was merged. Merge it again to test it "
                                 "with main as it is now")
-        before = checkout_head(repo)
+        before, was = checkout_head(repo), _dirty(repo)
         proc = _git(repo, "merge", "--no-ff", "--no-edit", "-m", f"merge: {rec.branch}", "-m", f"{TRAILER}: {slug}",
                     rec.branch, check=False)
         if proc.returncode != 0:
             files = [p for p in _out(repo, "diff", "--name-only", "--diff-filter=U").splitlines() if p]
             _git(repo, "merge", "--abort", check=False)
-            if checkout_head(repo) != before or _dirty(repo):
+            if checkout_head(repo) != before or _dirty(repo) != was:
                 raise WorktreeError(f"merging {rec.branch} failed and the abort didn't restore {repo}; check "
                                     f"`git status` there.\n{proc.stderr.strip()}")
             if files:
@@ -529,23 +577,28 @@ def merge(registry: Registry, project: str, slug: str, since: str | None = None,
         return checkout_head(repo)
 
 
-def drop(registry: Registry, project: str, slug: str, force: bool = False) -> Record:
-    """Remove the worktree and delete agent/<slug>. Unmerged commits or uncommitted changes need ``force``."""
-    rec = get(project, slug)
+def drop(registry: Registry, project: str, slug: str, force: bool = False) -> Record | None:
+    """Remove the worktree and delete agent/<slug>. Unmerged commits or uncommitted changes need ``force``. ★ None: it was gone already,
+    and whoever removed it has said so (commit 24b). Anything else that goes wrong is raised, and its record stays."""
     repo = _repo(registry, project)
     with write_lock():
-        exists = Path(rec.path).is_dir()
+        if (rec := records(project).get(slug)) is None:
+            return None
+        exists = not _gone(rec.path)
         if not force:
             if _branch_exists(repo, rec.branch) and _ahead(repo, rec.branch):
                 n = _ahead(repo, rec.branch)
                 raise WorktreeError(f"{rec.branch} has {n} commit(s) not merged into HEAD; /wt merge {slug} first, "
                                     f"or /wt drop {slug} --force to throw them away")
-            if exists and _dirty(rec.path):
+            if exists and _dirty_in(rec.path):
                 raise WorktreeError(f"the {slug} worktree has uncommitted changes; commit them (/code {slug}, then "
                                     f"/code off) or /wt drop {slug} --force to throw them away")
         if exists:
-            _git(repo, "worktree", "remove", *(["--force"] if force else []), rec.path)
-        else:
+            proc = _git(repo, "worktree", "remove", *(["--force"] if force else []), rec.path, check=False)
+            if not _gone(rec.path):  # ★ it's still there, so it isn't done, whatever git's exit says
+                raise WorktreeError(f"{rec.path} couldn't be removed: {proc.stderr.strip() or 'it is still there'}")
+            exists = proc.returncode == 0
+        if not exists:
             _git(repo, "worktree", "prune")
         if _branch_exists(repo, rec.branch):
             _git(repo, "branch", "-D", rec.branch)
