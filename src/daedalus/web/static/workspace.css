@@ -260,6 +260,7 @@ div.adds-row .state { font-size: 14px; }
 .item-next:not(:empty) { margin-top: 12px; font-size: 14px; }
 .linkish { padding: 4px 0; text-decoration: underline; color: var(--dim); }
 .answered + .answered { margin-top: 18px; }
+.handled > .answered-list:not(:empty) { margin-top: 18px; }
 .answered .btn { margin-top: 6px; }
 .answered .own .btn { margin-top: 0; }
 .answered .linkish { display: block; }

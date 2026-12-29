@@ -10,6 +10,8 @@ Part of the build contract ([CLAUDE.md](../../CLAUDE.md)). A section named here 
 
 One SQLite FTS5 database per vault at `~/.cache/daedalus/index/<sha1 of vault realpath>.sqlite`, never inside a vault. It's refreshed before each query by walking the vault and comparing each file's `(mtime_ns, size)`. The vault's top-level `templates/` holds templates, not notes: one walk (`index.walk_markdown`) skips it for search, link resolution, backlinks, and `list_notes` alike. A template stays readable by explicit path. ★ **One connection per vault per process, safe from any thread**: `open_index` caches it, opened with `check_same_thread=False`, and every refresh and query holds the index's own lock, because the browser runs each chat turn in a new worker thread (`test_the_index_works_from_any_thread`).
 
+★ **An uploaded file is found by the name he gave it** (commit 24a), with or without its ending, in any case: `search` puts it before every note that only mentions the name and says `uploaded_as`, and a bare name that no note has (`read_note`, `/open`, the drawer) is looked up among the uploads. A note's own name always comes first. Two uploads with one name are both listed, and a bare name then names neither. The graph shows the name he gave it.
+
 ## Frontmatter schema
 
 ```yaml

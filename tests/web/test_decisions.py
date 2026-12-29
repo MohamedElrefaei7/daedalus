@@ -13,7 +13,7 @@ from test_several import BEARER, finish, run_it, several
 from web_helpers import agents_when, action, client, tab, text_of, until
 
 from daedalus.app import describe, waiting
-from daedalus.core import accept, activity, items, lint, messages, planruns
+from daedalus.core import accept, activity, items, lint, messages, planruns, titles
 
 TITLE = "What stats does with an empty list"
 SAID = {"headline": "What happens when the list is empty?", "why": "Nobody has decided it, and the first part waits for it."}
@@ -66,7 +66,8 @@ def test_a_decision_is_named_by_its_title_and_keeps_what_he_didnt_take(two) -> N
     q = asked_in(two, run, "t1", "Plan mathx v1 task t1, open question (not settled by precedent): what should stats do when the list is empty?")
     assert tool(srv, "escalate", questions=[q.id], title=TITLE, **SAID, options=options("Exit 1", "Print 0", "Print nothing")).ok
     (item,) = waiting.listed(plain(two))
-    assert item["heading"] == SAID["headline"] and TITLE in item["saved_as"], "he can't see what it will be called"
+    asked = "What should stats do when the list is empty?"
+    assert item["heading"] == SAID["headline"] and asked in item["saved_as"], "he can't see what it will be called"
     assert q.text in item["facts"][0], "the title took the question's place"
     before = decided(two)
     with activity.mohamed():
@@ -74,7 +75,8 @@ def test_a_decision_is_named_by_its_title_and_keeps_what_he_didnt_take(two) -> N
     (name,) = set(decided(two)) - set(before)
     note = decided(two)[name]
     assert name == "what-stats-does-with-an-empty-list.md"
-    assert f"# {TITLE}: Print 0\n" in note and section(note, "Decision") == "Print 0"
+    assert f"\n# {asked}\n\nPrint 0\n\n## Context" in note, "it isn't called by the question he answered, with his answer under it"
+    assert section(note, "Decision") == "Print 0"
     assert section(note, "Rejected options") == "- Exit 1\n- Print nothing", "what he turned down is lost"
     said = section(note, "Consequences")
     assert "[[plans/mathx-v1]] t1" in said and "`src/a.py`" in said and "t2" not in said
@@ -90,7 +92,7 @@ def test_his_own_answer_turns_down_every_option_and_keeps_its_lines(two) -> None
     with client(srv) as c, tab(c) as (ws, _):
         assert action(ws, "answer", {"id": messages.get(q.id).item, "text": "Exit 2.\n\n## Why\n- it's a usage error"})["ok"]
     ((name, note),) = [(n, t) for n, t in decided(two).items() if n not in before]
-    assert note.startswith("---") and f"\n# {TITLE}\n" in note, "an answer of several lines isn't a title"
+    assert note.startswith("---") and f"\n# {titles.question_of(q.text)}\n\nExit 2.\n\n## Context" in note, "an answer of several lines has its first one on top"
     assert section(note, "Decision") == "Exit 2.\n\n\\## Why\n- it's a usage error", "his words were changed, or made a section of their own"
     assert section(note, "Rejected options") == "- Exit 1\n- Print 0"
     assert section(note, "Consequences") == accept.NO_CONSEQUENCES

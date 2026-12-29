@@ -166,14 +166,18 @@ export function createItems(doc, act, confirm = () => {}, openPlan = null, openI
   };
 }
 
-// "Answered without you": the question, the answer, what it rests on, and Correct this. The panel's last card.
+// ★ "Got it" (commit 24a): it clears one row of "Handled for you" for good. The row's name goes to the server, which looks again.
+const gotIt = (doc, words, act, what) => carefulButton(doc, words.got_it, "btn", () => act("got_it", { what: [what] }));
+
+// "Answered without you": the question, the answer, what it rests on, and Correct this. `words`: the server's for "Got it",
+// on "Handled for you" only: a plan's page keeps every answer it was given.
 export function createAnswered(doc, { act, openNote }) {
   const body = el(doc, "div", "answered-list");
   const rows = new Map();
   let enabled = false;
   const link = (text, ref) => (ref ? button(doc, text, "linkish", () => openNote(ref)) : el(doc, "div", "dim", text));
 
-  function build(a) {
+  function build(a, words) {
     const node = el(doc, "div", "answered");
     node.append(el(doc, "h4", "", a.question), el(doc, "div", "said", a.answer), link(a.basis, a.ref));
     const controls = [];
@@ -189,22 +193,27 @@ export function createAnswered(doc, { act, openNote }) {
       node.append(show, f.row);
       controls.push(show, ...f.controls);
     }
+    if (words) {
+      controls.push(gotIt(doc, words, act, `answer:${a.id}`));
+      node.append(" ", controls.at(-1));
+    }
     for (const c of controls) c.disabled = !enabled;
     return { node, controls, shown: JSON.stringify(a) };
   }
 
   return {
-    update(list) { // the panel's card for them, or nothing
+    update(list, words = null) { // how many there are
       const next = list.map((a) => {
         const was = rows.get(a.id);
-        return [a.id, was && was.shown === JSON.stringify(a) ? was : build(a)];
+        return [a.id, was && was.shown === JSON.stringify(a) ? was : build(a, words)];
       });
       rows.clear();
       for (const [id, v] of next) rows.set(id, v);
       const nodes = next.map(([, v]) => v.node);
       if (nodes.length !== body.children.length || nodes.some((n, i) => n !== body.children[i])) body.replaceChildren(...nodes);
-      return list.length ? [{ id: "answered", small: "For you to skim", title: `Answered without you (${list.length})`, body, last: true }] : [];
+      return list.length;
     },
+    shown: () => [...rows.keys()].map((id) => `answer:${id}`),
     setEnabled(on) {
       enabled = on;
       for (const v of rows.values()) for (const c of v.controls) c.disabled = !on;
@@ -220,33 +229,61 @@ export function createKept(doc, { act, openNote }) {
   const rows = new Map();
   let enabled = false;
 
-  function build(k) {
+  function build(k, words) {
     const node = el(doc, "div", "answered");
     const back = carefulButton(doc, k.button, "btn", () => {
       back.disabled = true;
       act("takeback", { ref: k.ref });
     });
-    back.disabled = !enabled;
-    node.append(el(doc, "h4", "", k.title), el(doc, "div", "dim", k.note), button(doc, k.open, "linkish", () => openNote(k.ref)), " ", back);
-    return { node, back, shown: JSON.stringify(k) };
+    const got = gotIt(doc, words, act, `kept:${k.ref}`);
+    for (const c of [back, got]) c.disabled = !enabled;
+    node.append(el(doc, "h4", "", k.title), el(doc, "div", "dim", k.note), button(doc, k.open, "linkish", () => openNote(k.ref)), " ", back, " ", got);
+    return { node, controls: [back, got], fresh: k.fresh, shown: JSON.stringify(k) };
   }
 
   return {
     update(kept) {
       const next = kept.rows.map((k) => {
         const was = rows.get(k.ref);
-        return [k, was && was.shown === JSON.stringify(k) ? was : build(k)];
+        return [k, was && was.shown === JSON.stringify(k) ? was : build(k, kept)];
       });
       rows.clear();
       for (const [k, v] of next) rows.set(k.ref, v);
       const rest = next.filter(([k]) => !k.fresh).map(([, v]) => v.node);
       if (rest.length !== body.children.length || rest.some((n, i) => n !== body.children[i])) body.replaceChildren(...rest);
-      return [...next.filter(([k]) => k.fresh).map(([k, v]) => ({ id: `kept-${k.ref}`, small: kept.fresh, title: k.title, body: v.node, last: true })),
-        ...(rest.length ? [{ id: "kept", small: kept.small, title: kept.heading, body, last: true }] : [])];
+      return { rest: rest.length, fresh: next.filter(([k]) => k.fresh).map(([k, v]) => ({ id: `kept-${k.ref}`, small: kept.fresh, title: k.title, body: v.node, last: true })) };
+    },
+    shown: () => [...rows].filter(([, v]) => !v.fresh).map(([ref]) => `kept:${ref}`),
+    setEnabled(on) {
+      enabled = on;
+      for (const v of rows.values()) for (const c of v.controls) c.disabled = !on;
+    },
+    body,
+  };
+}
+
+// "Handled for you" (commit 24a): the answers given without him and what he kept, as one card, each row with "Got it" and one button
+// for all of them. ★ That one sends the rows that are on the page as he presses it, never "all": what arrives a moment later stays.
+export function createHandled(doc, { act, openNote }) {
+  const answered = createAnswered(doc, { act, openNote });
+  const kept = createKept(doc, { act, openNote });
+  const body = el(doc, "div", "handled");
+  let all = null, enabled = false;
+  return {
+    update(without, his) {
+      const now = kept.update(his), n = answered.update(without, his) + now.rest;
+      if (!all) {
+        all = carefulButton(doc, his.got_all, "btn", () => act("got_it", { what: [...answered.shown(), ...kept.shown()] }));
+        body.append(all, answered.body, kept.body);
+      }
+      all.disabled = !enabled;
+      return [...now.fresh, ...(n ? [{ id: "handled", small: his.small, title: n === 1 ? his.one : his.many.replace("{n}", n), body, last: true }] : [])];
     },
     setEnabled(on) {
       enabled = on;
-      for (const v of rows.values()) v.back.disabled = !on;
+      if (all) all.disabled = !on;
+      answered.setEnabled(on);
+      kept.setEnabled(on);
     },
   };
 }

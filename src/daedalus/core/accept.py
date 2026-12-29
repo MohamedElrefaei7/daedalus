@@ -28,7 +28,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import activity, gate, items, messages, notes, planruns, queue, tools
+from . import activity, gate, items, messages, notes, planruns, queue, titles, tools
 from .apply import Change, apply, apply_changes, repo_for, vault_root
 from .errors import DraftInvalid, ProposalError
 from .policy import Op, authorize
@@ -274,7 +274,7 @@ def decision_note(title: str, question_link: str, question: str, category: str, 
                     "source: human", "---"])
     cat = f"\n\nCategory: `{category}`" if category else ""
     rejected_md = "\n".join(f"- {o}" for o in rejected) or "- (none)"
-    return (f"{fm}\n\n# {title}\n\n## Context\n\n{question}{cat}\n\nAsked in {question_link}.\n\n## Decision\n\n"
+    return (f"{fm}\n\n# {title}\n\n{titles.answer_line(chosen)}\n\n## Context\n\n{question}{cat}\n\nAsked in {question_link}.\n\n## Decision\n\n"
             f"{_as_text(chosen)}\n\n## Rejected options\n\n{rejected_md}\n\n## Consequences\n\n{consequences}\n")
 
 
@@ -326,7 +326,8 @@ def answer_question(session: Session, question_id: str, answer: str) -> Answered
     q_link, d_link = f"[[{rec.rel_path[:-3]}]]", f"[[{decision_rel[:-3]}]]"
     question_text = re.search(r"^## Question\s*\n+(.*?)(?=\n\s*\n|\Z)", notes.split_frontmatter(source_text)[1],
                               re.S | re.M)
-    decision = decision_note(title, q_link, question_text.group(1).strip() if question_text else title, category,
+    asked = question_text.group(1).strip() if question_text else title
+    decision = decision_note(titles.question_of(asked), q_link, asked, category,
                              chosen, rejected)
     errors = notes.draft_errors(decision, authorize(dpath, Op.USER_ACTION, session))
     if errors:
@@ -365,17 +366,16 @@ def _one_line(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[:limit - 1].rsplit(" ", 1)[0] + "…"
 
 
-_WHERE_FROM = re.compile(r"^\W*(?:(?:in )?(?:the )?plan\s+\S+(?:\s+v\d+)?\W*)?(?:(?:in )?task\s+t\d+\W*)?(?:open\s+question\W*)?", re.I)
 _LAST_WORDS = frozenset("a an and as at by for if in into is it not of on or the to when with".split())
 
 
 def title_from(question: str) -> str:
-    """★ A decision's title when the orchestrator gave none: what's asked, without where it was asked, and never cut in a word."""
+    """★ What a decision's file is named from when the orchestrator gave nothing: what's asked, short, and never cut in a word."""
     text = question
     while (bare := re.sub(r"\([^()]*\)", " ", text)) != text:
         text = bare
     text = re.sub(r"\s+(?=[?,.;:])", "", " ".join(text.split())) or " ".join(question.split())
-    text = text[_WHERE_FROM.match(text).end():] or text
+    text = text[titles.WHERE_FROM.match(text).end():] or text
     asked = re.match(r"(.*?)\?", text)
     words = re.split(r"(?<=[.!;:])\s", asked.group(1) if asked else text)[-1 if asked else 0].split()
     out: list[str] = []
@@ -422,14 +422,13 @@ def _same(a: str, b: str) -> bool:
 
 def _decide(session: Session, title: str, question: str, link: str, answer: str, note: str = "", options: list[str] = (),
             affected: str = "") -> tuple[str, str, str]:
-    """Write one accepted decision, source human, in one commit: (its vault path, his words, the commit). ★ It's named by its
-    ``title``, and what he was offered and didn't take is kept."""
+    """Write one accepted decision, source human, in one commit: (its vault path, his words, the commit). ★ Its title is the
+    question he answered, whole (commit 24a); its file is named from ``title``. What he was offered and didn't take is kept."""
     chosen, _ = parse_answer(answer, [])
     folder = authorize(session.active_vault / "decisions" / "x.md", Op.USER_ACTION, session).path.parent
     rel = f"decisions/{_free_name(folder, slugify(title))}"
     target = authorize(session.active_vault / rel, Op.USER_ACTION, session)
-    short = "\n" not in chosen and len(chosen) <= 60
-    text = decision_note(f"{title}: {chosen.rstrip('.')}" if short else title, link, question + (f"\n\n{note}" if note else ""), "", chosen,
+    text = decision_note(titles.question_of(question), link, question + (f"\n\n{note}" if note else ""), "", chosen,
                          [" ".join(o.split()) for o in options if not _same(o, chosen)], affected)
     errors = notes.draft_errors(text, target)
     if errors:

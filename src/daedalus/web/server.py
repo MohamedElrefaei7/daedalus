@@ -1272,10 +1272,11 @@ class ActionRefused(ValueError):
 
 _ID = re.compile(r"^[0-9a-z]{4,40}$")
 ACTIONS = ("change", "approve", "reject", "run", "resume", "wt_merge", "discard", "agent_new", "answer", "correct",
-           "ask_claude", "undo", "promote", "checked", "fix", "check_lint", "answer_resume", "update", "checkup", "setup", "owns", "takeback", "plan", "planning_again", "planning_stop", "planning_drop", "again")
-BESIDE = ("plan", "planning_again", "planning_stop", "planning_drop", "agent_new", "change", "answer", "correct", "ask_claude", "undo", "promote", "takeback", "reject", "checked", "checkup")  # these run while a plan does: an agent may be waiting for one
+           "ask_claude", "undo", "promote", "checked", "fix", "check_lint", "answer_resume", "update", "checkup", "setup", "owns", "takeback", "plan", "planning_again", "planning_stop", "planning_drop", "again", "got_it")
+BESIDE = ("plan", "planning_again", "planning_stop", "planning_drop", "agent_new", "change", "answer", "correct", "ask_claude", "undo", "promote", "takeback", "reject", "checked", "checkup", "got_it")  # these run while a plan does: an agent may be waiting for one
 BESIDE_CARDS = ("answer_question",)
 LIVE_ACTIONS = ("run", "resume", "fix", "update", "again")  # their output goes to the chat and the live view, as a typed /run's does
+_HANDLED = re.compile(r"^(?:answer:[0-9a-z]{4,40}|kept:shared:(?:lessons|practices)/[^\0\r\n/]{1,200})\Z")
 _REF = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,90}$")
 
 
@@ -1488,6 +1489,12 @@ def action_line(server: Server, name: str, args: dict) -> tuple[str, tuple[str, 
         if not isinstance(args["ref"], str) or not re.fullmatch(r"shared:(lessons|practices)/[^\0\r\n/]{1,200}", args["ref"]):
             raise ActionRefused("ref: a lesson or practice you kept")
         return f"/takeback {shlex.quote(args['ref'])}", None
+    if name == "got_it":  # commit 24a: what was handled for him, exactly the rows he was shown
+        _keys(args, {"what"})
+        what = args["what"]
+        if not isinstance(what, list) or not 1 <= len(what) <= 1_000 or not all(isinstance(w, str) and _HANDLED.match(w) for w in what):
+            raise ActionRefused("what: the rows he was shown")
+        return f"/gotit {shlex.join(what)}", None
     if name == "checked":  # commit 21: the note in the drawer, as he was shown it
         _keys(args, {"ref", "seen"})
         ref, seen = args["ref"], args["seen"]

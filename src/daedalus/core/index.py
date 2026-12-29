@@ -21,8 +21,10 @@ import threading
 from pathlib import Path
 from typing import Iterator, NamedTuple
 
+from . import notes
+
 CACHE_ROOT = Path("~/.cache/daedalus").expanduser()
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 _TOKEN = re.compile(r"\w+")
 _QUERY_PART = re.compile(r'"([^"]*)"|(\S+)')
@@ -143,6 +145,29 @@ class Hit(NamedTuple):
     rel_path: str
     snippet: str
     rank: float  # bm25: lower is better
+    uploaded_as: str = ""
+
+
+UPLOADED = float("-inf")  # the rank of a file he uploaded, when the query is its name
+_ORIGINAL = re.compile(r"^original_name:[ \t]*(.+?)[ \t]*$", re.M)
+
+
+def uploaded_as(rel: str, text: str) -> str:
+    """The name a file in sources/ was uploaded as (core.ingest writes it), or ""."""
+    if not rel.startswith("sources/"):
+        return ""
+    raw, _ = notes.split_frontmatter(text)
+    if raw is None or _ORIGINAL.search(raw) is None:
+        return ""
+    fm = notes.load_frontmatter(raw)[0]
+    name = fm.get("original_name") if isinstance(fm, dict) else None
+    return name if isinstance(name, str) else ""
+
+
+def names_it(query: str, name: str) -> bool:
+    """Whether ``query`` is a file's name, whole or without its ending, in any case."""
+    q, n = " ".join(query.split()).strip("\"'`“”[]").casefold(), name.casefold()
+    return bool(q) and q in (n, n.rpartition(".")[0])
 
 
 class SearchIndex:
@@ -187,7 +212,8 @@ class SearchIndex:
                 rel TEXT PRIMARY KEY,
                 mtime_ns INTEGER NOT NULL,
                 size INTEGER NOT NULL,
-                doc INTEGER NOT NULL
+                doc INTEGER NOT NULL,
+                original TEXT NOT NULL  -- the name of the file it was uploaded as, "" for a note
             );
             CREATE VIRTUAL TABLE docs USING fts5(
                 rel UNINDEXED, title, body, tokenize = 'porter unicode61 remove_diacritics 2'
@@ -227,8 +253,8 @@ class SearchIndex:
                 cur = self.con.execute("INSERT INTO docs (rel, title, body) VALUES (?, ?, ?)", (rel, title, body))
                 mtime_ns, size = disk[rel]  # type: ignore[misc]
                 self.con.execute(
-                    "INSERT OR REPLACE INTO files (rel, mtime_ns, size, doc) VALUES (?, ?, ?, ?)",
-                    (rel, mtime_ns, size, cur.lastrowid),
+                    "INSERT OR REPLACE INTO files (rel, mtime_ns, size, doc, original) VALUES (?, ?, ?, ?, ?)",
+                    (rel, mtime_ns, size, cur.lastrowid, uploaded_as(rel, body)),
                 )
         return len(changed), len(dropped)
 
@@ -245,7 +271,21 @@ class SearchIndex:
                 """,
                 (fts_query, limit),
             ).fetchall()
-        return [Hit(rel, " ".join(snippet.split()), rank) for rel, snippet, rank in rows]
+            names = dict(self.con.execute("SELECT rel, original FROM files WHERE original != ''"))
+        hits = [Hit(rel, " ".join(snippet.split()), rank, names.get(rel, "")) for rel, snippet, rank in rows]
+        if any_word:
+            return hits
+        # ★ A file he uploaded is found by the name he gave it, before anything that only mentions the name (commit 24a).
+        called = [rel for rel in sorted(names) if names_it(query, names[rel])]
+        found = {h.rel_path: h for h in hits}
+        first = [Hit(rel, found[rel].snippet if rel in found else f"uploaded as {names[rel]}", UPLOADED, names[rel]) for rel in called]
+        return [*first, *(h for h in hits if h.rel_path not in called)][:limit]
+
+    def uploads(self) -> dict[str, str]:
+        """Every uploaded file: where it's stored -> the name it was uploaded as."""
+        with self._lock:
+            self._refresh()
+            return dict(self.con.execute("SELECT rel, original FROM files WHERE original != ''"))
 
     def close(self) -> None:
         with self._lock:

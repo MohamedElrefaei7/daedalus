@@ -6,6 +6,7 @@ Read-only. Every sentence comes from ``describe`` and the page decides every pos
 from __future__ import annotations
 
 import time
+from collections import Counter
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -85,18 +86,26 @@ def _links(session: Session, known: set[str], folders: dict[str, list[str]]) -> 
     return [list(p) for p in sorted(pairs) if p[0] != p[1]]
 
 
+def uploads(session: Session) -> dict[str, str]:
+    """★ An uploaded file is called what he called it (commit 24a). Two with one name are told apart by where they're stored."""
+    named = {f"{vault}:{rel}": name for vault in (session.active, SHARED_NAME)
+             for rel, name in index.open_index(session.vault_root(vault)).uploads().items()}
+    twice = Counter(n.casefold() for n in named.values())
+    return {f: name if twice[name.casefold()] == 1 else f"{name} ({f.rpartition('/')[2].removesuffix('.md')})" for f, name in named.items()}
+
+
 def graph(session: Session) -> dict[str, Any]:
     known = files(session)
     folders: dict[str, list[str]] = {}
     for f in sorted(known):
         folders.setdefault(folder_of(f), []).append(f)
-    out = []
+    out, named = [], uploads(session)
     for folder in sorted(folders):
         collapsed = len(folders[folder]) > COLLAPSE_AT
         name = _folder_name(folder, session.active)
         out.append({"id": folder, "collapsed": collapsed,
                     "name": describe.folder_label(name, len(folders[folder]), collapsed),
-                    "files": [{"id": f, "name": f.rpartition(":")[2].rpartition("/")[2].removesuffix(".md"),
+                    "files": [{"id": f, "name": named.get(f) or f.rpartition(":")[2].rpartition("/")[2].removesuffix(".md"),
                                "note": ":" in f} for f in folders[folder]]})
     return {"project": session.active, "folders": out, "links": _links(session, known, folders),
             "agents": _near(session, folders)}

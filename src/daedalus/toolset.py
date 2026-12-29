@@ -165,7 +165,7 @@ def read_note(s: Session, ref: str, reason: str | None = None,
 
 def search(s: Session, query: str, limit: int = 20) -> dict[str, Any]:
     hits = tools.search(s, query, max(1, min(limit, MAX_SEARCH)))
-    return {"hits": [{**_marked(h.vault, h.rel_path), **h._asdict()} for h in hits]}
+    return {"hits": [{**_marked(h.vault, h.rel_path), **{k: v for k, v in h._asdict().items() if v or k != "uploaded_as"}} for h in hits]}
 
 
 def _marked(vault: str, rel_path: str) -> dict[str, str]:

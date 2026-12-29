@@ -1382,7 +1382,7 @@ def choose_otherwise(session: Session, change_id: str, picks: list[int], today: 
             choice, then = (o.name, _what_follows(c, o)) if asked else (d.choice, d.consequences)
             stem = _free_stem(session, decision_stem(d.category, choice), used)
             used.add(stem)
-            text = decision_text(session, d.category, choice, None, spec, "human", day, then, f"Asked: {c.question}" if len(c.options) > 1 else "")
+            text = decision_text(session, d.category, choice, None, spec, "human", day, then, (c.question, o.name) if len(c.options) > 1 else None)
             changes.append(Change(authorize(session.active_vault / f"decisions/{stem}.md", Op.USER_ACTION, session).path, text, None))
             refs.append(f"{session.active}:decisions/{stem}.md")
             said.append(f"{c.question} {choice.rstrip('.')} ([[{stem}]])")
@@ -1395,10 +1395,12 @@ def choose_otherwise(session: Session, change_id: str, picks: list[int], today: 
 
 
 def decision_text(session: Session, category: str, choice: str, plan_stem: str | None, spec: str, source: str,
-                  today: str, consequences: str | None = None, asked: str = "") -> str:
+                  today: str, consequences: str | None = None, asked: tuple[str, str] | None = None) -> str:
     """A decision note from the vault's decision template, as if written by hand: accepted, and new in the plan. ``plan_stem`` None:
-    he decided it before any version of the plan was approved, so there's no plan note to link."""
+    he decided it before any version of the plan was approved, so there's no plan note to link. ★ ``asked``: the question he was asked and
+    the option he picked, which are the note's title and its first line (commit 24a)."""
     from .accept import set_frontmatter
+    from .titles import answer_line
 
     template = _decision_template(session)
     title = choice if len(choice) <= DECISION_TITLE_MAX else choice[: DECISION_TITLE_MAX - 1].rstrip() + "…"
@@ -1407,9 +1409,9 @@ def decision_text(session: Session, category: str, choice: str, plan_stem: str |
                                       "category": category})
     raw, body = notes.split_frontmatter(text)
     head = text[: len(text) - len(body)]
-    body = body.replace("{{title}}", title).replace("{{date}}", today)
+    body = body.replace("{{title}}", f"{asked[0]}\n\n{answer_line(asked[1])}" if asked else title, 1).replace("{{date}}", today)
     where = f"New in [[{plan_stem}]], approved on {today}." if plan_stem else f"Chosen by Mohamed on {today}, while a plan waited for him."
-    body = _fill_section(body, "Context", " ".join(filter(None, [where, asked, f"Category: `{category}`.", f"Spec: {spec}." if spec else ""])))
+    body = _fill_section(body, "Context", " ".join(filter(None, [where, f"Asked: {asked[0]}" if asked else "", f"Category: `{category}`.", f"Spec: {spec}." if spec else ""])))
     body = _fill_section(body, "Decision", choice)
     body = _fill_section(body, "Consequences", consequences or (f"Not stated in [[{plan_stem}]]." if plan_stem else "Not stated."))  # never blank
     return head + body
@@ -1498,7 +1500,7 @@ def prepare_approval(session: Session, change_id: str, *, daily_cap: float | Non
     day = (today or dt.date.today()).isoformat()
     used = {plan_stem}
     new: list[NewDecision] = []
-    asked = {c.decision: f"Asked: {c.question}" for c, _ in chosen if len(c.options) > 1}
+    asked = {c.decision: (c.question, o.name) for c, o in chosen if len(c.options) > 1}
     for i, d in enumerate(pv.decisions, 1):
         if not d.is_new:
             continue
@@ -1506,7 +1508,7 @@ def prepare_approval(session: Session, change_id: str, *, daily_cap: float | Non
         used.add(stem)
         rel = f"decisions/{stem}.md"
         note = decision_text(session, d.category, d.choice, plan_stem, str(fm.get("spec") or "").strip(), rec.source, day, d.consequences,
-                             asked.get(i, ""))
+                             asked.get(i))
         new.append(NewDecision(i, d.category, d.choice, stem, rel, note))
     plan_text = _accepted_plan_text(session, text, {d.index: d.stem for d in new})
     for rel, written in [(rec.rel_path, plan_text), *((d.rel_path, d.text) for d in new)]:

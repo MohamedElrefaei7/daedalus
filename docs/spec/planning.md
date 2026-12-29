@@ -33,6 +33,7 @@ In 23's live check it said a correct plan had a bug backwards, and that took one
 - A paused one says why, with Try again. ★ Once the plan is ready the panel says so and leads to it, the steps fold away, the plan is the first on the page, and one item says it's ready. When he has decided about the plan, the panel goes.
 - **"What Claude was given"** is on each plan's page: every file with its reason, then what Claude read itself with its reason, then what it was refused. ★ It's the plan's own `context_used`, written by the server. If something was missing, he says so in Ask for changes.
 - ★ A note an agent wrote and Mohamed hasn't checked says so in the briefing too.
+- ★ **A step says what was read** (commit 24a, `app/reading.py`), without a model call: a note by what its folder holds and its title, a file by what it says about itself at its top (its docstring, first comment, heading, or a `description` in the project's settings). If that isn't plain words, or there's none, the step names the folder. Reads that follow each other and differ only in number are one line: "Read 2 notes about past decisions". The files and why are one press away. A question with a path or a name in it is shown by its first plain sentence that asks something.
 
 ## Starting Claude Code (commit 23e)
 

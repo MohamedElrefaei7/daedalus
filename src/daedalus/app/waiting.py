@@ -15,11 +15,12 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-from daedalus.core import accept, freenotes, items, messages, notes, plain, planning, planruns, plans, queue, roles
+from daedalus.core import accept, freenotes, items, messages, notes, plain, planning, planruns, plans, queue, roles, titles
 from daedalus.core.errors import ProposalError
 from daedalus.core.goals import GoalError
 from daedalus.core.items import Item
 from daedalus.core.messages import Message
+from daedalus.core.registry import SHARED_NAME
 from daedalus.core.session import Session
 
 from . import describe
@@ -100,7 +101,7 @@ def _decision(session: Session, i: Item, names: dict[str, str]) -> dict[str, Any
     buttons = [_button("Use Claude's answer", "answer", id=i.id, text=i.suggestion)] if i.suggestion else \
         [] if i.claude_why else [_button("Ask Claude", "ask_claude", id=i.id)]
     return {"label": describe.YOUR_CALL, "heading": heading, "why": why, "made": made or made_too,
-            "saved_as": describe.saved_as(i.title or accept.title_from(asked[0].text)) if asked else "", "after": _after(session, i),
+            "saved_as": describe.saved_as(titles.question_of(asked[0].text)) if asked else "", "after": _after(session, i),
             "options": options, "field": describe.OWN_ANSWER, "wait": _waits(session, i.plan_run, [m.task for m in asked], names), "buttons": buttons, "claude": i.suggestion or "",
             "claude_note": describe.CLAUDE_ASKED if i.claude_why and not i.suggestion else "",
             "more": _more("asked", [describe.question_fact(names.get(m.asker, m.asker), m.task, m.text) for m in asked])  # ★ every one, whole
@@ -547,13 +548,34 @@ def _basis_ref(session: Session, basis: str, kind: str | None) -> str | None:
 
 def kept(session: Session) -> dict[str, Any]:
     """What he kept that agents proposed, each with Take it back (commit 23.0). ``fresh``: just now, so it stays where the item was."""
-    rows = []
+    rows, seen = [], items.cleared(SHARED_NAME, "kept")
     for k in accept.kept(session):
+        if k.ref in seen:
+            continue
         path = session.registry.shared / k.ref.split(":", 1)[1]
         with contextlib.suppress(OSError):
             rows.append({"ref": k.ref, "title": k.title, "note": describe.KEPT_NOTE, "button": describe.TAKE_BACK, "open": describe.OPEN_IT,
                          "fresh": time.time() - path.stat().st_mtime < KEPT_FRESH_S})
-    return {"rows": rows, "small": describe.KEPT_SKIM, "fresh": describe.KEPT_NOW, "heading": describe.kept_heading(sum(not r["fresh"] for r in rows))}
+    return {"rows": rows, "fresh": describe.KEPT_NOW, **describe.HANDLED}
+
+
+def got_it(session: Session, what: list[str]) -> int:
+    """★ His "Got it" (commit 24a), on one row of "Handled for you" or on every one he was shown. Only what's there can be cleared, so a
+    question, a failure or a merge never is, whatever the page sends. All of them, or none."""
+    rows, there = [], {k.ref for k in accept.kept(session)}
+    for w in dict.fromkeys(what):
+        kind, _, ref = w.partition(":")
+        if kind == "answer" and messages.exists(ref) and (m := messages.get(ref)).project == session.active and m.status == messages.ANSWERED \
+                and m.answered_by != messages.MOHAMED:
+            rows.append((session.active, kind, ref))
+        elif kind == "kept" and ref in there:
+            rows.append((SHARED_NAME, kind, ref))
+        elif kind != "kept":  # one he took back a moment ago is gone from the list already
+            raise ValueError(describe.NOT_HANDLED)
+    if not rows:
+        raise ValueError(describe.NOT_HANDLED)
+    items.clear(rows)
+    return len(rows)
 
 
 def without_you(session: Session, plan_run: str | None = None) -> list[dict[str, Any]]:

@@ -43,13 +43,14 @@ daedalus/
 │   │   ├── startup.py        # commit 18a: what a starting front end clears up after a crash
 │   │   ├── refs.py           # commit 16d: a highlight-to-ask reference, checked, and framed for DeepSeek
 │   │   ├── orchestrator.py   # commit 19b: when the orchestrator runs, its ten tools, and the basis an answer needs
-│   │   ├── waiting.py        # commit 19b: the list that waits for Mohamed and "Answered without you", from the records; read-only
+│   │   ├── waiting.py        # commit 19b: the list that waits for Mohamed and "Handled for you", from the records; read-only but for Got it
 │   │   ├── errors.py         # commit 21a: whose lint errors are whose, each in exactly one place; read-only
 │   │   ├── workspace.py      # commit 17b: the workspace's graph, agent cards and windows; read-only
 │   │   ├── newagent.py       # commit 23c: what "Add an agent" offers, and what would surprise Mohamed; read-only
 │   │   ├── plainplan.py      # commit 23d: a plan in plain words: what it adds, who does it, in which order, and what it costs; read-only
 │   │   ├── planner.py        # commit 23e: a plan the orchestrator and Claude write together: the rounds, the pauses, and what each of Claude's calls does
 │   │   ├── standing.py       # commit 24.0: how every plan stands right now, for the orchestrator's calls and under what it says
+│   │   ├── reading.py        # commit 24a: what a planning step says Claude read, from the file's own description
 │   │   ├── briefing.py       # commit 23e: the orchestrator's part in it: the briefing, its answers, its look at the plan, and Claude's instructions
 │   │   ├── connection.py     # commit 23e: the six tools Claude has while it plans, over HTTP for one conversation
 │   │   ├── looking.py        # commit 23e: the read tools the briefing has; read-only
@@ -104,6 +105,7 @@ daedalus/
 │       ├── apply.py          # apply, apply_changes (several paths, one commit), reject, pending, diff
 │       ├── gate.py           # the design-decision gate: check_basis, find_precedent, propose_with_basis
 │       ├── accept.py         # ask_user's question, /answer (an agent's question too), /promote, /takeback
+│       ├── titles.py         # commit 24a: a decision is called by the question he answered; /titles
 │       ├── messages.py       # commit 19a: what agents ask and tell each other, one row each, in the queue
 │       ├── items.py          # commit 19b: what waits for Mohamed: one row each, no facts stored
 │       ├── freenotes.py      # commit 19c: the working notes agents write without a click, their mark, and Undo

@@ -31,7 +31,7 @@ from .vaultio import (
     atomic_write_at, check_still_authorized, commit_path, git, open_dir_nofollow, read_at, restore_at, unstage,
     write_lock,
 )
-from .links import Catalog, Match, link_scope, parse_link, resolve
+from .links import Catalog, Match, Resolution, link_scope, parse_link, resolve
 from .policy import Op, PolicyError, authorize, hidden, secret_match
 from .queue import CommitFailed, DraftInvalid, ProposalError, ProposalTooLarge, Proposal
 from .registry import SHARED_NAME
@@ -69,6 +69,7 @@ class SearchHit(NamedTuple):
     vault: str
     rel_path: str
     snippet: str
+    uploaded_as: str = ""  # the name he gave the file, if it's one he uploaded
 
 
 INVALID = "INVALID"
@@ -125,11 +126,19 @@ def resolve_ref(session: Session, ref: str, catalogs: dict[str, Catalog] | None 
         raise RefError(f"{ref!r} names no note")
     catalogs = catalogs if catalogs is not None else _catalogs(session)
     res = resolve(link.target, catalogs.values())
+    if not res.matches:  # ★ a file he uploaded has the name he gave it too (commit 24a). A note's own name always comes first
+        res = Resolution(link.target, tuple(sorted(uploads_named(session, ref))))
     if not res.matches:
         raise RefError(f"[[{link.target}]] matches no note in {', '.join(in_scope)}")
     if res.ambiguous:
         raise AmbiguousRefError(link.target, res.matches)
     return res.matches[0]
+
+
+def uploads_named(session: Session, name: str) -> list[Match]:
+    """Every file in scope that was uploaded as ``name``. Two with the same name are both here."""
+    return [Match(vault, rel) for vault, root in session.scope for rel, original in index.open_index(root).uploads().items()
+            if index.names_it(name, original) and not hidden(session, rel)]
 
 
 def read_note(session: Session, ref: str, strict: bool = True):
@@ -191,9 +200,9 @@ def search(session: Session, query: str, limit: int = 20) -> list[SearchHit]:
         for hit in index.open_index(root).search(query, limit):
             if hidden(session, hit.rel_path):
                 continue
-            ranked.append((hit.rank, vault, hit.rel_path, hit.snippet))
+            ranked.append((hit.rank, vault, hit.rel_path, hit.snippet, hit.uploaded_as))
     ranked.sort(key=lambda r: r[0])
-    return [SearchHit(vault, rel, snippet) for _, vault, rel, snippet in ranked[:limit]]
+    return [SearchHit(*r[1:]) for r in ranked[:limit]]
 
 
 # Reading code -------------------------------------------------------------------------

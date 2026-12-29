@@ -93,17 +93,41 @@ test("a button the list moved starts its second again, and one that stayed doesn
   assert.equal(sent.length, 2);
 });
 
+const WORDS = { small: "Handled for you", fresh: "You kept this", one: "1 thing", many: "{n} things", got_it: "Got it", got_all: "Got it, all of them" };
+
 test("what he kept can be taken back where he kept it, and later from the list, and it isn't counted as waiting", () => {
   const sent = [], doc = fakeDoc(), box = doc.createElement("div");
   const d = createDecisions({ doc, box, empty: "Nothing.", scroller: null, act: (name, args) => sent.push([name, args]), openNote() {} });
   const row = (n, fresh) => ({ ref: `shared:lessons/${n}.md`, title: n, note: "n", button: "Take it back", open: "Open it", fresh });
-  const kept = (...rows) => ({ rows, small: "For you to skim", fresh: "You kept this", heading: `Kept (${rows.filter((r) => !r.fresh).length})` });
+  const kept = (...rows) => ({ rows, ...WORDS });
   d.set({ items: [], without_you: [], kept: kept(row("new", true), row("old", false)) });
   d.setEnabled(true);
   assert.equal(d.count(), 0);
-  assert.deepEqual(box.children.slice(1).map((c) => c.dataset.id), ["kept-shared:lessons/new.md", "kept"]);
+  assert.deepEqual(box.children.slice(1).map((c) => c.dataset.id), ["kept-shared:lessons/new.md", "handled"]);
   for (const b of all(box, (e) => e.tag === "button" && e._text === "Take it back")) press(b, 1);
   assert.deepEqual(sent, [["takeback", { ref: "shared:lessons/new.md" }], ["takeback", { ref: "shared:lessons/old.md" }]]);
   d.set({ items: [], without_you: [], kept: kept() });
   assert.equal(all(box, (e) => e._text === "Take it back").length, 0);
+});
+
+test("Got it clears one row, and all of them only what's on the page as he presses it, never a question", () => {
+  const sent = [], doc = fakeDoc(), box = doc.createElement("div");
+  const d = createDecisions({ doc, box, empty: "Nothing.", scroller: null, act: (name, args) => sent.push([name, args]), openNote() {} });
+  const lesson = (n, fresh = false) => ({ ref: `shared:lessons/${n}.md`, title: n, note: "n", button: "Take it back", open: "Open it", fresh });
+  const answer = (id) => ({ id, label: "Fact", question: "Which file?", answer: "a.py", basis: "b", ref: null, corrected: "", corrected_ref: null });
+  const question = { id: "question1", label: "Decide", heading: "Which one?", why: "", facts: [], checks: [], options: [], buttons: [], more: [], links: [], field: "", after: {}, words: { more: "More detail" }, wait: "", made: "", claude: "", claude_note: "", saved_as: "", own: null, kind: "decision" };
+  const show = (answers, ...rows) => d.set({ items: [question], without_you: answers.map(answer), kept: { rows, ...WORDS } });
+  show(["m1", "m2"], lesson("old"), lesson("new", true));
+  d.setEnabled(true);
+  const named = (text) => all(box, (e) => e.tag === "button" && e._text === text);
+  assert.equal(named("Got it").length, 4);
+  assert.ok(!all(box.children.find((c) => c.dataset.id === "question1"), (e) => /^Got it/.test(e._text || "")).length, "a question can be cleared away");
+  assert.match(box.children.find((c) => c.dataset.id === "handled").textContent, /Handled for you\|?3 things/);
+  press(named("Got it")[1], 1); // the first one is on what he kept just now
+  assert.deepEqual(sent.pop(), ["got_it", { what: ["answer:m1"] }]);
+  const [every] = named("Got it, all of them");
+  show(["m2"], lesson("old"), lesson("new", true));
+  press(every, 1);
+  show(["m3", "m2"], lesson("old"), lesson("new", true)); // it came a moment later
+  assert.deepEqual(sent, [["got_it", { what: ["answer:m2", "kept:shared:lessons/old.md"] }]], "it cleared what wasn't on the page, or what he had just kept");
 });

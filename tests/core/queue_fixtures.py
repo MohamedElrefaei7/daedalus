@@ -500,6 +500,23 @@ V21_TABLES = (*V20_TABLES, "INSERT INTO item_kinds VALUES ('planning'), ('planne
         at       TEXT NOT NULL
     )""",
 )
+# v22 (commit 24.0), frozen: v21 plus what the orchestrator objected to.
+V22_TABLES = (*V21_TABLES, "INSERT INTO item_kinds VALUES ('unanswered')",
+    """CREATE TABLE planning_objections (
+        planning TEXT NOT NULL REFERENCES plannings (id),
+        id       TEXT NOT NULL,  -- o1, o2, ... in one conversation
+        about    TEXT NOT NULL,
+        quote    TEXT NOT NULL,  -- the plan's own words it's about
+        evidence TEXT NOT NULL,
+        detail   TEXT NOT NULL,
+        plain    TEXT NOT NULL,
+        status   TEXT NOT NULL,  -- dropped (it didn't hold), raised, answered, accepted, or his
+        answer   TEXT,           -- Claude's, in plain words
+        basis    TEXT,           -- what Claude's answer rests on
+        at       TEXT NOT NULL,
+        PRIMARY KEY (planning, id)
+    )""",
+)
 SAMPLE_MESSAGE_ROWS_V13 = (
     "INSERT INTO items VALUES ('i1', 'alpha', 'decision', NULL, 't1', NULL, 'Which one?', '[]', 1, 'open', NULL, NULL, NULL, 'x', 'x')",
     "INSERT INTO briefs VALUES ('r1', 'Going well.', 'x')",
@@ -511,7 +528,7 @@ DDL = {3: (V3_PROPOSALS, *CHANGESETS, INDEX), 4: (V4_PROPOSALS, *CHANGESETS, IND
        5: (V4_PROPOSALS, *CHANGESETS, INDEX, *V5_PLAN_RUNS), 6: (V4_PROPOSALS, *CHANGESETS, INDEX, *V6_PLAN_RUNS),
        7: (V4_PROPOSALS, *CHANGESETS, INDEX, *V7_PLAN_RUNS), 8: V8_TABLES, 9: V9_TABLES, 10: V10_TABLES,
        11: V11_TABLES, 12: V12_TABLES, 13: V13_TABLES, 14: V14_TABLES, 15: V15_TABLES,
-       16: V16_TABLES, 17: V17_TABLES, 18: V18_TABLES, 19: V19_TABLES, 20: V20_TABLES, 21: V21_TABLES}
+       16: V16_TABLES, 17: V17_TABLES, 18: V18_TABLES, 19: V19_TABLES, 20: V20_TABLES, 21: V21_TABLES, 22: V22_TABLES}
 SAMPLE_ROWS = {5: SAMPLE_PLAN_ROWS, 6: SAMPLE_PLAN_ROWS_V6, 7: SAMPLE_PLAN_ROWS_V7, 8: SAMPLE_PLAN_ROWS_V7,
                9: (*SAMPLE_PLAN_ROWS_V7, *SAMPLE_CONTEXT_ROWS_V9),
                10: (*SAMPLE_PLAN_ROWS_V7, *SAMPLE_CONTEXT_ROWS_V10),

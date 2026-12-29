@@ -18,7 +18,7 @@ from daedalus.core.planruns import PlanRun
 from daedalus.core.session import Session
 from daedalus.sandbox.config import max_agents
 
-from . import describe, panels, plainplan, waiting
+from . import describe, panels, plainplan, reading, waiting
 
 
 
@@ -281,7 +281,7 @@ def talk(session: Session, limits: tuple[int, int]) -> dict[str, Any] | None:
             title = describe.PLANNING_CHANGE.format(title=_title_of(session, p.plan))
     names = {"claude": describe.CLAUDE[0], **{r.slug: r.name for r in roles.load(session)}}
     return {"id": p.id, "state": p.status, "title": title, "words": p.words, "why": why, "now": now, "plan": p.made or "" if p.status == planning.DONE else "",
-            "steps": [{"who": names.get(s.who, s.who), "line": s.line, "full": s.full if s.full != s.line else ""} for s in steps],
+            "steps": [{"who": names.get(s.who, s.who), "line": line, "full": full if full != line else ""} for s, line, full in reading.shown(steps)],
             "buttons": planning_actions(p) if p.status in planning.OPEN else []}
 
 

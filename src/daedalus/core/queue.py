@@ -44,7 +44,7 @@ from .errors import (  # re-exported: callers import these from daedalus.core.qu
 
 STATE_ROOT = Path("~/.local/state/daedalus").expanduser()
 MAX_CONTENT_BYTES = 256 * 1024
-SCHEMA_VERSION = 22
+SCHEMA_VERSION = 23
 
 KINDS = ("create", "edit")
 STATUSES = ("pending", "applying", "applied", "rejected", "stale", "failed", "superseded")
@@ -359,6 +359,16 @@ _OBJECTION_TABLES = (
         PRIMARY KEY (planning, id)
     )""",
 )
+# v23 (commit 24a): what he pressed "Got it" on. It only says what the list leaves out: every record stays where it is.
+_CLEARED_TABLES = (
+    """CREATE TABLE cleared (
+        project TEXT NOT NULL,  -- 'shared' for a lesson or practice: every project's list has those
+        what    TEXT NOT NULL,  -- answer (a message's id) or kept (a shared note)
+        ref     TEXT NOT NULL,
+        at      TEXT NOT NULL,
+        PRIMARY KEY (project, what, ref)
+    )""",
+)
 # v19 (commit 23.0): what lint said of a plan's finished code.
 _LINT_TABLES = (
     """CREATE TABLE plan_lints (
@@ -624,6 +634,9 @@ def _ensure_schema(con: sqlite3.Connection) -> None:
                 con.execute(ddl)
         if version < 22:  # a table added, nothing rebuilt
             for ddl in _OBJECTION_TABLES:
+                con.execute(ddl)
+        if version < 23:  # a table added, nothing rebuilt
+            for ddl in _CLEARED_TABLES:
                 con.execute(ddl)
         for ddl in _INDEXES:
             con.execute(ddl)

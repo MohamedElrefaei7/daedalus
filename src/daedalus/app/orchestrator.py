@@ -82,8 +82,8 @@ SPECS = [
           ("question", "text", "basis"), question={**_STR, "description": "the question's id"},
           text={**_STR, "description": "the answer, in a few sentences"}, basis=_STR),
     _spec("escalate", "Puts one or more agents' questions to Mohamed as one item, for a choice nothing accepted settles. "
-          "Put questions that need the same answer together; his one answer goes to every agent that asked. title is what the decision will "
-          f"be called in the vault for good: what it settles, in at most {items.MAX_TITLE} characters, such as 'What stats does with an empty "
+          "Put questions that need the same answer together; his one answer goes to every agent that asked. title names the "
+          f"decision's file for good (its heading is the question itself): what it settles, in at most {items.MAX_TITLE} characters, such as 'What stats does with an empty "
           "list'. " + PLAIN_WORDS + OPTIONS_WORDS + "To add a question to an item he already has, give that item's id.",
           ("questions", "title", "headline", "why"), title=_STR, questions={"type": "array", "items": _STR, "description": "the questions' ids"},
           headline=_STR, why=_STR, options=_OPTIONS, suggested=_SUGGESTED, item={**_STR, "description": "an item he already has"}),

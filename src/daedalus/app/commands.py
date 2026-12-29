@@ -21,7 +21,7 @@ from typing import Any, Callable
 
 import yaml
 
-from daedalus.core import accept, activity, context, freenotes, items, messages, notes, planning, plans, queue, roles, worktree
+from daedalus.core import accept, activity, context, freenotes, items, messages, notes, planning, plans, queue, roles, titles, worktree
 from daedalus.core.apply import apply, diff, is_plan_proposal, pending, reject
 from daedalus.core.goals import GoalError
 from daedalus.core.ingest import ingest
@@ -37,7 +37,7 @@ from daedalus.terminal import loop as goal_loop
 from daedalus.terminal.deepseek import DeepSeekError
 from daedalus.toolset import refusal
 
-from . import describe, frontend, newagent, panels
+from . import describe, frontend, newagent, panels, reading, waiting
 from .state import App, LoopView
 
 HELP = """\
@@ -53,6 +53,8 @@ HELP = """\
 /correct <id> <text>   correct an answer given without you: it becomes a decision, and the agent is told
 /claude <id>           save an agent's question for Claude, who can suggest an answer
 /again <id> [drop]     ask the orchestrator again what it couldn't finish answering, or leave it
+/gotit <what>…         clear what was handled for you from its list (the page's Got it); the records keep it
+/titles [save]         which saved decisions would get the question you answered as their title; save does it
 /undo <id>             take back one note an agent wrote
 /checked <note>        mark a note an agent wrote or changed as checked by you
 /promote <note> [dir]  accept an inbox draft into the folder its type maps to (e.g. components/)
@@ -402,6 +404,30 @@ def checked(app: App, a: Args) -> None:
     if not 1 <= len(words) <= 2:
         raise ValueError("usage: /checked <note>")
     app.plain(f"{freenotes.check(app.session, *words)} is marked as checked by you, until an agent changes it")
+
+
+@command("/gotit")
+def gotit(app: App, a: Args) -> None:
+    """★ Mohamed's (commit 24a): "Got it" under "Handled for you"."""
+    if not a.words:
+        raise ValueError("usage: /gotit answer:<id> or kept:<a shared lesson or practice>, one or more")
+    app.plain(describe.got_it(waiting.got_it(app.session, a.words)))
+
+
+@command("/titles")
+def titles_(app: App, a: Args) -> None:
+    """★ Mohamed's (commit 24a): existing decisions get the question he answered as their title. Only shown, unless he says save."""
+    if a.rest not in ("", "save"):
+        raise ValueError("usage: /titles [save]")
+    found = titles.better(app.session)
+    for b in found:
+        app.plain(describe.retitled(b.rel_path, b.was, b.now))
+    if not found:
+        app.say(describe.TITLES_FINE)
+    elif a.rest:
+        app.say(describe.titles_saved(len(found), titles.save(app.session, found)), "green")
+    else:
+        app.say(describe.TITLES_HOW)
 
 
 @command("/takeback")
@@ -910,8 +936,8 @@ def planning_(app: App, a: Args) -> None:
     else:
         for p in planning.waiting(app.session.active):
             app.plain(f"{p.id}  {p.status}{f' ({p.paused_for})' if p.paused_for else ''}  {p.plan or 'a new plan'}: {describe.one_line(p.words, 120)}")
-            for s in planning.steps(p.id):
-                app.plain(f"    {s.who}: {s.line}")
+            for s, line, _full in reading.shown(planning.steps(p.id)):
+                app.plain(f"    {s.who}: {line}")
         if not planning.waiting(app.session.active):
             app.plain("nothing is being planned")
 

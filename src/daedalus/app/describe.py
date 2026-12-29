@@ -460,7 +460,38 @@ PLANNING_STARTED = "Claude and the orchestrator are planning it. The plan waits 
 PLANNING_STOPS = "Planning is stopping."
 PLANNING_DROPPED = "It won't be planned. Your words are kept in the records."
 CLAUDE_STARTED, CLAUDE_GOES_ON = "Started planning", "Went on where it was"
-CLAUDE_READ_ONE = "Read something more"
+READ_BEFORE_24 = "Read something more"  # ★ what a step said before commit 24a. It's only looked for, never shown.
+NOTES_ABOUT = {"decisions": "past decisions", "plans": "earlier plans", "logs": "earlier work", "goals": "goals", "components": "how it's built",
+               "concepts": "the ideas behind it", "experiments": "what was tried", "questions": "open questions", "agents": "the agents",
+               "practices": "your shared practices", "lessons": "lessons you kept", "sources": "files you uploaded", "inbox": "drafts", "": "the project"}
+
+
+def _where_code(folder: str, test: bool, n: int) -> str:
+    what = plural(n, "test file" if test else "file") if n > 1 else "a test" if test else "a file"
+    return f"{what} in the {folder.replace('_', ' ')} folder" if folder and plain_folder(folder) else f"{what} in the project's main folder" if not folder else what
+
+
+def plain_folder(name: str) -> bool:
+    from daedalus.core import plain
+
+    return plain.ok(f"the {name.replace('_', ' ')} folder", "line")
+
+
+def _notes_about(folder: str) -> str:
+    return NOTES_ABOUT.get(folder, f"{folder}" if plain_folder(folder) else "the project")
+
+
+def read_one(kind: str, folder: str, said: str, test: bool) -> str:
+    """One file Claude read. ``said``: what the file says it is, if it's plain."""
+    if kind == "note":
+        return f"Read a note about {_notes_about(folder)}" + (f": “{said}”" if said else "")
+    return f"Read a {'test' if test else 'file'}: “{said}”" if said else f"Read {_where_code(folder, test, 1)}"
+
+
+def read_many(n: int, kind: str, folder: str, test: bool) -> str:
+    if n == 1:
+        return read_one(kind, folder, "", test)
+    return f"Read {plural(n, 'note')} about {_notes_about(folder)}" if kind == "note" else f"Read {_where_code(folder, test, n)}"
 FOR_HIM = "Nothing settles that yet, so it's a choice for you"
 DOESNT_KNOW = "It didn't know, so Claude looks for itself"
 LOOKS_AGAIN = "The project changed in the meantime, so Claude looks again"
@@ -477,8 +508,19 @@ def _aloud(text: str, before: str, otherwise: str) -> str:
     return f"{before} “{text}”" if plain.ok(text, "why") else otherwise
 
 
-def claude_asked(question: str) -> str:
-    return _aloud(question, "Asked:", "Asked the orchestrator something")
+def claude_asked(question: str, choice: bool) -> str:
+    return _aloud(_plain_part(question), "Asked:", "Asked the orchestrator which way you'd want it" if choice else "Asked the orchestrator how something in the project works")
+
+
+def _plain_part(text: str) -> str:
+    """The first whole sentence of it that's plain, if all of it isn't. The panel has the rest one press away."""
+    from daedalus.core import plain
+
+    text = " ".join(text.split())
+    if plain.ok(text, "why"):
+        return text
+    parts = [p for p in re.split(r"(?<=[.!?])\s+(?=[A-Z])", text) if plain.ok(p, "why")]
+    return next((p for p in parts if p.endswith("?")), "")
 
 
 def orchestrator_answered(answer: str) -> str:
@@ -666,11 +708,15 @@ OLD_MAIN = "main's code changed"
 # Lessons and practices he kept (commit 23.0)
 KEPT_NOTE = "Every agent gets it with each call."
 TAKE_BACK, OPEN_IT = "Take it back", "Open it"
-KEPT_SKIM, KEPT_NOW = "For you to skim", "You kept this"
+KEPT_NOW = "You kept this"
+# What was done without him, or that he settled already: nothing here needs him (commit 24a). ``one`` and ``many`` are the card's title.
+HANDLED = {"small": "Handled for you", "one": "1 thing, and it needs nothing from you", "many": "{n} things, and they need nothing from you",
+           "got_it": "Got it", "got_all": "Got it, all of them"}
+NOT_HANDLED = "Got it only clears what's under “Handled for you”. This needs you, or it isn't there any more."
 
 
-def kept_heading(n: int) -> str:
-    return f"Lessons and practices you kept ({n})"
+def got_it(n: int) -> str:
+    return f"{plural(n, 'thing')} cleared. The activity history keeps {'it' if n == 1 else 'them'}."
 
 
 def taken_back(ref: str, sha: str) -> str:
@@ -1492,6 +1538,18 @@ PLAN_ENDED = "Your answer is kept as a decision, but the plan has ended, so noth
 CAP_FIRST = "After you answer, the plan still can't go on: today's cap is used up."
 ANSWER_RESUME, ANSWER_ONLY = "Answer and resume", "Only answer"
 OPEN_CAP, OPEN_OTHER = "See what the cap stopped", "Open the other question"
+
+
+TITLES_FINE = "Every decision that has your question on record is called by it already."
+TITLES_HOW = "Nothing is changed yet. /titles save writes these. No file is renamed, so every link keeps working."
+
+
+def retitled(rel: str, was: str, now: str) -> str:
+    return f"{rel}\n    was: {was}\n    now: {now}"
+
+
+def titles_saved(n: int, sha: str) -> str:
+    return f"{plural(n, 'decision')} got a clearer title, in commit {sha[:7]}"
 
 
 def saved_as(title: str) -> str:

@@ -9,7 +9,7 @@ Part of the build contract ([CLAUDE.md](../../CLAUDE.md)). A section named here 
 - `/open <note>`, `/here`, `/add <file>` (also `/upload <file>`, commit 14a);
 - `/answer <question-id> <option-number | "free text">`, `/promote <inbox-note> [folder]`;
 - `/wt new <slug>`, `/wt list`, `/wt diff <slug>`, `/wt merge <slug>`, `/wt drop <slug> [--force]`, `/code <slug> [agent]`, `/code off`;
-- `/agent new "<name>" "<what it's good at>" --owns <folders>… [--run <commands>…]` (commits 18b, 23c); `/correct <id> <answer>` (commit 19b); `/claude <item>`, `/undo <id>` (commit 19c); `/checked <note>` (commit 21); `/takeback <note>` (commit 23.0);
+- `/agent new "<name>" "<what it's good at>" --owns <folders>… [--run <commands>…]` (commits 18b, 23c); `/correct <id> <answer>` (commit 19b); `/claude <item>`, `/undo <id>` (commit 19c); `/checked <note>` (commit 21); `/takeback <note>` (commit 23.0); `/again <id> [drop]` (commit 24.0); `/gotit <what>…`, `/titles [save]` (commit 24a);
 - `/checkup`, `/setup lock|commands`, `/owns <agent> <files>…` (commit 22e);
 - `/fix <agent>` (commit 21a); `/update <plan>` (commit 22c); `/goal <note> [agent]`, `/goal resume [guidance]`, `/goal list`, `/review lessons`;
 - `/cost`, `/pending`, `/plans`, `/diff <id>`, `/approve <id> [--pick 1,2]`, `/plan <what you want to build>`, `/planning [stop | again <id> | drop <id> | chat <how many of his messages>]`, `/change <plan> <what should be different>`, `/reject <id> <reason>`, `/run <plan>`, `/runs [plan]`, `/lint [project] [--all]`, `/help`, `/quit`.
@@ -154,7 +154,7 @@ Schema errors are shown as for `read_note`. A test checks the next request's sys
 
 **`SOURCE_KEYS`** (`daedalus.core.schema`) are exactly the frontmatter `/add` writes, in this order:
 - `title`: the first markdown heading, else the filename stem;
-- `original_name`
+- `original_name`: ★ it stays findable by this name, whatever it's stored under ([vaults.md](vaults.md#search-index));
 - `original_sha256`
 - `original_bytes`
 - `converter`: `markitdown <version>`, or `copy` for `.md` and `.txt`;

@@ -1292,6 +1292,14 @@ What 23's live check found about the orchestrator's words. Each cause was looked
 - **Break records** are in `docs/breaks/` from now on. 23's was only in a temporary folder.
 - **Decisions the prompt didn't specify:** what counts as a change is a plan's status, not how many of a running plan's parts are done, or a busy plan would have every reply written twice. Words are still streamed: the state is compared before the first one shows, and what's on screen goes if the plan moves later. The records' line is written when the message is, so an old message keeps the state it was about. An objection that doesn't hold can be put right once in the same turn before it's dropped. A round is used only by an objection that holds, so a plan that's fine at first look has used none. Two points count as the same on overlapping words of the plan. The extra room that a task's own budget can't cover is still left out rather than ending the task: only the daily cap stops it. "Ask it again" waits for a running plan, as other actions that start work do.
 
+### 2026-12-29 — Commit 24a: "Got it", names and steps
+
+- **"Got it"** is on every row of what was "For you to skim", now one card called "Handled for you", with one button for all of them. It's kept in the queue (v23), and only answers given without him and what he kept can be cleared.
+- **Uploads.** `PROMPTING.md` was in the search results all along (its name is in the note's frontmatter): the orchestrator searched, got two hits, and neither said which one was his file. So the fix is that a hit says what it was uploaded as and comes first, and that the name alone opens it.
+- **Decisions are called by his question**, with his answer as the first line. In scratch2, 5 existing ones have a question on record; `/titles` shows them, and `/titles save` writes them. One already was its question, and the other 13 have none on record, so they stay.
+- **Planning steps** say what was read. ★ There was no index with a description of each file, so it's read from the top of the file itself. Steps from before this commit are worded by their folder when they're shown.
+- **Decisions the prompt didn't specify:** the two lists became one, so one button can clear all of it. What he kept in the last ten minutes is still a card of its own, with "Got it" on it, and the button for all leaves it alone. A plan's page still shows every answer it was given, without "Got it". A lesson he cleared is cleared in every project, because the shared vault is in all of them. The file of a new decision is still named from the short title. A question that comes with its background keeps it in the title up to 160 characters; past that the title is the sentence that asks. Changing existing titles waits for his word (`/titles save`), because it writes in his vault. A description of one word is only the file's name again, so then the folder is named. "Asked the orchestrator something" went the same way.
+
 ## Key decisions
 
 - ★ **A reply that was cut off isn't an answer, and more room is given only after one was** (after 23). Raising the limit for every call would make each one reserve four times as much, and stop small budgets early.
@@ -1518,7 +1526,7 @@ What he asked for, in his words or close to them. An item stays until it's in an
 The overhaul (commit 17.0; direction in CLAUDE.md, "Where Daedalus is going"), in this order:
 
 1. **23: plain words, a clear graph, and planning with Claude** is in (23.0 to 23f), and so are the two fixes its live check led to. What that check didn't record is at the end of its log entry.
-2. **24: loose ends from 23's live check** (24.0, 24a, 24b). 24.0 is in.
+2. **24: loose ends from 23's live check** (24.0, 24a, 24b). 24.0 and 24a are in.
 3. **25: a Versions page** with its own version control agent, decisions written for a director, and an overview strip. What he asked for is under "From Mohamed". Not started: he's still choosing how decisions should look.
 4. **Then the first real project**, start to finish. If it isn't all Python, running its tests and lint comes first. The checkup on that project comes before anything else.
 5. **Later:** a frontend agent, which needs JavaScript support in the sandbox and in the "done" checks.

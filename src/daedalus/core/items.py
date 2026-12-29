@@ -301,6 +301,18 @@ def what_he_asked(item: str) -> tuple[str, str]:
     return had["text"], had["said"]
 
 
+def clear(rows: Iterable[tuple[str, str, str]]) -> None:
+    """★ "Got it" (commit 24a): ``(project, what, ref)`` leaves "Handled for you" for good. Nothing else is touched: the answer, the note
+    and the feed keep their records."""
+    at = activity.now()
+    _transaction(lambda con: con.executemany("INSERT OR IGNORE INTO cleared VALUES (?, ?, ?, ?)", [(*r, at) for r in rows]))
+
+
+def cleared(project: str, what: str) -> set[str]:
+    with closing(queue.connect()) as con:
+        return {r[0] for r in con.execute("SELECT ref FROM cleared WHERE project = ? AND what = ?", (project, what))}
+
+
 def standing(project: str, kind: str, needed: bool) -> None:
     """An item for something that comes and goes (lint errors only he can fix; what the daily cap paused): one per
     project, open exactly while it's ``needed``."""

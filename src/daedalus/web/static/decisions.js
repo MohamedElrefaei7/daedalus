@@ -4,7 +4,7 @@
 import { mark } from "./ask.js";
 import { steady } from "./careful.js";
 import { arrange, el } from "./dom.js";
-import { createAnswered, createItems, createKept } from "./items.js";
+import { createAnswered, createHandled, createItems } from "./items.js";
 
 export const HOLD_MS = 1000;
 const EDGE = 12;
@@ -144,17 +144,17 @@ export function createStack({ doc, box, empty, scroller = box, mover = scroller,
   };
 }
 
-// What waits for him, whole: the cards, their contents and "Answered without you". ★ The orchestrator's window and a
+// What waits for him, whole: the cards, their contents and "Handled for you". ★ The orchestrator's window and a
 // plan's page each have one of these, fed the same list from the server, so answering on either settles both.
 export function createDecisions({ doc, box, empty, scroller, mover, act, confirm, openNote, openPlan, elsewhere = () => {} }) {
   const items = createItems(doc, act, confirm, openPlan, (id) => stack.open(id) || elsewhere(id), openNote); // elsewhere: an item this place doesn't show
   const answered = createAnswered(doc, { act, openNote });
-  const kept = createKept(doc, { act, openNote });
+  const handled = createHandled(doc, { act, openNote });
   const stack = createStack({ doc, box, empty, scroller, mover });
   return {
     set({ first = [], items: waits, without_you: without, kept: his }) {
       const settle = steady(box); // ★ a button this moves takes no press for a second
-      stack.set([...first, ...items.update(waits), ...(without ? answered.update(without) : []), ...(his ? kept.update(his) : [])]);
+      stack.set([...first, ...items.update(waits), ...(his ? handled.update(without || [], his) : [])]);
       settle();
     },
     setAnswered: (list) => answered.update(list), // on their own, outside the stack
@@ -162,7 +162,7 @@ export function createDecisions({ doc, box, empty, scroller, mover, act, confirm
     setEnabled(on) {
       items.setEnabled(on);
       answered.setEnabled(on);
-      kept.setEnabled(on);
+      handled.setEnabled(on);
     },
     wait: items.wait,
     done: items.done,

@@ -123,8 +123,10 @@ test("answered without you: the basis opens, a correction is sent, and he can ta
   const sent = [], opened = [], doc = fakeDoc();
   const answered = createAnswered(doc, { act: (n, a) => sent.push([n, a]), openNote: (r) => opened.push(r) });
   answered.setEnabled(true);
-  const [{ body: box, title, last }] = answered.update([{ id: "q", label: "Fact", question: "Which file?", answer: "src/a.py", basis: "It rests on [[x]]", ref: "alpha:x.md", corrected: "", corrected_ref: null }]);
-  assert.deepEqual([title, last, answered.update([]).length], ["Answered without you (1)", true, 0]);
+  const box = answered.body;
+  assert.equal(answered.update([{ id: "q", label: "Fact", question: "Which file?", answer: "src/a.py", basis: "It rests on [[x]]", ref: "alpha:x.md", corrected: "", corrected_ref: null }]), 1);
+  assert.equal(button(box, "Got it"), undefined, "a plan's page keeps every answer it was given");
+  assert.equal(answered.update([]), 0);
   answered.update([{ id: "q", label: "Fact", question: "Which file?", answer: "src/a.py", basis: "It rests on [[x]]", ref: "alpha:x.md", corrected: "", corrected_ref: null }]);
   button(box, "It rests on [[x]]").listeners.click({ isTrusted: true });
   const form = find(box, (e) => e.tag === "form");

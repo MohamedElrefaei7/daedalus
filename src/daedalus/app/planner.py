@@ -24,7 +24,7 @@ from daedalus.core.session import Session
 from daedalus.terminal import claude
 from daedalus.terminal.claude import ClaudeStopped
 
-from . import briefing, describe, looking
+from . import briefing, describe, looking, reading
 from .connection import Connection
 
 if TYPE_CHECKING:
@@ -62,7 +62,7 @@ class Talk:
 
     def _keep(self, kind: str, target: str, sha: str | None, reason: str) -> None:
         if sha is not None and planning.hold(self.p.id, kind, target, sha, reason, given=False):
-            self.step("claude", "read", describe.CLAUDE_READ_ONE, f"{target}: {reason}")
+            self.step("claude", "read", reading.line(self.session, kind, target), f"{target}: {reason}")
         self._light()
 
     def _light(self) -> None:
@@ -110,7 +110,7 @@ class Talk:
         with self.lock:
             if len(planning.questions(self.p.id)) >= MOST_QUESTIONS:
                 raise ValueError(f"you've asked {MOST_QUESTIONS} questions, and that's the most: make what's still open a choice in the plan")
-            self.step("claude", "asked", describe.claude_asked(text), text)
+            self.step("claude", "asked", describe.claude_asked(text, about == "choice"), text)
             with activity.action(self.session, "ask", "agent", "orchestrator", through=True) as span:
                 span.say("tool", f"✓\n{text}")  # its window has what it asked, and what came back
                 got = briefing.answer(self.app, self.session, self.p, text, about == "choice", self.stopped)
