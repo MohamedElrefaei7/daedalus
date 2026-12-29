@@ -8,7 +8,7 @@ Where each section went, in its old order:
 |---|---|---|
 | Where Daedalus is going (commit 17.0) | 2,012 | [CLAUDE.md](../../CLAUDE.md#where-daedalus-is-going-commit-170), whole |
 | ★ Naming contract | 444 | [CLAUDE.md](../../CLAUDE.md#-naming-contract), whole |
-| Repo layout | 17,127 | [layout.md](layout.md#repo-layout) |
+| Repo layout | 17,134 | [layout.md](layout.md#repo-layout) |
 | Templates are the source of truth | 421 | [vaults.md](vaults.md#templates-are-the-source-of-truth) |
 | Path policy | 6,102 | [policy.md](policy.md#path-policy) |
 | Search index | 1,196 | [vaults.md](vaults.md#search-index) |

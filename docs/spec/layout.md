@@ -13,7 +13,7 @@ daedalus/
 ├── docs/
 │   ├── spec/                 # commit 22e: this contract's detail, by topic; README.md there says where each section is
 │   └── design/
-│       └── workspace-prototype.html   # the workspace's visual reference: six and ten agents, plans and decisions (sample data)
+│       └── workspace-prototype.html   # the workspace's visual reference: six and ten agents, plans, decisions, versions (sample data)
 ├── config/
 │   └── vaults.example.toml   # shape of ~/.config/daedalus/vaults.toml
 ├── scripts/

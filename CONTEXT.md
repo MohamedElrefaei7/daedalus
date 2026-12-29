@@ -1545,6 +1545,8 @@ What he asked for, in his words or close to them. An item stays until it's in an
 3. "For you to skim" items need a "Got it" button. (24a)
 4. Everywhere: less technical detail, and issues and solutions he can see at a glance, like a director.
 
+His new prototype is in `docs/design/workspace-prototype.html` (2026-12-29): a Versions page, an overview strip and decisions in a new style. None of that is built yet. ★ He decided on Dec 29, in commit 25's spec, that finished work which passes its checks is added and he's told. Until 25 builds that, `main` still moves only on his Merge.
+
 ## Up Next
 
 The overhaul (commit 17.0; direction in CLAUDE.md, "Where Daedalus is going"), in this order:
