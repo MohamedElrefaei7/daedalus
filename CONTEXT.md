@@ -1261,6 +1261,24 @@ Mohamed started it on scratch2 and asked Claude Code to run it. Claude Code pres
 - **A drop card couldn't be answered.** The field for the branch's name shared a line with a long label, and was 30 pixels wide with no room for a letter. It has its own line now. The tests had only ever set its value, never measured it.
 - **Also seen, not changed:** a plan's tests can all pass while a stated rule fails: `.5 + 1` gives 6 in the calculator, since nothing tried a leading dot. Obsidian rewrote two approved plan notes when they were opened, and those uncommitted changes blocked a merge. After Mohamed discarded version 1 on its page, the orchestrator still told him nothing had been removed.
 
+### 2026-12-28 — Commit 23 live check: the results (Mohamed, with Claude Code reading the records)
+
+- **It works from start to finish.** Four requests in his own words became four plans in scratch2. The calculator (its third version) and "Make the decimal point fix." ran and are merged; the first version was discarded, and the second failed on the cut-off replies above. `.5 + 1` gives 1.5 now.
+- **Planning:** 1, 1, 1 and 3 rounds; 68, 105, 88 and 138 seconds; $0.007, $0.005, $0.005 and $0.021 for the orchestrator; no pauses. The fix took 3 minutes 20 seconds from the request to the merge, and about $0.03 of DeepSeek. The whole check cost about $0.14.
+- **The files Claude was given** were enough for the fix. For the first plan it had to find 8 more itself, among them the existing command it took as a pattern.
+- **Plain words:** 4 texts sent back with 5 problems, all of them the orchestrator's summaries; 1 field was made from the records. The ones in the log were only too long. None of Claude's plans were sent back for their wording.
+- **A vague request became a question.** Nothing named "the decimal point fix", so which problem he meant was put to him as a choice, with the other likely one beside it.
+- **Found, not fixed:**
+  1. The orchestrator sent back a correct summary, saying it had the bug backwards, and that cost one of three rounds. Its second objection was a real gap that no test covered.
+  2. What it says can be out of date: nothing was removed (he had just discarded it), "Nothing has been built yet" (an earlier version was finished).
+  3. An uploaded file is saved under a name made from its title, and the orchestrator couldn't find it by the name he gave, though the note keeps that as `original_name`.
+  4. Obsidian rewrites an approved plan note's frontmatter when it's opened, and the uncommitted change blocks the next merge.
+  5. A saved decision's title is the start of its technical text, cut off. The plain question he answered would be a better one.
+  6. Some planning steps say only "Read something more" or "Asked the orchestrator something".
+  7. A worktree removed between two looks at it leaves a traceback in `ui.log` (`worktree.unmerged`, from `waiting.sync`).
+- **Not seen for real yet:** more room after a cut-off reply. None has reached the limit since both fixes.
+- **Not recorded:** his Claude usage for a plan, the sentences he had to read twice, how the page looked, whether the file was dropped with the mouse, ten minutes without the terminal, and the checkup on the project he wants to use for real.
+
 ## Key decisions
 
 - ★ **A reply that was cut off isn't an answer, and more room is given only after one was** (after 23). Raising the limit for every call would make each one reserve four times as much, and stop small budgets early.
@@ -1478,8 +1496,8 @@ What he asked for, in his words or close to them. An item stays until it's in an
 
 The overhaul (commit 17.0; direction in CLAUDE.md, "Where Daedalus is going"), in this order:
 
-1. **23: plain words, a clear graph, and planning with Claude** is in (23.0 to 23f). Mohamed's own live check (Part I of its spec) comes next. It covers what 22's left unrecorded: how the page looks, the file drop and ten minutes without the terminal, and the checkup.
-2. **24:** the first real project, start to finish. If it isn't all Python, running its tests and lint comes first. What 23's live check finds comes first or with it.
+1. **23: plain words, a clear graph, and planning with Claude** is in (23.0 to 23f), and so are the two fixes its live check led to. What that check didn't record is at the end of its log entry.
+2. **24:** the first real project, start to finish. If it isn't all Python, running its tests and lint comes first. The checkup on that project comes first. Of the seven things 23's live check found and didn't fix (in the log), 2, 4 and 5 would come up in any project, so Claude Code suggests them before or with it; Mohamed hasn't decided.
 3. **Later:** a frontend agent, which needs JavaScript support in the sandbox and in the "done" checks.
 
 ### Carried over
