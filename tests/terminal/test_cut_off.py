@@ -15,7 +15,7 @@ from test_red_tasks import BOTH, FAILS, WRITES as MADE, red_plan
 
 from daedalus.app import describe, waiting
 from daedalus.core import activity, items, planruns
-from daedalus.terminal import agent as agent_mod, ledger, loop, planrun
+from daedalus.terminal import agent as agent_mod, ledger, loop, planrun, pricing
 from daedalus.terminal.agent import Agent
 from daedalus.terminal.config import Config
 
@@ -92,13 +92,17 @@ def test_more_room_stays_under_the_daily_cap(gworld, fake) -> None:
     assert a.history == []
 
 
-def test_a_tasks_own_budget_only_takes_the_extra_room_away(gworld, fake) -> None:
-    """What's left of a task's budget covers a usual reply but not a long one, at worst: it's sent with the usual limit, not refused."""
+@pytest.mark.parametrize("peak", [False, True], ids=["off-peak", "peak"])
+def test_a_tasks_own_budget_only_takes_the_extra_room_away(gworld, fake, monkeypatch, peak) -> None:
+    """What's left of a task's budget covers a usual reply but not a long one, at worst: it's sent with the usual limit, not refused.
+    ★ The price is fixed here: peak hours double it, so with the real clock this failed from 06:00 to 10:00 UTC."""
+    monkeypatch.setattr(pricing, "is_peak", lambda _: peak)
+    budget = 0.036 if peak else 0.018
     fake.responses += [cut(), reply_chunks("Short.")]
-    a = Agent(gworld.session, fake.client(), Config(), "s1", run_id="r1", run_cap=0.018)
+    a = Agent(gworld.session, fake.client(), Config(), "s1", run_id="r1", run_cap=budget)
     assert a.turn("Go.").answer == "Short."
     assert [b["max_tokens"] for b in fake.bodies()] == [8000, 8000]
-    assert ledger.spent(run_id="r1") <= 0.018
+    assert ledger.spent(run_id="r1") <= budget
 
 
 def test_a_one_off_call_gets_more_room_too(agent, fake) -> None:  # noqa: F811

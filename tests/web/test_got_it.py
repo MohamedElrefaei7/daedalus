@@ -285,3 +285,16 @@ def test_no_step_says_read_something_more(two) -> None:  # noqa: F811
     ("Does src/a.py::f() win?", False, "Asked the orchestrator how something in the project works")])
 def test_what_it_asked_is_said_as_far_as_its_plain(question, choice, line) -> None:
     assert describe.claude_asked(question, choice) == line
+
+
+# A note that isn't there (24's live check) ----------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("ref", ["alpha:plans/turned-down-v1.md", "alpha:concepts/none.md", "alpha:plans", "shared:practices/none.md"])
+def test_a_note_that_isnt_there_is_an_answer_and_no_fault(two, caplog, ref) -> None:  # noqa: F811
+    from daedalus.terminal.agent import run_tool
+
+    got = run_tool(plain(two), "read_note", f'{{"ref": "{ref}"}}')
+    ok, text = got.ok, got.text
+    assert not ok and "internal error" not in text and f"there's no note {ref}" in text, text
+    assert ("was turned down, has no note" in text) == ref.startswith("alpha:plans/")
+    assert not [r for r in caplog.records if r.levelname == "ERROR"], "it's logged as a fault"

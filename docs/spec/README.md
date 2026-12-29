@@ -15,7 +15,7 @@ Where each section went, in its old order:
 | Frontmatter schema | 2,199 | [vaults.md](vaults.md#frontmatter-schema) |
 | Rule | 79 | [CLAUDE.md](../../CLAUDE.md#rule), whole |
 | Writes: proposals, the queue, apply | 6,548 | [policy.md](policy.md#writes-proposals-the-queue-apply) |
-| daedalus-mcp | 4,501 | [mcp.md](mcp.md#daedalus-mcp) |
+| daedalus-mcp | 4,750 | [mcp.md](mcp.md#daedalus-mcp) |
 | The terminal: `daedalus` | 13,831 | [terminal.md](terminal.md#the-terminal-daedalus) |
 | One command layer (commit 14a) | 3,706 | [browser.md](browser.md#one-command-layer-commit-14a) |
 | The browser: `daedalus ui` (commit 14a) | 8,342 | [browser.md](browser.md#the-browser-daedalus-ui-commit-14a) |

@@ -158,7 +158,11 @@ def open_note(session: Session, ref: str, strict: bool = True, before: Callable[
             raise problem
         if before is not None:
             before(m)
-        return m, notes.read_note(session.vault_root(m.vault) / m.rel_path, session, strict=strict)
+        try:
+            return m, notes.read_note(session.vault_root(m.vault) / m.rel_path, session, strict=strict)
+        except (FileNotFoundError, NotADirectoryError, IsADirectoryError):  # ★ an answer, not a fault: the path was named, and nothing's there
+            plan = " A plan that still waits for approval, or was turned down, has no note." if m.rel_path.startswith("plans/") else ""
+            raise RefError(f"there's no note {m.vault}:{m.rel_path}.{plan}") from None
 
 
 @activity.recorded("backlinks", lambda s, ref: ("note", ref))

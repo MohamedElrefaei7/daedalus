@@ -1309,6 +1309,20 @@ What 23's live check found about the orchestrator's words. Each cause was looked
 - **Decisions the prompt didn't specify:** the comparison is for every note in `vault/`, not only plans. A property written twice counts as unreadable, because it says two things. A note he staged counts as changed, because git won't merge over it. A list in another order is a change; properties in another order aren't. `/wt drop` of a name nobody knows says there's no such copy, instead of an error, because it can't be told from one that's just gone.
 - **Found, not fixed:** a removal that's refused halfway can leave a folder that git no longer lists. The next try then says it's still there, and the folder has to be deleted by hand.
 
+### 2026-12-29 — Commit 24's live check
+
+Mohamed did it and called it done. What follows is what the records show, so a step that left no trace says so.
+
+- **"Got it":** one answer was cleared, Daedalus was started again 27 seconds later, and the clearing is still on record. Nothing shows whether he pressed the button for all.
+- **Discard, then ask:** he turned down the first red outline plan. No question to the orchestrator about it is on record, so this isn't confirmed.
+- **A plan while its note is open in Obsidian:** `keypad-red-outline` v1 ran and was merged (`7d8acf1`). Its note was never rewritten, and Obsidian's list of recent files doesn't have it, so this isn't confirmed either.
+- **Still missing:** his Claude usage before and after a plan, and the checkup on the real project.
+- **The plans:** two, with 1 round each; 3 objections raised, 0 dropped, all accepted by Claude. Planning took 137 and 209 seconds. DeepSeek cost $0.12 for the whole check.
+- ★ **The out-of-date guard worked for real:** the plan was merged while the orchestrator was writing, its second try was out of date too, and he got the state from the records.
+- **Found and fixed:** the orchestrator read the note of the plan he'd turned down, which never had one, and that was logged as an internal error. A note that isn't there is now said to be missing (`tools.open_note`).
+- **A test that depended on the hour, fixed:** `test_a_tasks_own_budget_only_takes_the_extra_room_away` (24.0) failed during DeepSeek's peak hours, when prices double. It fixes the price now, and runs at both.
+- **Five decisions in scratch2 got the question he answered as their title**, with his yes, as one commit there (`7906093`).
+
 ## Key decisions
 
 - ★ **A reply that was cut off isn't an answer, and more room is given only after one was** (after 23). Raising the limit for every call would make each one reserve four times as much, and stop small budgets early.
@@ -1536,7 +1550,7 @@ What he asked for, in his words or close to them. An item stays until it's in an
 The overhaul (commit 17.0; direction in CLAUDE.md, "Where Daedalus is going"), in this order:
 
 1. **23: plain words, a clear graph, and planning with Claude** is in (23.0 to 23f), and so are the two fixes its live check led to. What that check didn't record is at the end of its log entry.
-2. **24: loose ends from 23's live check** (24.0, 24a, 24b). All three are in; what's left is his live check.
+2. **24: loose ends from 23's live check** (24.0, 24a, 24b). All three are in, and he did the live check. Still missing: his Claude usage before and after a plan, and the checkup on the real project.
 3. **25: a Versions page** with its own version control agent, decisions written for a director, and an overview strip. What he asked for is under "From Mohamed". Not started: he's still choosing how decisions should look.
 4. **Then the first real project**, start to finish. If it isn't all Python, running its tests and lint comes first. The checkup on that project comes before anything else.
 5. **Later:** a frontend agent, which needs JavaScript support in the sandbox and in the "done" checks.

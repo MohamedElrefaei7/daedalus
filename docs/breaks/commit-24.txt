@@ -53,3 +53,7 @@ RED  5b a copy that vanishes between two looks is an error | tests/core/test_wor
 RED  6 a removal refused for lack of permission is reported as done | tests/core/test_worktree.py::test_a_removal_that_is_refused_is_never_reported_as_done | E           Failed: DID NOT RAISE WorktreeError
 RED  6b a copy that cannot be looked at is taken for gone | tests/core/test_worktree.py::test_a_copy_that_cant_be_looked_at_isnt_gone | E               Failed: DID NOT RAISE WorktreeError
 RED  7 his edit is put back by the merge | tests/core/test_samenote.py::test_opening_a_plan_in_obsidian_doesnt_hold_up_its_merge | E       AssertionError: his file was put back E       assert (True and '---\ntype: p...`subtract`.\n' == '---\ntype: p...`subtract`.\n'
+
+After the live check.
+
+RED  a note that isn't there is a fault again | tests/web/test_got_it.py::test_a_note_that_isnt_there_is_an_answer_and_no_fault[alpha:plans/turned-down | E       AssertionError: internal error in read_note (FileNotFoundError: [Errno 2] No such file or directory: '<temp>/test_a_note_that_isnt_there_is0/w/alpha/vault/plans/turned-down-v1.md') E       assert (not False and 'internal error' not in
