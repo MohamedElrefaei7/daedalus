@@ -88,7 +88,7 @@ def test_what_couldnt_work_is_refused_and_nothing_is_written(proj, fake, change)
     srv = make_server(proj, fake)
     with client(srv) as c, tab(c) as (ws, _):
         assert not action(ws, "agent_new", {**DOCS, "seen": [*surprises(proj)], **change})["ok"]
-    assert head(proj.alpha_repo) == before and len(list((proj.alpha / "agents").glob("*.md"))) == 3
+    assert head(proj.alpha_repo) == before and len(list((proj.alpha / "agents").glob("*.md"))) == 4
 
 
 # Only the page ------------------------------------------------------------------------------------------------------------

@@ -125,6 +125,43 @@ def answer(aid: str, status: str) -> bool:
     return _do("UPDATE version_asks SET status = ?, updated_at = ? WHERE id = ? AND status = 'open'", status, activity.now(), aid) == 1
 
 
+# The conversation on the Versions page (commit 25a) -----------------------------------------------------------------------------------------
+
+HIM, IT, ASKED_IT, ANSWERED = SPEAKERS = ("him", "it", "asked", "answered")
+NOTE = "note"  # only that he was told of something: never shown
+
+
+@dataclass(frozen=True)
+class Said:
+    id: str
+    project: str
+    who: str
+    text: str
+    action: str | None
+    ask: str | None
+    detail: dict[str, Any]
+    at: str
+
+
+def say(project: str, who: str, text: str, action: str | None = None, ask: str | None = None, **detail: Any) -> Said:
+    if who not in (*SPEAKERS, NOTE):
+        raise ValueError(f"who: one of {', '.join(SPEAKERS)}")
+    row = (queue.new_id(), project, who, text, action, ask, json.dumps(detail, sort_keys=True), activity.now())
+    _do("INSERT INTO version_says VALUES (?, ?, ?, ?, ?, ?, ?, ?)", *row)
+    return Said(*row[:6], detail, row[7])
+
+
+def said(project: str, last: int = 60) -> list[Said]:
+    """The newest ``last`` of them, oldest first."""
+    rows = _all("SELECT * FROM version_says WHERE project = ? AND who != ? ORDER BY id DESC LIMIT ?", project, NOTE, last)
+    return [Said(*r[:6], json.loads(r[6]), r[7]) for r in reversed(rows)]
+
+
+def told_about(project: str, mark: str) -> bool:
+    """Whether he's been told of exactly this already, in this window or an earlier one."""
+    return bool(_all("SELECT 1 FROM version_says WHERE project = ? AND json_extract(detail, '$.mark') = ? LIMIT 1", project, mark))
+
+
 # Set aside, his own copies, and what wasn't added by itself -----------------------------------------------------------------------------
 
 def aside(project: str) -> set[str]:

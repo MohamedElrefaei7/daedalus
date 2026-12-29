@@ -17,7 +17,7 @@ from typing import Any
 
 from daedalus.app import describe
 from daedalus.app.errors import Err
-from daedalus.core import freenotes, goals, items, planruns, roles, worktree
+from daedalus.core import freenotes, goals, planruns, roles, worktree
 from daedalus.core.goals import Goal, GoalError
 from daedalus.core.session import Session
 from daedalus.sandbox.config import load_config
@@ -150,7 +150,6 @@ def settle(session: Session, lo: goal_loop.Loop, state: dict[str, Any]) -> dict[
     if state["status"] == "paused":
         return state
     if mergeable(session, state):
-        items.add(session.active, items.MERGE, state["run_id"])
         return state
     rec = worktree.get(session.active, slug)
     if worktree.unmerged(session.active_repo, rec) == (0, 0):

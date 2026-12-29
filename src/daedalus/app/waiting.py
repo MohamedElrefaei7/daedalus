@@ -200,22 +200,6 @@ def plan_title(session: Session, run: planruns.PlanRun) -> str:
         return f"{run.slug}-v{run.version}"  # its note is gone; the run isn't
 
 
-def _fix(session: Session, state: dict[str, Any], names: dict[str, str]) -> dict[str, Any]:
-    """An agent's finished fix (commit 21a)."""
-    from daedalus.terminal import closing, fixes
-
-    clash, unknown = closing.fits_main(session, fixes.as_merge(state))
-    again = [describe.fix_conflicts(clash)] if clash else [describe.fit_unknown(unknown)] if unknown else \
-        [describe.MERGE_AGAIN] if closing.main_moved(session, fixes.as_merge(state)) else []
-    code = [g for g in state["given"] if not g["vault"]]
-    who = names.get(state["agent"], state["agent"])
-    checks = [_check(False, describe.clash_heading(f"{who}'s fix") + ": main changed in the same places") if clash else _check(False, describe.UNCHECKED_WHY) if unknown else
-              _check(not again, describe.main_checked(bool(again)))]
-    return {"label": describe.WENT_WRONG if clash or unknown else describe.READY, "heading": describe.fix_title(who, len(code), bool(clash)),
-            "why": describe.fix_why(who, bool(clash)), "checks": checks, "more": _more("records", again + fixes.facts(session, state)),
-            "buttons": [] if clash else [_button(describe.merge_button(f"{who}'s fix"), "wt_merge", slug=state["wt_slug"])]}
-
-
 found_lint: dict[str, Any] = {}  # app.errors.Sorted by project: the last look, which the workspace keeps fresh
 
 
@@ -232,39 +216,33 @@ def lint_found(session: Session, found: Any) -> None:
     items.standing(session.active, items.LINT, bool(found.mohamed))
 
 
-def _merge(session: Session, i: Item, names: dict[str, str]) -> dict[str, Any]:
-    from daedalus.terminal import fixes
+def finished_checks(session: Session, run: planruns.PlanRun | None) -> list[dict[str, Any]]:
+    """What was checked of a finished plan, and everything that isn't as it should be: shown beside it on the Versions page."""
+    from daedalus.terminal import followed
 
-    if (state := fixes.of_item(i.ref)) is not None:
-        return _fix(session, state, names)
-    run = planruns.get(i.ref)
-    written = [w.rel_path for w in freenotes.in_plan(run.id) if not w.undone_at]
-    answered = len(messages.without_mohamed(session.active, plan_run=run.id))
+    if run is None:
+        return []
+    return _merge_checks(session, run, followed.of_plan(session, run), planruns.lint_of(run.id), _may_pass(session, run))
+
+
+def finished_facts(session: Session, run: planruns.PlanRun) -> list[str]:
+    """★ The records of a finished plan whole, for its own page: what was decided and whether it was followed, what the tests and the check
+    of the code style said, how a clash was settled, and what it left."""
     from daedalus.terminal import closing, followed, uptodate
 
     clash, unknown = closing.fits_main(session, run)
-    again = [describe.conflicts_with_main(clash)] if clash else [describe.fit_unknown(unknown)] if unknown else \
+    fits = [describe.conflicts_with_main(clash)] if clash else [describe.fit_unknown(unknown)] if unknown else \
         [describe.MERGE_AGAIN] if closing.main_moved(session, run) else []
-    title, ref = plan_title(session, run), f"{run.slug}-v{run.version}"
-    can, said = uptodate.offer(session, run) if clash else (False, "")
-    again += [said] if said else []
-    again += [describe.REVISE_HINT] if clash and not can else []
+    if clash and (last := uptodate.failed(session, run)) is not None:
+        fits.append(uptodate.why_failed(last))
+    written = [w.rel_path for w in freenotes.in_plan(run.id) if not w.undone_at]
+    answered = len(messages.without_mohamed(session.active, plan_run=run.id))
     settled = [] if clash else uptodate.facts(session, run)
-    found, got, may = followed.of_plan(session, run), planruns.lint_of(run.id), _may_pass(session, run)
-    records = again + settled + describe.decision_facts(found) + describe.last_lint_facts(got) + describe.merge_facts(
-        planruns.tasks(run.id), run.stop_text, _stat(session.active_repo, run.branch, run.updated_at), list(dict.fromkeys(written)), answered, may)
-    if clash:
-        options = [_option(*describe.UPDATE_OPTION.values(), "update", {"plan": ref})] if can else []
-        return {"label": describe.WENT_WRONG, "heading": describe.clash_heading(title), "why": describe.CLASH_WHY, "field": describe.OWN_ANSWER,
-                "options": [*options, _option(*describe.HAVE_CLAUDE.values(), "change", {"plan": ref, "text": describe.CLASH_WORDS})], "own": {"do": "change", "args": {"plan": ref}},
-                "more": _more("records", records)}
-    return {"label": describe.WENT_WRONG if unknown else describe.READY, "heading": describe.finished_heading(title),
-            "why": describe.UNCHECKED_WHY if unknown else i.summary if plain.ok(i.summary, "why") and not _summary_old(session, i) else _does(session, run),
-            "checks": _merge_checks(session, run, found, got, may, bool(unknown), bool(again)), "more": _more("records", records),
-            "buttons": [_button(describe.merge_button(run.slug), "wt_merge", slug=run.wt_slug)]}
+    return fits + settled + describe.decision_facts(followed.of_plan(session, run)) + describe.last_lint_facts(planruns.lint_of(run.id)) + describe.merge_facts(
+        planruns.tasks(run.id), run.stop_text, _stat(session.active_repo, run.branch, run.updated_at), list(dict.fromkeys(written)), answered, _may_pass(session, run))
 
 
-def _merge_checks(session: Session, run: planruns.PlanRun, found: dict[str, Any], lint: Any, may: list[Any], unknown: bool, again: bool) -> list[dict[str, Any]]:
+def _merge_checks(session: Session, run: planruns.PlanRun, found: dict[str, Any], lint: Any, may: list[Any]) -> list[dict[str, Any]]:
     """★ In the open, on the card: only what was checked, and everything that isn't as it should be."""
     from . import planpage
 
@@ -277,19 +255,7 @@ def _merge_checks(session: Session, run: planruns.PlanRun, found: dict[str, Any]
         out.append(_check(*said))
     if may:
         out.append(_check(False, describe.not_failing_check(len(may))))
-    if again and not unknown:
-        out.append(_check(False, describe.main_checked(True)))
     return sorted(out, key=lambda c: c["ok"])  # what isn't as it should be comes first
-
-
-def _does(session: Session, run: planruns.PlanRun) -> str:
-    """What the plan does, in the plan's own plain sentence."""
-    from . import orchestrator, plainplan
-
-    try:
-        return plainplan.summary(orchestrator.plan_view(session, run))[0]
-    except (OSError, ValueError):
-        return describe.SUITE_OK + "."
 
 
 def _failed(session: Session, i: Item, names: dict[str, str]) -> dict[str, Any]:
@@ -419,7 +385,7 @@ def _planned(session: Session, i: Item, names: dict[str, str]) -> dict[str, Any]
             "why": describe.PLANNED_OPEN if open_ else describe.PLANNED_WHY, "open_plan": i.ref}
 
 
-VIEWS = {items.PLANNED: _planned, items.DECISION: _decision, items.PRACTICE: _practice, items.MERGE: _merge, items.LINT: _lint, items.FAILED: _failed, items.UNANSWERED: _unanswered}
+VIEWS = {items.PLANNED: _planned, items.DECISION: _decision, items.PRACTICE: _practice, items.LINT: _lint, items.FAILED: _failed, items.UNANSWERED: _unanswered}
 
 
 def _checkin(session: Session, i: Item, names: dict[str, str], prompts: dict[str, Any]) -> dict[str, Any]:
@@ -436,14 +402,6 @@ def _checkin(session: Session, i: Item, names: dict[str, str], prompts: dict[str
 def sync(session: Session) -> None:
     """★ The list follows the records, whatever any model did: a finished plan that isn't merged has its item, and an
     item whose record is settled goes."""
-    for r in planruns.runs(session.active):
-        if mergeable(r):
-            items.add(session.active, items.MERGE, r.id, r.id)
-    from daedalus.terminal import fixes
-
-    for state in fixes.all_open(session.active):
-        if fixes.mergeable(session, state):
-            items.add(session.active, items.MERGE, state["run_id"])
     items.standing(session.active, items.CAP, bool(capped(session)))
     for r in planruns.runs(session.active):
         if unfinished(session, r):
@@ -459,14 +417,8 @@ def sync(session: Session) -> None:
         if i.kind in (items.PLANNING, items.PLANNED):
             if i.ref not in (stuck if i.kind == items.PLANNING else ready):
                 items.settle(i.id)
-        elif i.kind == items.MERGE and (state := fixes.of_item(i.ref)) is not None:
-            if not fixes.mergeable(session, state):
-                items.settle(i.id)
-        elif i.kind == items.MERGE:
-            # ★ The run as it is now: another thread may have added this item since the runs above were read, and an item
-            # that was settled never comes back.
-            if not mergeable(r := planruns.get(i.ref)):
-                items.settle(i.id, "done" if r.closed else "gone")
+        elif i.kind == items.MERGE:  # ★ from before commit 25a: finished work is version control's now, and is on the Versions page
+            items.settle(i.id, "gone")
         elif i.kind == items.FAILED:
             if not unfinished(session, planruns.get(i.ref)):
                 items.settle(i.id)
@@ -493,12 +445,7 @@ def unfinished(session: Session, run: planruns.PlanRun) -> bool:
 
 def sent_back(session: Session, i: Item) -> bool:
     """★ He asked Claude to change this item's plan. It isn't his turn until there's a new version, or the request is dropped."""
-    return i.kind in (items.MERGE, items.FAILED) and bool(i.plan_run) and bool(planning.waiting(session.active, _plan_ref(i.plan_run)))
-
-
-def mergeable(run: planruns.PlanRun) -> bool:
-    """★ Done, and never before."""
-    return run.status == "done" and not run.closed and Path(run.worktree_path).is_dir()
+    return i.kind == items.FAILED and bool(i.plan_run) and bool(planning.waiting(session.active, _plan_ref(i.plan_run)))
 
 
 def _plan_ref(plan_run: str | None) -> str:
@@ -517,15 +464,6 @@ def view(session: Session, i: Item, names: dict[str, str], prompts: dict[str, An
     v = {**EMPTY, **(_checkin(session, i, names, prompts) if i.kind == items.CHECKIN else _cap(session, cfg) if i.kind == items.CAP else _planning(session, i, cfg) if i.kind == items.PLANNING else VIEWS[i.kind](session, i, names))}
     return {**v, "id": i.id, "kind": i.kind, "plan": v.pop("open_plan", "") or _plan_ref(i.plan_run), "plan_text": describe.OPEN_PLAN, "words": describe.ITEM_WORDS,
             "made": describe.FROM_RECORDS if v["made"] else "", "worded": bool(i.headline), "facts": [ln for m in v["more"] for ln in m["lines"]]}
-
-
-def _summary_old(session: Session, i: Item) -> str:
-    """★ A merge item's summary from before main, or the plan's branch, changed isn't shown: the facts are (commit 23.0)."""
-    from . import planpage
-
-    if i.kind != items.MERGE or not i.summary:
-        return ""
-    return planpage.outdated(session, planruns.get(i.plan_run) if i.plan_run else None, i.updated_at)
 
 
 def _names(session: Session) -> dict[str, str]:
@@ -559,14 +497,26 @@ def kept(session: Session) -> dict[str, Any]:
     return {"rows": rows, "fresh": describe.KEPT_NOW, **describe.HANDLED}
 
 
+def added(session: Session) -> dict[str, Any]:
+    """What went into the project on his standing instruction (commit 25a), each with Take it out, until he has seen it."""
+    from daedalus.core import versions
+
+    seen = items.cleared(session.active, "added")
+    rows = [{"id": a.id, "title": describe.added_row(a.titles), "note": describe.version_done(a), "button": describe.VC_BUTTONS["out"]}
+            for a in reversed(versions.actions(session.active)) if a.kind == versions.ADD and a.who == versions.STANDING and a.status == "done" and a.id not in seen]
+    return {"rows": rows, **describe.HANDLED}
+
+
 def got_it(session: Session, what: list[str]) -> int:
     """★ His "Got it" (commit 24a), on one row of "Handled for you" or on every one he was shown. Only what's there can be cleared, so a
     question, a failure or a merge never is, whatever the page sends. All of them, or none."""
-    rows, there = [], {k.ref for k in accept.kept(session)}
+    rows, there, went_in = [], {k.ref for k in accept.kept(session)}, {r["id"] for r in added(session)["rows"]}
     for w in dict.fromkeys(what):
         kind, _, ref = w.partition(":")
         if kind == "answer" and messages.exists(ref) and (m := messages.get(ref)).project == session.active and m.status == messages.ANSWERED \
                 and m.answered_by != messages.MOHAMED:
+            rows.append((session.active, kind, ref))
+        elif kind == "added" and ref in went_in:
             rows.append((session.active, kind, ref))
         elif kind == "kept" and ref in there:
             rows.append((SHARED_NAME, kind, ref))
@@ -604,4 +554,4 @@ def brief(session: Session) -> str:
 
 def everything(session: Session, prompts: dict[str, Any] | None = None, cfg: Any = None) -> dict[str, Any]:
     return {"items": listed(session, prompts, cfg), "without_you": without_you(session), "brief": brief(session),
-            "kept": kept(session)}
+            "kept": kept(session), "added": added(session)}

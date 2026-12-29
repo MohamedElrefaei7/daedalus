@@ -12,7 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 from core_conftest import git
-from plain_page import item_text, plan_text
+from plain_page import item_text, need_text, plan_text
 from test_loop import plain, proj  # noqa: F401  (a fixture)
 from test_orchestrator import open_question, tool
 from test_parallel import two  # noqa: F401  (a fixture)
@@ -20,7 +20,7 @@ from test_planrun import task
 from test_several import several
 from test_waiting_list import LESSON_NOTE
 
-from daedalus.app import planpage, waiting
+from daedalus.app import planpage, versioncontrol, waiting
 from daedalus.core import items, messages, planning, planruns, plans, queue, tools
 
 TRIPS = {
@@ -443,34 +443,28 @@ Backend tried twice. The first screen reads the list before the new trip is stor
 """)
 
 
-def test_ready_to_merge(two) -> None:
+def test_ready_to_add(two) -> None:
     a_run(two, trips(two), "done", *DONE, text=SUITE)
-    same(item(two), """
-READY TO MERGE
-Saved trips is finished
-Riders save a trip once and see it every time they open the app.
+    (n,) = versioncontrol.needs(plain(two))
+    same(need_text(n), """
+Saved trips
+Saved trips is finished and ready to add. Shall I add it?
   ✓ All 214 tests pass, with everything the plan added
   ✓ Every test that passed before still passes
-[Merge saved-trips]
-▸ More detail: From the records
+[Add it] [Let me try it first] [Set it aside]
 """)
 
 
-def test_finished_but_it_cant_be_merged_yet(two) -> None:
+def test_finished_but_it_cant_be_added_yet(two) -> None:
     a_run(two, trips(two), "done", *DONE, text=SUITE)
     main_moved(two)
-    same(item(two), """
-SOMETHING WENT WRONG
-Saved trips can't be merged yet
-Since it was built, main changed in the same places. Somebody has to settle which of the two counts, and test it again.
-○ Bring it up to date
-    An agent settles it, and all the tests run again.
-    But: It takes another try, and costs a little.
-○ Have Claude change the plan
-    You'll see the new version before anything runs.
-    But: Nothing more is built until then.
-▭ Or tell it what you want instead
-▸ More detail: From the records
+    (n,) = versioncontrol.needs(plain(two))
+    same(need_text(n), """
+Saved trips
+Saved trips is finished, but I didn't add it: it changes the same places as something else.
+  ✓ All 214 tests pass, with everything the plan added
+  ✓ Every test that passed before still passes
+[Let me try it first] [Have them settle it] [Have it changed] [Set it aside]
 """)
 
 

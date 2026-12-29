@@ -8,11 +8,14 @@ place, ``_land``: forward only, to a commit that was put together beside the pro
 
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import hashlib
 import json
 import logging
 import re
 import subprocess
+import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
 from datetime import datetime
@@ -26,6 +29,7 @@ from daedalus.core.session import Session
 from daedalus.core.vaultio import write_lock
 from daedalus.core.versions import ADD, ASIDE, ASKED, BACK, COPY, KEEP, OUT, PICKUP, STANDING, TIDY, Action
 from daedalus.core.worktree import WorktreeError
+from daedalus.sandbox.exec import stop_asked
 from daedalus.sandbox.runner import run as sandbox_run
 
 from . import closing, fixes, followed, suite, uptodate
@@ -33,6 +37,8 @@ from .planrun import FINAL_OUTPUT_CHARS
 
 log = logging.getLogger("daedalus.versions")
 COPY_PREFIX = "copy-"
+PATIENCE_S = 900.0
+patient: contextvars.ContextVar[bool] = contextvars.ContextVar("patient", default=False)
 TOGETHER = 3  # how often taking something out is tried again with what needs it
 _FAILED = re.compile(r"^(?:FAILED|ERROR) ([^\s:]+)", re.M)
 NO_TESTS = 5  # pytest's exit code when it found none
@@ -191,6 +197,84 @@ def _step_work(session: Session, key: str) -> Work | None:
     return Work(key, describe.own_changes(mine[0].at), "", "", newest, IN, tuple(s.sha for s in reversed(mine) if s.code))
 
 
+# main, point by point -------------------------------------------------------------------------------------------------------------------
+
+OWN, NOTES, WORK, WENT_OUT, WENT_BACK, START = "own", "notes", "work", "out", "back", "start"
+
+
+@dataclass(frozen=True)
+class Point:
+    """One thing that happened to the project. ★ Together they cover every step of main, whoever made it."""
+
+    key: str
+    what: str
+    title: str
+    at: int  # seconds, of its newest step
+    steps: tuple[str, ...]  # the newest first
+    works: tuple[str, ...] = ()  # what it was about
+
+
+def points(session: Session, p: _Project | None = None) -> list[Point]:
+    """Oldest first. What a record of ours is about is one point; the rest is one point per day in a row, his own changes or only notes."""
+    p = p or _Project.read(session)
+    made: dict[str, Point] = {}
+    for w in works(session, p):
+        if w.steps:
+            made.update(dict.fromkeys(w.steps, Point(w.key, WORK, w.title, 0, (), (w.key,))))
+    for a in p.done:
+        if a.kind not in versions.MOVES_MAIN or not a.detail.get("steps"):
+            continue
+        said = {ADD: (WORK, describe.names(a.titles)), OUT: (WENT_OUT, describe.took_out(a.titles)), BACK: (WENT_BACK, describe.point_back(a.detail.get("to_title", "")))}[a.kind]
+        if a.kind == ADD and (a.detail.get("undoes") or a.detail.get("together")):
+            said = (WORK, describe.put_back(a.titles) if a.titles else describe.WENT_BACK_UNDONE)
+        made.update(dict.fromkeys(a.detail["steps"], Point(f"did:{a.id}", *said, 0, (), a.keys)))
+    out: list[list[Any]] = []  # [the point, its steps], oldest first
+    for s in reversed(p.steps):
+        mine = made.get(s.sha)
+        if mine is None and not s.parents:
+            mine = Point("start", START, describe.PROJECT_STARTED, 0, ())
+        if mine is None:
+            what = OWN if s.code else NOTES
+            mine = Point(f"{what}:{describe.day(s.at)}", what, "", 0, ())
+        if out and out[-1][0].key == mine.key:
+            out[-1][1].append(s)
+        else:
+            out.append([mine, [s]])
+    done, used = [], set()
+    for point, steps in out:
+        shas, at = tuple(s.sha for s in reversed(steps)), steps[-1].at
+        key, title = point.key, point.title
+        if point.what in (OWN, NOTES):
+            key = f"step:{shas[0]}" + (f"..{shas[-1]}" if len(shas) > 1 else "")
+            title = describe.own_changes(at) if point.what == OWN else describe.notes_saved(at)
+        elif key in used:  # its steps aren't next to each other: each part is a point of its own
+            key = f"{key}@{shas[0][:12]}"
+        used.add(key)
+        done.append(replace(point, key=key, title=title, at=at, steps=shas))
+    return done
+
+
+def changed_files(session: Session, w: Work) -> set[str]:
+    """What a finished thing would change in the project, notes left out."""
+    repo = session.active_repo
+    return {f for f in history.files_between(repo, worktree.merge_base(repo, worktree.checkout_head(repo), w.tip), w.tip) if not worktree._under_vault(f)}
+
+
+def last_changed(session: Session, files: Iterable[str]) -> list[str]:
+    """What it was that changed these files last, by the names he knows, newest first."""
+    left, out = set(files), []
+    for p in reversed(points(session)):
+        if not left:
+            break
+        if p.what == NOTES:
+            continue
+        for sha in p.steps:
+            if mine := left & set(history.files_between(session.active_repo, f"{sha}~1", sha) if p.what != START else left):
+                left -= mine
+                out.append(p.title)
+    return list(dict.fromkeys(out))
+
+
 def seen(session: Session, *keys: str, exact: bool = False) -> str:
     """★ The state he's shown something in. A press or a yes carries it, and is carried out only while it's still the same: the code on
     main (``exact``: every commit, notes too), what each thing's newest commit is, and where each one stands."""
@@ -308,10 +392,15 @@ def _plain(e: WorktreeError) -> VersionError:
 
 
 def _one(fn: Callable[[], Any]) -> Any:
-    """One change to the project at a time, on this whole machine."""
-    with closing._one_merge() as only:
-        if not only:
-            raise VersionError(describe.VERSION_ONE_AT_A_TIME)
+    """One change to the project at a time, on this whole machine. What he asked for waits its turn (``patient``)."""
+    with contextlib.ExitStack() as held:
+        until = time.monotonic() + (PATIENCE_S if patient.get() else 0)
+        while not (lock := closing._one_merge()).__enter__():
+            lock.__exit__(None, None, None)
+            if time.monotonic() > until or (stop_asked() if patient.get() else False):
+                raise VersionError(describe.VERSION_ONE_AT_A_TIME)
+            time.sleep(0.2)
+        held.push(lock)
         try:
             return fn()
         except VersionError:
@@ -749,13 +838,14 @@ def judged(session: Session, w: Work) -> tuple[list[dict[str, Any]], list[str]]:
     return why, unsure
 
 
-def add_finished(session: Session, runner: Any = None) -> list[Action | Refused]:
+def add_finished(session: Session, runner: Any = None, order: Iterable[str] = ()) -> list[Action | Refused]:
     """★ Finished work goes in without a click only when all of it holds, one thing at a time, each tested on what the one before left.
     ``versions.setting`` is his switch. What was finished before this was here, or was set aside or taken out, waits for his word."""
     if versions.setting(session.active, "finished") != "add":
         return []
     out: list[Action | Refused] = []
-    for key in [w.key for w in works(session) if w.state == READY and not w.held]:
+    ready, first = [w.key for w in works(session) if w.state == READY and not w.held], list(order)
+    for key in sorted(ready, key=lambda k: first.index(k) if k in first else len(first)):
         w = find(session, key)
         if w.state != READY:
             continue

@@ -89,6 +89,7 @@ class App:
         # The orchestrator between his messages (commit 19b): its event turns, and one line about each for the chat.
         self.said: deque[tuple[str, bool]] = deque(maxlen=5)  # his latest messages, and whether every word is his typing (commit 23f)
         self.planner: Any = None  # app.planner.Planner, where the front end can start Claude and show it (commit 23e)
+        self.version_control: Any = None  # app.versioncontrol.VersionControl, where the front end has the Versions page (commit 25a)
         self.orchestrator: Any = None  # app.orchestrator.Orchestrator, where the front end shows several agents
         self.event_notes: list[str] = []
         self.running_changed: Callable[[], None] = lambda: None  # a plan started or ended running here
@@ -545,6 +546,8 @@ class App:
             self.say(f"  /version yes {got.asked.id}, or /version no {got.asked.id}", "dim")
         if got.undo is not None:
             self.say(f"  /version undo {got.undo} takes that back.", "dim")
+        if self.version_control is not None:  # done elsewhere: the conversation on the Versions page knows of it too
+            self.version_control.note(got)
         if got.action is not None:
             self.version_landed([got.action])
         return got
@@ -559,10 +562,13 @@ class App:
 
     def add_finished(self) -> list[Any]:
         """★ His standing setting (commit 25.0): finished work that passed everything goes in, and he's told. Called when a plan or fix ends."""
-        done = versioning.finish(self.session, self.runner)
+        vc = self.version_control
+        done = versioning.finish(self.session, self.runner, vc.order() if vc is not None else ())
         for r in done:
             self.plain(describe.version_done(r) if hasattr(r, "kind") else describe.version_waits(r.work.title, r.why))
         self.version_landed([r for r in done if hasattr(r, "kind")])
+        if vc is not None:
+            vc.finished(done)
         return done
 
     def stop_plan(self, run: str) -> None:

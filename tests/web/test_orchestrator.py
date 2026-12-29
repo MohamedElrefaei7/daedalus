@@ -112,15 +112,15 @@ def test_every_answer_given_without_him_is_listed(two) -> None:  # noqa: F811
         run_it(ws)
         seen: list[dict] = []
         finish(ws, seen)
-        if not any(m["type"] == "agents" and "merge" in [i["kind"] for i in m["items"]] for m in seen):
-            agents_when(ws, lambda m: "merge" in [i["kind"] for i in m["items"]], timeout=10)
+        if not any(m["type"] == "agents" and m["versions"] for m in seen):
+            agents_when(ws, lambda m: m["versions"] == 1, timeout=10)
     listed = waiting.without_you(srv.app.session)
     assert [r["question"] for r in listed] == ["Backend (t1) asks: Which database?"], "the answer isn't listed"
     assert any(m["type"] == "agents" and m["without_you"] == listed for m in seen), "and the page is told"
     (row,) = listed
     assert row["answer"] == "Orchestrator: SQLite" and row["ref"] == "alpha:decisions/storage-engine.md"
     assert row["label"] == "From a decision" and "SQLite" in fake.said_to("t1")
-    assert planruns.latest("alpha").status == "done" and [i.kind for i in items.waiting("alpha")] == ["merge"]
+    assert planruns.latest("alpha").status == "done" and items.waiting("alpha") == []
 
 
 # What it can't do ----------------------------------------------------------------------------------------------

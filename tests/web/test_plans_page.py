@@ -72,25 +72,22 @@ def test_a_brief_from_before_the_latest_try_says_so(two, one_failed) -> None:  #
 
 
 def test_a_summary_from_before_main_moved_is_old_everywhere(two) -> None:  # noqa: F811
-    """Break 23.0/5 target: the plan's page and card, the window's summary and the merge item's own."""
+    """Break 23.0/5 target: the plan's page and card, and the window's summary."""
     plan(two)
     srv, _fake = several(two, {"t1": turn(*writes(a="A = 2")), "t2": turn(*writes(b="B = 0"))})
     srv.app.run_plan("mathx")
     run = planruns.latest("alpha")
-    (item,) = [i for i in waiting.listed(srv.app.session) if i["kind"] == "merge"]
     items.set_brief(run.id, "Ready for you.")
-    items.summarize("alpha", item["id"], items.worded("It's finished", "Merge it."))
 
-    def shown() -> tuple[str, str, str]:
-        (i,) = [i for i in waiting.listed(srv.app.session) if i["kind"] == "merge"]
-        return planpage.detail(srv.app.session, "mathx-v1")["stands"]["text"], waiting.brief(srv.app.session).partition("\n")[0], i["why"]
+    def shown() -> tuple[str, str]:
+        return planpage.detail(srv.app.session, "mathx-v1")["stands"]["text"], waiting.brief(srv.app.session).partition("\n")[0]
 
-    assert shown() == ("Ready for you.", "Ready for you.", "Merge it.")
+    assert shown() == ("Ready for you.", "Ready for you.")
     commit_later(two, "vault/logs/x.md", "a note\n")
-    assert shown() == ("Ready for you.", "Ready for you.", "Merge it."), "a note isn't code"
+    assert shown() == ("Ready for you.", "Ready for you."), "a note isn't code"
     commit_later(two, "src/other.py", "X = 1\n")
-    said, window, mine = shown()
-    assert said.startswith("2 of 2 tasks done") and window == "" and mine == "A tiny CLI you can run.", "a summary from before main moved is shown as if it held"
+    said, window = shown()
+    assert said.startswith("2 of 2 tasks done") and window == "", "a summary from before main moved is shown as if it held"
 
 
 def commit_later(w, rel: str, text: str) -> None:

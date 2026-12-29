@@ -15,9 +15,9 @@ from test_parallel import CONF, plan, two  # noqa: F401  (two is a fixture)
 from test_planrun import RED, UI, Runner, make_plan, pytest_out, runner_for, task
 from test_several import BEARER, finish, run_it, several, waiting_items
 from fakes import FakeDeepSeek, reply_chunks
-from web_helpers import agents_when, action, client, make_server, spy_registry, tab, until
+from web_helpers import action, add_it, agents_when, client, make_server, on_versions, spy_registry, tab
 
-from daedalus.app import describe, waiting, workspace
+from daedalus.app import describe, versioncontrol, waiting, workspace
 from daedalus.core import activity, freenotes, items, messages, planruns, queue, tools
 from daedalus.mcp_server import build_server
 
@@ -67,14 +67,14 @@ def test_an_item_is_there_before_its_summary(two) -> None:  # noqa: F811
     try:
         with client(srv) as c, tab(c) as (ws, _):
             c.get("/api/graph", headers=BEARER)
-            assert {"decision", "practice", "merge"} <= {i["kind"] for i in waiting.listed(plain(two))}, "an item waits for its summary"
+            assert {"decision", "practice"} <= {i["kind"] for i in waiting.listed(plain(two))}, "an item waits for its summary"
             run_it(ws)
-            got = {i["kind"]: i for i in waiting_items(ws, 4)}
-            assert set(got) == {"decision", "practice", "merge", "checkin"}, "an item waits for its summary"
+            got = {i["kind"]: i for i in waiting_items(ws, 3)}
+            assert set(got) == {"decision", "practice", "checkin"}, "an item waits for its summary"
             assert all(i["heading"] and i["why"] and i["facts"] and not i["worded"] for i in got.values())
             assert "tests/conftest.py" in str(got["checkin"]["facts"]) and q.text in got["decision"]["facts"][0]
             assert "Write the test first." in got["practice"]["facts"][-1]
-            assert got["merge"]["buttons"][0]["args"] == {"slug": done.wt_slug}
+            assert [n["key"] for n in versioncontrol.needs(plain(two))] == [f"plan:{done.id}"], "the finished one is on Versions at once"
             assert got["checkin"]["confirm"]["choices"] == ["c", "r", "s"]
             ws.send_json({"v": 1, "type": "confirm_response", "id": got["checkin"]["confirm"]["id"], "answer": "s"})
             agents_when(ws, lambda m: "checkin" not in {i["kind"] for i in m["items"]}, timeout=30, seen=(seen := []))
@@ -105,13 +105,12 @@ def test_the_list_keeps_every_item_and_every_question(two) -> None:  # noqa: F81
 def test_the_facts_are_the_records_whatever_the_summary_says(two) -> None:  # noqa: F811
     """Break 8 target."""
     srv, _ = several(two, {})
-    a_run(two, "done", "2 failed, 3 passed")
+    q = items.hand_over(open_question(two))
     (item,) = waiting.listed(plain(two))
-    assert tool(srv, "summarize", item=item["id"], headline="It's finished", why="All tests pass.").ok
+    assert tool(srv, "summarize", item=item["id"], headline="What should it print?", why="Nobody asked anything.").ok
     (after,) = waiting.listed(plain(two))
-    assert after["why"] == "All tests pass."
-    assert after["checks"][0] == {"ok": False, "text": "The last run of all the tests says: 2 failed, 3 passed"}, "the page says they pass"
-    assert "Tests: 2 failed, 3 passed" in after["facts"], "the summary took the place of the facts"
+    assert after["why"] == "Nobody asked anything."
+    assert q.text in "\n".join(after["facts"]), "the summary took the place of the facts"
     assert after["facts"] == item["facts"], "the summary changed the facts"
     assert not tool(srv, "summarize", item=item["id"], headline="It's finished", why="x" * 261).ok
 
@@ -157,30 +156,18 @@ def test_claude_suggests_and_mohamed_decides(two) -> None:  # noqa: F811
     assert messages.get(m.id).answer == "Exit 1,\nand say why." and len(decided()) == len(before) + 1
 
 
-# Merges ----------------------------------------------------------------------------------------------------------------
+# Finished work (commit 25a): never in this list ---------------------------------------------------------------------------------
 
-@pytest.mark.parametrize("status", ["pending", "running", "stopped", "failed"])
-def test_a_merge_waits_for_him_only_when_its_plan_is_done(two, status) -> None:  # noqa: F811
-    """Break 11 target."""
+@pytest.mark.parametrize("status", ["pending", "running", "stopped", "failed", "done"])
+def test_finished_work_is_on_versions_and_never_a_decision(two, status) -> None:  # noqa: F811
+    """Break 25a/5 target, both halves: one that waited in this list from before moves there, and is nowhere twice."""
     run = a_run(two, status)
-    items.add("alpha", items.MERGE, run.id, run.id)  # even one that was added too early
-    assert not [i for i in waiting.listed(plain(two)) if i["kind"] == "merge"], f"a plan that's {status} asks to be merged"
-
-
-def test_a_merge_item_added_while_the_list_is_read_stays(two, monkeypatch) -> None:  # noqa: F811
-    """The plan ends, and another thread adds its item, after this one read the runs. An item that's settled never comes
-    back, so it judges by the run as it is now (found while building commit 22.0)."""
-    run, real = a_run(two, "running"), items.standing
-
-    def meanwhile(*a):
-        planruns.set_run(run.id, "done")
-        items.add("alpha", items.MERGE, run.id, run.id)
-        return real(*a)
-
-    with monkeypatch.context() as m:
-        m.setattr(items, "standing", meanwhile)
-        waiting.sync(plain(two))
-    assert [i["kind"] for i in waiting.listed(plain(two))] == ["merge"], "the plan's merge item is gone for good"
+    items.add("alpha", items.MERGE, run.id, run.id)  # from before commit 25a
+    waiting.sync(plain(two))
+    assert not [i for i in items.waiting("alpha") if i.kind == items.MERGE], "a merge item is in Decisions"
+    assert not [i for i in waiting.listed(plain(two)) if i["kind"] == "merge"]
+    waits = [n["key"] for n in versioncontrol.needs(plain(two))]
+    assert waits == ([f"plan:{run.id}"] if status == "done" else []), "a finished plan is nowhere"
 
 
 # The daily cap (commit 22.0) ---------------------------------------------------------------------------------------------
@@ -207,12 +194,12 @@ def test_the_cap_that_stops_a_run_is_one_item_and_only_he_raises_it(proj, fake) 
     assert [(b["name"], b["args"]) for b in item["buttons"]] == [("resume", {"plan": "mathx-v1"})]
     fake.responses += [*turn(("write_code", {"rel_path": "tests/test_x.py", "content": "def test_x():\n    pass\n"}))]
     runner_for(proj, fake, UI(), Runner(RED, RED, pytest_out(passed=2), pytest_out(passed=2)), cfg=cfg).run("mathx")
-    assert [i["kind"] for i in waiting.listed(plain(proj), cfg=cfg)] == ["merge"], "it went on, so the cap's item is gone"
+    assert waiting.listed(plain(proj), cfg=cfg) == [], "it went on, so the cap's item is gone"
     assert not [a for a in acts.ACTS if "cap" in a.split("_")], "DeepSeek can't raise it"
     assert ledger.CapExceeded("daily", 1.0, 1.0, 0.01).cap == "daily"
 
 
-def test_a_finished_plan_is_merged_from_the_list(two) -> None:  # noqa: F811
+def test_a_finished_plan_is_added_from_versions(two) -> None:  # noqa: F811
     plan(two)
     note = ("write_note", {"rel_path": "concepts/rows.md", "content": NOTE, "summary": "what a row is"})
     srv, _ = several(two, {"t1": turn(note, *writes(a="A = 0")), "t2": turn(*writes(b="B = 0"))})
@@ -220,19 +207,16 @@ def test_a_finished_plan_is_merged_from_the_list(two) -> None:  # noqa: F811
         c.get("/api/graph", headers=BEARER)
         run_it(ws)
         finish(ws)
-        (item,) = waiting_items(ws)
+        item = on_versions(plain(two))
         facts = "\n".join(item["facts"])
-        assert item["kind"] == "merge" and "2 of 2 tasks done" in facts and "src/a.py" in facts
+        assert "2 of 2 tasks done" in facts and "src/a.py" in facts
         assert "concepts/rows.md" in facts and "Answered without you: nothing" in facts
         assert "Tests: the full suite passed" in facts
-        (merge,) = item["buttons"]
-        seen: list[dict] = []  # the list can empty before the action is said to be done
-        assert action(ws, merge["name"], merge["args"], aid="m1", seen=seen)["ok"]
-        if not any(m["type"] == "agents" and not m["items"] for m in seen):
-            agents_when(ws, lambda m: not m["items"], timeout=30)
+        assert "is in the project" in add_it(srv, ws, item)
+        agents_when(ws, lambda m: not m["versions"], timeout=30)
     run = planruns.latest("alpha")
     assert run.merged_sha and git(two.alpha_repo, "show", "HEAD:src/a.py").strip() == "A = 0"
-    assert [i.status for i in items.of_plan(run.id, items.MERGE)] == ["done"]
+    assert not waiting.listed(plain(two))
 
 
 # Shared practices ----------------------------------------------------------------------------------------------------------
@@ -254,7 +238,7 @@ def test_a_lesson_is_kept_or_not_from_the_list(two, keep) -> None:  # noqa: F811
 
 
 def test_a_plan_brings_him_three_lessons_at_most(proj, fake) -> None:  # noqa: F811
-    from test_loop import UI, Runner, lessons_reply, make_loop, pytest_out
+    from test_loop import UI, Runner, lessons_reply, make_loop
 
     loop = make_loop(proj, fake, UI(), Runner())
     state = {"project": "alpha", "goal_slug": "x", "run_id": "r", "plan_run": "run1", "task_id": "t1", "limit_budget": 1.0}

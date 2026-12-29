@@ -60,11 +60,12 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Resp
 from python_multipart.multipart import MultipartParser, parse_options_header
 
 from daedalus import secrets
-from daedalus.app import acts, commands, describe, errors, frontend, newagent, panels, planpage, refs, startup, waiting, workspace
+from daedalus.app import acts, commands, describe, errors, frontend, newagent, panels, planpage, refs, startup, versioncontrol, versioning, waiting, workspace
 from daedalus.app.orchestrator import Orchestrator
 from daedalus.app.planner import Planner
 from daedalus.app.state import App
-from daedalus.core import activity, items, messages, planning, planruns, playbook, plans, queue, roles, worktree
+from daedalus.app.versioncontrol import VersionControl
+from daedalus.core import activity, items, messages, planning, planruns, playbook, plans, queue, roles, versions, worktree
 from daedalus.core.ingest import MAX_INPUT_BYTES
 from daedalus.core.registry import SHARED_NAME, RegistryError, load_registry
 from daedalus.core.state import StateError, load_session, set_active
@@ -431,6 +432,8 @@ class Server:
         items.drop_checkins()  # nobody is asking them any more; a resume asks again
         self.orchestrator = self.app.orchestrator = Orchestrator(self.app, self.ui.stopping)  # commit 19b
         self.planner = self.app.planner = Planner(self.app, self.planning_changed)  # commit 23e
+        self.version_control = self.app.version_control = VersionControl(self.app, changed=self.versions_changed, hand_over=lambda text: self.say(text, typed=text),
+                                                                         job=self.run_job)  # commit 25a
         self.app.running_changed = self.post_status
         self.chatting = False  # a chat turn beside a running plan
         self.beside: set[threading.Thread] = set()
@@ -580,6 +583,7 @@ class Server:
                     self.post_status()
             if after is not None:
                 after(result)
+            self.version_control.settle_waiting()  # a clash the agents settle is a piece of work like this one
 
         self.worker = threading.Thread(target=work, name="daedalus-ui-job", daemon=True)
         self.worker.start()
@@ -649,6 +653,8 @@ class Server:
                         self.post_status()
             if after is not None:
                 after(result)
+            if not chat:
+                self.version_control.look()  # his answer may be what finished work was waiting for
 
         thread = threading.Thread(target=work, name="daedalus-ui-beside", daemon=True)
         self.beside.add(thread)
@@ -772,7 +778,14 @@ class Server:
         if moved or old["runs"] != fp["runs"] or old["main"] != fp["main"]:  # ★ plan_runs and plan_tasks: a REPL's run shows its progress here
             self.ui.send(p.RunsChanged(fp["project"]))
             sent.append("runs_changed")
+        if sent:
+            self.versions_changed()
         return sent
+
+    def versions_changed(self) -> None:
+        """From any thread: the Versions page has something new, and so may the number beside its name."""
+        self.ui.send(p.VersionsChanged(self.app.session.active))
+        self.wake_feed()
 
     def planning_changed(self) -> None:
         """From the planner's threads: a step, a pause, or a plan."""
@@ -849,7 +862,7 @@ class Server:
                         describe.BEHIND if activity.behind() is not None else "", shown["items"], shown["without_you"],
                         shown["brief"], sum(p.status == "pending" and plans._parse_rel(p.rel_path) is not None
                                             for p in queue.select(vault=self.app.session.active)),
-                        found["count_said"], self.setup_badge(), shown["kept"],
+                        found["count_said"], self.setup_badge(), shown["kept"], versioncontrol.count(self.app.session, self.version_control.settling), shown["added"],
                         describe.PLANNING_BADGE if planning.current(self.app.session.active) else "").to_json()
 
     def setup_badge(self) -> str:
@@ -893,7 +906,7 @@ class Server:
     # Idle and exit
     def idle_due(self) -> bool:
         # a run waiting on a prompt nobody can see is idle
-        working = (self.busy and not self.ui.waiting()) or self.chatting or self.orchestrator.busy() or self.planner.busy()
+        working = (self.busy and not self.ui.waiting()) or self.chatting or self.orchestrator.busy() or self.planner.busy() or self.version_control.busy
         return not self.tabs and not working and self.clock() - self.last_active >= self.idle_s
 
     def check_idle(self) -> bool:
@@ -918,7 +931,8 @@ class Server:
         self.planner.close(timeout)  # ★ Claude ends with daedalus
         trying.stop_all()  # and so does whatever he was trying
         self.orchestrator.close()
-        for w in (self.worker, *list(self.beside), self.orchestrator.worker):
+        self.version_control.close()
+        for w in (self.worker, *list(self.beside), self.orchestrator.worker, self.version_control.worker):
             if w is not None and w.is_alive():
                 w.join(timeout)
 
@@ -993,6 +1007,7 @@ def create_app(server: Server) -> Any:
     @api.get("/")
     @api.get("/plans")
     @api.get("/plans/{ref}")
+    @api.get("/versions")
     async def index(ref: str = "") -> Response:  # noqa: ARG001 - ★ the address opens a view; the page reads it, nothing acts on it
         return FileResponse(STATIC / "index.html", media_type="text/html")
 
@@ -1081,6 +1096,11 @@ def create_app(server: Server) -> Any:
     @api.get("/api/checkup")  # commit 22e: as far as it's known; the checkup action asks the rest
     def api_checkup(request: Request) -> Response:
         return read(request, lambda: html_render.clean_data(checkup.view(checkup.known(server.app.session))))
+
+    @api.get("/api/versions")  # commit 25a
+    def api_versions(request: Request) -> Response:
+        vc = server.version_control
+        return read(request, lambda: html_render.clean_data(versioncontrol.page(server.app.session, vc.settling, vc.busy)))
 
     @api.get("/api/newagent")  # commit 23c: what the form offers
     def api_new_agent(request: Request) -> Response:
@@ -1206,6 +1226,14 @@ async def _handle(server: Server, ws: WebSocket, msg: p.Message) -> None:
                 return
         if text and not server.say(text, typed=said):
             await ws.send_json(p.Error("Busy: wait for the current reply or command, or press stop.").to_json())
+    elif isinstance(msg, p.VersionsSay):  # ★ commit 25a: his own words, from his own page
+        if msg.text.strip():
+            server.version_control.hear(msg.text)
+    elif isinstance(msg, p.VersionsPress):
+        try:
+            press(server, msg.do, msg.args)
+        except ActionRefused as e:
+            await ws.send_json(p.Error(str(e)).to_json())
     elif isinstance(msg, p.Command):
         line = msg.line.lstrip()  # ★ its end as he typed it: /plan and /change keep his words to the letter
         if not line.startswith("/"):
@@ -1284,11 +1312,11 @@ class ActionRefused(ValueError):
 
 _ID = re.compile(r"^[0-9a-z]{4,40}$")
 ACTIONS = ("change", "approve", "reject", "run", "resume", "wt_merge", "discard", "agent_new", "answer", "correct",
-           "ask_claude", "undo", "promote", "checked", "fix", "check_lint", "answer_resume", "update", "checkup", "setup", "owns", "takeback", "plan", "planning_again", "planning_stop", "planning_drop", "again", "got_it")
-BESIDE = ("plan", "planning_again", "planning_stop", "planning_drop", "agent_new", "change", "answer", "correct", "ask_claude", "undo", "promote", "takeback", "reject", "checked", "checkup", "got_it")  # these run while a plan does: an agent may be waiting for one
+           "ask_claude", "undo", "promote", "checked", "fix", "check_lint", "answer_resume", "update", "checkup", "setup", "owns", "takeback", "plan", "planning_again", "planning_stop", "planning_drop", "again", "got_it", "finished", "take_out")
+BESIDE = ("plan", "planning_again", "planning_stop", "planning_drop", "agent_new", "change", "answer", "correct", "ask_claude", "undo", "promote", "takeback", "reject", "checked", "checkup", "got_it", "finished", "take_out")  # these run while a plan does: an agent may be waiting for one
 BESIDE_CARDS = ("answer_question",)
 LIVE_ACTIONS = ("run", "resume", "fix", "update", "again")  # their output goes to the chat and the live view, as a typed /run's does
-_HANDLED = re.compile(r"^(?:answer:[0-9a-z]{4,40}|kept:shared:(?:lessons|practices)/[^\0\r\n/]{1,200})\Z")
+_HANDLED = re.compile(r"^(?:(?:answer|added):[0-9a-z]{4,40}|kept:shared:(?:lessons|practices)/[^\0\r\n/]{1,200})\Z")
 _REF = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,90}$")
 
 
@@ -1329,6 +1357,30 @@ def _start_after(server: Server, msg: p.Action, preset: tuple[str, str] | None) 
         return ""
     slug, n = plans._parse_rel(queue.get(msg.args["plan"]).rel_path) or ("", 0)
     return f"/run {slug}-v{n}"
+
+
+PRESSES = {versions.ADD: {"keys"}, versions.OUT: {"keys"}, versions.ASIDE: {"keys"}, versions.PICKUP: {"keys"}, versioning.TRY: {"keys"}, versioning.STOP: {"keys"},
+           versioning.UNDO: {"ref"}, versions.BACK: {"ref"}, versions.COPY: set(), versions.SEND: set(), versions.TIDY: set(), "yes": {"id"}, "no": {"id"}}
+_KEY = re.compile(r"^(?:(?:plan|fix):[0-9A-Za-z_-]{1,80}|copy:[A-Za-z0-9][A-Za-z0-9_-]{0,90}|step:[0-9a-f]{40}(?:\.\.[0-9a-f]{40})?|github:[0-9a-f]{40})\Z")
+
+
+def press(server: Server, do: str, args: dict) -> None:
+    """★ A button on the Versions page. Which thing, and as he was shown it (``given``); everything else is looked up here."""
+    if do not in PRESSES:
+        raise ActionRefused(f"no version action {do!r}")
+    _keys(args, PRESSES[do], {"given"})
+    if "keys" in args and not (isinstance(args["keys"], list) and 1 <= len(args["keys"]) <= 50 and all(isinstance(k, str) and _KEY.match(k) for k in args["keys"])):
+        raise ActionRefused("keys: what it's about")
+    if "id" in args and not (isinstance(args["id"], str) and _ID.match(args["id"])):
+        raise ActionRefused("id: the question")
+    if "ref" in args and not (isinstance(args["ref"], str) and re.fullmatch(r"[0-9a-z]{4,40}", args["ref"])):
+        raise ActionRefused("ref: which one")
+    if not isinstance(args.get("given", ""), str) or len(args.get("given", "")) > 40:
+        raise ActionRefused("given: how he was shown it")
+    if do in ("yes", "no"):
+        server.version_control.answer(args["id"], do == "yes")
+        return
+    server.version_control.press(do, **{**args, **({"keys": tuple(args["keys"])} if "keys" in args else {})})
 
 
 def action_line(server: Server, name: str, args: dict) -> tuple[str, tuple[str, str] | None]:
@@ -1507,6 +1559,16 @@ def action_line(server: Server, name: str, args: dict) -> tuple[str, tuple[str, 
         if not isinstance(what, list) or not 1 <= len(what) <= 1_000 or not all(isinstance(w, str) and _HANDLED.match(w) for w in what):
             raise ActionRefused("what: the rows he was shown")
         return f"/gotit {shlex.join(what)}", None
+    if name == "finished":  # commit 25a: his switch on the Versions page
+        _keys(args, {"value"})
+        if args["value"] not in versions.SETTINGS["finished"]:
+            raise ActionRefused("value: add or ask")
+        return f"/finished {args['value']}", None
+    if name == "take_out":  # commit 25a: something that was added on his standing instruction, from "Handled for you"
+        _keys(args, {"id"})
+        if not isinstance(args["id"], str) or not _ID.match(args["id"]):
+            raise ActionRefused("id: what was added")
+        return f"/version undo {args['id']}", None
     if name == "checked":  # commit 21: the note in the drawer, as he was shown it
         _keys(args, {"ref", "seen"})
         ref, seen = args["ref"], args["seen"]

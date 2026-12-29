@@ -10,7 +10,7 @@ from collections import Counter
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from daedalus.core import activity, freenotes, index, items as items_, lint as linting, messages, planning, planruns, policy, queue, roles
+from daedalus.core import activity, freenotes, index, lint as linting, messages, planning, planruns, policy, queue, roles
 from daedalus.core.policy import secret_match
 from daedalus.core.registry import SHARED_NAME
 from daedalus.core.session import Session
@@ -210,7 +210,7 @@ def agents(session: Session, *, cards: int = 0, questions: tuple[str | None, ...
     about = {m.asker: m.text for m in asked.values() if m.status == messages.WAITING} | (about or {})
     questions = (*questions, *(m.asker for m in asked.values() if m.status == messages.WAITING))
     # Each agent's last fix: the item that merges it, or that it was stopped.
-    to_merge = {state["agent"]: i.id for i in items_.waiting(project) if i.kind == items_.MERGE and (state := fixes.of_item(i.ref))}
+    to_merge = {state["agent"]: f"fix:{state['run_id']}" for state in fixes.all_open(project) if fixes.mergeable(session, state)}
     here = _claude_here(project)
     team_now = roles.load(session)
     run, tasks, then = _working_on(session)
@@ -300,6 +300,7 @@ def tokens(session: Session, used: tuple[tuple[str, int, int], ...]) -> list[dic
     if was != who or time.monotonic() - at > 2:
         names = {r.slug: r.name for r in roles.load(session)}
         slots = ledger.colours([*names, *(a for a in who[1] if a and a not in names)])
+        names[roles.VERSION_CONTROL] = roles.version_control(session).name  # it's in none of the lists of agents
         _named["last"] = (time.monotonic(), who, names, slots)
     rows = [{"agent": a, "name": describe.token_name(a, names.get(a)), "colour": slots.get(a, 0), "input": i, "output": o}
             for a, i, o in used if i or o]

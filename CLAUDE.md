@@ -8,7 +8,7 @@ Daedalus is being overhauled. Today it feels like a chat wrapper around one agen
 
 - **The goal:** see a project's life cycle through agents that work together, not through text.
 - **The first roster:** orchestrator, backend, tests. Mohamed adds more later, so a role is data (a note in the vault), never a hard-coded list.
-- **The orchestrator is the only agent Mohamed talks to.** Every other agent's window is view only. There's no separate general chat.
+- **Mohamed talks to the orchestrator, and on the Versions page to version control** (commit 25a), which adds, takes out and sends. Every other agent's window is view only. There's no separate general chat.
 - **Agents write working notes and logs without a click.** Two things always need Mohamed: design decisions the plan or precedent doesn't settle, and additions to shared practices. Finished work enters the project on his standing instruction, and he's told. Agents send those to the orchestrator, which condenses them for him.
 - **A condensed item always shows the facts behind it, written by the server** from the real records. The orchestrator's summary sits beside those facts and never replaces them. This is 16a's action-card rule carried over.
 - **The orchestrator can't message Claude.** Questions for Claude are saved, and Claude picks them up through `daedalus-mcp` when Mohamed next talks to it.

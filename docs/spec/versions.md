@@ -46,3 +46,31 @@ Everything that changes the project itself is one of these, in `terminal/version
 - it was finished after commit 25.0 was here (`versions.since`). What waited before that is his to add.
 
 ★ The record says `standing`, never "approved". Two that finish together go in one after the other, the second tested with the first. One that doesn't go in says every reason, once, and is looked at again when something about it changes. What he set aside or took out never comes back by itself.
+
+## The version control agent (commit 25a)
+
+He talks to it on the Versions page, and nowhere else: `app/versioncontrol.py`. It's built in. Its role note is `agents/version-control.md`, where he can change how it words its answers, and it's there without the note too (`roles.version_control`). It can't be paused, removed or given files. ★ `roles.load` never lists it, so it isn't on the graph, on a card, in "X of Y agents" or anyone's to ask. Its tokens show under its name.
+
+**What gets something done.** ★ Only two things reach an action: a button he pressed, and his own words from his window (`hear`).
+- What he wants is read by one call (`UNDERSTAND`) that's shown his words and which kind of thing just happened. ★ It never sees a title, a note, a file name or another agent's words, so none of them can ask for anything.
+- Which thing he means is picked from a numbered list by a second call (`WHICH`), which can answer with numbers and nothing else. ★ If his words don't have a word of that thing's name in them, he's asked before it's added, taken out, set aside or picked up.
+- `app/versioning.py` does it or asks first, and only then is anything said. A template says it, filled from the record. A plain yes, no or undo, and the page's own buttons, need no model.
+- "It" with one thing that fits is that one. With two he's asked. ★ "Undo that" undoes the last thing done here; said again it asks, and never takes out a second thing.
+
+**What it does with the rest of what he says**
+- Something to build goes to the orchestrator in his words, as soon as it's free, and he's told.
+- A question is answered from the history and the plans' states. ★ The model words the answer, and what the records say is under it. An answer with a technical word is asked for again, then the records stand alone. It isn't, if he used such a word or asked for the technical version.
+- How the project starts is kept only if the line is in his message, letter for letter. His switch for finished work moves only when he moves it himself.
+- A complaint without a wish ("I hate the new page") gets a question.
+
+**Finished work**
+- ★ **Merge items left Decisions.** What his setting added is told here, and is a row in "Handled for you" with **Take it out** and **Got it** until he has seen it. What needs him is on the Versions page (`needs`), and the number beside "Versions" counts it. ★ That comes from the records, so every finished thing is in one of the two, whatever was said about it.
+- Two that change the same places: it asks the orchestrator which goes first (`order`). ★ The answer sets the order and nothing else.
+- ★ **A clash is settled without him first.** It asks the orchestrator how the two fit, then the plan's own agents settle it with `/update`, by itself, once ([plans.md](plans.md)). A real choice becomes a decision like any other. If they can't, it's his, with **Have them settle it** and **Have it changed**.
+- He sees each question to the orchestrator and its answer in the conversation. ★ Its words are shown and never carried out.
+
+**Money.** `version_control_budget` in `[agents]`, $0.10 a day unless he changes it, inside the daily cap. Once it's spent it says so, and every button still works.
+
+**Its words.** `plain.technical` finds the words he doesn't want: merge, commit, branch, rebase, conflict, HEAD, `main`, SHA, diff, push, worktree, repository, stash. A test looks at every template and at every message of the recorded conversations. The technical record is under "Every step".
+
+**The recorded requests.** `tests/web/recorded/` has his requests in everyday words with what each should come to, and what the real model answered once. The suite plays those. ★ A changed prompt makes them stale, and a test says so: `uv run pytest -n0 -m model` asks the real model again, which costs about a cent.

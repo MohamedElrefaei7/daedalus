@@ -14,9 +14,9 @@ from test_loop import Runner, plain, proj, turn  # noqa: F401  (proj is ruffed's
 from test_orchestrator import ask
 from test_parallel import plan, two  # noqa: F401  (two is a fixture)
 from test_several import BEARER, finish, run_it, several, waiting_items
-from web_helpers import agents_when, action, client, make_server, tab, until
+from web_helpers import action, agents_when, client, on_versions, tab
 
-from daedalus.app import describe, errors, waiting, workspace
+from daedalus.app import describe, errors, workspace
 from daedalus.core import planruns
 from daedalus.sandbox import venv
 from daedalus.sandbox.runner import RunResult
@@ -120,10 +120,10 @@ def test_fix_isnt_offered_while_the_last_one_waits_to_be_merged(owned) -> None: 
     """Break 22a/5 target: main still has the error, but a fix of it is done."""
     srv, _ = server(owned, [rewrite("src/old.py", CLEAN)])
     press(srv)
-    (item,) = waiting.listed(srv.app.session)
+    item = on_versions(srv.app.session)
     card = cards(owned)["backend"]
     assert card["lint"]["text"] == "Lint: 1 error" and card["lint"]["fix"] == "", "it's offered again"
-    assert (card["lint"]["merge"], card["lint"]["item"]) == (describe.FIX_TO_MERGE, item["id"])
+    assert (card["lint"]["merge"], card["lint"]["item"]) == (describe.FIX_TO_MERGE, item["key"])
     assert card["doing"] == describe.FIX_TO_MERGE
 
 

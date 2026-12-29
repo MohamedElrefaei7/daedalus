@@ -5,6 +5,7 @@ const PLAN = /^\/plans\/([A-Za-z0-9][A-Za-z0-9_-]{0,90})\/?$/;
 export function route(pathname) {
   const plan = PLAN.exec(pathname);
   if (plan) return { view: "plan", ref: plan[1] };
+  if (/^\/versions\/?$/.test(pathname)) return { view: "versions" };
   return /^\/plans\/?$/.test(pathname) ? { view: "plans" } : { view: "work" };
 }
 

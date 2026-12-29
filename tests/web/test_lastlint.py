@@ -12,8 +12,8 @@ from test_loop import proj, turn  # noqa: F401  (proj is a fixture)
 from test_parallel import show, two  # noqa: F401  (two is a fixture)
 from test_planrun import make_plan, task
 from test_several import several
+from web_helpers import on_versions
 
-from daedalus.app import waiting
 from daedalus.core import planruns, worktree
 from daedalus.sandbox import venv
 from daedalus.sandbox.runner import RunResult
@@ -55,7 +55,7 @@ def go(w, *fix, runner=None):
     srv.app.run_plan("mathx")
     run = planruns.latest("alpha")
     assert run.status == "done", (run.stop_text, [t.text for t in planruns.tasks(run.id)])
-    (item,) = [i for i in waiting.listed(srv.app.session) if i["kind"] == "merge"]
+    item = on_versions(srv.app.session)
     return srv, fake, run, item
 
 
@@ -74,8 +74,8 @@ def test_whats_left_is_beside_merge_and_never_stops_the_plan(planned) -> None:
     """Break 23.0/4 target: both tries come to nothing."""
     _srv, _fake, run, item = go(planned, turn(), turn())
     left = next(f for f in item["facts"] if "Lint still finds" in f)
-    assert "1 error the plan added" in left and "tests/test_c.py:1: I001" in left and {"ok": False, "text": "1 code style error left, listed under More detail"} in item["checks"]
-    assert "UNSORTED" in show(planned, run, "tests/test_c.py") and [b["name"] for b in item["buttons"]] == ["wt_merge"]
+    assert "1 error the plan added" in left and "tests/test_c.py:1: I001" in left and {"ok": False, "text": "1 code style error left, listed on the plan's page"} in item["checks"]
+    assert "UNSORTED" in show(planned, run, "tests/test_c.py") and item["buttons"][0]["do"] == "add"
 
 
 def test_a_fix_that_checks_less_never_joins_the_plan(planned) -> None:

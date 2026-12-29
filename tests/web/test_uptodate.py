@@ -11,10 +11,10 @@ from test_loop import plain, proj, turn  # noqa: F401  (proj is a fixture)
 from test_parallel import two  # noqa: F401  (a fixture)
 from test_plan_actions import finished, head
 from test_several import several
-from web_helpers import action, client, tab
+from web_helpers import action, add_it, client, on_versions, tab
 
-from daedalus.app import acts, describe, planpage, waiting
-from daedalus.core import goals, items, planruns, worktree
+from daedalus.app import acts, describe, planpage
+from daedalus.core import goals, planruns, worktree
 from daedalus.terminal import closing, uptodate
 from daedalus.terminal import loop as goal_loop
 
@@ -42,14 +42,14 @@ def clash(two):  # noqa: F811
 BOTH = writes(a="A = 2\nM = 5", test_one=f"{PLANS}\n\n{MINE}".rstrip())
 
 
-def bring(w, *tries, runner=None, then=lambda ws: None):
+def bring(w, *tries, runner=None, then=lambda ws, srv: None):
     """His click, as the page sends it. Returns what came back, the server and the model."""
     srv, fake = several(w, {"update": [r for calls in tries for r in turn(*calls)]}, runner)
-    (item,) = [i for i in waiting.listed(plain(w)) if i["kind"] == items.MERGE]
-    assert [o["name"] for o in item["options"]] == ["Bring it up to date", "Have Claude change the plan"]
+    item = on_versions(plain(w))
+    assert [b["label"] for b in item["buttons"]] == ["Let me try it first", "Have them settle it", "Have it changed", "Set it aside"]
     with client(srv) as c, tab(c) as (ws, _):
-        done = action(ws, item["options"][0]["do"], item["options"][0]["args"])
-        then(ws)
+        done = action(ws, item["buttons"][1]["do"], item["buttons"][1]["args"])
+        then(ws, srv)
     return done, srv, fake
 
 
@@ -67,10 +67,10 @@ def test_a_conflict_is_settled_in_a_copy_and_waits_for_his_merge(clash) -> None:
     main, plans_own = head(w.alpha_repo), worktree.head_of(w.alpha_repo, run.branch)
     runs = []
 
-    def then(ws) -> None:
+    def then(ws, srv) -> None:
         assert not worktree.code_commits(w.alpha_repo, main, head(w.alpha_repo)), "it reached main without his press"
-        (item,) = [i for i in waiting.listed(plain(w)) if i["kind"] == items.MERGE]
-        assert [b["label"] for b in item["buttons"]] == ["Merge one"]
+        item = on_versions(plain(w))
+        assert item["buttons"][0]["label"] == "Add it"
         facts = "\n".join(item["facts"])
         assert item["facts"][0].startswith("Backend brought it up to date with main in 1 try")
         for part in ("src/a.py, what main changed:\n@@", "+M = 5", "src/a.py, what the plan changed:\n@@", "+A = 2",
@@ -78,7 +78,7 @@ def test_a_conflict_is_settled_in_a_copy_and_waits_for_his_merge(clash) -> None:
             assert part in facts, part
         srv_calls = srv_runner.calls
         n = len(srv_calls)
-        assert action(ws, "wt_merge", item["buttons"][0]["args"], aid="m")["ok"]
+        assert "is in the project" in add_it(srv, ws, item)
         runs.extend(argv for argv, _ in srv_calls[n:])
 
     srv_runner = Truth()
@@ -142,8 +142,8 @@ def test_after_two_tries_he_gets_the_reason_and_claude_or_discard(clash) -> None
     done, srv, _ = bring(w, (), ())
     state = last(run)
     assert (state["limit_iterations"], state["limit_budget"], len(state["iterations"])) == (2, 0.05, 2)
-    (item,) = [i for i in waiting.listed(plain(w)) if i["kind"] == items.MERGE]
-    assert not item["buttons"] and "conflict markers are left at src/a.py:1" in "".join(item["facts"]) and describe.REVISE_HINT in item["facts"]
+    item = on_versions(plain(w))
+    assert "Have them settle it" not in [b["label"] for b in item["buttons"]] and "conflict markers are left at src/a.py:1" in "".join(item["facts"])
     page = planpage.detail(plain(w), "one-v1")
     assert page["status"] == "conflict" and "update" not in page["actions"] and page["actions"]["discard"]["type"] == "one-v1"
     assert planruns.get(run.id).status == "done", "nothing about the plan itself failed"

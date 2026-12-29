@@ -37,7 +37,7 @@ from pathlib import Path
 from typing import Any
 
 from daedalus.app import describe
-from daedalus.core import activity, goals, items, messages, planruns, plans, queue, roles, worktree
+from daedalus.core import activity, goals, messages, planruns, plans, queue, roles, worktree
 from daedalus.core.goals import Goal, GoalError
 from daedalus.core.planruns import PlanRun, PlanTask, RunError
 from daedalus.core.policy import PolicyError, check_argv
@@ -290,8 +290,6 @@ class PlanRunner:
 
     def run(self, plan_ref: str) -> PlanRun:
         done = self._run(plan_ref)
-        if done.status == "done":
-            items.add(done.project, items.MERGE, done.id, done.id)
         self._wake(done, describe.event_plan(done.status, done.stop_reason, done.stop_text))
         return done
 

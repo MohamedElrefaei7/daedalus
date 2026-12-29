@@ -1,7 +1,7 @@
-"""Bring up to date (commit 22c): an agent settles a finished plan's conflicts with main, because Mohamed told it to.
+"""Bring up to date (commit 22c): an agent settles a finished plan's conflicts with main, so that it can go in.
 
-★ Nothing starts by itself: only ``/update`` does, on his click or on a card he clicked. It's the coding loop with a narrower
-rule: at most 2 tries and $0.05, in a fresh copy of the plan's branch with main merged in, conflicts and all, writing only the
+★ It starts once by itself, when version control finds the clash (commit 25a), or with ``/update``, on his click or on a card he clicked.
+It's the coding loop with a narrower rule: at most 2 tries and $0.05, in a fresh copy of the plan's branch with main merged in, conflicts and all, writing only the
 files that conflict. ★ It's done when no conflict marker is left, every test from both sides is still there and passes, and lint
 finds nothing that neither side had. Then the plan's branch moves to the result, and the plan waits to be merged as any other
 does: main moves only by his Merge, which runs the whole suite again.

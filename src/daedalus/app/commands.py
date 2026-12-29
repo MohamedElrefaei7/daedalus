@@ -78,7 +78,7 @@ HELP = """\
 /goal <note> [agent]   an agent (backend, if you don't say) works on a goal note you wrote, in a fresh worktree
 /goal resume [text]    continue a paused or stopped run; text is guidance for the next iteration
 /goal list             goal runs and their state
-/update <plan>         an agent settles a finished plan's conflicts with main, in a copy (at most $0.05); you still merge it
+/update <plan>         an agent settles a finished plan's conflicts with main, in a copy (at most $0.05)
 /fix <agent>           the agent fixes the lint errors in the files it owns and the notes it wrote (at most $0.05)
 /agent new "<name>" "<what it's good at>" --owns <folders>… [--run <commands>…]
                        add an agent: its note in agents/, from the template, with exactly that

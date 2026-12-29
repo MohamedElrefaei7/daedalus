@@ -39,10 +39,11 @@ packages = ["src/daedalus"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "--durations=10 -m 'not sandbox' -n auto --dist worksteal"  # the ten slowest always print; live sandbox tests only on request; one worker per core (-n0 for one process)
+addopts = "--durations=10 -m 'not sandbox and not model' -n auto --dist worksteal"  # the ten slowest always print; live sandbox tests only on request; one worker per core (-n0 for one process)
 tmp_path_retention_policy = "failed"  # a passing test's tmp_path is deleted as it ends, in its own worker; failures keep theirs
 markers = [
     "sandbox: live tests that run the real sandbox-exec (run with -m sandbox; they fail, never skip)",
+    "model: asks the real DeepSeek, which costs a little (run by hand with -n0 -m model)",
     "as_shipped: with his standing setting as a new project has it (finished work is added by itself)",
     "new_state: starts with an empty state folder, for tests of how the queue and the ledger are made",
 ]

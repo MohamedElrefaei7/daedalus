@@ -33,7 +33,7 @@ def is_whole(config: pytest.Config) -> bool:
     """Whether this run is the default suite, all of it: only then is every test timed under the same load."""
     o = config.option
     return (config.args_source is pytest.Config.ArgsSource.TESTPATHS and not o.quick and not o.keyword and not o.collectonly
-            and o.markexpr == "not sandbox" and not o.maxfail and not getattr(o, "lf", False) and not o.deselect)
+            and o.markexpr == "not sandbox and not model" and not o.maxfail and not getattr(o, "lf", False) and not o.deselect)
 
 
 def split(ids: list[str], times: dict[str, float]) -> set[str]:

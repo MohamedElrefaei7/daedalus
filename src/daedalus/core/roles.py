@@ -31,12 +31,13 @@ from .session import Session
 
 FOLDER = "agents"
 ORCHESTRATOR = "orchestrator"
+VERSION_CONTROL = "version-control"  # commit 25a: built in, and only on the Versions page: ``load`` never lists it
 DEFAULT = "backend"  # who takes a /goal or /code that names nobody
 HOW, HANDOFFS = "How this agent works", "Hand-offs"
 HOW_MAX = 4_000
 SLUG = re.compile(r"[a-z][a-z0-9-]{0,31}")
 # Names the feed gives to those who aren't roles: Claude, the picker, and the coder from before roles.
-RESERVED = ("claude", "coder", "mohamed", "picker", "unknown")
+RESERVED = ("claude", "coder", "mohamed", "picker", "unknown", VERSION_CONTROL)
 
 
 class RoleError(ProposalError):
@@ -112,7 +113,7 @@ def role_problems(slug: str, fm: dict[str, Any], body: str, allow: Iterable[str]
     out = []
     if not SLUG.fullmatch(slug):
         out.append(f"the file name {slug!r} must be lower-case letters, digits and dashes, starting with a letter")
-    elif slug in RESERVED:
+    elif slug in RESERVED and slug != VERSION_CONTROL:
         out.append(f"{slug!r} is a name daedalus uses itself; rename the file")
     for key, what in (("name", "what it's called"), ("specialty", "what it's for, in one line")):
         value = fm.get(key)
@@ -124,6 +125,11 @@ def role_problems(slug: str, fm: dict[str, Any], body: str, allow: Iterable[str]
             out.append("the orchestrator owns no files: it hands work out and does none itself")
         if fm.get("status") == "paused":
             out.append("the orchestrator can't be paused: it's the agent you talk to")
+    elif slug == VERSION_CONTROL:
+        if owns:
+            out.append("version control owns no files: it writes no code")
+        if fm.get("status") == "paused":
+            out.append("version control can't be paused: it looks after what's in the project")
     elif not owns and isinstance(fm.get("owns"), list):
         out.append("owns is empty: list the files it may write, e.g. src/**")
     out += owns_problems(owns)
@@ -169,9 +175,26 @@ def load_from(vault: Path, repo: Path) -> list[Role]:
             found[path.stem] = _parse(path.stem, path.read_text("utf-8"), allow)
         except (OSError, UnicodeDecodeError) as e:
             found[path.stem] = Role(path.stem, path.stem, "", (), (), False, "", (f"the note can't be read: {e}",))
+    found.pop(VERSION_CONTROL, None)
     first = found.pop(ORCHESTRATOR, None) or Role(ORCHESTRATOR, "Orchestrator", "", (), (), False, "", (
         f"{FOLDER}/{ORCHESTRATOR}.md is missing",))
     return [first, *found.values()]
+
+
+def version_control(session: Session) -> Role:
+    """★ Always there: a vault without its note, or with a broken one, gets it as it comes with Daedalus."""
+    from .lifecycle import TEMPLATES
+
+    rel, ours = f"{FOLDER}/{VERSION_CONTROL}.md", TEMPLATES / "project-vault"
+    for vault in (session.active_vault, ours):
+        path = vault / rel
+        try:
+            role = _parse(VERSION_CONTROL, path.read_text("utf-8").replace("{{date}}", "2026-01-01"), None) if not path.is_symlink() else None
+        except (OSError, UnicodeDecodeError):
+            continue
+        if role is not None and (not role.problems or vault == ours):
+            return role
+    raise RoleError(f"{ours / rel} is missing")
 
 
 def load(session: Session) -> list[Role]:
@@ -300,5 +323,5 @@ def set_owns(session: Session, slug: str, owns: Iterable[str]) -> Role:
     return role
 
 
-__all__ = ["DEFAULT", "FOLDER", "ORCHESTRATOR", "Role", "RoleError", "create", "get", "is_test_file", "load",
+__all__ = ["DEFAULT", "FOLDER", "ORCHESTRATOR", "VERSION_CONTROL", "Role", "RoleError", "create", "get", "is_test_file", "load", "version_control",
            "load_from", "missing", "owns_problems", "set_owns", "summary", "why_not", "workers"]

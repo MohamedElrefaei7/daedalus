@@ -523,6 +523,7 @@ def detail(session: Session, plan_ref: str, prompts: Any = (), live_run: str | N
         "plain_words": describe.PLAIN_WORDS, "actions": _actions(session, v, ref_of(slug, v.version), run, status, waits, pv, live_run, cost),
         "newer": {"ref": ref_of(slug, latest), "text": describe.newer_version(latest)} if latest > v.version else None,
         "stands": _stands(session, pv, run, status),
+        "checked": {"heading": describe.CHECKED_HEADING, "lines": waiting.finished_facts(session, run)} if run is not None and run.status == "done" and not run.closed else None,
         "tasks": [_task(session, t, row, run, names) for t, row in _tasks(pv, run)],
         "decisions": _decisions(session, pv, run, names, fm),
         "without_you": waiting.without_you(session, run.id) if run is not None else [],

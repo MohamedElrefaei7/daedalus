@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import re
 from contextlib import closing
-from typing import Any, Callable
+from typing import Any, Callable, Iterable
 
 # How long each may be, in characters.
 LIMITS = {"headline": 90, "summary": 140, "adds": 80, "option": 60, "good": 140, "but": 140, "why": 260, "line": 140}
@@ -46,6 +46,19 @@ _CHECKS: tuple[tuple[str, re.Pattern[str], str], ...] = (  # (what it is, how it
     ("a plan's id", re.compile(r"\b[\w]+(?:-\w+)*-v\d+\b"), "the plan"),
     ("a code mark", re.compile(r"`+|\*\*|::|=>|->|==|!=|\$\(|\{\{|\}\}|^#+\s|(?<=\s)#(?=\s)"), ""),
 )
+
+
+# ★ Version control's own words (commit 25a): never on the Versions page, unless he uses one himself or asks for the technical version.
+_TECHNICAL = re.compile(r"\b(?:merg(?:e[sd]?|ing)|commit(?:s|ted|ting)?|branch(?:es|ed|ing)?|rebas(?:e[sd]?|ing)|conflict(?:s|ed|ing)?|main|sha|diffs?"
+                        r"|push(?:e[sd]|ing)?|worktrees?|repositor(?:y|ies)|repos?|stash(?:e[sd])?)\b", re.I)
+_HEAD = re.compile(r"\bHEAD\b")
+
+
+def technical(text: str, names: Iterable[str] = ()) -> list[str]:
+    """The technical words in ``text``. ``names``: what his things are called, which are his own words."""
+    for n in sorted(filter(None, names), key=len, reverse=True):
+        text = re.sub(re.escape(n), " ", text, flags=re.I)
+    return list(dict.fromkeys(m.group(0) for m in (*_TECHNICAL.finditer(text), *_HEAD.finditer(text))))
 
 
 def _own(text: str) -> re.Match[str] | None:
@@ -228,4 +241,4 @@ def counts() -> dict[str, int]:
     return dict(zip(("texts", "fields", "templated"), row))
 
 
-__all__ = ["LIMITS", "OWN_WORDS", "TRIES", "counts", "decision_problems", "failed", "made", "ok", "plan_problems", "problems", "said", "settled"]
+__all__ = ["LIMITS", "OWN_WORDS", "TRIES", "counts", "decision_problems", "failed", "made", "ok", "plan_problems", "problems", "said", "settled", "technical"]

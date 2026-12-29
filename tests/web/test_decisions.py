@@ -176,11 +176,3 @@ def test_one_that_needs_more_than_the_answer_says_what_with_its_button(two) -> N
     planruns.set_run(run.id, "failed", reason="needs_revision", text="t2 failed")
     first = next(i for i in waiting.listed(plain(two)) if i["id"] == a.item)
     assert first["after"]["text"] == describe.PLAN_ENDED and first["after"]["open"] == "plan"
-
-
-def test_a_merge_button_names_its_plan(two) -> None:  # noqa: F811
-    from test_waiting_list import a_run
-
-    a_run(two, "done", "the full suite passed (3 passed)")
-    (item,) = waiting.listed(plain(two))
-    assert [b["label"] for b in item["buttons"]] == ["Merge old"]

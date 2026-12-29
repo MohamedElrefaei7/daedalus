@@ -262,19 +262,54 @@ export function createKept(doc, { act, openNote }) {
   };
 }
 
+// What went into the project on his standing instruction (commit 25a), each with Take it out. ★ It says so until he has seen it.
+export function createAdded(doc, { act }) {
+  const body = el(doc, "div", "answered-list");
+  const rows = new Map();
+  let enabled = false;
+  function build(a, words) {
+    const node = el(doc, "div", "answered");
+    const out = carefulButton(doc, a.button, "btn", () => {
+      out.disabled = true;
+      act("take_out", { id: a.id });
+    });
+    const got = gotIt(doc, words, act, `added:${a.id}`);
+    for (const c of [out, got]) c.disabled = !enabled;
+    node.append(el(doc, "h4", "", a.title), el(doc, "div", "dim", a.note), out, " ", got);
+    return { node, controls: [out, got], shown: JSON.stringify(a) };
+  }
+  return {
+    update(list, words) {
+      const next = list.map((a) => [a.id, rows.get(a.id)?.shown === JSON.stringify(a) ? rows.get(a.id) : build(a, words)]);
+      rows.clear();
+      for (const [id, v] of next) rows.set(id, v);
+      const nodes = next.map(([, v]) => v.node);
+      if (nodes.length !== body.children.length || nodes.some((n, i) => n !== body.children[i])) body.replaceChildren(...nodes);
+      return list.length;
+    },
+    shown: () => [...rows.keys()].map((id) => `added:${id}`),
+    setEnabled(on) {
+      enabled = on;
+      for (const v of rows.values()) for (const c of v.controls) c.disabled = !on;
+    },
+    body,
+  };
+}
+
 // "Handled for you" (commit 24a): the answers given without him and what he kept, as one card, each row with "Got it" and one button
 // for all of them. ★ That one sends the rows that are on the page as he presses it, never "all": what arrives a moment later stays.
 export function createHandled(doc, { act, openNote }) {
   const answered = createAnswered(doc, { act, openNote });
   const kept = createKept(doc, { act, openNote });
+  const added = createAdded(doc, { act });
   const body = el(doc, "div", "handled");
   let all = null, enabled = false;
   return {
     update(without, his) {
-      const now = kept.update(his), n = answered.update(without, his) + now.rest;
+      const now = kept.update(his), n = added.update(his.added || [], his) + answered.update(without, his) + now.rest;
       if (!all) {
-        all = carefulButton(doc, his.got_all, "btn", () => act("got_it", { what: [...answered.shown(), ...kept.shown()] }));
-        body.append(all, answered.body, kept.body);
+        all = carefulButton(doc, his.got_all, "btn", () => act("got_it", { what: [...added.shown(), ...answered.shown(), ...kept.shown()] }));
+        body.append(all, added.body, answered.body, kept.body);
       }
       all.disabled = !enabled;
       return [...now.fresh, ...(n ? [{ id: "handled", small: his.small, title: n === 1 ? his.one : his.many.replace("{n}", n), body, last: true }] : [])];
@@ -282,6 +317,7 @@ export function createHandled(doc, { act, openNote }) {
     setEnabled(on) {
       enabled = on;
       if (all) all.disabled = !on;
+      added.setEnabled(on);
       answered.setEnabled(on);
       kept.setEnabled(on);
     },

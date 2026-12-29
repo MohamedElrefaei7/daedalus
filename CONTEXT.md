@@ -1344,6 +1344,26 @@ A short list of safe things that can be done to the project itself, carried out 
 - **Tests:** 2,526 by default (2,452 before), 142 JS, 21 live sandbox (19 before). New: `test_versions.py`, `test_versioning.py`, `test_sending.py`, and two live ones that try a page in the real sandbox. Most tests run with the switch on "ask"; the ones about the start setting are marked `as_shipped`.
 - **Breaks:** 27, each red on its own test, in [docs/breaks/commit-25.txt](docs/breaks/commit-25.txt).
 
+### 2026-12-29 — Commit 25a: the version control agent
+
+An agent of its own for what's in the project, on a Versions page. He says what he wants in his own words; it does it, asks, or passes it to the orchestrator. The contract is in [versions.md](docs/spec/versions.md).
+
+- **Merge items left Decisions.** What was added is told on the Versions page and is a row in "Handled for you", with Take it out and Got it. What needs him is on the Versions page, with a number beside the link. Waiting merge items moved there.
+- **A clash is settled without him first:** it asks the orchestrator how the two fit, then the plan's agents settle it, by themselves, once. That changes 22c's rule that only his click starts it.
+- **Understanding takes two calls, on purpose.** The first sees only his words, so nothing in a plan, a note or a file can ask for an action. The second only picks numbers from a list. If his words don't name the thing, he's asked first: the real model had taken out the first screen for "get rid of the weather widget".
+- **Decisions the prompt didn't specify:**
+  - Its budget is $0.10 a day, inside the daily cap (`version_control_budget`).
+  - His switch for finished work moves only when he moves it, never by words.
+  - How the project starts is kept only if the line is in his message, letter for letter.
+  - The orchestrator's answer sets the order of two finished things, and nothing else.
+  - What was finished before this was here is one message, and waits for his word.
+  - The conversation is kept with the project, in the state folder's queue (schema 25).
+  - Its role note shows as a file on the graph, like every other role note. The agent itself doesn't.
+  - The plan's page still has its own Merge button; 25d gives it plain words.
+- **The recorded requests:** 37 in everyday words. The real model was asked three times, not once, while the prompts were made better: 27 of 35 (some of the eight were the test's own fault: requests weren't kept apart), 36 of 37, then 37 of 37. ★ The last score is on requests the prompts were tuned on, so his own words may do worse. A round costs about $0.012.
+- **Tests:** 2,596 by default, 148 JS, 21 live sandbox. New: `test_version_control.py`, `test_version_requests.py`, `versions.test.mjs`.
+- **Breaks:** 22 more, each red on its own test, in [docs/breaks/commit-25.txt](docs/breaks/commit-25.txt).
+
 ## Key decisions
 
 - ★ **A reply that was cut off isn't an answer, and more room is given only after one was** (after 23). Raising the limit for every call would make each one reserve four times as much, and stop small budgets early.
@@ -1578,7 +1598,7 @@ The overhaul (commit 17.0; direction in CLAUDE.md, "Where Daedalus is going"), i
 
 1. **23: plain words, a clear graph, and planning with Claude** is in (23.0 to 23f), and so are the two fixes its live check led to. What that check didn't record is at the end of its log entry.
 2. **24: loose ends from 23's live check** (24.0, 24a, 24b). All three are in, and he did the live check. Still missing: his Claude usage before and after a plan, and the checkup on the real project.
-3. **25: Versions, and the director's view**, in five commits: 25.0 the version actions (in), 25a the version control agent, 25b the Versions page, 25c decisions side by side, 25d the overview strip and a sweep for technical words. Then his live check. What he asked for is under "From Mohamed".
+3. **25: Versions, and the director's view**, in five commits: 25.0 the version actions (in), 25a the version control agent (in), 25b the Versions page, 25c decisions side by side, 25d the overview strip and a sweep for technical words. Then his live check. What he asked for is under "From Mohamed".
 4. **Then the first real project**, start to finish. If it isn't all Python, running its tests and lint comes first. The checkup on that project comes before anything else.
 5. **Later:** a frontend agent, which needs JavaScript support in the sandbox and in the "done" checks.
 

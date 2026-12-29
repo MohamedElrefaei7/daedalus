@@ -47,3 +47,8 @@ def item_text(i: dict[str, Any]) -> str:
     out += [" ".join(f"[{b['label']}]" for b in i["buttons"])] if i["buttons"] else []
     out += [f"▭ {i['field']}"] if i["field"] else []
     return "\n".join([*out, *([i["wait"]] if i["wait"] else []), *([f"▸ {i['words']['more']}: " + ", ".join(m["title"] for m in i["more"])] if i["more"] else [])])
+
+
+def need_text(n: dict[str, Any]) -> str:
+    """``n``: something finished that's his to say, as the Versions page has it (commit 25a)."""
+    return "\n".join([n["title"], n["text"], *(f"  {'✓' if c['ok'] else '!'} {c['text']}" for c in n["checks"]), " ".join(f"[{b['label']}]" for b in n["buttons"])])

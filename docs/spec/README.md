@@ -8,7 +8,7 @@ Where each section went, in its old order:
 |---|---|---|
 | Where Daedalus is going (commit 17.0) | 2,012 | [CLAUDE.md](../../CLAUDE.md#where-daedalus-is-going-commit-170), whole |
 | ★ Naming contract | 444 | [CLAUDE.md](../../CLAUDE.md#-naming-contract), whole |
-| Repo layout | 17,923 | [layout.md](layout.md#repo-layout) |
+| Repo layout | 18,110 | [layout.md](layout.md#repo-layout) |
 | Templates are the source of truth | 421 | [vaults.md](vaults.md#templates-are-the-source-of-truth) |
 | Path policy | 6,102 | [policy.md](policy.md#path-policy) |
 | Search index | 1,196 | [vaults.md](vaults.md#search-index) |
@@ -22,7 +22,7 @@ Where each section went, in its old order:
 | Actions through chat (commit 16a) | 6,808 | [chat.md](chat.md#actions-through-chat-commit-16a) |
 | One-click approvals (commit 16e) | 3,700 | [chat.md](chat.md#one-click-approvals-commit-16e) |
 | Ask about what you select (commits 16d and 21c) | 1,826 | [chat.md](chat.md#ask-about-what-you-select-commits-16d-and-21c) |
-| What the page may do (commit 14b) | 4,889 | [browser.md](browser.md#what-the-page-may-do-commit-14b) |
+| What the page may do (commit 14b) | 5,186 | [browser.md](browser.md#what-the-page-may-do-commit-14b) |
 | The words on the page (commit 16c) | 860 | [browser.md](browser.md#the-words-on-the-page-commit-16c) |
 | Lint (commit 15) | 4,727 | [lint.md](lint.md#lint-commit-15) |
 | The activity feed (commit 17a) | 3,994 | [workspace.md](workspace.md#the-activity-feed-commit-17a) |
@@ -45,15 +45,16 @@ Where each section went, in its old order:
 | Plans from Claude | 11,006 | [plans.md](plans.md#plans-from-claude) |
 | Agent roles (commit 18b) | 3,646 | [agents.md](agents.md#agent-roles-commit-18b) |
 | Messages between agents (commit 19a) | 2,576 | [agents.md](agents.md#messages-between-agents-commit-19a) |
-| The orchestrator (commit 19b) | 9,153 | [agents.md](agents.md#the-orchestrator-commit-19b) |
+| The orchestrator (commit 19b) | 8,939 | [agents.md](agents.md#the-orchestrator-commit-19b) |
 | Only what's true right now (commit 24.0) | 1,925 | [agents.md](agents.md#only-whats-true-right-now-commit-240) |
 | Working notes without a click (commit 19c) | 1,449 | [agents.md](agents.md#working-notes-without-a-click-commit-19c) |
 | Approving a plan | 2,883 | [plans.md](plans.md#approving-a-plan) |
-| Running a plan: `/run` | 17,340 | [plans.md](plans.md#running-a-plan-run) |
+| Running a plan: `/run` | 17,403 | [plans.md](plans.md#running-a-plan-run) |
 | The whole suite, once per version of the code (commit 22e) | 1,143 | [plans.md](plans.md#the-whole-suite-once-per-version-of-the-code-commit-22e) |
 | The checkup (commit 22e) | 2,075 | [plans.md](plans.md#the-checkup-commit-22e) |
 | The version actions (commit 25.0) | 4,263 | [versions.md](versions.md#the-version-actions-commit-250) |
-| Finished work is added, and he's told (commit 25.0) | 992 | [versions.md](versions.md#finished-work-is-added-and-hes-told-commit-250) |
+| Finished work is added, and he's told (commit 25.0) | 993 | [versions.md](versions.md#finished-work-is-added-and-hes-told-commit-250) |
+| The version control agent (commit 25a) | 3,851 | [versions.md](versions.md#the-version-control-agent-commit-25a) |
 | Plain words (commit 23d) | 4,371 | [plain.md](plain.md#plain-words-commit-23d) |
 | His picks, and asking for changes (commit 23d) | 1,372 | [plain.md](plain.md#his-picks-and-asking-for-changes-commit-23d) |
 | The conversation (commit 23e) | 3,264 | [planning.md](planning.md#the-conversation-commit-23e) |

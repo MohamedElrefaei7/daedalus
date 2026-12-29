@@ -44,7 +44,7 @@ from .errors import (  # re-exported: callers import these from daedalus.core.qu
 
 STATE_ROOT = Path("~/.local/state/daedalus").expanduser()
 MAX_CONTENT_BYTES = 256 * 1024
-SCHEMA_VERSION = 24
+SCHEMA_VERSION = 25
 
 KINDS = ("create", "edit")
 STATUSES = ("pending", "applying", "applied", "rejected", "stale", "failed", "superseded")
@@ -414,6 +414,20 @@ _VERSION_TABLES = (
     )""",
     """CREATE TABLE version_settings (project TEXT NOT NULL, name TEXT NOT NULL, value TEXT NOT NULL, at TEXT NOT NULL, PRIMARY KEY (project, name))""",
 )
+# v25 (commit 25a): the conversation on the Versions page.
+_SAID_TABLES = (
+    """CREATE TABLE version_says (
+        id        TEXT PRIMARY KEY,
+        project   TEXT NOT NULL,
+        who       TEXT NOT NULL,  -- him, it, asked (what it asked the orchestrator) or answered (what came back)
+        text      TEXT NOT NULL,
+        action    TEXT,           -- the version_actions row it's about
+        ask       TEXT,           -- the version_asks row it puts to him
+        detail    TEXT NOT NULL,  -- JSON: what it's about, facts from the records, a link
+        at        TEXT NOT NULL
+    )""",
+    "CREATE INDEX version_says_by_project ON version_says (project, id)",
+)
 # v19 (commit 23.0): what lint said of a plan's finished code.
 _LINT_TABLES = (
     """CREATE TABLE plan_lints (
@@ -688,6 +702,9 @@ def _ensure_schema(con: sqlite3.Connection) -> None:
                 con.execute(ddl)
             # ★ Work that was finished before this was here waits for his word: it's never added by itself.
             con.execute("INSERT INTO version_settings VALUES ('*', 'since', ?, ?)", (_now(), _now()))
+        if version < 25:  # a table added, nothing rebuilt
+            for ddl in _SAID_TABLES:
+                con.execute(ddl)
         for ddl in _INDEXES:
             con.execute(ddl)
         bad = con.execute("PRAGMA foreign_key_check").fetchall()

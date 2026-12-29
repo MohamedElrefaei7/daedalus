@@ -11,10 +11,10 @@ from parallel import ByTask, Several, Truth, writes
 from test_loop import plain, proj, turn  # noqa: F401  (proj is a fixture)
 from test_parallel import plan, two  # noqa: F401  (two is a fixture)
 from test_planrun import runner_for, task
-from test_several import BEARER, finish, run_it, several, waiting_items
-from web_helpers import agents_when, action, client, idle_after_job, make_server, spy_registry, tab, text_of, until
+from test_several import BEARER, finish, run_it, several
+from web_helpers import action, agents_when, client, idle_after_job, make_server, on_versions, spy_registry, tab, text_of, until
 
-from daedalus.app import commands, describe, planpage, waiting
+from daedalus.app import commands, describe, planpage, versioncontrol, waiting
 from daedalus.core import goals, planruns, plans, queue, worktree
 from daedalus.core.planruns import RunError
 from daedalus.terminal import closing
@@ -69,8 +69,7 @@ def test_two_plans_that_pass_alone_and_fail_together_never_both_reach_main(pair)
         assert srv.app.runner.calls == [], "nothing had changed, so nothing was tested again"
         main = head(w.alpha_repo)
         assert act_of(w, "other-v1")["merge"]["note"] == describe.MERGE_AGAIN
-        (item,) = waiting.listed(plain(w))
-        assert describe.MERGE_AGAIN in item["facts"]
+        assert describe.MERGE_AGAIN in on_versions(plain(w))["facts"]
         done = action(ws, "wt_merge", {"slug": "plan-other-v1"}, aid="m2")
         page = c.get("/api/plan_page?plan=other-v1", headers=BEARER).json()
     assert head(w.alpha_repo) == main, "main has two plans that fail together"
@@ -147,9 +146,9 @@ def test_a_plan_that_conflicts_with_main_is_never_ready_and_names_the_files(pair
     assert "merge" not in page["actions"]
     (card,) = [c for c in planpage.cards(plain(w))["cards"] if c["ref"] == "one-v1"]
     assert card["status"] == "conflict" and "main changed in the same places since" in card["now"]
-    (item,) = [i for i in waiting.listed(plain(w)) if "one plan" in i["heading"]]
-    assert "Merge" not in item["heading"] and "src/a.py" in item["facts"][0]
-    assert [o["name"] for o in item["options"]] == ["Bring it up to date", "Have Claude change the plan"]
+    item = next(n for n in versioncontrol.needs(plain(w)) if "one plan" in n["title"])
+    assert "ready to add" not in item["text"] and "changes the same places" in item["text"]
+    assert [b["label"] for b in item["buttons"]] == ["Let me try it first", "Have them settle it", "Have it changed", "Set it aside"]
     before = head(w.alpha_repo)
     with pytest.raises(VersionError, match="changes the same places") as e:
         closing.merge(plain(w), one, Truth())
@@ -207,12 +206,12 @@ def test_merging_on_the_page_settles_the_item_and_leaves_no_copies(two) -> None:
         c.get("/api/graph", headers=BEARER)
         run_it(ws)
         finish(ws)
-        (item,) = waiting_items(ws)
+        item = on_versions(plain(two))
         merge = c.get("/api/plan_page?plan=mathx-v1", headers=BEARER).json()["actions"]["merge"]
-        assert merge["slug"] == item["buttons"][0]["args"]["slug"], "both are the same action"
+        assert waiting.listed(plain(two)) == [] and item["buttons"][0]["do"] == "add"
         assert action(ws, "wt_merge", {"slug": merge["slug"]}, aid="m1")["ok"]
-        assert waiting.listed(plain(two)) == [], "the merge item is still open"
-        gone = agents_when(ws, lambda m: not m["items"], timeout=30)
+        assert versioncontrol.needs(plain(two)) == [], "it still waits for him"
+        gone = agents_when(ws, lambda m: not m["versions"], timeout=30)
         page = c.get("/api/plan_page?plan=mathx-v1", headers=BEARER).json()
     assert gone["items"] == [] and page["status"] == "merged"
     assert "merge" not in page["actions"] and "discard" not in page["actions"]
@@ -238,7 +237,7 @@ def test_unmerged_work_goes_only_when_the_plans_name_is_typed(pair) -> None:
     assert one.wt_slug not in worktree.records("alpha") and one.branch not in git(w.alpha_repo, "branch", "--list")
     page = planpage.detail(plain(w), "one-v1")
     assert page["label"] == describe.PLAN_STATUSES["discarded"][0] and "discard" not in page["actions"]
-    assert [i["plan"] for i in waiting.listed(plain(w))] == ["other-v1"], "its merge no longer waits for him"
+    assert [n["key"] for n in versioncontrol.needs(plain(w))] == [f"plan:{_other.id}"], "the other one no longer waits for him"
 
 
 def test_the_command_refuses_too_and_a_running_plan_is_never_discarded(pair) -> None:

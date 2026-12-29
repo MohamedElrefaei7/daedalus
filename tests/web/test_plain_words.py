@@ -16,7 +16,7 @@ from test_parallel import two  # noqa: F401  (a fixture)
 from test_plain_text import DONE, SAID, SUITE, TRIPS, a_run, failed, trips
 from test_planrun import task
 from test_several import several
-from web_helpers import action, client, make_server, spy_registry, tab
+from web_helpers import action, client, make_server, on_versions, spy_registry, tab
 
 from daedalus import toolset
 from daedalus.app import describe, planpage, plainplan, waiting
@@ -332,7 +332,7 @@ def test_a_request_is_never_mixed_with_another(two) -> None:  # noqa: F811
 
 def test_a_check_that_wasnt_made_isnt_claimed(two) -> None:  # noqa: F811
     run = a_run(two, trips(two), "done", *DONE, text=SUITE)
-    texts = lambda: [(c["ok"], c["text"]) for c in waiting.listed(plain(two))[0]["checks"]]  # noqa: E731
+    texts = lambda: [(c["ok"], c["text"]) for c in on_versions(plain(two))["checks"]]  # noqa: E731
     assert texts() == [(True, "All 214 tests pass, with everything the plan added"), (True, "Every test that passed before still passes")]
     planruns.set_run(run.id, "done", text="the full suite: 2 failed, 3 passed")
     assert not any(ok for ok, text in texts() if "pass" in text), texts()

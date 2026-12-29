@@ -174,3 +174,30 @@ def any_of(msgs: list[dict], kind: str) -> list[dict]:
 
 
 __all__ = ["Any"]
+
+
+def on_versions(session) -> dict:
+    """The one finished thing that's his to say on the Versions page (commit 25a), with its records whole, as its plan's page has them."""
+    from daedalus.app import versioncontrol, waiting
+    from daedalus.core import planruns
+    from daedalus.terminal import fixes
+
+    (n,) = versioncontrol.needs(session)
+    kind, _, ref = n["key"].partition(":")
+    return {**n, "facts": waiting.finished_facts(session, planruns.get(ref)) if kind == "plan" else fixes.facts(session, fixes.of_item(ref))}
+
+
+def add_it(srv, ws, n: dict) -> str:
+    """His press on its first button, and what version control said came of it."""
+    from daedalus.core import versions
+
+    b, project = n["buttons"][0], srv.app.session.active
+    was = [s.id for s in versions.said(project)]
+    ws.send_json({"v": 1, "type": "versions_press", "do": b["do"], "args": b["args"]})
+    for _ in range(3_000):
+        new = [s for s in versions.said(project) if s.id not in was and s.who == versions.IT]
+        if new and not srv.version_control.busy:
+            return new[0].text
+        time.sleep(0.02)
+    raise AssertionError("version control said nothing")
+

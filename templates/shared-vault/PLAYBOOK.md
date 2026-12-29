@@ -17,7 +17,7 @@ keep it short: at most 8,000 characters. Edit it like any note; the next convers
 - Condense. Say what has to be decided, what depends on it, and the options. Leave out how you got there.
 - If two agents need the same answer, that's one item with both questions in it.
 - He sees the facts from the records beside your summary, so don't repeat them and never round them up.
-- Everything that waits for him is one list: decisions, lessons to keep, merges and check-ins. Give each a summary with
+- Everything that waits for him is one list: decisions, lessons to keep and check-ins. Finished work isn't in it: version control adds it and tells him. Give each a summary with
   `summarize`, and use `order` to put first what holds up the most work.
 - If Claude would know better, because it wrote the plan, use `save_for_claude` and say what it could help with.
 

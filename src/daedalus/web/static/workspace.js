@@ -17,6 +17,7 @@ import { grow } from "./dom.js";
 import { createUploads, postFile } from "./uploads.js";
 import { createDecisions, createPlaces } from "./decisions.js";
 import { createPlans } from "./plans.js";
+import { createVersions } from "./versions.js";
 import { planPath, route } from "./route.js";
 import { createNewAgent } from "./newagent.js";
 import { createPanel } from "./panel.js";
@@ -224,10 +225,7 @@ new ResizeObserver(() => panel.fit()).observe($("work"));
 const connected = () => role !== null && !ended;
 const lint = createLint(document, { fix: (slug) => can().actions && act("fix", { agent: slug }),
   check: (slug) => fixing.set(act("check_lint", {}), slug),
-  openItem: (id) => {
-    openWindow(ORCHESTRATOR);
-    decisions.open(id);
-  } });
+  openItem: () => go("/versions") }); // a finished fix waits there
 $("lint").append(lint.box);
 const showLint = () => lint.update(log.agent(), agents.find((a) => a.slug === log.agent())?.lint); // the window's agent's
 let agentsTimer = null;
@@ -261,6 +259,9 @@ function showAgents(m) {
   $("planning").textContent = m.planning;
   $("planning").hidden = !m.planning;
   $("nav-plans").textContent = m.plans_waiting ? `Plans (${m.plans_waiting})` : "Plans";
+  $("versions-need").textContent = m.versions ? String(m.versions) : "";
+  $("versions-need").hidden = !m.versions;
+  $("nav-versions").setAttribute("aria-label", m.versions ? `Versions, ${m.versions} waiting for you` : "Versions");
   showDecisions();
   plansMoved();
   log.keepingPlace(() => {
@@ -321,6 +322,9 @@ const plans = createPlans({
   },
 });
 
+// The Versions page (commit 25a) ----------------------------------------------------------------------------------
+const versions = createVersions({ doc: document, box: $("versions"), api, act, send: (m) => can().live && send(m) });
+
 function go(path) { // ★ to a view, and nothing else
   if (win.open) win.close();
   window.history.pushState(null, "", path);
@@ -330,15 +334,18 @@ function go(path) { // ★ to a view, and nothing else
 function showView() {
   const at = route(window.location.pathname);
   $("work").hidden = at.view !== "work";
-  $("plans").hidden = at.view === "work";
-  for (const [id, on] of [["nav-work", at.view === "work"], ["nav-plans", at.view !== "work"]]) {
+  $("plans").hidden = at.view !== "plans" && at.view !== "plan";
+  $("versions").hidden = at.view !== "versions";
+  for (const [id, on] of [["nav-work", at.view === "work"], ["nav-plans", !$("plans").hidden], ["nav-versions", at.view === "versions"]]) {
     if (on) $(id).setAttribute("aria-current", "page");
     else $(id).removeAttribute("aria-current");
   }
-  if (project) plans.show(at);
+  if (!project) return;
+  plans.show(at.view === "versions" ? { view: "work" } : at);
+  versions.show(at.view === "versions");
 }
 window.addEventListener("popstate", showView);
-for (const id of ["nav-work", "nav-plans", "planning"]) { // the last shows while something is planned, and leads to the conversation
+for (const id of ["nav-work", "nav-plans", "nav-versions", "planning"]) { // the last shows while something is planned, and leads to the conversation
   $(id).addEventListener("click", (e) => {
     if (e.metaKey || e.ctrlKey || e.shiftKey) return;
     e.preventDefault();
@@ -357,7 +364,7 @@ function plansMoved() { // something in the records changed: at most a few times
 
 function showDecisions() { // everything that waits for him: the session's questions and cards, then the list
   places.set({ asks: questions.list(), first: [
-    ...[...cards].map(([id, v]) => ({ id: `c-${id}`, small: v.small, title: v.title, body: v.box }))], items: waits.items, without_you: waits.without_you, kept: waits.kept }, planRef !== "" && !win.open);
+    ...[...cards].map(([id, v]) => ({ id: `c-${id}`, small: v.small, title: v.title, body: v.box }))], items: waits.items, without_you: waits.without_you, kept: waits.kept && { ...waits.kept, added: waits.added?.rows || [] } }, planRef !== "" && !win.open);
   const title = decisions.count() ? `Decisions (${decisions.count()})` : "Decisions";
   $("decisions-title").textContent = title;
   $("tab-decisions").textContent = title;
@@ -471,6 +478,7 @@ function setEnabled() {
   agentCards.setKnown(connected());
   lint.setEnabled(c.actions);
   plans.setEnabled(c);
+  versions.setEnabled(c.live);
   checkup.setEnabled(c);
   planCheckup.setEnabled(c);
   places.setEnabled(c.live); // an agent may be waiting, so these don't wait for the plan
@@ -608,6 +616,7 @@ function onHello(m) {
 const handlers = {
   plans_changed: plansMoved,
   runs_changed: plansMoved,
+  versions_changed: () => versions.moved(),
   hello: onHello,
   meter: onMeter,
   status: (m) => {
@@ -638,6 +647,7 @@ const handlers = {
   confirm_done: (m) => closeQuestion(m.id),
   error: (m) => {
     lint.free(); // nothing it asked for was started
+    versions.told(m.message);
     aside(m.message);
   },
   action_done: (m) => {

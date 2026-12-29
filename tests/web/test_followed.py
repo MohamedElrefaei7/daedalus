@@ -18,9 +18,9 @@ from test_loop import plain, proj, turn  # noqa: F401  (proj is a fixture)
 from test_parallel import plan, show, two  # noqa: F401  (two is a fixture)
 from test_planrun import statuses
 from test_several import finish, run_it, several
-from web_helpers import action, client, tab
+from web_helpers import action, client, on_versions, tab
 
-from daedalus.app import describe, orchestrator, planpage, waiting
+from daedalus.app import describe, orchestrator, planpage
 from daedalus.core import planruns
 from daedalus.terminal import followed, ledger, planrun
 from daedalus.terminal import loop as goal_loop
@@ -77,8 +77,7 @@ def run_plan(w, t1, judge, t2=None):
 
 
 def facts(srv) -> list[str]:
-    (item,) = [i for i in waiting.listed(srv.app.session) if i["kind"] == "merge"]
-    return item["facts"]
+    return on_versions(srv.app.session)["facts"]
 
 
 # What applies ---------------------------------------------------------------------------------------------------------
@@ -157,11 +156,11 @@ def test_a_decision_that_wasnt_followed_is_in_the_merge_facts_and_doesnt_block(d
     plan(decided, t1={"max_iterations": 4})
     srv, fake, run = run_plan(decided, [*turn(*writes(a=PRINTS)), *turn(*writes(a=PRINTS + "."))], says(ValueError="not followed"))
     assert run.status == "done" and planruns.task(run.id, "t1").iterations == 2, "it went back more than once"
-    (item,) = [i for i in waiting.listed(srv.app.session) if i["kind"] == "merge"]
+    item = on_versions(srv.app.session)
     first = item["facts"][0]
     assert first.startswith("Not followed, as the orchestrator judges it (t1)") and "ValueError" in first and PRINTS in first
     assert item["checks"][0] == {"ok": False, "text": "1 of your 2 decisions wasn't followed, as the orchestrator judges it. 1 of your 2 decisions couldn't be checked"}
-    assert [b["name"] for b in item["buttons"]] == ["wt_merge"], "it's his to decide"
+    assert item["buttons"][0]["label"] == "Add it anyway" and item["buttons"][0]["do"] == "add", "it's his to decide"
     (row,) = [d for d in planpage.detail(srv.app.session, "mathx-v1")["decisions"] if "empty" in d["text"]]
     assert row["verdict"] == "Not followed, as the orchestrator judges it."
     told = planrun.read_runs(srv.app.session)["decisions_as_the_orchestrator_judges"]

@@ -12,6 +12,7 @@
     [agents]                     # optional
     max_agents = 3               # tasks of a plan that run at once
     orchestrator_budget = 0.25   # dollars the orchestrator may spend on its own turns in one plan run
+    version_control_budget = 0.10  # dollars version control may spend a day
     daily_cap = 1.00             # dollars a day while you work in this project, instead of config.toml's
 
 It's read from the project repo root (your checkout), never from a worktree,
@@ -101,13 +102,15 @@ def load_context_config(repo: str | os.PathLike[str]) -> ContextConfig:
 MAX_AGENTS = 3  # how many tasks of a plan run at once, unless daedalus.toml says
 MOST_AGENTS = 8
 ORCHESTRATOR_BUDGET = 0.25  # USD the orchestrator may spend on its own turns in one plan run
-AGENTS_KEYS = ("max_agents", "orchestrator_budget", "daily_cap")
+VERSION_CONTROL_BUDGET = 0.10  # USD version control may spend on its own words in a day (commit 25a)
+AGENTS_KEYS = ("max_agents", "orchestrator_budget", "version_control_budget", "daily_cap")
 
 
 @dataclass(frozen=True)
 class AgentsConfig:
     max_agents: int = MAX_AGENTS
     orchestrator_budget: float = ORCHESTRATOR_BUDGET
+    version_control_budget: float = VERSION_CONTROL_BUDGET
     daily_cap: float | None = None  # None: the one in ~/.config/daedalus/config.toml
 
 
@@ -133,6 +136,7 @@ def parse_agents(data: dict, where: object = FILENAME) -> AgentsConfig:
     if isinstance(n, bool) or not isinstance(n, int) or not 1 <= n <= MOST_AGENTS:
         raise SandboxConfigError(f"{where}: agents.max_agents must be a whole number from 1 to {MOST_AGENTS}")
     return AgentsConfig(n, _dollars(table, "orchestrator_budget", ORCHESTRATOR_BUDGET, where),
+                        _dollars(table, "version_control_budget", VERSION_CONTROL_BUDGET, where),
                         _dollars(table, "daily_cap", None, where))
 
 
@@ -153,6 +157,10 @@ def max_agents(repo: str | os.PathLike[str]) -> int:
 
 def orchestrator_budget(repo: str | os.PathLike[str]) -> float:
     return agents_config(repo).orchestrator_budget
+
+
+def version_control_budget(repo: str | os.PathLike[str]) -> float:
+    return agents_config(repo).version_control_budget
 
 
 def parse(data: dict, where: object = FILENAME) -> ProjectConfig:

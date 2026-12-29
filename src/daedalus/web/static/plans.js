@@ -337,6 +337,7 @@ export function createPlans({ doc, box, api, act, stop, go, openNote, openPlan, 
   const MORE = [
     ["asked_for", (d) => [d.asked_for, d.by], (d) => [...(d.asked_for ? [el(doc, "h2", "", d.asked_for.heading), ...d.asked_for.words.map((w) => el(doc, "div", "code his", w))] : []),
       ...(d.by ? [el(doc, "p", "dim", d.by)] : [])]],
+    ["checked", (d) => d.checked, (d) => (d.checked ? [el(doc, "h2", "", d.checked.heading), lines(d.checked.lines)] : [])],
     ["what", (d) => [d.why, d.problem, d.output, d.summary, d.spec], (d) => {
       const more = el(doc, "p", "plan-links");
       more.append(button(doc, d.words.whole, "linkish", () => openPlan(d.ref)));

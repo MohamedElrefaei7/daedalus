@@ -96,6 +96,8 @@ class Agents(Message):
     count_said: str = ""  # commit 22.0: the same count, as a screen reader says it
     setup: str = ""  # commit 22e: what the button to the project's checkup says, or empty with nothing to look at
     kept: dict = field(default_factory=dict)  # commit 23.0: the lessons and practices he kept, to take back (waiting.kept)
+    versions: int = 0  # commit 25a: what needs him on the Versions page
+    added: dict = field(default_factory=dict)  # commit 25a: what went into the project on his standing instruction (waiting.added)
     planning: str = ""  # commit 23f: what the link to the conversation says while something is planned, or empty
 
 
@@ -227,6 +229,14 @@ class CardDone(Message):
     html: str
 
 
+@dataclass(frozen=True)
+class VersionsChanged(Message):
+    """Something on the Versions page is different (commit 25a): the page reads it again."""
+
+    TYPE: ClassVar[str] = "versions_changed"
+    project: str
+
+
 # Client → server ------------------------------------------------------------------------------------
 
 @dataclass(frozen=True)
@@ -274,6 +284,23 @@ class Action(Message):
 
 
 @dataclass(frozen=True)
+class VersionsSay(Message):
+    """What Mohamed typed to version control, on the Versions page (commit 25a). ★ The only words of his that can lead to a version action."""
+
+    TYPE: ClassVar[str] = "versions_say"
+    text: str
+
+
+@dataclass(frozen=True)
+class VersionsPress(Message):
+    """A button of his on the Versions page: ``do`` is one of the server's PRESSES, and ``args`` is checked field by field."""
+
+    TYPE: ClassVar[str] = "versions_press"
+    do: str
+    args: dict
+
+
+@dataclass(frozen=True)
 class ShowDrafts(Message):
     """The drafts card's button: the server puts up a card for each draft it counted that is still pending."""
 
@@ -297,11 +324,11 @@ class CardResponse(Message):
 SERVER: dict[str, type[Message]] = {c.TYPE: c for c in (Hello, Token, MessageDone, Meter,
                                                          ConfirmRequest, ConfirmDone, Status, Error, Notice,
                                                          PlansChanged, ActionDone,
-                                                         RunsChanged, Card, CardDone,
+                                                         RunsChanged, VersionsChanged, Card, CardDone,
                                                          DraftsWaiting, Activity,
                                                          Agents)}
 CLIENT: dict[str, type[Message]] = {c.TYPE: c for c in (Auth, Say, Command, ConfirmResponse, Cancel, Action,
-                                                         CardResponse, ShowDrafts)}
+                                                         CardResponse, ShowDrafts, VersionsSay, VersionsPress)}
 
 
 def _ok(value: Any, hint: Any) -> bool:

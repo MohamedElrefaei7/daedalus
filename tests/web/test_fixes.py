@@ -11,7 +11,7 @@ from fakes import FakeDeepSeek, reply_chunks
 from test_linting import ruffed  # noqa: F401  (a fixture)
 from test_loop import Runner, pytest_out, turn
 from test_loop import proj  # noqa: F401  (ruffed's)
-from web_helpers import agents_when, action, client, idle_after_job, make_server, spy_registry, tab, text_of, until
+from web_helpers import action, add_it, agents_when, client, idle_after_job, make_server, on_versions, spy_registry, tab, text_of
 
 from daedalus.app import acts, errors, waiting
 from daedalus.core import freenotes, items, messages, policy, worktree
@@ -91,9 +91,9 @@ def test_fix_comes_back_as_a_merge_item_and_merges(owned) -> None:
         assert git(owned.alpha_repo, "rev-parse", "HEAD:src").strip() == before, "it reached main without a merge"
         srv.app.runner.results.append(pytest_out(passed=2))  # the whole suite, on what would be in the project
         assert "src/old.py:1: F401" in fake.bodies()[0]["messages"][-1]["content"]
-        (item,) = [i for i in waiting.listed(srv.app.session) if i["kind"] == items.MERGE]
-        assert item["heading"] == "Merge Backend's fix of 1 lint error into main" and any("src/old.py:1" in f for f in item["facts"])
-        assert action(ws, item["buttons"][0]["name"], item["buttons"][0]["args"], aid="m")["ok"]
+        item = on_versions(srv.app.session)
+        assert item["title"] == "Small fixes by backend" and any("src/old.py:1" in f for f in item["facts"])
+        assert "is in the project" in add_it(srv, ws, item) or "are in the project" in add_it(srv, ws, item)
 
     srv.lint_now()  # as the page's cards had it
     assert press(srv, then=then)[0]["ok"]
@@ -130,7 +130,7 @@ def test_it_gets_two_tries_and_what_it_left_is_kept(owned) -> None:
     assert goal_loop.resumable("alpha") == [], "/goal resume would go on with it"
 
 
-def test_a_fix_that_no_longer_fits_main_stays_in_the_list_and_says_so(owned) -> None:
+def test_a_fix_that_no_longer_fits_main_stays_on_versions_and_says_so(owned) -> None:
     srv, _ = server(owned, [rewrite("src/old.py", CLEAN)])
     heads = []
 
@@ -141,9 +141,9 @@ def test_a_fix_that_no_longer_fits_main_stays_in_the_list_and_says_so(owned) -> 
         action(ws, "wt_merge", {"slug": last(owned)["wt_slug"]}, aid="m")
 
     press(srv, then=then)
-    (item,) = waiting.listed(srv.app.session)
-    assert [git(owned.alpha_repo, "rev-parse", "HEAD")] == heads and "src/old.py" in item["facts"][0] and "onflict" in item["heading"]
-    assert not item["buttons"], "it can't be merged as it is"
+    item = on_versions(srv.app.session)
+    assert [git(owned.alpha_repo, "rev-parse", "HEAD")] == heads and "changes the same places" in item["text"]
+    assert "add" not in [b["do"] for b in item["buttons"]], "it can't be added as it is"
 
 
 # Break 3: only its own files -----------------------------------------------------------------------------------

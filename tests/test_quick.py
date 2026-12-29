@@ -18,7 +18,7 @@ def small(tmp_path):
     """A project of its own, with this suite's options."""
     (tmp_path / "tests").mkdir()
     shutil.copy(Path(__file__).with_name("conftest.py"), tmp_path / "tests")
-    (tmp_path / "pyproject.toml").write_text("[tool.pytest.ini_options]\ntestpaths = [\"tests\"]\naddopts = \"-m 'not sandbox' -p no:logging\"\n"
+    (tmp_path / "pyproject.toml").write_text("[tool.pytest.ini_options]\ntestpaths = [\"tests\"]\naddopts = \"-m 'not sandbox and not model' -p no:logging\"\n"
                                              "markers = [\"sandbox: live\"]\n")
     (tmp_path / "tests/test_a.py").write_text("OK = False\n" + SLOW)
 

@@ -7,7 +7,7 @@ his edits, and anything about more than one thing. A yes is tied to what he was 
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Any
 
@@ -168,9 +168,9 @@ def _after(session: Session, a: Action) -> Action:
     return a
 
 
-def finish(session: Session, runner: Any = None) -> list[Action | Refused]:
+def finish(session: Session, runner: Any = None, order: Iterable[str] = ()) -> list[Action | Refused]:
     """What his setting adds by itself (B4), with the folders nobody needs any more gone."""
-    return [_after(session, r) if isinstance(r, Action) else r for r in acts.add_finished(session, runner)]
+    return [_after(session, r) if isinstance(r, Action) else r for r in acts.add_finished(session, runner, order)]
 
 
 __all__ = ["KINDS", "Outcome", "do", "finish", "settle"]
