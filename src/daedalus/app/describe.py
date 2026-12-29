@@ -1056,13 +1056,25 @@ VC_JUST = {"add": "Something was added to the project.", "out": "Something was t
            "aside": "Something was set aside.", "pickup": "Something that was set aside goes on.", "copy": "A separate copy was made.",
            "keep": "His own edits were kept in a separate copy.", "send": "The project was sent to GitHub.", "tidy": "Finished copies were removed."}
 VC_BUTTONS = {"add": "Add it", "add_anyway": "Add it anyway", "try": "Let me try it first", "aside": "Set it aside", "change": "Have it changed", "settle": "Have them settle it",
-              "out": "Take it out", "undo": "Undo that", "stop": "Close it"}
+              "out": "Take it out", "undo": "Undo that", "stop": "Close it", "try_so_far": "Try what's there", "try_in": "Open it",
+              "add_back": "Put it back in", "pickup": "Pick it up again", "see_question": "See the question", "plan": "Open the plan",
+              "as_it_was": "Open it as it was", "go_back": "Go back to here"}
+# The tree (commit 25b): where a line stands, always written beside it.
+TREE_STATE = {**VERSION_STATE, "checks": "Final checks"}
+STUCK_WHY = {"question": "It has a question for you.", "checkin": "It stopped to ask you how to go on.", "setup": "Your project needs something set up first.",
+             "daily_cap": "It's paused: today's money is spent. It goes on tomorrow.", "interrupted": "It's paused.", "failed": "It couldn't be finished as planned."}
+TREE_ABOUT = {"fix": "Small problems an agent cleaned up.", "copy": "A separate copy where nothing can break the real project."}
+WORKS_TOGETHER = "It works together with everything already in the project"
+POINT_THEN = "This is how the project was at that moment."
+POINT_IS_NOW = "This is the project as it is now."
 VC_YES_NO = {"add": ("Yes, add them", "No, leave it"), "out": ("Yes, take them out", "No, leave it"), "back": ("Yes, go back", "No, stay here"),
              "tidy": ("Yes, remove them", "No, keep them"), "keep": ("Yes, keep them there", "No, leave it"), "send": ("Yes, send it", "No, don't send it")}
 VC_NAMES = {"name": "Version control", "about": "Looks after what's in your project", "him": "You", "asked": "Asked the orchestrator", "answered": "It said",
             "hint": "Say what you want", "send": "Send", "facts": "From the records", "technical": "The technical version", "busy": "Working on it",
             "finished": "Finished work", "add": "Add it, then tell me", "ask": "Ask me before adding it", "empty": "Nothing has happened here yet.",
-            "page": "Versions", "needs": "Waiting for you", "all": "Everything there is", "none": "There's nothing here yet.", "open": "Open it"}
+            "page": "Versions", "needs": "Waiting for you:", "none": "There's nothing here yet.", "open": "Open it", "tree": "The project's history as a tree",
+            "project": "Your project", "now": "Now", "earlier": "Earlier", "fewer": "Show less", "list": "The same as a list", "checked": CHECKED_HEADING,
+            "parts": "Finished so far", "keys": "Use the arrow keys to move along it.", "from": "left after", "back": "came in at", "where": "Where it is"}
 ON_VERSIONS = "He answers this on the Versions page, not here. You can't do it for him."
 VC_STARTERS = ("What changed this week?", "Try something risky", "Put it on GitHub")
 _VC_DO = {"add": "add", "out": "take out", "aside": "set aside", "pickup": "go on with", "try": "try", "stop": "close"}
@@ -1190,6 +1202,14 @@ def names(titles: Iterable[str]) -> str:
 def day(at: int | float) -> str:
     d = datetime.fromtimestamp(at)
     return f"{d:%B} {d.day}"
+
+
+def part_named(n: int) -> str:
+    return f"Part {n}"
+
+
+def point_made_of(n: int) -> str:
+    return f"{n} changes in a row."
 
 
 def own_changes(at: int | float) -> str:

@@ -60,7 +60,7 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Resp
 from python_multipart.multipart import MultipartParser, parse_options_header
 
 from daedalus import secrets
-from daedalus.app import acts, commands, describe, errors, frontend, newagent, panels, planpage, refs, startup, versioncontrol, versioning, waiting, workspace
+from daedalus.app import acts, commands, describe, errors, frontend, newagent, panels, planpage, refs, startup, versioncontrol, versiontree, versioning, waiting, workspace
 from daedalus.app.orchestrator import Orchestrator
 from daedalus.app.planner import Planner
 from daedalus.app.state import App
@@ -102,7 +102,7 @@ IDLE_CHECK_S = 15.0
 TRANSCRIPT = 2000  # settled events kept for a tab that takes over
 LINT_S = 5.0  # at most this often, the cards' lint line is worked out again
 ACTIVITY_S = 0.5  # how often the activity file is checked for other processes' events (this one's wake it at once)
-WATCH_S = 2.0  # how often the queue database is checked for changes other processes made
+WATCH_S = 1.0  # how often the queue database is checked for changes other processes made
 UPLOAD_OVERHEAD = 64 * 1024  # multipart headers and boundaries, on top of the file's own limit
 
 
@@ -1101,6 +1101,13 @@ def create_app(server: Server) -> Any:
     def api_versions(request: Request) -> Response:
         vc = server.version_control
         return read(request, lambda: html_render.clean_data(versioncontrol.page(server.app.session, vc.settling, vc.busy)))
+
+    @api.get("/api/version_item")  # commit 25b: one line or point of the tree
+    def api_versions_item(request: Request) -> Response:
+        def show() -> dict:
+            got = versiontree.item(server.app.session, request.query_params.get("key", ""), server.version_control.settling)
+            return html_render.clean_data({"item": got})
+        return read(request, show)
 
     @api.get("/api/newagent")  # commit 23c: what the form offers
     def api_new_agent(request: Request) -> Response:

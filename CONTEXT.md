@@ -1364,6 +1364,23 @@ An agent of its own for what's in the project, on a Versions page. He says what 
 - **Tests:** 2,596 by default, 148 JS, 21 live sandbox. New: `test_version_control.py`, `test_version_requests.py`, `versions.test.mjs`.
 - **Breaks:** 22 more, each red on its own test, in [docs/breaks/commit-25.txt](docs/breaks/commit-25.txt).
 
+### 2026-12-29 — Commit 25b: the Versions page
+
+The project drawn as a tree, from its real history: the thick line is the project, each plan a line that leaves it and comes back when it's added. What he picks shows below it, and the conversation is on the right. The contract is in [versions.md](docs/spec/versions.md).
+
+- **The layout gives way sideways, never by dropping a name.** It places the newest lines nearest the project, and widens a gap when a line further out would cross a name.
+- **"It works together with everything" is only said of code that was tested as it is now.** One newer commit, by hand too, and it's gone.
+- **Changed for him:** the first page is called Overview in the top bar. The watcher looks every second instead of every two, so that what's done by hand shows in time.
+- **Decisions the prompt didn't specify:**
+  - Saved notes are small points on the tree, so that nothing is left out.
+  - Finished work with a problem is Stuck, not Ready to add. One that's on its way in by itself is Final checks.
+  - A plan paused by today's money or an interruption is still Being built, and the panel says it's paused.
+  - A name longer than 230 px is cut on the tree and whole below it.
+  - The list for screen readers is there for everyone, closed.
+- **Looked at in Chrome** on a throwaway project, at 1,440 px (by zooming out) and 878 px: the tree, the panel, adding, the animation, the arrow keys. 400 px was only measured by the test that draws it.
+- **Tests:** 2,618 by default, 151 JS, 21 live sandbox. New: `test_version_tree.py`, `tree_check.mjs`.
+- **Breaks:** 12 more in [docs/breaks/commit-25.txt](docs/breaks/commit-25.txt).
+
 ## Key decisions
 
 - ★ **A reply that was cut off isn't an answer, and more room is given only after one was** (after 23). Raising the limit for every call would make each one reserve four times as much, and stop small budgets early.
@@ -1598,7 +1615,7 @@ The overhaul (commit 17.0; direction in CLAUDE.md, "Where Daedalus is going"), i
 
 1. **23: plain words, a clear graph, and planning with Claude** is in (23.0 to 23f), and so are the two fixes its live check led to. What that check didn't record is at the end of its log entry.
 2. **24: loose ends from 23's live check** (24.0, 24a, 24b). All three are in, and he did the live check. Still missing: his Claude usage before and after a plan, and the checkup on the real project.
-3. **25: Versions, and the director's view**, in five commits: 25.0 the version actions (in), 25a the version control agent (in), 25b the Versions page, 25c decisions side by side, 25d the overview strip and a sweep for technical words. Then his live check. What he asked for is under "From Mohamed".
+3. **25: Versions, and the director's view**, in five commits: 25.0 the version actions (in), 25a the version control agent (in), 25b the Versions page (in), 25c decisions side by side, 25d the overview strip and a sweep for technical words. Then his live check. What he asked for is under "From Mohamed".
 4. **Then the first real project**, start to finish. If it isn't all Python, running its tests and lint comes first. The checkup on that project comes before anything else.
 5. **Later:** a frontend agent, which needs JavaScript support in the sandbox and in the "done" checks.
 

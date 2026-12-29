@@ -630,12 +630,13 @@ TRIED = ("tests", "late", "edits", "failed")  # what only trying to add it could
 HIS = ("outside", "not_followed", "edited", "edits", "unread", "failed", "late", "clash", "tests")
 
 
-def needs(session: Any, settling: Container[str] = ()) -> list[dict[str, Any]]:
+def needs(session: Any, settling: Container[str] = (), works: list[Work] | None = None, shown: bool = True) -> list[dict[str, Any]]:
     """★ Every finished thing that won't go in by itself, from the records, whatever was said about it: this is what the number beside
-    "Versions" counts. One that only waits for his answer in Decisions is there, and not here too, and one the agents are ``settling`` isn't his yet."""
+    "Versions" counts. One that only waits for his answer in Decisions is there, and not here too, and one the agents are ``settling`` isn't his yet.
+    ``shown``: with what the page shows of each, which takes longer than finding them."""
     refused, setting = versions.refused(session.active), versions.setting(session.active, "finished")
     out = []
-    for w in acts.works(session):
+    for w in acts.works(session) if works is None else works:
         if w.state != READY or w.key in settling:
             continue
         then, was = refused.get(w.key, ("", []))
@@ -645,8 +646,8 @@ def needs(session: Any, settling: Container[str] = ()) -> list[dict[str, Any]]:
         if (why and not his) or not (w.held or setting != "add" or his):
             continue
         text = describe.version_waits(w.title, his) if his else describe.vc_ready(w.title)
-        out.append({"key": w.key, "title": w.title, "text": text, "held": w.held and not his, "why": his, "checks": waiting.finished_checks(session, w.run),
-                    "mark": f"needs:{w.key}:{w.tip[:12]}:{','.join(sorted(y['why'] for y in his))}", "buttons": need_buttons(session, w, his)})
+        out.append({"key": w.key, "title": w.title, "text": text, "held": w.held and not his, "why": his, "checks": waiting.finished_checks(session, w.run) if shown else [],
+                    "mark": f"needs:{w.key}:{w.tip[:12]}:{','.join(sorted(y['why'] for y in his))}", "buttons": need_buttons(session, w, his) if shown else []})
     return out
 
 
@@ -666,12 +667,12 @@ def need_buttons(session: Any, w: Work, why: list[dict[str, Any]]) -> list[dict[
 
 def count(session: Any, settling: Container[str] = ()) -> int:
     """The small number beside "Versions": what needs him there."""
-    return len(needs(session, settling)) + (versions.open_ask(session.active) is not None)
+    return len(needs(session, settling, shown=False)) + (versions.open_ask(session.active) is not None)
 
 
-def conversation(session: Any, settling: Container[str] = ()) -> list[dict[str, Any]]:
+def conversation(session: Any, settling: Container[str] = (), waits: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
     """★ Buttons only where pressing one still does what it says: an action that can still be undone, a question that's still open."""
-    said, waiting = [s for s in versions.said(session.active) if s.who in versions.SPEAKERS and s.text], {n["key"]: n for n in needs(session, settling)}
+    said, waiting = [s for s in versions.said(session.active) if s.who in versions.SPEAKERS and s.text], {n["key"]: n for n in (needs(session, settling) if waits is None else waits)}
     last = max((i for i, s in enumerate(said) if s.who == HIM), default=-1)
     out, live = [], trying.live()
     for i, s in enumerate(said):
@@ -697,10 +698,12 @@ def conversation(session: Any, settling: Container[str] = ()) -> list[dict[str, 
 
 def page(session: Any, settling: Container[str] = (), busy: bool = False) -> dict[str, Any]:
     """Everything the Versions page shows. ★ All of it from the records, read now."""
-    waits = needs(session, settling)
-    rows = [{"key": w.key, "title": w.title, "state": describe.VERSION_STATE[w.state], "tone": {STUCK: "warn", IN: "good"}.get(w.state, "")} for w in acts.works(session)]
+    from . import versiontree
+
+    waits = needs(session, settling)  # once: it's the slow part
     return {"project": session.active, "words": describe.VC_NAMES, "starters": list(describe.VC_STARTERS), "finished": versions.setting(session.active, "finished"),
-            "busy": busy, "said": conversation(session, settling), "needs": [{k: n[k] for k in ("key", "title", "text", "checks", "buttons")} for n in waits], "works": list(reversed(rows))}
+            "busy": busy, "said": conversation(session, settling, waits), "needs": [{"key": n["key"], "title": n["title"]} for n in waits],
+            "tree": versiontree.tree(session, settling, waits)}
 
 
 __all__ = ["VersionControl", "conversation", "count", "needs", "page"]

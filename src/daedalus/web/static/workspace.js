@@ -323,7 +323,12 @@ const plans = createPlans({
 });
 
 // The Versions page (commit 25a) ----------------------------------------------------------------------------------
-const versions = createVersions({ doc: document, box: $("versions"), api, act, send: (m) => can().live && send(m) });
+const versions = createVersions({ doc: document, box: $("versions"), api, act, still, send: (m) => can().live && send(m),
+  open: ({ where, ref }) => {
+    go(where === "plan" ? planPath(ref) : "/");
+    if (where === "decisions") openWindow(ORCHESTRATOR);
+  } });
+new ResizeObserver(() => versions.fit()).observe($("versions"));
 
 function go(path) { // ★ to a view, and nothing else
   if (win.open) win.close();

@@ -74,3 +74,22 @@ He talks to it on the Versions page, and nowhere else: `app/versioncontrol.py`. 
 **Its words.** `plain.technical` finds the words he doesn't want: merge, commit, branch, rebase, conflict, HEAD, `main`, SHA, diff, push, worktree, repository, stash. A test looks at every template and at every message of the recorded conversations. The technical record is under "Every step".
 
 **The recorded requests.** `tests/web/recorded/` has his requests in everyday words with what each should come to, and what the real model answered once. The suite plays those. ★ A changed prompt makes them stale, and a test says so: `uv run pytest -n0 -m model` asks the real model again, which costs about a cent.
+
+## The Versions page (commit 25b)
+
+`static/versions.js` is the page, `static/tree.js` draws the tree, and `static/treelayout.js` says where everything sits. `app/versiontree.py` makes the data. In the top bar it's beside Overview and Plans.
+
+**The tree**
+- ★ **It's the real history.** The thick line is `main`, read from git (`versions.points`): every step of it is on exactly one point, whoever made it. What no record of ours is about is one point per group, "Your own changes, December 20", and saved notes are small points.
+- Each plan, fix and copy is a line from where its work started. It comes back at the step that added it, with a dot for each finished part. A line that's still being worked on, or waits for him, reaches Now.
+- ★ **The state is written beside every line**, and comes from the run's own record (`versiontree.state`): Being built, Final checks, Ready to add, Stuck, Set aside, In the project, Taken out but kept, Yours to play with. "Ready to add" shows only when it's waiting for his word. One with a question in Decisions is Stuck, and leads to it.
+- ★ **No two names overlap, and no line crosses a name.** The layout is pure. What doesn't fit gets more room and the tree scrolls sideways; it never drops a name. A test draws 160 generated histories, of up to 60 plans, at three widths, and measures what was drawn.
+- It shows the last 12 additions and everything unfinished. "Earlier" opens the rest.
+- It opens on Now, and stays there until he scrolls away. What's added draws itself back in over 0.9 s, once, and not with reduced motion.
+
+**What he picks** shows below, read then (`/api/version_item`): one sentence, its state, what was checked, and buttons. A button sends `versions_press`, or only opens a place on the page.
+- ★ **"It works together with everything already in the project"** is said only of the very code a whole run of the tests passed on. For what's in, that's the code of a tested step that's the same as today's. For what isn't, its last check has to have run on today's code. Any newer code, by hand too, and it's gone until it's tested again. Notes aren't code.
+
+**By keyboard** the tree is one stop: the arrows go along it, Home and End to its ends, and Enter picks. "The same as a list" says all of it in words, for a screen reader or anyone.
+
+★ **It's there within two seconds.** What Daedalus does is told at once; what's done by hand or in another process is seen by the watcher, which looks every second.

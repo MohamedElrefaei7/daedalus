@@ -15,7 +15,7 @@ from vc_help import ADVISE, ANSWER, UNDERSTAND, WHICH, say, talking
 from versions_help import code, commit, finished, key, proj, suite, w, write  # noqa: F401  (three are fixtures)
 from web_helpers import action, client, on_versions, tab, until
 
-from daedalus.app import describe, versioncontrol, waiting, workspace
+from daedalus.app import describe, versioncontrol, versiontree, waiting, workspace
 from daedalus.core import plain as words
 from daedalus.core import planruns, queue, roles, versions, worktree
 from daedalus.terminal import closing, ledger
@@ -386,7 +386,7 @@ def test_no_technical_word_in_anything_it_can_say() -> None:
         elif isinstance(v, (list, tuple)):
             [add(f"{name}[{i}]", x) for i, x in enumerate(v)]
     for name, v in vars(describe).items():
-        if re.match(r"(?:VC|VERSION|TRY|SEND|WAITS|FINISHED_SET|THEN|YOUR_COPY|YOUR_EDITS|FROM_GITHUB|HANDLED|PROJECT_STARTED|WENT_BACK_UNDONE)", name):
+        if re.match(r"(?:VC|VERSION|TRY|SEND|WAITS|FINISHED_SET|THEN|YOUR_COPY|YOUR_EDITS|FROM_GITHUB|HANDLED|PROJECT_STARTED|WENT_BACK_UNDONE|TREE|STUCK_WHY|WORKS_TOGETHER|POINT)", name):
             add(name, v)
     kinds = ("add", "out", "aside", "pickup", "try", "stop")
     for k in versions.KINDS:
@@ -396,10 +396,10 @@ def test_no_technical_word_in_anything_it_can_say() -> None:
         add(f"did_named {k}", describe.did_named(act(k)))
     samples = {"title": "Fares", "titles": ["Fares", "Maps"], "one": "Fares", "two": "Maps", "others": ["Maps"], "kind": "add", "at": 1.8e9, "to": "on Monday", "did": ["Added Fares"],
                "why": [{"why": w} for w in describe.WAITS_WHY], "more": ["Maps"], "files": ("src/a.py",), "said": ("x",), "who": "public", "theirs": 2, "there": True,
-               "line": "npm start", "slug": "x", "network": True, "found": [("a.env", "an API key")], "what": "work", "kinds": ["tests"], "a": act("add")}
+               "line": "npm start", "slug": "x", "network": True, "found": [("a.env", "an API key")], "what": "work", "kinds": ["tests"], "a": act("add"), "n": 2}
     seen = 0
     for name, fn in vars(describe).items():
-        if inspect.isfunction(fn) and re.match(r"(?:vc_|version_|try_|send_keys|start_set|own_changes|fix_named|added_row|point_|after_point|took_out|put_back|notes_saved)", name) \
+        if inspect.isfunction(fn) and re.match(r"(?:vc_|version_|try_|send_keys|start_set|own_changes|fix_named|added_row|point_|after_point|took_out|put_back|notes_saved|part_named)", name) \
                 and name not in ("version_technical", "version_changes", "version_line", "version_done", "try_sentence", "try_count"):
             args = {p: samples[p] for p in inspect.signature(fn).parameters}
             if name in ("version_ask_needed", "version_ask_keep"):
@@ -419,9 +419,12 @@ def test_the_page_itself_has_none_either(w, suite) -> None:  # noqa: F811
     vc.press("add", keys=(key(run),))
     assert vc.idle(60)
     vc.announce()
-    page = versioncontrol.page(srv.app.session)
+    s = srv.app.session
+    page = versioncontrol.page(s)
+    items_ = [versiontree.item(s, x["key"]) for x in (*page["tree"]["works"], *page["tree"]["points"])]
 
     def every(v) -> list[str]:
         return [v] if isinstance(v, str) else [t for x in (v.values() if isinstance(v, dict) else v) for t in every(x)] if isinstance(v, (dict, list, tuple)) else []
-    seen = [t for k in ("words", "starters", "needs", "works") for t in every(page[k])] + [t for s in page["said"] for t in (s["text"], *s["facts"], *(b["label"] for b in s["buttons"]))]
+    seen = [t for k in ("words", "starters", "needs", "tree") for t in every(page[k])] + [t for s in page["said"] for t in (s["text"], *s["facts"], *(b["label"] for b in s["buttons"]))]
+    seen += [t for i in items_ for t in (i["title"], i["said"], i["about"], *i["notes"], *i["parts"], *(c["text"] for c in i["checks"]), *(b["label"] for b in i["buttons"]))]
     assert len(seen) > 30 and not [t for t in seen if words.technical(t)], [t for t in seen if words.technical(t)]

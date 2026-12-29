@@ -436,11 +436,47 @@ input[type="search"] { font-family: inherit; font-size: 16px; line-height: 1.4; 
 .v-main { flex: 1; min-width: 0; overflow: auto; padding: 20px 28px 32px; font-size: 16px; line-height: 1.55; }
 .v-main h1 { margin: 0 0 8px; font-size: 26px; line-height: 1.2; }
 .v-main h2 { margin: 28px 0 10px; font-size: 18px; line-height: 1.3; }
-.v-need { border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; margin-bottom: 12px; max-width: 76ch; }
-.v-need h3 { margin: 0 0 4px; font-size: 17px; }
-.v-need p { margin: 0; }
-.v-work { display: flex; justify-content: space-between; gap: 16px; padding: 9px 0; border-bottom: 1px solid var(--line); max-width: 76ch; }
-.v-work span:last-child { flex: none; }
+.v-main { display: flex; flex-direction: column; padding: 0; }
+.v-main h1 { margin: 20px 28px 0; }
+.v-wants { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 10px 28px 0; }
+.v-wants:empty { display: none; }
+.v-tree { flex: none; overflow-x: auto; overflow-y: hidden; margin-top: 8px; }
+.v-tree svg { display: block; }
+.v-line, .v-point { cursor: pointer; outline: none; }
+.v-main-line { fill: none; stroke: var(--ring); stroke-width: 5; stroke-linecap: round; pointer-events: none; }
+.v-ring { fill: var(--bg); stroke: var(--ring); stroke-width: 4; }
+.v-near { fill: transparent; }
+.v-point:hover .v-ring, .v-point.sel .v-ring { fill: var(--ring); }
+.v-line { color: var(--ink); }
+.v-path { fill: none; stroke: currentColor; stroke-width: 3; opacity: .55; }
+.v-hit { fill: none; stroke: transparent; stroke-width: 30; }
+.v-line:hover .v-path, .v-line.sel .v-path { opacity: 1; stroke-width: 4; }
+.v-line:focus-visible .v-name, .v-point:focus-visible .v-ring { outline: 2px solid var(--focus); outline-offset: 3px; }
+.v-dot { fill: var(--bg); stroke: currentColor; stroke-width: 2.5; }
+.v-tip { fill: currentColor; }
+.v-name { font-size: 16px; font-weight: 600; fill: var(--ink); }
+.v-state { font-size: 14px; fill: var(--dim); }
+.v-state.good { fill: var(--good); }
+.v-state.warn { fill: var(--warn); }
+.v-end { font-size: 16px; font-weight: 600; fill: var(--good); }
+.v-line.in, .v-line.out, .v-line.aside { color: var(--dim); }
+.v-line.in .v-name, .v-line.out .v-name, .v-line.aside .v-name { fill: var(--dim); }
+.v-line.aside .v-path, .v-line.out .v-path { stroke-dasharray: 3 8; stroke-linecap: round; }
+.v-line.aside .v-tip, .v-line.out .v-tip { fill: var(--bg); stroke: currentColor; stroke-width: 2.5; }
+.v-line.ready .v-tip, .v-line.yours .v-tip { fill: var(--on); }
+.v-line.stuck .v-tip { fill: var(--write); }
+.v-line.building .v-tip, .v-line.checks .v-tip { animation: v-blink 2.4s ease-in-out infinite; }
+.v-path.v-grow { stroke-dasharray: 1; animation: v-grow .9s ease-out both; }
+@keyframes v-grow { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes v-blink { 50% { opacity: .35; } }
+.v-panel { flex: 1; padding: 18px 28px 20px; border-top: 1px solid var(--line); min-height: 210px; }
+.v-panel h2 { margin: 0; font-size: 20px; }
+.v-panel h3 { margin: 14px 0 4px; font-size: 15px; }
+.v-panel p { margin: 0 0 8px; max-width: 62ch; }
+.v-list { padding: 0 28px 24px; }
+.v-list summary { color: var(--dim); min-height: 32px; cursor: pointer; }
+.v-rows { list-style: none; margin: 6px 0 12px; padding: 0; }
+.v-rows .linkish { text-align: start; min-height: 36px; }
 .v-side { flex: 0 0 400px; min-height: 0; display: flex; flex-direction: column; border-inline-start: 1px solid var(--line); background: var(--panel); }
 .v-head { padding: 12px 20px; border-bottom: 1px solid var(--line); }
 .v-head b, .v-head span { display: block; }
@@ -462,7 +498,7 @@ input[type="search"] { font-family: inherit; font-size: 16px; line-height: 1.4; 
 .v-say input { flex: 1; min-width: 0; min-height: 40px; font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--dim); border-radius: 8px; padding: 8px 12px; }
 @media (max-width: 900px) {
   #versions { display: block; overflow: auto; }
-  .v-main { overflow: visible; padding-inline: 16px; }
+  .v-main { overflow: visible; }
   .v-side { border-inline-start: 0; border-top: 1px solid var(--line); }
   .v-log { max-height: 420px; }
 }

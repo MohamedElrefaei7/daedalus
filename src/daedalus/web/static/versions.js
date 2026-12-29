@@ -1,12 +1,14 @@
-// The Versions page (commit 25a): what's in the project and what isn't yet, and the conversation with version control beside it.
+// The Versions page (commits 25a and 25b): the project as a tree, what he picked on it, and the conversation with version control beside it.
 // ★ It shows what the server sends, all of it as text, and a button sends exactly what the server put on it. Nothing here decides anything.
 import { arrange, button, el } from "./dom.js";
 import { carefulButton, steady } from "./careful.js";
+import { createTree } from "./tree.js";
 
 const ELSEWHERE = new Set(["change", "update"]); // these are the plan's own actions, the same as on its page
 
-export function createVersions({ doc, box, api, act, send }) {
-  const main = el(doc, "div", "v-main"), side = el(doc, "aside", "v-side"), title = el(doc, "h1"), list = el(doc, "div", "v-list");
+export function createVersions({ doc, box, api, act, send, open = () => {}, still }) {
+  const main = el(doc, "div", "v-main"), side = el(doc, "aside", "v-side"), title = el(doc, "h1"), wants = el(doc, "div", "v-wants"), stage = el(doc, "div", "v-tree");
+  const list = el(doc, "details", "v-list"), panel = el(doc, "section", "v-panel");
   const head = el(doc, "div", "v-head"), name = el(doc, "b"), about = el(doc, "span", "dim"), auto = el(doc, "label", "v-auto"), autoText = el(doc, "span");
   const pick = el(doc, "select"), log = el(doc, "div", "v-log"), key = el(doc, "div", "v-key"), form = el(doc, "form", "v-say"), field = el(doc, "input"), go = el(doc, "button", "btn go");
   const problem = el(doc, "p", "v-problem warn");
@@ -21,13 +23,16 @@ export function createVersions({ doc, box, api, act, send }) {
   auto.append(autoText, pick);
   form.append(field, go);
   side.append(head, auto, log, problem, key, form);
-  main.append(title, list);
+  panel.setAttribute("aria-live", "polite");
+  main.append(title, wants, stage, panel, list);
+  const tree = createTree({ doc, box: stage, list, still, onPick: (key) => look(key) });
   let data = null, on = false, enabled = false, asked = 0, waiting = null, ready = false;
-  const said = new Map(), needs = new Map(); // id -> { node, text }: one that didn't change isn't drawn again
+  const said = new Map(); // id -> { node, text }: one that didn't change isn't drawn again
 
   function press(b) {
     problem.hidden = true;
-    if (ELSEWHERE.has(b.do)) act(b.do, b.args);
+    if (b.do === "open") open(b.args); // a place on this page, and nothing else
+    else if (ELSEWHERE.has(b.do)) act(b.do, b.args);
     else send({ type: "versions_press", do: b.do, args: b.args });
   }
   const buttons = (list_) => {
@@ -67,12 +72,39 @@ export function createVersions({ doc, box, api, act, send }) {
     return node;
   }
 
-  function needRow(n) {
-    const node = el(doc, "div", "v-need");
-    const ul = el(doc, "ul", "said v-checks");
-    ul.append(...n.checks.map((c) => el(doc, "li", c.ok ? "good" : "warn", c.text)));
-    node.append(el(doc, "h3", "", n.title), el(doc, "p", "", n.text), ...(n.checks.length ? [ul] : []), ...buttons(n.buttons));
-    return node;
+  // What he picked: one sentence, where it stands, what was checked, and what he can do with it.
+  let shownItem = "", looking = 0;
+  async function look(key) {
+    const mine = looking += 1;
+    try {
+      const { item } = await api(`/api/version_item?key=${encodeURIComponent(key)}`);
+      if (mine === looking && on) drawItem(item);
+    } catch (e) {
+      if (mine === looking) tell(String(e.message || e));
+    }
+  }
+  function drawItem(n) {
+    const text = JSON.stringify(n), w = data.words;
+    if (text === shownItem) return;
+    shownItem = text;
+    const settle = steady(box);
+    if (!n) {
+      panel.replaceChildren();
+      settle();
+      return;
+    }
+    const lines = (cls, rows) => {
+      const ul = el(doc, "ul", cls);
+      ul.append(...rows);
+      return ul;
+    };
+    panel.replaceChildren(el(doc, "h2", "", n.title), el(doc, "p", n.tone || "dim", n.said), ...(n.about ? [el(doc, "p", "", n.about)] : []),
+      ...n.notes.map((x) => el(doc, "p", "", x)),
+      ...(n.checks.length ? [el(doc, "h3", "", w.checked), lines("said v-checks", n.checks.map((c) => el(doc, "li", c.ok ? "good" : "warn", c.text)))] : []),
+      ...(n.parts.length ? [el(doc, "h3", "", w.parts), lines("said", n.parts.map((x) => el(doc, "li", "", x)))] : []),
+      ...(n.line ? [el(doc, "p", "dim", w.where), el(doc, "div", "code", n.line)] : []), ...buttons(n.buttons));
+    settle();
+    able();
   }
 
   const kept = (rows, items, id, build) => {
@@ -110,13 +142,17 @@ export function createVersions({ doc, box, api, act, send }) {
     const rows = kept(said, data.said, "id", sayRow);
     const busy = data.busy ? [Object.assign(el(doc, "p", "dim v-busy", w.busy))] : [];
     arrange(log, [...(rows.length ? rows : [el(doc, "p", "dim", w.empty)]), ...busy]);
-    const wants = kept(needs, data.needs, "key", needRow);
-    const all = data.works.map((x) => {
-      const row = el(doc, "div", "v-work");
-      row.append(el(doc, "span", "", x.title), el(doc, "span", x.tone || "dim", x.state));
-      return row;
-    });
-    arrange(list, [...(wants.length ? [el(doc, "h2", "", w.needs), ...wants] : []), el(doc, "h2", "", w.all), ...(all.length ? all : [el(doc, "p", "dim", w.none)])]);
+    arrange(wants, data.needs.length ? [el(doc, "span", "warn", w.needs), ...data.needs.map((n) => button(doc, n.title, "btn", () => {
+      tree.pick(n.key);
+      look(n.key);
+    }))] : []);
+    tree.update(data.tree, w);
+    if (!data.tree.points.length) arrange(panel, [el(doc, "p", "dim", w.none)]);
+    if (!tree.has(tree.picked())) { // it opens on what needs him, else on the newest thing
+      const newest = data.tree.points[data.tree.points.length - 1];
+      tree.pick(data.needs[0]?.key || data.tree.works.find((x) => x.to === data.tree.points.length - 1)?.key || newest?.key || "");
+    }
+    if (tree.picked()) look(tree.picked());
     settle();
     if (low) log.scrollTop = log.scrollHeight;
     able();
@@ -166,6 +202,7 @@ export function createVersions({ doc, box, api, act, send }) {
         refresh();
       }, 150);
     },
+    fit() { if (on && data) tree.fit(); },
     told(text) { if (on) tell(text); },
     setEnabled(can) {
       enabled = can;
