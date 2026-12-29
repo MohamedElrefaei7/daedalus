@@ -159,7 +159,7 @@ def test_an_item_reaches_him_when_the_writer_fails_twice(asked) -> None:
     found = waiting.listed(plain(w))
     assert [i["kind"] for i in found] == ["decision"], "the item never appeared"
     assert found[0]["made"] == "Written from the records" and "`" not in found[0]["heading"] and "t2" not in found[0]["heading"]
-    assert "Twice in TripStore.add()?" in repr(found[0]["more"]), "the agent's own words are one press away"
+    assert "Twice in TripStore.add()?" in repr(found[0]["facts"]), "the agent's own words are gone"
     assert words.counts() == {"texts": 2, "fields": 2, "templated": 1}
 
 

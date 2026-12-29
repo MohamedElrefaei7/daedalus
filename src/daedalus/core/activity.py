@@ -70,7 +70,7 @@ ACTIONS: dict[str, str] = {
     "write_log": "write", "write_note": "write", "edit_note": "write", "edit_code": "write", "write_code": "write", "delete_code": "write",
     "propose_context": "write",
     "ask_user": "ask", "card": "ask", "ask": "ask", "show_plan": "ask", "tell": "ask", "waiting": "ask", "reply": "answer", "escalate": "ask",
-    "save_for_claude": "ask", "read_messages": "read", "brief": "state", "summarize": "state", "order": "state", "open_questions": "read", "suggest_answer": "ask",
+    "save_for_claude": "ask", "read_messages": "read", "brief": "state", "summarize": "state", "rework": "state", "order": "state", "open_questions": "read", "suggest_answer": "ask",
     "run": "run", "lint": "lint", "say": "say",
     "get_scope": "state", "act": "state", "report_already_satisfied": "state", "failed_call": "state", "event_turn": "state",
 }

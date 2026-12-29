@@ -41,7 +41,8 @@ def test_each_length_is_held_to_the_character(kind: str) -> None:
 
 
 def test_the_limits_are_the_ones_he_asked_for() -> None:
-    assert plain.LIMITS == {"headline": 90, "summary": 140, "adds": 80, "option": 60, "good": 140, "but": 140, "why": 260, "line": 140}
+    assert plain.LIMITS == {"headline": 90, "summary": 140, "adds": 80, "line": 140, "said": 260,
+                            "question": 90, "why": 160, "option": 40, "good": 80, "but": 80, "reason": 120}
 
 
 def test_an_adds_line_says_what_there_will_be() -> None:

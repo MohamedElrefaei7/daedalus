@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from daedalus.app import describe
-from daedalus.core import history, items, messages, planruns, versions, worktree
+from daedalus.core import history, items, messages, planruns, rework, versions, worktree
 from daedalus.core.planruns import PlanRun
 from daedalus.core.session import Session
 from daedalus.core.vaultio import write_lock
@@ -134,7 +134,10 @@ def works(session: Session, p: _Project | None = None) -> list[Work]:
     p, repo = p or _Project.read(session), session.active_repo
     aside, copies, records = versions.aside(session.active), versions.copies(session.active), worktree.records(session.active)
     out: list[Work] = []
+    gone_on = rework.carried(session.active)  # ★ its work is the next version's now, so it isn't a line of its own
     for run in planruns.runs(session.active):
+        if run.id in gone_on:
+            continue
         key, tip = f"plan:{run.id}", _tip(repo, run.branch)
         steps, out_by = p.now(key)
         if steps is None and run.closed:

@@ -1002,6 +1002,11 @@ def check(session: Session, slug: str, frontmatter: Any, body: Any, daily_cap: f
     return _checked_new(session, "claude", slug, frontmatter, body, daily_cap, None, read_paths, None, True, asked).text
 
 
+def check_version(session: Session, plan_ref: str, frontmatter: Any, body: Any) -> str:
+    """What the next version of a plan would be, after every check, when only the way of working changes (commit 25c). Nothing is queued."""
+    return _checked_next(session, "deepseek", plan_ref, frontmatter, body, None, None, None, None, False, None).text
+
+
 @activity.recorded("submit_plan", lambda s, source, slug, *a, **k: ("plan", slug))
 def submit(session: Session, source: str, slug: str, frontmatter: Any, body: Any,
            daily_cap: float | None = None, *, context_used: list[dict[str, Any]] | None = None,
@@ -1306,6 +1311,7 @@ class Choice:
 
 
 ONE_WAY = "The plan already decides this. Is it right?"
+MAX_OPTIONS = 6  # he sees the three that differ most (app.compare)
 
 
 def choices_of(session: Session, pv: PlanView) -> tuple[Choice, ...]:
@@ -1317,15 +1323,15 @@ def choices_of(session: Session, pv: PlanView) -> tuple[Choice, ...]:
         if not d.is_new:
             continue
         c = given.get(n)
-        raw = [o for o in _listed(c.get("options")) if isinstance(o, dict)][:4] if c else []
+        raw = [o for o in _listed(c.get("options")) if isinstance(o, dict)] if c else []
         shaped = len(raw) > 1 and all(isinstance(o.get("changes_tasks"), bool) for o in raw) and not raw[0]["changes_tasks"]
-        bad = plain.decision_problems(c.get("question"), "x", [{k: o.get(k) for k in ("name", "good", "but")} for o in raw]) if shaped else ["none"]
+        bad = plain.decision_problems(c.get("question"), "x", [{k: o.get(k) for k in ("name", "good", "but")} for o in raw]) if shaped and len(raw) <= MAX_OPTIONS else ["none"]
         if bad:  # ★ a choice is shown as it was written, or not at all: an option he reads one way can't be saved another way
             out.append(Choice(n, ONE_WAY, (Option(plain.made(d.choice, "option", "As the plan has it"),
                                                   plain.made(d.consequences, "good", "It's what the plan is built on."), "", False),), None, True))
             continue
         s = c.get("suggested")
-        ref = basis_of(session, s.get("basis"), pv.rests)[0] if isinstance(s, dict) and plain.ok(s.get("why"), "good") else ""
+        ref = basis_of(session, s.get("basis"), pv.rests)[0] if isinstance(s, dict) and plain.ok(s.get("why"), "reason") else ""
         out.append(Choice(n, c["question"].strip(), tuple(Option(o["name"].strip(), o["good"].strip(), o["but"].strip(), o["changes_tasks"]) for o in raw),
                           (s["why"].strip(), ref) if ref else None, False))
     return tuple(out)
@@ -1520,8 +1526,9 @@ def prepare_approval(session: Session, change_id: str, *, daily_cap: float | Non
 
 
 def approve_plan(session: Session, change_id: str, *, daily_cap: float | None = None,
-                 today: dt.date | None = None, picks: list[int] | None = None) -> Approved:
-    """Write the plan note and one decision note per new decision, as one commit. Mohamed's action only.
+                 today: dt.date | None = None, picks: list[int] | None = None, by: str = "") -> Approved:
+    """Write the plan note and one decision note per new decision, as one commit. Mohamed's action only, and since commit 25c what his
+    standing setting lets through (``core.rework``, the one caller that gives ``by``: how it came to be approved, in the commit's words).
 
     Refused (nothing written, the plan stays as it was) unless the row is a pending plan and the latest version
     of its slug, and it still validates. Every target must still be absent at write time; any failure rolls every
@@ -1543,8 +1550,8 @@ def approve_plan(session: Session, change_id: str, *, daily_cap: float | None = 
                                 base_head=head_or_none(repo)):
             raise queue.NotPending(f"plan {rec.id} is no longer pending")
         try:
-            sha = apply_changes(repo, changes, f"approve plan {prep.slug}-v{prep.version}",
-                                message=[f"agent({rec.source}): approve plan {prep.slug}-v{prep.version}"],
+            called = f"approve plan {prep.slug}-v{prep.version}" if not by else f"plan {prep.slug}-v{prep.version} goes on another way, {by}"
+            sha = apply_changes(repo, changes, called, message=[f"agent({rec.source}): {called}"],
                                 change_id=rec.id)
         except queue.StaleProposal as e:  # checked before any write: nothing was written, so it stays pending
             queue.transition(rec.id, "applying", "pending")

@@ -1381,6 +1381,30 @@ The project drawn as a tree, from its real history: the thick line is the projec
 - **Tests:** 2,618 by default, 151 JS, 21 live sandbox. New: `test_version_tree.py`, `tree_check.mjs`.
 - **Breaks:** 12 more in [docs/breaks/commit-25.txt](docs/breaks/commit-25.txt).
 
+### 2026-12-29 — Commit 25c: decisions side by side
+
+What he has to choose is two or three options beside each other, with what he gets, what he gives up and how much extra work each is. What's only about the way of working doesn't reach him any more. The contract is in [plain.md](docs/spec/plain.md) and [agents.md](docs/spec/agents.md).
+
+- **A question under a decision gets an answer, and the decision stays open.** Rules read his words first. A model is only asked about what they can't tell, and it can never close a decision by itself.
+- **The server works out "Extra work"** from what the option's writer lists: which files, and how much money.
+- **A stuck part goes on in smaller pieces or with more tries, by itself**, as a new version of the plan that the server compares with the one he approved. At most twice, then he's asked. What was finished isn't done again.
+- **"More detail" is gone from decisions, stuck plans and check-ins.** What it held is on the plan's page and in the activity history. Lint, the daily cap, lessons and paused planning keep it, because he needs what's there.
+- **Decisions the prompt didn't specify:**
+  - Words that could be an answer or a doubt ("maybe the first one", "ok") are asked about, with a button that saves them.
+  - Up to six options may be written. He sees three, and is told about the others.
+  - "Have Claude change the plan" is a button under the options for a stuck plan, not an option.
+  - "Choose this" also lets a plan go on that waited only for this. There's no "Only answer" any more.
+  - What a suggestion rests on is named when it isn't a note that opens, a file too.
+  - What the stuck part has cost already counts against its budget. With nothing left, he's asked.
+  - A plan's version made this way says on its page that it goes on another way, never that he approved it. Its pieces show as "piece 1 of 2".
+  - After his Stop, nothing starts by itself but what he answers.
+  - A check-in that a plan scheduled still comes to him, even when it's only about the way of working.
+- **Not tried yet:** the real model on his words under a decision. The tests use a scripted one.
+- **Looked at in Chrome** on a throwaway project: three options side by side in the window (made as wide as on a 1,440 px screen by hand), under each other at 960 px, a question and its answer, the switch, and a choice in a plan. That's where a raw reply of the model showed up in Activity; it's fixed, with a test.
+- Queue schema v26 (`reworks`, `item_talk`).
+- **Tests:** 2,696 by default, 152 JS, 21 live sandbox. New: `test_compare.py`, `test_rework.py`.
+- **Breaks:** 20 more in [docs/breaks/commit-25.txt](docs/breaks/commit-25.txt).
+
 ## Key decisions
 
 - ★ **A reply that was cut off isn't an answer, and more room is given only after one was** (after 23). Raising the limit for every call would make each one reserve four times as much, and stop small budgets early.
@@ -1615,7 +1639,7 @@ The overhaul (commit 17.0; direction in CLAUDE.md, "Where Daedalus is going"), i
 
 1. **23: plain words, a clear graph, and planning with Claude** is in (23.0 to 23f), and so are the two fixes its live check led to. What that check didn't record is at the end of its log entry.
 2. **24: loose ends from 23's live check** (24.0, 24a, 24b). All three are in, and he did the live check. Still missing: his Claude usage before and after a plan, and the checkup on the real project.
-3. **25: Versions, and the director's view**, in five commits: 25.0 the version actions (in), 25a the version control agent (in), 25b the Versions page (in), 25c decisions side by side, 25d the overview strip and a sweep for technical words. Then his live check. What he asked for is under "From Mohamed".
+3. **25: Versions, and the director's view**, in five commits: 25.0 the version actions (in), 25a the version control agent (in), 25b the Versions page (in), 25c decisions side by side (in), 25d the overview strip and a sweep for technical words. Then his live check. What he asked for is under "From Mohamed".
 4. **Then the first real project**, start to finish. If it isn't all Python, running its tests and lint comes first. The checkup on that project comes before anything else.
 5. **Later:** a frontend agent, which needs JavaScript support in the sandbox and in the "done" checks.
 

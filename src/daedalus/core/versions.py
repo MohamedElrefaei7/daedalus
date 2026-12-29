@@ -18,7 +18,7 @@ ADD, OUT, BACK, ASIDE, PICKUP, COPY, SEND, TIDY, KEEP = KINDS = ("add", "out", "
 MOVES_MAIN = (ADD, OUT, BACK)
 ASKED, STANDING = "asked", "standing"
 # name -> what it can be, the start setting first. ★ Only ``set_setting`` changes one, and only his own press reaches it.
-SETTINGS = {"finished": ("add", "ask"), "start": (), "start_kind": ("web", "terminal")}
+SETTINGS = {"finished": ("add", "ask"), "ways": ("handle", "ask"), "start": (), "start_kind": ("web", "terminal")}
 
 
 @dataclass(frozen=True)

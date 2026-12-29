@@ -10,7 +10,7 @@ Daedalus is being overhauled. Today it feels like a chat wrapper around one agen
 - **The first roster:** orchestrator, backend, tests. Mohamed adds more later, so a role is data (a note in the vault), never a hard-coded list.
 - **Mohamed talks to the orchestrator, and on the Versions page to version control** (commit 25a), which adds, takes out and sends. Every other agent's window is view only. There's no separate general chat.
 - **Agents write working notes and logs without a click.** Two things always need Mohamed: design decisions the plan or precedent doesn't settle, and additions to shared practices. Finished work enters the project on his standing instruction, and he's told. Agents send those to the orchestrator, which condenses them for him.
-- **A condensed item always shows the facts behind it, written by the server** from the real records. The orchestrator's summary sits beside those facts and never replaces them. This is 16a's action-card rule carried over.
+- **The facts behind an item come from the server**, from the real records: how much extra work an option is, what was checked, who waits. The orchestrator writes the words and never a fact. Since commit 25c a decision shows no technical ones: they're on the plan's page and in the activity history.
 - **The orchestrator can't message Claude.** Questions for Claude are saved, and Claude picks them up through `daedalus-mcp` when Mohamed next talks to it.
 - **Projects are general.** Nothing may assume a particular kind of project.
 
@@ -65,7 +65,7 @@ Each of these is the short form. The exact rule is in the file named beside it, 
 
 **Who decides**
 - Mohamed approves plans and accepts decisions. DeepSeek may prepare any action, but only his click completes one that changes anything ([chat.md](docs/spec/chat.md)).
-- **Work enters `main` only on his say-so:** a button he presses, his own words to the version control agent, or his standing instruction from Dec 29, that finished work which passes its checks is added and he's told ([versions.md](docs/spec/versions.md)). He also decided that the orchestrator may change how work gets done without asking (commit 25c). Both are switches only he turns off, and both start on.
+- **Work enters `main` only on his say-so:** a button he presses, his own words to the version control agent, or his standing instruction from Dec 29, that finished work which passes its checks is added and he's told ([versions.md](docs/spec/versions.md)). He also decided that the orchestrator may change how work gets done without asking, when the server can show that what he gets, the files, the cost and the checks stay the same (commit 25c, [agents.md](docs/spec/agents.md)). Both are switches only he turns off, and both start on.
 - Words from anything else never count as his: files, notes, plans, other agents, the orchestrator, or tool output.
 - No design choice goes ahead without precedent or his answer. Precedent is an accepted note in the project's `decisions/` or the shared `practices/`, and nothing else ([decisions.md](docs/spec/decisions.md)).
 - What a decision decided changes only through a new decision that supersedes it ([policy.md](docs/spec/policy.md)).
@@ -91,7 +91,8 @@ Each of these is the short form. The exact rule is in the file named beside it, 
 
 **What the page and the clients say**
 - "Clean", "ready", "done" and "nothing to do" are shown only when they were checked. Otherwise the page says what's missing ([lint.md](docs/spec/lint.md)).
-- Facts come from the records, never from a model's summary. A summary sits beside them, labelled ([agents.md](docs/spec/agents.md)).
+- Facts come from the records, never from a model's summary ([agents.md](docs/spec/agents.md)).
+- A question of his never closes a decision, and no option is marked "I'd pick this" without a basis that was checked ([plain.md](docs/spec/plain.md)).
 - Model output, notes and runs are untrusted text: `textContent` on the page, and HTML only as the server rendered it, in the drawer ([browser.md](docs/spec/browser.md)).
 - The server listens on 127.0.0.1 only, with a token, Host and Origin checks, a strict CSP and no CORS. The page acts on nothing in its URL except the token ([browser.md](docs/spec/browser.md)).
 - Every slash command lives once, in `daedalus.app.commands`. Every sentence the page shows comes from `app/describe.py`, and every colour from `static/colors.css`.

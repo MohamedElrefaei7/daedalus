@@ -18,12 +18,13 @@ const PAGE = { back: "All plans", stands: "Where it stands", tasks: "Tasks", wai
 const ACTIONS = { drop: "Don't build this plan", reject: "Turn it down", why_not: "Why not?", run: "Run", resume: "Resume", stop: "Stop all", discard: "Discard this plan's work", working: "Working on it…" };
 const PLAIN_WORDS = { one_choice: "One choice for you", choices: "{n} choices for you", follows: "Your decisions it follows", leaves: "What it leaves alone", not: "Not part of this plan:",
   more: "More detail", start: "Approve and start", back: "Send it back to Claude", change: "Ask for changes", change_hint: "What should be different?", send: "Send to Claude",
-  never_mind: "Never mind", pick: "Pick an answer to each choice first.", open: "Open it", suggested: "Suggested", but: "But:", why: "Why this one:" };
+  never_mind: "Never mind", pick: "Pick an answer to each choice first.", open: "Open it", suggested: "I'd pick this", get: "You get", give_up: "You give up", extra: "Extra work", choose: "Choose this" };
 const plain = (more = {}) => ({ title: "X", one: "People can add numbers.", now: "", made: "", adds: "What it adds, and who does it", cost: "Up to $0.30", choices: [], follows: [], leaves: "", not: [],
   groups: [{ name: "First", rows: [{ id: "t1", who: "Backend", what: "A way to add", state: "", tone: "" }] },
     { name: "Last", rows: [{ id: "t2", who: "Tests", what: "Checks for it", state: "", tone: "" }] }], ...more });
-const choice = (more = {}) => ({ question: "How is it saved?", picked: 1, options: [{ name: "Two stops", good: "It's short", but: "No time", note: "", why: "You chose it before", ref: "[[stops]]" },
-  { name: "With the time", good: "It's exact", but: "It gets old", note: "Picking this sends the plan back to Claude first.", why: "", ref: "" }], ...more });
+const choice = (more = {}) => ({ question: "How is it saved?", picked: 1, others: "", none: "",
+  options: [{ n: 1, name: "Two stops", good: "It's short", but: "No time", extra: "None", back: false, why: "You chose it before", ref: "[[stops]]", basis: "" },
+    { n: 2, name: "With the time", good: "It's exact", but: "It gets old", extra: "Big. The plan goes back to Claude first", back: true, why: "", ref: "", basis: "" }], ...more });
 const detail = (more = {}) => ({ plain: plain(), plain_words: PLAIN_WORDS, ref: "x-v1", title: "X", summary: "adds x", label: "In progress", tone: "good", why: "", words: PAGE, newer: null, spec: "[[spec]]",
   stands: { text: "1 of 2 done", note: "The orchestrator wrote this", stale: false }, decisions: [], without_you: [], saved: [], notes: [], files: [], files_note: "Nothing yet",
   reads: { none: "", parts: [{ heading: "It was given 1 file:", lines: ["a.py: why"] }], missing: "Say so in Ask for changes." }, versions: [],
@@ -82,14 +83,14 @@ test("everything from a plan is text: markup stays characters", async () => { //
   const rows = [{ id: "t1", who: EVIL, what: EVIL, state: EVIL, tone: "" }];
   const w = await page({ "/api/plan_cards": { cards: [card("a", { title: EVIL, summary: EVIL, now: EVIL, groups: [{ name: "First", rows }] })], words: WORDS, talk_words: TALK },
     "/api/plan_page": detail({ plain: plain({ title: EVIL, one: EVIL, now: EVIL, made: EVIL, cost: EVIL, leaves: EVIL, not: [EVIL], groups: [{ name: EVIL, rows }], follows: [{ text: EVIL, ref: "" }],
-        choices: [choice({ question: EVIL, options: [{ name: EVIL, good: EVIL, but: EVIL, note: EVIL, why: EVIL, ref: "" }] })] }), actions: { words: ACTIONS, note: "", approve: { id: "p1" } },
+        choices: [choice({ question: EVIL, others: EVIL, none: EVIL, options: [{ n: 1, name: EVIL, good: EVIL, but: EVIL, extra: EVIL, why: EVIL, ref: "", basis: EVIL }] })] }), actions: { words: ACTIONS, note: "", approve: { id: "p1" } },
       stands: { text: EVIL, note: "", stale: false }, decisions: [{ text: EVIL, ref: null }],
       saved: [{ question: EVIL, answer: EVIL }], files: [{ path: "a.py", text: "a.py: 1 added" }] }),
     "/api/plan_file": { lines: [{ kind: "add", text: `+${EVIL}` }], cut: "" } });
   await w.plans.show({ view: "plans" });
   assert.equal(seen(w.box).split(EVIL).length - 1, 7, "markup in a plan isn't shown as its characters"); // the title twice
   await w.plans.show({ view: "plan", ref: "x-v1" });
-  assert.equal(seen(w.box).split(EVIL).length - 1, 18, "a plain field isn't shown as its characters");
+  assert.equal(seen(w.box).split(EVIL).length - 1, 21, "a plain field isn't shown as its characters");
   byClass(w.box, "more").open = true;
   const file = byClass(w.box, "file");
   file.open = true;
@@ -148,7 +149,7 @@ async function planPage(actions, said = {}) {
 test("Approve and start sends what he picked, and one that changes the tasks says it goes back to Claude instead", async () => { // 23d's break 6
   const w = await planPage({ approve: { id: "p1" }, change: { plan: "x-v1" } }, { choices: [choice()] });
   const radio = (n) => all(w.box, (e) => e.type === "radio")[n];
-  assert.match(seen(w.box), /One choice for you\|How is it saved\?\|.*Two stops\|Suggested\|It's short\|But: No time\|Why this one: You chose it before/);
+  assert.match(seen(w.box), /One choice for you\|How is it saved\?\|I'd pick this\|Two stops\|You chose it before\|Open it\|You get\|It's short\|You give up\|No time\|Extra work\|None/);
   const before = radio(1);
   click(button(w.box, "Approve and start"), false);
   assert.deepEqual(w.did, [], "a click he didn't make counted");

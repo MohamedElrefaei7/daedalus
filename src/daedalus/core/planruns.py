@@ -149,9 +149,13 @@ def task(run_id: str, task_id: str) -> PlanTask:
     return found[0]
 
 
+_CARRIED = tuple(c for c in _TASK_COLS if c not in ("plan_run_id", "task_id", "idx", "summary"))
+
+
 def create(*, plan_change_id: str, project: str, slug: str, version: int, branch: str, worktree_path: str,
-           wt_slug: str, task_rows: list[tuple[str, str]]) -> PlanRun:
-    """A new run (pending) with every task pending, in order. ``task_rows`` is [(task_id, summary)]."""
+           wt_slug: str, task_rows: list[tuple[str, str]], had: dict[str, PlanTask] | None = None) -> PlanRun:
+    """A new run (pending) with every task pending, in order. ``task_rows`` is [(task_id, summary)]. ``had``: the finished tasks of the
+    version it goes on from (commit 25c), whose work is on its branch already: their records come along as they are."""
     run_id, now = queue.new_id(), queue._now()
     with closing(queue.connect()) as con:
         con.execute("BEGIN IMMEDIATE")
@@ -162,6 +166,9 @@ def create(*, plan_change_id: str, project: str, slug: str, version: int, branch
             for i, (tid, summary) in enumerate(task_rows, 1):
                 con.execute("INSERT INTO plan_tasks (plan_run_id, task_id, idx, summary, status) VALUES "
                             "(?, ?, ?, ?, 'pending')", (run_id, tid, i, summary))
+                if had and tid in had:
+                    con.execute(f"UPDATE plan_tasks SET {', '.join(f'{c} = old.{c}' for c in _CARRIED)} FROM (SELECT * FROM plan_tasks WHERE plan_run_id = ? "
+                                "AND task_id = ?) AS old WHERE plan_tasks.plan_run_id = ? AND plan_tasks.task_id = ?", (had[tid].plan_run_id, tid, run_id, tid))
             con.execute("COMMIT")
         except BaseException:
             con.execute("ROLLBACK")

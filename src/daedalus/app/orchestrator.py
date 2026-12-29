@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Iterator
 
 from daedalus import toolset
-from daedalus.core import activity, gate, items, messages, plain, planruns, plans, tools
+from daedalus.core import activity, gate, items, messages, plain, planruns, plans, rework, tools, versions
 from daedalus.core import items as store
 from daedalus.core.errors import ProposalError
 from daedalus.core.messages import ORCHESTRATOR, Message, MessageError
@@ -38,7 +38,7 @@ from daedalus.terminal.deepseek import DeepSeekError, Reply
 from daedalus.terminal.ledger import CapExceeded
 from daedalus.terminal.meter import Interrupted, metered_call, render
 
-from . import describe, standing
+from . import compare, describe, standing, waiting
 
 if TYPE_CHECKING:
     from .state import App
@@ -60,19 +60,26 @@ def _spec(name: str, description: str, required: tuple[str, ...], **props: Any) 
         "type": "object", "properties": props, "required": list(required)}}}
 
 
-_OPTIONS = {"type": "array", "maxItems": items.MAX_OPTIONS, "items": {"type": "object", "properties": {"name": _STR, "good": _STR, "but": _STR},
+_PIECES = {"type": "array", "minItems": 1, "maxItems": rework.MAX_PIECES, "items": {"type": "object", "properties": {
+    "does": {**_STR, "description": "what this piece does, one line"}, "files": {"type": "array", "items": _STR}, "red_test": {"type": "array"},
+    "done_when": _STR, "tries": {"type": "integer"}}}}
+_OPTIONS = {"type": "array", "maxItems": items.MAX_OPTIONS, "items": {"type": "object", "properties": {"name": _STR, "good": _STR, "but": _STR, "work": {}},
                                                                           "required": ["name", "good", "but"]}}
 _SUGGESTED = {"type": "object", "properties": {"option": {"type": "integer", "description": "which option, from 1"}, "why": _STR, "basis": _STR},
               "required": ["option", "why", "basis"]}
 _L = plain.LIMITS
-PLAIN_WORDS = (f"Mohamed reads this without knowing the code, in ten seconds: headline is the question or the problem itself, at most {_L['headline']} "
+PLAIN_WORDS = (f"Mohamed reads this without knowing the code, in ten seconds: headline is the question or the problem itself, at most {_L['question']} "
                f"characters; why is why he's being asked and what depends on it, one or two sentences, at most {_L['why']}. Everyday words: no file "
-               "paths, no function, test or task names, no ids, no code marks. It's checked, and you're told what to put right. ")
+               "paths, no ids, no code marks, and never the words test, step, task, file, function, error code, merge, commit, branch, conflict, push or "
+               "repository. It's checked, and you're told what to put right. ")
 OPTIONS_WORDS = (f"options are answers he could give: name (at most {_L['option']} characters) is saved word for word as his decision when he presses "
-                 "it, so each is a whole answer, with no blank for him to fill, no instruction to him and no question; good is what's good about it, "
-                 f"and but is what it costs him (at most {_L['good']} each). Leave out one you can't finish: he has a field for his own. suggested is "
-                 "the option you'd take, why, and the basis he can check: '[[an accepted decision or shared practice]]', 'plan:<task id or heading>' or "
+                 "it, so each is a whole answer, with no blank for him to fill, no instruction to him and no question; good is what he gets, "
+                 f"and but is what he gives up (at most {_L['good']} each), in terms of what he or whoever uses the project will notice: \"Riders add the two up "
+                 "themselves\", not how it's built. but is never empty, and \"Nothing\" only when nothing more has to be done for it. Leave out one you can't "
+                 f"finish: he has a field for his own. suggested is the option you'd take, why (at most {_L['reason']}), and the basis he can check: '[[an accepted decision or shared practice]]', 'plan:<task id or heading>' or "
                  "'file:<path>'. Leave it out if you have none. ")
+WORK_WORDS = ("Each option's work says what would have to be done for it beyond the plan's tasks: [] for nothing, else a list of {files, budget_usd}. The server "
+              "works out from it how much extra work he's shown. ")
 
 SPECS = [
     _spec("answer", "Answers an agent's question. ★ Only with a basis, which is checked: 'plan:<task id>' or 'plan:<a "
@@ -84,7 +91,7 @@ SPECS = [
     _spec("escalate", "Puts one or more agents' questions to Mohamed as one item, for a choice nothing accepted settles. "
           "Put questions that need the same answer together; his one answer goes to every agent that asked. title names the "
           f"decision's file for good (its heading is the question itself): what it settles, in at most {items.MAX_TITLE} characters, such as 'What stats does with an empty "
-          "list'. " + PLAIN_WORDS + OPTIONS_WORDS + "To add a question to an item he already has, give that item's id.",
+          "list'. " + PLAIN_WORDS + OPTIONS_WORDS + WORK_WORDS + "To add a question to an item he already has, give that item's id.",
           ("questions", "title", "headline", "why"), title=_STR, questions={"type": "array", "items": _STR, "description": "the questions' ids"},
           headline=_STR, why=_STR, options=_OPTIONS, suggested=_SUGGESTED, item={**_STR, "description": "an item he already has"}),
     _spec("save_for_claude", "Keeps an agent's question for Claude, who planned this and can suggest an answer when Mohamed "
@@ -98,8 +105,15 @@ SPECS = [
           "waits for Mohamed.", ()),
     _spec("summarize", "Writes the headline and the why of one thing that waits for Mohamed. The facts from the records stay beside them, and what "
           "you write never replaces one. headline, why, options and suggested are as in escalate. Give options only for a plan that went wrong: "
-          "each is what he'd ask Claude to do about it.", ("item", "headline", "why"), item={**_STR, "description": "the item's id"}, headline=_STR, why=_STR,
+          "each is what he'd ask Claude to do about it. An option that only does the stuck part another way has work: {task, pieces}, as in rework.", ("item", "headline", "why"), item={**_STR, "description": "the item's id"}, headline=_STR, why=_STR,
           options=_OPTIONS, suggested=_SUGGESTED),
+    _spec("rework", "Goes on with a plan that failed at one part, when only the way of working has to change: pieces is that part's work in 2 to "
+          f"{rework.MAX_PIECES} smaller pieces, done one after the other, or one piece with more tries. Mohamed wants these handled without him, and he's told. ★ The "
+          "server checks that everything he'd notice stays the same: what the plan adds, the files that may change (together, the pieces have exactly the "
+          "task's files), every test in red_test, the check, and the money. If anything differs, or it was done twice for this plan already, it's refused: then "
+          "it's his, so use summarize. For several pieces each has does, files, red_test (the task's own, shared out) and done_when (the task's command over "
+          "that piece's tests, or left out for the task's own). tries is how many it may make. If the part failed because the plan itself is wrong, don't "
+          "use this.", ("task", "pieces"), task={**_STR, "description": "the task that failed"}, pieces=_PIECES),
     _spec("order", "Puts the named items first in Mohamed's list, in that order. The others stay, after them.", ("items",),
           items={"type": "array", "items": _STR}),
     *({"type": "function", "function": {"name": n, "description": toolset.description(n, SOURCE, "ui"),
@@ -273,6 +287,8 @@ class Orchestrator:
         with self.lock:
             if self.closing:
                 return
+            if plan_run is not None and question is None and self._can_rework(plan_run) is not None:
+                waiting.being_handled.add(plan_run)  # ★ until this turn is over, whatever comes of it
             self.events.append(Event(self.app.session.active, plan_run, text, question, short or text))
             if self.worker is None or not self.worker.is_alive():
                 self.worker = threading.Thread(target=self._work, name="daedalus-orchestrator", daemon=True)
@@ -314,7 +330,11 @@ class Orchestrator:
             with self.lane.turn(mohamed=False):
                 with self.lock:
                     batch, self.events = list(self.events), deque()
-                self._turn([e for e in batch if e.project == self.app.session.active])
+                try:
+                    self._turn([e for e in batch if e.project == self.app.session.active])
+                finally:
+                    waiting.being_handled.difference_update({e.plan_run for e in batch})
+                    self.app.work_waits()
             for e in batch:  # ★ whatever happened: a question it didn't settle is Mohamed's
                 self._pass_on(e, describe.ORCHESTRATOR_SILENT)
 
@@ -350,7 +370,7 @@ class Orchestrator:
                                   run_id=f"orchestrator-{run_id}" if run_id else None,
                                   run_cap=orchestrator_budget(session.active_repo) if run_id else None, now=standing.reader(lambda: session))
                     view = _Timed(app.ui.stream("orchestrator"), self.stopped, time.monotonic() + TURN_S)
-                    if agent.turn(event_message(session, run_id, batch, self._prompts()), view).cut_off:
+                    if agent.turn(event_message(session, run_id, batch, self._prompts(), self._can_rework(run_id) if run_id else None), view).cut_off:
                         why = describe.ORCHESTRATOR_CUT_OFF  # ★ its questions are his now
             except _Spent:
                 why = describe.ORCHESTRATOR_SPENT
@@ -377,6 +397,17 @@ class Orchestrator:
                 self._pass_on(e, why)
         self.app.event_notes.append(describe.event_record([e.text for e in batch], self.did, why))
 
+    def _can_rework(self, run_id: str) -> str | None:
+        """The part of this plan that's stuck and may be done another way without him, or None."""
+        s = self.app.session
+        try:
+            run = planruns.get(run_id)
+            if versions.setting(s.active, "ways") != "handle" or len(rework.of_plan(s.active, run.slug)) >= rework.MOST:
+                return None
+            return rework.stuck(s, run).task_id
+        except (ProposalError, OSError, ValueError, LookupError):
+            return None
+
     def judge(self, run_id: str, task: str, system: str, user: str) -> str:
         """Does a finished change follow what was decided (commit 22a)? One call with no tools, on the orchestrator's own budget for the
         plan. ★ It only says what it thinks: it can't act, and what it says changes no check. A reply that was cut off is no answer:
@@ -398,7 +429,7 @@ class Orchestrator:
             except (followed.NotChecked, DeepSeekError):
                 return ""
             said = " ".join(reply.content.split())
-            if said and not reply.cut_off and len(said) <= plain.LIMITS["why"] * 2 and not plain.technical(said, names):
+            if said and not reply.cut_off and len(said) <= plain.LIMITS["said"] * 2 and not plain.technical(said, names):
                 return said
         return ""
 
@@ -497,7 +528,7 @@ class Orchestrator:
         return {"answered": m.id, "basis": rests_on, "kind": kind,
                 "message": f"{m.asker} goes on with it. Mohamed can see and correct it."}
 
-    def _words(self, what: str, m: Message | None, headline: str, why: str, options: Any, suggested: Any) -> items.Words | None:
+    def _words(self, what: str, m: Message | None, headline: str, why: str, options: Any, suggested: Any, stuck: planruns.PlanRun | None = None) -> items.Words | None:
         """★ His words for it, or None when the orchestrator couldn't find any twice: the item reaches him with ones made from the records."""
         def basis(text: Any) -> tuple[str, str]:
             try:
@@ -505,7 +536,8 @@ class Orchestrator:
             except (tools.ReadError, Refused, ProposalError, PolicyError, OSError, ValueError, LookupError) as e:
                 return "", re.sub(r" If nothing accepted settles it.*", "", str(e)).rstrip(".") + ". Leave suggested out if there's no basis"
         try:
-            words = items.worded(headline, why, options, suggested, basis)
+            size = (lambda w: compare.another_way(self.app.session, stuck, w)) if stuck is not None else lambda w: compare.extra(self.app.session, m, w)  # noqa: E731
+            words = items.worded(headline, why, options, suggested, basis, size)
         except items.NotPlain as e:
             wrong = len(e.problems)
             if plain.failed(what, wrong) < plain.TRIES:
@@ -559,12 +591,27 @@ class Orchestrator:
 
     def _summarize(self, item: str, headline: str, why: str, options: list[Any] | None = None,
                    suggested: dict[str, Any] | None = None) -> dict[str, Any]:
-        words = self._words(f"item {item}", None, headline, why, options, suggested)
+        about = items.get(item)
+        stuck = planruns.get(about.ref) if about.kind == items.FAILED else None
+        asked = next(iter(messages.in_item(item)), None)  # how much extra work an option is depends on the plan it was asked in
+        words = self._words(f"item {item}", asked, headline, why, options, suggested, stuck)
+        if words is not None and words.options and all(o["same"] for o in words.options) and about.open and self._can_rework(about.ref) is not None:
+            # ★ Every way out is the same to him, and he said not to be asked about those.
+            work = words.options[(words.suggested or {}).get("option", 1) - 1]["work"]
+            return self._rework(**work, run=stuck)
         if words is None:
             return {"item": item, "message": TAKEN_AS_IS}
         i = items.summarize(self.app.session.active, item, words)
         self.did.append(f"summed up an item ({i.kind})")
         return {"item": i.id, "message": "Mohamed sees it above the facts."}
+
+    def _rework(self, task: str, pieces: list[Any], run: planruns.PlanRun | None = None) -> dict[str, Any]:
+        run = run or self._run()
+        if run is None:
+            raise MessageError("no plan is stuck")
+        made = self.app.rework(run, task, pieces, versions.STANDING)
+        self.did.append(f"went on with {run.slug} another way, by his standing setting")
+        return {"plan": f"{made.slug}-v{made.now}", "message": "It goes on by itself, from what was finished. Mohamed is told. Don't summarize it for him."}
 
     def _order(self, items: list[str]) -> dict[str, Any]:  # noqa: A002 - the tool's own word for them
         now = store.order(self.app.session.active, items)
@@ -622,7 +669,7 @@ def waiting_view(session: Any, prompts: dict[str, Any]) -> list[dict[str, Any]]:
     return out + [{"kind": "versions", "facts": [n["text"], describe.ON_VERSIONS]} for n in versioncontrol.needs(session)]
 
 
-def event_message(session: Any, run_id: str | None, batch: list[Event], prompts: dict[str, Any] | None = None) -> str:
+def event_message(session: Any, run_id: str | None, batch: list[Event], prompts: dict[str, Any] | None = None, may: str | None = None) -> str:
     """★ All an event turn knows: the plan, its tasks as they stand, what happened, and the plan's decisions."""
     parts = ["Something happened that you should know about. Do what's needed with your tools, then say in one sentence what "
              "you did. If nothing is needed, say so."]
@@ -647,6 +694,8 @@ def event_message(session: Any, run_id: str | None, batch: list[Event], prompts:
             parts.append("## Its decisions\n\n" + "\n".join(told))
         if said := items.brief(run_id):
             parts.append(f"## Your summary so far\n\n{said}")
+    if run_id is not None and may:
+        parts.append(describe.may_rework(may))
     if waits := waiting_view(session, prompts or {}):
         parts.append("## What waits for Mohamed (summarize one that has no headline)\n\n" + json.dumps(waits, ensure_ascii=False, indent=1))
     asked = [messages.get(e.question) for e in batch if e.question]

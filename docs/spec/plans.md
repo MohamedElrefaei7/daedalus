@@ -60,6 +60,8 @@ The body is free markdown under `## Context and non-obvious decisions`, which mu
    - each note passes the schema and the link rule before anything is written.
 4. **Apply** with `apply_changes`: one path-limited commit, `agent(<source>): approve plan <slug>-v<N>`, with `Daedalus-Change: <the plan proposal's id>`. Every target must still be absent at write time (a target that appeared is refused, and the plan stays pending); any other failure rolls every path back and marks the plan `failed`. The plan proposal goes `pending → applying → applied` (with the sha), and a crash is reconciled as usual: the proposal and its change set share the id, so both settle against the one commit.
 
+★ Since commit 25c there's one more caller, `core/rework.py`, for a version that only changes the way of working. It passes every check above, its commit says `plan <slug>-v<N> goes on another way, by his standing setting`, and `by` is never given by anything else ([agents.md](agents.md#when-only-the-way-of-working-changes-commit-25c)).
+
 ## Running a plan: `/run`
 
 `/run <plan-ref>` (`daedalus.terminal.planrun`) turns an approved plan's tasks into coding-loop runs, several at once where they can be, whose work meets on one branch.

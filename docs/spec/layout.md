@@ -42,8 +42,10 @@ daedalus/
 │   │   ├── describe.py       # commit 16c: every human sentence the page shows
 │   │   ├── startup.py        # commit 18a: what a starting front end clears up after a crash
 │   │   ├── refs.py           # commit 16d: a highlight-to-ask reference, checked, and framed for DeepSeek
-│   │   ├── orchestrator.py   # commit 19b: when the orchestrator runs, its ten tools, and the basis an answer needs
+│   │   ├── orchestrator.py   # commit 19b: when the orchestrator runs, its eleven tools, and the basis an answer needs
 │   │   ├── waiting.py        # commit 19b: the list that waits for Mohamed and "Handled for you", from the records; read-only but for Got it
+│   │   ├── compare.py        # commit 25c: options side by side: how much extra work each is, and which three he sees
+│   │   ├── about.py          # commit 25c: what he writes under a decision: a question, or his own answer
 │   │   ├── errors.py         # commit 21a: whose lint errors are whose, each in exactly one place; read-only
 │   │   ├── workspace.py      # commit 17b: the workspace's graph, agent cards and windows; read-only
 │   │   ├── newagent.py       # commit 23c: what "Add an agent" offers, and what would surprise Mohamed; read-only
@@ -64,7 +66,7 @@ daedalus/
 │   │   ├── protocol.py       # the WebSocket events (v1) as dataclasses, and their validator
 │   │   ├── cards.py          # commit 16a: the Actor that runs act, and the Desk of action cards only Mohamed's click completes
 │   │   ├── render.py         # server-side HTML: markdown-it-py with HTML off, links http/https/mailto only
-│   │   └── static/           # no build. The page: index.html, colors.css, workspace.css, workspace.js; the graph: graph.js, seats.js (every position on it), names.js, turn.js, wires.js, routes.js (how lines go round agents), slots.js, targets.js; the top bar: rings.js, phrases.js; the windows: windows.js, feed.js, decisions.js, items.js, questions.js, runs.js, cards.js, split.js, agentcard.js (the cards, and an agent's lint errors), panel.js (the cards' rows and height), newagent.js (the form that adds an agent), ask.js, uploads.js; the Plans page: plans.js, talk.js (asking for a plan, and the conversation), checkup.js, route.js; the Versions page: versions.js, tree.js, treelayout.js (where everything on it sits); drawer.js, dom.js, careful.js (no accept in a button's first second); boot.js, session.js, token.js; michroma.woff2
+│   │   └── static/           # no build. The page: index.html, colors.css, workspace.css, workspace.js; the graph: graph.js, seats.js (every position on it), names.js, turn.js, wires.js, routes.js (how lines go round agents), slots.js, targets.js; the top bar: rings.js, phrases.js; the windows: windows.js, feed.js, decisions.js, items.js, compare.js (options side by side), questions.js, runs.js, cards.js, split.js, agentcard.js (the cards, and an agent's lint errors), panel.js (the cards' rows and height), newagent.js (the form that adds an agent), ask.js, uploads.js; the Plans page: plans.js, talk.js (asking for a plan, and the conversation), checkup.js, route.js; the Versions page: versions.js, tree.js, treelayout.js (where everything on it sits); drawer.js, dom.js, careful.js (no accept in a button's first second); boot.js, session.js, token.js; michroma.woff2
 │   ├── terminal/             # `daedalus`: the REPL (commit 5), now one front end over app/ (commit 14a)
 │   │   ├── repl.py           # Repl: the front-end interface with rich and prompt_toolkit; main() is the script
 │   │   ├── agent.py          # tool specs, the 12-round tool loop, reasoning_content kept in history
@@ -119,6 +121,7 @@ daedalus/
 │       ├── samenote.py       # commit 24b: whether a note still says what it said when it was committed
 │       ├── history.py        # commit 25.0: git for the version actions: new commits beside the checkout, and main only ever forward
 │       ├── versions.py       # commit 25.0: the records of those actions, what he was asked, and his settings
+│       ├── rework.py         # commit 25c: a stuck part worked on another way, when nothing he'd notice changes
 │       ├── worktree.py       # agent worktrees: create, list, diff, commit, merge (yours), drop
 │       ├── goals.py          # goal notes and plan tasks: the launch rule, done_when under rule 7, pytest counts, honest-done guards
 │       ├── plans.py          # plans from Claude: validate_plan (every error at once), submit, revise, status, list, approve_plan

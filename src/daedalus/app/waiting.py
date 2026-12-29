@@ -15,7 +15,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-from daedalus.core import accept, freenotes, items, messages, notes, plain, planning, planruns, plans, queue, roles, titles
+from daedalus.core import accept, freenotes, items, messages, notes, plain, planning, planruns, plans, queue, rework, roles, versions
 from daedalus.core.errors import ProposalError
 from daedalus.core.goals import GoalError
 from daedalus.core.items import Item
@@ -23,7 +23,7 @@ from daedalus.core.messages import Message
 from daedalus.core.registry import SHARED_NAME
 from daedalus.core.session import Session
 
-from . import describe
+from . import compare, describe
 
 KEPT_FRESH_S = 600  # how long one he just kept has a card of its own
 _LINK = re.compile(r"\[\[([^\]|#]+)\]\]")
@@ -55,28 +55,19 @@ def _more(title: str, lines: Any) -> list[dict[str, Any]]:
     return [{"title": describe.MORE[title], "lines": lines}] if lines else []
 
 
-def _option(name: str, good: str, but: str, do: str, args: dict[str, Any], why: str = "", ref: str = "") -> dict[str, Any]:
-    return {"name": name, "good": good, "but": but, "why": why, "ref": ref, "do": do, "args": args}
-
-
-def _options(i: Item, do: str, args: Any) -> tuple[list[dict[str, Any]], list[str]]:
-    """★ (the orchestrator's options he can press, those that can't be shown). A name is saved word for word, so one that isn't plain is never
-    shown as a button that says something else."""
-    out, left = [], []
+def _options(i: Item, do: str, args: Any) -> dict[str, Any]:
+    """The orchestrator's options he can press, as ``compare.shown`` lays them out. ★ A name is saved word for word, so one that isn't plain is
+    never shown as a button that says something else."""
+    out, left = [], 0
     for n, o in enumerate(i.choices, 1):
         if not plain.ok(o["name"], "option") or items.unfinished(o["name"]):
-            left.append(o["name"])
+            left += 1
             continue
-        s = i.suggested if i.suggested and i.suggested["option"] == n and i.suggested.get("ref") and plain.ok(i.suggested["why"], "good") else None
-        out.append(_option(o["name"], *(o[k] if plain.ok(o[k], k) else "" for k in ("good", "but")), do, args(o["name"]),
-                           *((s["why"], _opens(s["ref"])) if s else ())))
-    return out, left
-
-
-def _rests(i: Item) -> list[str]:
-    """★ What the suggestion rests on, for him to check, when it's a file and so has no note to open."""
-    ref = str((i.suggested or {}).get("ref") or "")
-    return [ref.removeprefix("file:")] if ref.startswith("file:") else []
+        s = i.suggested if i.suggested and i.suggested["option"] == n and i.suggested.get("ref") and plain.ok(i.suggested["why"], "reason") else None
+        press = ("rework", {"id": i.id, "option": n}) if o.get("same") else (do, args(o["name"]))
+        out.append(compare.option(o["name"], *(o[k] if plain.ok(o[k], k) else "" for k in ("good", "but")), o.get("extra"),
+                                  *((s["why"], _opens(s["ref"]), s["ref"]) if s else ()), do=press[0], args=press[1]))
+    return {**compare.shown(out, left), "same": describe.SAME_RESULT if out and all(o["do"] == "rework" for o in out) else ""}
 
 
 def _opens(ref: str) -> str:
@@ -88,7 +79,7 @@ def _opens(ref: str) -> str:
 def _heading(i: Item, asked: list[Message], names: dict[str, str]) -> tuple[str, bool]:
     """(the question itself, whether it was made from what was asked)"""
     otherwise = describe.decision_heading(list(dict.fromkeys(names.get(m.asker, m.asker) for m in asked)))
-    return plain.said(i.headline, "headline", instead=asked[0].text if asked else otherwise, otherwise=otherwise)
+    return plain.said(i.headline, "question", instead=asked[0].text if asked else otherwise, otherwise=otherwise)
 
 
 def _decision(session: Session, i: Item, names: dict[str, str]) -> dict[str, Any]:
@@ -96,18 +87,16 @@ def _decision(session: Session, i: Item, names: dict[str, str]) -> dict[str, Any
     who = list(dict.fromkeys(names.get(m.asker, m.asker) for m in asked))
     heading, made = _heading(i, asked, names)
     why, made_too = (i.summary.strip(), False) if plain.ok(i.summary, "why") else (describe.why_asked(who), True)
-    options, left = _options(i, "answer", lambda text: {"id": i.id, "text": text})
     # ★ What Claude says is its suggestion, labelled so. Only Mohamed's click makes it the answer.
     buttons = [_button("Use Claude's answer", "answer", id=i.id, text=i.suggestion)] if i.suggestion else \
         [] if i.claude_why else [_button("Ask Claude", "ask_claude", id=i.id)]
     return {"label": describe.YOUR_CALL, "heading": heading, "why": why, "made": made or made_too,
-            "saved_as": describe.saved_as(titles.question_of(asked[0].text)) if asked else "", "after": _after(session, i),
-            "options": options, "field": describe.OWN_ANSWER, "wait": _waits(session, i.plan_run, [m.task for m in asked], names), "buttons": buttons, "claude": i.suggestion or "",
+            "after": _after(session, i), **_options(i, "answer", lambda text: {"id": i.id, "text": text}), "field": describe.OWN_ANSWER, "wait": _waits(session, i.plan_run, [m.task for m in asked], names), "buttons": buttons, "claude": i.suggestion or "",
             "claude_note": describe.CLAUDE_ASKED if i.claude_why and not i.suggestion else "",
             "more": _more("asked", [describe.question_fact(names.get(m.asker, m.asker), m.task, m.text) for m in asked])  # ★ every one, whole
             + _more("touches", list(dict.fromkeys(a for m in asked for a in m.about)))
             + _more("alone", list(dict.fromkeys(m.passed_why for m in asked if m.passed_why)))
-            + _more("rests", _rests(i)) + _more("also", left) + _more("records", [describe.held_up(h)] if (h := held_up(session, asked)) else [])}
+            + _more("records", [describe.held_up(h)] if (h := held_up(session, asked)) else [])}
 
 
 def _waits(session: Session, plan_run: str | None, tasks: list[str | None], names: dict[str, str]) -> str:
@@ -138,7 +127,7 @@ def _after(session: Session, i: Item) -> dict[str, Any]:
     ``resume``: the plan, when this answer is all it was stopped for. ``open``: another item, or "plan" for the plan's page."""
     from daedalus.terminal import planrun
 
-    out = {"text": "", "resume": "", "both": "", "only": "", "open": "", "button": ""}
+    out = {"text": "", "resume": "", "open": "", "button": ""}
     if i.plan_run is None:
         return out
     run, ref = planruns.get(i.plan_run), _plan_ref(i.plan_run)
@@ -155,8 +144,7 @@ def _after(session: Session, i: Item) -> dict[str, Any]:
     if why := planrun.refusal(session, ref, resume=True):
         return {**out, "text": describe.sentence(why), "open": "plan", "button": describe.OPEN_PLAN}
     held = [t.task_id for t in planruns.tasks(run.id) if t.status == "stopped" and t.stop_reason == "checkin"]
-    return {**out, "resume": ref, "both": describe.ANSWER_RESUME, "only": describe.ANSWER_ONLY,
-            "text": describe.checkin_comes_back(held) if held else ""}
+    return {**out, "resume": ref, "text": describe.CHECKIN_COMES_BACK if held else describe.GOES_ON_THEN}
 
 
 def _room(session: Session, run: planruns.PlanRun) -> bool:
@@ -200,6 +188,7 @@ def plan_title(session: Session, run: planruns.PlanRun) -> str:
         return f"{run.slug}-v{run.version}"  # its note is gone; the run isn't
 
 
+being_handled: set[str] = set()  # ★ the runs that got stuck and that the orchestrator is looking at this moment: he's asked once it's done, whatever it did
 found_lint: dict[str, Any] = {}  # app.errors.Sorted by project: the last look, which the workspace keeps fresh
 
 
@@ -275,15 +264,13 @@ def _failed(session: Session, i: Item, names: dict[str, str]) -> dict[str, Any]:
         why = describe.failed_why(names.get(t.agent, t.agent.capitalize()), bad.iterations, plainplan.adds(t)[0], done, len(tasks))
     else:
         why = describe.FAILED_SUITE if done == len(tasks) else describe.failed_some(done, len(tasks))
-    heading, made = plain.said(i.headline, "headline", instead=describe.failed_heading(plan_title(session, run)))
-    options, left = _options(i, "change", lambda text: {"plan": ref, "text": text})
+    heading, made = plain.said(i.headline, "question", instead=describe.failed_heading(plan_title(session, run)))
     cut, tries = _cut_tries(bad.run_id if bad is not None else None)
-    return {"label": describe.WENT_WRONG, "heading": heading, "why": i.summary if plain.ok(i.summary, "why") else why, "made": made,
-            "checks": [*([_check(*describe.cut_off_check(cut, tries))] if cut else []), *_versions_now(session, run)],
-            "options": [*options, _option(*describe.HAVE_CLAUDE.values(), "change", {"plan": ref, "text": describe.FAILED_WORDS})],
-            "field": describe.OWN_ANSWER, "own": {"do": "change", "args": {"plan": ref}},
+    return {"label": describe.WENT_WRONG, "heading": heading, "why": i.summary if plain.ok(i.summary, "why") else plain.made(why, "why", describe.failed_some(done, len(tasks))), "made": made,
+            "checks": _versions_now(session, run), **_options(i, "change", lambda text: {"plan": ref, "text": text}),
+            "buttons": [_button(describe.HAVE_CLAUDE["name"], "change", plan=ref, text=describe.FAILED_WORDS)], "field": describe.OWN_ANSWER,
             "more": _more("records", [*(describe.failed_task(t) for t in tasks if t.status in ("failed", "stopped")), run.stop_text or ""])
-            + _more("rests", _rests(i)) + _more("also", left)}
+            + _more("tries", [describe.cut_off_check(cut, tries)[1]] if cut else [])}
 
 
 def _cut_tries(run_id: str | None) -> tuple[int, int]:
@@ -391,9 +378,9 @@ VIEWS = {items.PLANNED: _planned, items.DECISION: _decision, items.PRACTICE: _pr
 def _checkin(session: Session, i: Item, names: dict[str, str], prompts: dict[str, Any]) -> dict[str, Any]:
     """The loop's own question: its facts, exactly as it was asked, and its choices, answered by its id."""
     q = prompts[i.ref]
-    own = plain.ok(i.headline, "headline") and plain.ok(i.summary, "why")
+    own = plain.ok(i.headline, "question") and plain.ok(i.summary, "why")
     return {"label": describe.YOUR_CALL, "wait": _waits(session, i.plan_run, [i.task], names),
-            "heading": i.headline if own else plain.made(q.heading, "headline", describe.PRACTICE_HEADING),
+            "heading": i.headline if own else plain.made(q.heading, "question", describe.PRACTICE_HEADING),
             "why": i.summary if own else plain.made(describe.checkin_why(q.panel, list(q.facts)), "why", describe.CHECKIN_WHY), "made": not own,
             "more": _more("records", [*([f"From {i.task}"] if i.task else []), *q.facts]),
             "confirm": {"id": q.id, "panel": q.panel, "choices": list(q.choices)}}
@@ -455,7 +442,10 @@ def _plan_ref(plan_run: str | None) -> str:
     return f"{run.slug}-v{run.version}"
 
 
-EMPTY = {"why": "", "made": False, "options": [], "checks": [], "wait": "", "field": "", "own": None, "buttons": [], "more": [], "saved_as": "", "after": {}}
+EMPTY = {"why": "", "made": False, "options": [], "others": "", "none": "", "same": "", "checks": [], "wait": "", "field": "", "buttons": [], "more": [], "after": {}}
+# ★ Who asked, what was tried and the errors aren't on these (commit 25c): the plan's page and the activity history have them, whole. The other
+# kinds keep "More detail", because what's under it is what he has to look at: the notes to fix, the lesson itself, how to raise the cap.
+NO_MORE = (items.DECISION, items.FAILED, items.CHECKIN)
 
 
 def view(session: Session, i: Item, names: dict[str, str], prompts: dict[str, Any], cfg: Any = None) -> dict[str, Any]:
@@ -463,7 +453,13 @@ def view(session: Session, i: Item, names: dict[str, str], prompts: dict[str, An
     is under "More detail" whole."""
     v = {**EMPTY, **(_checkin(session, i, names, prompts) if i.kind == items.CHECKIN else _cap(session, cfg) if i.kind == items.CAP else _planning(session, i, cfg) if i.kind == items.PLANNING else VIEWS[i.kind](session, i, names))}
     return {**v, "id": i.id, "kind": i.kind, "plan": v.pop("open_plan", "") or _plan_ref(i.plan_run), "plan_text": describe.OPEN_PLAN, "words": describe.ITEM_WORDS,
-            "made": describe.FROM_RECORDS if v["made"] else "", "worded": bool(i.headline), "facts": [ln for m in v["more"] for ln in m["lines"]]}
+            "made": describe.FROM_RECORDS if v["made"] else "", "worded": bool(i.headline), "facts": [ln for m in v["more"] for ln in m["lines"]], "more": [] if i.kind in NO_MORE else v["more"], "talk": _talk(i)}
+
+
+def _talk(i: Item) -> dict[str, Any]:
+    """What he and the orchestrator said about it, and his own words that wait for his yes."""
+    said = items.talk(i.id) if i.kind in (items.DECISION, items.FAILED) else []
+    return {"said": [{"who": describe.TALK_NAMES[t.who], "his": t.who == "him", "text": t.text} for t in said], "mine": bool(said and said[-1].his)}
 
 
 def _names(session: Session) -> dict[str, str]:
@@ -475,7 +471,7 @@ def listed(session: Session, prompts: dict[str, Any] | None = None, cfg: Any = N
     sync(session)
     names, prompts = _names(session), prompts or {}
     return [view(session, i, names, prompts, cfg) for i in items.waiting(session.active)
-            if not sent_back(session, i) and (i.kind != items.CHECKIN or i.ref in prompts) and (i.kind != items.LINT or session.active in found_lint)]
+            if not sent_back(session, i) and i.ref not in being_handled and (i.kind != items.CHECKIN or i.ref in prompts) and (i.kind != items.LINT or session.active in found_lint)]
 
 
 def _basis_ref(session: Session, basis: str, kind: str | None) -> str | None:
@@ -507,16 +503,24 @@ def added(session: Session) -> dict[str, Any]:
     return {"rows": rows, **describe.HANDLED}
 
 
+def another_way(session: Session) -> dict[str, Any]:
+    """What went on another way (commit 25c), until he has seen it. ★ That it's moving again is said once the next version's run is there."""
+    seen, runs = items.cleared(session.active, "way"), rework.runs_of(session.active)
+    return {"rows": [{"id": r.id, "title": describe.went_another_way(plan_title(session, planruns.get(r.from_run)), r.pieces, runs[(r.slug, r.now)].status if (r.slug, r.now) in runs else None, r.who == versions.ASKED),
+                      "note": describe.WAY_NOTE} for r in reversed(rework.all_of(session.active)) if r.id not in seen]}
+
+
 def got_it(session: Session, what: list[str]) -> int:
     """★ His "Got it" (commit 24a), on one row of "Handled for you" or on every one he was shown. Only what's there can be cleared, so a
     question, a failure or a merge never is, whatever the page sends. All of them, or none."""
     rows, there, went_in = [], {k.ref for k in accept.kept(session)}, {r["id"] for r in added(session)["rows"]}
+    ways = {r["id"] for r in another_way(session)["rows"]}
     for w in dict.fromkeys(what):
         kind, _, ref = w.partition(":")
         if kind == "answer" and messages.exists(ref) and (m := messages.get(ref)).project == session.active and m.status == messages.ANSWERED \
                 and m.answered_by != messages.MOHAMED:
             rows.append((session.active, kind, ref))
-        elif kind == "added" and ref in went_in:
+        elif (kind == "added" and ref in went_in) or (kind == "way" and ref in ways):
             rows.append((session.active, kind, ref))
         elif kind == "kept" and ref in there:
             rows.append((SHARED_NAME, kind, ref))
@@ -554,4 +558,4 @@ def brief(session: Session) -> str:
 
 def everything(session: Session, prompts: dict[str, Any] | None = None, cfg: Any = None) -> dict[str, Any]:
     return {"items": listed(session, prompts, cfg), "without_you": without_you(session), "brief": brief(session),
-            "kept": kept(session), "added": added(session)}
+            "added": added(session), "kept": {**kept(session), "ways": another_way(session)["rows"], "switch": {**describe.WAYS, "now": versions.setting(session.active, "ways")}}}

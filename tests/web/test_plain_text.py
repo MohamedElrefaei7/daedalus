@@ -132,17 +132,19 @@ What it adds, and who does it
 
 One choice for you
   What does a saved trip keep?
-  ● Only the two stops   (Suggested)
-      It's always right, whenever it's opened.
-      But: Riders pick the time again.
-      Why this one: You keep readings the same way: only what never goes stale.  [Open it]
+  ● Only the two stops   (I'd pick this)
+      You keep readings the same way: only what never goes stale.  [Open it]
+      You get: It's always right, whenever it's opened.
+      You give up: Riders pick the time again.
+      Extra work: None
   ○ The stops and the time
-      Opens on the usual trip.
-      But: It's wrong once the timetable changes.
-      Picking this sends the plan back to Claude first.
+      You get: Opens on the usual trip.
+      You give up: It's wrong once the timetable changes.
+      Extra work: Big. The plan goes back to Claude first
   ○ The stops, with a name
-      Easier to find among many.
-      But: One more thing to type.
+      You get: Easier to find among many.
+      You give up: One more thing to type.
+      Extra work: None
 
 Your decisions it follows
   - Keep trips in SQLite
@@ -319,7 +321,9 @@ What it adds, and who does it
 One choice for you
   The plan already decides this. Is it right?
   ● Two stop ids, see storage engine
-      It's what the plan is built on.
+      You get: It's what the plan is built on.
+      You give up: Not written down. Ask about it below
+      Extra work: None
 
 ▸ More detail
 [Approve and start] [Ask for changes] Up to $1.00
@@ -344,8 +348,9 @@ def asked(w, run) -> messages.Message:
 
 SAID = {"title": "Saving a trip twice", "headline": "What happens when a rider saves the same trip twice?",
         "why": "Neither the plan nor anything you decided says, and the first screen's list depends on it.",
-        "options": [{"name": "Keep one", "good": "The list stays short.", "but": "Riders may wonder where the second went."},
-                    {"name": "Say it's saved already", "good": "Nobody is surprised.", "but": "One more message to read."}],
+        "options": [{"name": "Keep one", "good": "The list stays short.", "but": "Riders may wonder where the second went.",
+                     "work": [{"files": ["src/c.py"], "budget_usd": 0.05}]},
+                    {"name": "Say it's saved already", "good": "Nobody is surprised.", "but": "One more message to read.", "work": []}],
         "suggested": {"option": 2, "why": "The plan says riders see every trip they saved.", "basis": "plan:t2"}}
 
 
@@ -363,21 +368,22 @@ def test_your_call(question) -> None:
 YOUR CALL
 What happens when a rider saves the same trip twice?
 Neither the plan nor anything you decided says, and the first screen's list depends on it.
+○ Say it's saved already   (I'd pick this)
+    The plan says riders see every trip they saved.  [Open it]
+    You get: Nobody is surprised.
+    You give up: One more message to read.
+    Extra work: None
 ○ Keep one
-    The list stays short.
-    But: Riders may wonder where the second went.
-○ Say it's saved already   (Suggested)
-    Nobody is surprised.
-    But: One more message to read.
-    Why this one: The plan says riders see every trip they saved.  [Open it]
+    You get: The list stays short.
+    You give up: Riders may wonder where the second went.
+    Extra work: Small. It fits what this plan may still cost
 [Ask Claude]
-▭ Or tell it what you want instead
+▭ Ask about this, or say what you want instead
 Backend waits for your answer. The others keep working.
-▸ More detail: Who asked, in their words, From the records
 """)
-    more = {m["title"]: m["lines"] for m in waiting.listed(plain(w))[0]["more"]}
-    assert more == {"Who asked, in their words": ["Backend (t2) asks: What happens when a rider saves the same trip twice in TripStore.add()?"],
-                    "From the records": ["Held up until you answer: t2, t4"]}
+    # ★ What was asked and what it holds up aren't on the card; they're kept, for the orchestrator and the activity history.
+    assert waiting.listed(plain(w))[0]["facts"] == ["Backend (t2) asks: What happens when a rider saves the same trip twice in TripStore.add()?",
+                                                    "Held up until you answer: t2, t4"]
 
 
 def test_your_call_before_the_orchestrator_wrote_anything(question) -> None:
@@ -388,9 +394,8 @@ What happens when a rider saves the same trip twice in the code?
 Backend can't go on without an answer, and no other agent gave one.
 (Written from the records)
 [Ask Claude]
-▭ Or tell it what you want instead
+▭ Ask about this, or say what you want instead
 Backend waits for your answer. The others keep working.
-▸ More detail: Who asked, in their words, From the records
 """)
 
 
@@ -407,39 +412,33 @@ Half of its budget is spent. Try 2 of 4.
 (Written from the records)
 [c] [r] [s]
 Backend waits for your answer. The others keep working.
-▸ More detail: From the records
 """)
 
 
 def test_something_went_wrong(two) -> None:
     failed(two)
     same(item(two), """
-SOMETHING WENT WRONG
+SOMETHING IS STUCK
 Saved trips couldn't be finished
 Backend tried twice and stopped. It was working on: A list of saved trips on the first screen. 2 of 4 parts are done.
 (Written from the records)
-○ Have Claude change the plan
-    You'll see the new version before anything runs.
-    But: Nothing more is built until then.
-▭ Or tell it what you want instead
-▸ More detail: From the records
+[Have Claude change the plan]
+▭ Ask about this, or say what you want instead
 """)
     srv, _ = several(two, {})
     tool(srv, "summarize", item=waiting.listed(plain(two))[0]["id"], headline="The list of saved trips keeps losing the newest one",
          why="Backend tried twice. The first screen reads the list before the new trip is stored.",
          options=[{"name": "Store the trip before the list is read", "good": "The list is always right.", "but": "Saving takes a moment longer."}])
     same(item(two), """
-SOMETHING WENT WRONG
+SOMETHING IS STUCK
 The list of saved trips keeps losing the newest one
 Backend tried twice. The first screen reads the list before the new trip is stored.
 ○ Store the trip before the list is read
-    The list is always right.
-    But: Saving takes a moment longer.
-○ Have Claude change the plan
-    You'll see the new version before anything runs.
-    But: Nothing more is built until then.
-▭ Or tell it what you want instead
-▸ More detail: From the records
+    You get: The list is always right.
+    You give up: Saving takes a moment longer.
+    Extra work: Big. It needs a new plan
+[Have Claude change the plan]
+▭ Ask about this, or say what you want instead
 """)
 
 
@@ -472,7 +471,7 @@ def test_worth_keeping(two) -> None:
     lesson = tools.propose_lesson(plain(two), "inbox/a.md", LESSON_NOTE.format(title="Write the test first"), "deepseek", "a lesson")
     items.add("alpha", items.PRACTICE, lesson.id)
     same(item(two), """
-WORTH KEEPING?
+WORTH REMEMBERING?
 Write the test first
 An agent learned this while it worked, and thinks it holds for other projects too.
   ✓ If you keep it, every agent in every project gets it

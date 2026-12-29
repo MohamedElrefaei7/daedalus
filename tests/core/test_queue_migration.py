@@ -444,6 +444,7 @@ V21_OBJECTS = {"planning_steps", "planning_files", "planning_questions"}
 V22_OBJECTS = {"planning_objections"}
 V23_OBJECTS = {"cleared"}
 V25_OBJECTS = {"version_says", "version_says_by_project"}
+V26_OBJECTS = {"reworks", "item_talk", "item_talk_by_item"}
 V24_OBJECTS = {"version_actions", "version_actions_by_project", "version_asks", "version_aside", "version_copies", "version_refused", "version_settings",
                "version_statuses", "ask_statuses"}
 V13_OBJECTS = {"messages", "message_kinds", "message_statuses", "messages_by_project", "messages_by_run",
@@ -462,7 +463,7 @@ def test_v10_to_v11_adds_the_picker_tables_and_keeps_every_row(v10) -> None:
         statuses = [r[0] for r in con.execute("SELECT name FROM context_pick_statuses ORDER BY name")]
     after = all_table_sql(v10)
     assert {k: v for k, v in after.items() if k in ddl} == ddl, "no table changes"
-    assert set(after) - set(ddl) == {*PICK_TABLES, "context_picks_by_project", *V13_OBJECTS, *V14_OBJECTS, *V19_OBJECTS, *V20_OBJECTS, *V21_OBJECTS, *V22_OBJECTS, *V23_OBJECTS, *V24_OBJECTS, *V25_OBJECTS}
+    assert set(after) - set(ddl) == {*PICK_TABLES, "context_picks_by_project", *V13_OBJECTS, *V14_OBJECTS, *V19_OBJECTS, *V20_OBJECTS, *V21_OBJECTS, *V22_OBJECTS, *V23_OBJECTS, *V24_OBJECTS, *V25_OBJECTS, *V26_OBJECTS}
     assert statuses == sorted(queue.PICK_STATUSES)
     assert _context_rows(v10) == ctx_before and _plan_rows(v10) == plan_before
     assert dump(v10) == {**before, "user_version": queue.SCHEMA_VERSION}
@@ -511,7 +512,7 @@ def test_v11_to_v12_adds_two_stop_reasons_and_changes_no_table(v11) -> None:
         assert con.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         assert con.execute("SELECT COUNT(*) FROM task_stop_reasons WHERE name = 'integration'").fetchone()[0] == 1
         assert con.execute("SELECT COUNT(*) FROM run_stop_reasons WHERE name = 'needs_revision'").fetchone()[0] == 1
-    assert {k: v for k, v in all_table_sql(v11).items() if k not in V13_OBJECTS | V14_OBJECTS | V19_OBJECTS | V20_OBJECTS | V21_OBJECTS | V22_OBJECTS | V23_OBJECTS | V24_OBJECTS | V25_OBJECTS} == ddl
+    assert {k: v for k, v in all_table_sql(v11).items() if k not in V13_OBJECTS | V14_OBJECTS | V19_OBJECTS | V20_OBJECTS | V21_OBJECTS | V22_OBJECTS | V23_OBJECTS | V24_OBJECTS | V25_OBJECTS | V26_OBJECTS} == ddl
     assert (_plan_rows(v11), _context_rows(v11), _picks(v11)) == (plan_before, ctx_before, picks)
     assert dump(v11) == {**before, "user_version": queue.SCHEMA_VERSION}
 
@@ -548,7 +549,7 @@ def test_v12_to_v13_adds_the_messages_and_keeps_every_row(v12) -> None:
         assert con.execute("PRAGMA foreign_key_check").fetchall() == []
         assert con.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
     after = all_table_sql(v12)
-    assert {k: v for k, v in after.items() if k in ddl} == ddl and set(after) - set(ddl) == V13_OBJECTS | V14_OBJECTS | V19_OBJECTS | V20_OBJECTS | V21_OBJECTS | V22_OBJECTS | V23_OBJECTS | V24_OBJECTS | V25_OBJECTS
+    assert {k: v for k, v in after.items() if k in ddl} == ddl and set(after) - set(ddl) == V13_OBJECTS | V14_OBJECTS | V19_OBJECTS | V20_OBJECTS | V21_OBJECTS | V22_OBJECTS | V23_OBJECTS | V24_OBJECTS | V25_OBJECTS | V26_OBJECTS
     assert (_plan_rows(v12), _context_rows(v12), _picks(v12)) == rows
     assert dump(v12) == {**before, "user_version": queue.SCHEMA_VERSION}
 
@@ -595,7 +596,7 @@ def _messages(path):
 def _but_titles(ddl):
     """v17 (commit 22b) adds one column to items, and nothing else to any table; v19 adds a table of its own; v20 (23d) two columns to items and
     its own tables."""
-    return {k: re.sub(r"(?:, (?:title|headline|suggested) TEXT)+\)$", ")", v) if k == "items" else v for k, v in ddl.items() if k not in V19_OBJECTS | V20_OBJECTS | V21_OBJECTS | V22_OBJECTS | V23_OBJECTS | V24_OBJECTS | V25_OBJECTS}
+    return {k: re.sub(r"(?:, (?:title|headline|suggested) TEXT)+\)$", ")", v) if k == "items" else v for k, v in ddl.items() if k not in V19_OBJECTS | V20_OBJECTS | V21_OBJECTS | V22_OBJECTS | V23_OBJECTS | V24_OBJECTS | V25_OBJECTS | V26_OBJECTS}
 
 
 def test_v13_to_v14_adds_the_checks_and_keeps_every_row(v13) -> None:
@@ -773,7 +774,7 @@ def test_v18_to_v19_adds_the_lint_table_and_keeps_every_row(v18) -> None:
         assert con.execute("PRAGMA foreign_key_check").fetchall() == []
         assert con.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
     after = all_table_sql(v18)
-    assert _but_titles(after) == _but_titles(ddl) and set(after) - set(ddl) == V19_OBJECTS | V20_OBJECTS | V21_OBJECTS | V22_OBJECTS | V23_OBJECTS | V24_OBJECTS | V25_OBJECTS
+    assert _but_titles(after) == _but_titles(ddl) and set(after) - set(ddl) == V19_OBJECTS | V20_OBJECTS | V21_OBJECTS | V22_OBJECTS | V23_OBJECTS | V24_OBJECTS | V25_OBJECTS | V26_OBJECTS
     assert (_plan_rows(v18), _context_rows(v18), _picks(v18), _messages(v18)) == rows
     assert dump(v18) == {**before, "user_version": queue.SCHEMA_VERSION}
 
@@ -815,7 +816,7 @@ def test_v19_to_v20_adds_the_plain_words_and_keeps_every_row(v19) -> None:
         assert {r[0] for r in con.execute("SELECT name FROM planning_statuses")} == set(queue.PLANNING_STATUSES)
     after = all_table_sql(v19)
     assert {k: v for k, v in after.items() if k in ddl and k != "items"} == {k: v for k, v in ddl.items() if k != "items"}
-    assert set(after) - set(ddl) == V20_OBJECTS | V21_OBJECTS | V22_OBJECTS | V23_OBJECTS | V24_OBJECTS | V25_OBJECTS and "failed" in _kinds(v19)[0]
+    assert set(after) - set(ddl) == V20_OBJECTS | V21_OBJECTS | V22_OBJECTS | V23_OBJECTS | V24_OBJECTS | V25_OBJECTS | V26_OBJECTS and "failed" in _kinds(v19)[0]
     assert (_plan_rows(v19), _context_rows(v19), _picks(v19), _messages(v19)) == rows
     assert dump(v19) == {**before, "user_version": queue.SCHEMA_VERSION}
 
@@ -856,7 +857,7 @@ def test_v20_to_v21_adds_the_conversation_and_keeps_every_row(v20) -> None:
         assert {r[0] for r in con.execute("SELECT name FROM planning_statuses")} == set(queue.PLANNING_STATUSES)
     after = all_table_sql(v20)
     assert {k: v for k, v in after.items() if k in ddl and k != "plannings"} == {k: v for k, v in ddl.items() if k != "plannings"}
-    assert set(after) - set(ddl) == V21_OBJECTS | V22_OBJECTS | V23_OBJECTS | V24_OBJECTS | V25_OBJECTS and {"planning", "planned"} <= _kinds(v20)[0]
+    assert set(after) - set(ddl) == V21_OBJECTS | V22_OBJECTS | V23_OBJECTS | V24_OBJECTS | V25_OBJECTS | V26_OBJECTS and {"planning", "planned"} <= _kinds(v20)[0]
     (kept,) = planning.waiting("alpha")
     assert (kept.id, kept.words, kept.status, kept.rounds, kept.not_settled) == ("p1", "A map.", "waiting", 0, [])
     assert dump(v20) == {**before, "user_version": queue.SCHEMA_VERSION}
@@ -896,7 +897,7 @@ def test_v21_to_v22_adds_the_objections_and_keeps_every_row(v21) -> None:
         assert con.execute("PRAGMA foreign_key_check").fetchall() == []
         assert con.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
     after = all_table_sql(v21)
-    assert {k: v for k, v in after.items() if k in ddl} == ddl and set(after) - set(ddl) == V22_OBJECTS | V23_OBJECTS | V24_OBJECTS | V25_OBJECTS and "unanswered" in _kinds(v21)[0]
+    assert {k: v for k, v in after.items() if k in ddl} == ddl and set(after) - set(ddl) == V22_OBJECTS | V23_OBJECTS | V24_OBJECTS | V25_OBJECTS | V26_OBJECTS and "unanswered" in _kinds(v21)[0]
     (kept,) = planning.waiting("alpha")
     assert (kept.id, kept.rounds, planning.objections("p1")) == ("p1", 2, [])
     assert dump(v21) == {**before, "user_version": queue.SCHEMA_VERSION}
@@ -936,7 +937,7 @@ def test_v22_to_v23_adds_what_he_cleared_and_keeps_every_row(v22) -> None:
         assert con.execute("PRAGMA foreign_key_check").fetchall() == []
         assert con.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
     after = all_table_sql(v22)
-    assert {k: v for k, v in after.items() if k in ddl} == ddl and set(after) - set(ddl) == V23_OBJECTS | V24_OBJECTS | V25_OBJECTS
+    assert {k: v for k, v in after.items() if k in ddl} == ddl and set(after) - set(ddl) == V23_OBJECTS | V24_OBJECTS | V25_OBJECTS | V26_OBJECTS
     assert [o.id for o in planning.objections("p1")] == ["o1"]
     assert dump(v22) == {**before, "user_version": queue.SCHEMA_VERSION}
 
@@ -976,14 +977,33 @@ def test_v24_to_v25_adds_the_conversation_and_keeps_every_row(v22) -> None:
 
     queue.connect().close()
     with closing(sqlite3.connect(v22)) as con:
-        for name in V25_OBJECTS:
-            con.execute(f"DROP {'INDEX' if name.endswith('project') else 'TABLE'} IF EXISTS {name}")
+        for name in V25_OBJECTS | V26_OBJECTS:
+            con.execute(f"DROP {'INDEX' if '_by_' in name else 'TABLE'} IF EXISTS {name}")
         con.execute("PRAGMA user_version = 24")
         con.commit()
-    before = {k: v for k, v in all_table_sql(v22).items() if k not in V25_OBJECTS}
+    before = {k: v for k, v in all_table_sql(v22).items() if k not in V25_OBJECTS | V26_OBJECTS}
     since = sqlite3.connect(v22).execute("SELECT value FROM version_settings WHERE name = 'since'").fetchone()
     versions.say("alpha", versions.IT, "Here it is.", mark="m")
     assert [s.text for s in versions.said("alpha")] == ["Here it is."] and versions.told_about("alpha", "m")
     after = all_table_sql(v22)
-    assert {k: v for k, v in after.items() if k in before} == before and set(after) - set(before) == V25_OBJECTS
+    assert {k: v for k, v in after.items() if k in before} == before and set(after) - set(before) == V25_OBJECTS | V26_OBJECTS
     assert (versions.since(),) == since
+
+
+def test_v25_to_v26_adds_the_talk_and_the_other_ways_and_keeps_every_row(v22) -> None:
+    """Commit 25c: what was said about an open decision, and the plans that went on another way. Nothing else changes."""
+    from daedalus.core import items, rework
+
+    queue.connect().close()
+    with closing(sqlite3.connect(v22)) as con:
+        for name in sorted(V26_OBJECTS, reverse=True):
+            con.execute(f"DROP {'INDEX' if '_by_' in name else 'TABLE'} IF EXISTS {name}")
+        con.execute("PRAGMA user_version = 25")
+        con.commit()
+    before, rows = all_table_sql(v22), dump(v22)
+    i = items.add("alpha", items.LINT, "alpha")
+    items.say(i.id, "him", "What does that mean?")
+    assert [t.text for t in items.talk(i.id)] == ["What does that mean?"] and rework.all_of("alpha") == []
+    after = all_table_sql(v22)
+    assert {k: v for k, v in after.items() if k in before} == before and set(after) - set(before) == V26_OBJECTS
+    assert dump(v22)["user_version"] == queue.SCHEMA_VERSION == 26 and rows["user_version"] == 25

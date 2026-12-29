@@ -80,6 +80,7 @@ class ByTask(FakeDeepSeek):
         super().__init__()
         self.scripts, self.lock = {k: list(v) for k, v in scripts.items()}, threading.Lock()
         self.judge, self.judged = None, []  # what the orchestrator says of a finished change (commit 22a): text -> its answer
+        self.about, self.heard = None, []  # what it makes of his words about a decision (commit 25c): everything it was given -> its answer
         self.judge_limits: list[int] = []  # the limit each of those calls was made with
         self.asked: list[tuple[str, str]] = []  # (the task, everything said but the system prompt)
 
@@ -92,6 +93,10 @@ class ByTask(FakeDeepSeek):
             self.judge_limits.append(body["max_tokens"])
             r = self.judge(self.judged[-1]) if self.judge is not None else '{"decisions": []}'
             return r if isinstance(r, httpx2.Response) else _stream(r if isinstance(r, list) else reply_chunks(r))
+        if "tools" not in body and str(body["messages"][0]["content"]).startswith("Mohamed directs a project and doesn't write code. He has to choose"):
+            self.heard.append(body["messages"][1]["content"])
+            r = self.about(self.heard[-1]) if self.about is not None else '{"is": "unclear", "reply": ""}'
+            return r if isinstance(r, httpx2.Response) else _stream(reply_chunks(r))
         with self.lock:
             self.requests.append(request)
             if "tools" not in body:

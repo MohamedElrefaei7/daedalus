@@ -2,6 +2,7 @@
 // server sends, and builds no sentence. ★ Everything here is text (textContent). A link only opens a view, and "Waiting
 // for you" is the very component the orchestrator's window uses.
 import { carefulButton, steady } from "./careful.js";
+import { compare } from "./compare.js";
 import { arrange, button, el } from "./dom.js";
 import { mark } from "./ask.js";
 import { planPath } from "./route.js";
@@ -233,7 +234,7 @@ export function createPlans({ doc, box, api, act, stop, go, openNote, openPlan, 
       later(() => f.focus());
     } else {
       const picked = all.every(pickOf);
-      const back = all.some((c) => pickOf(c) && c.options[pickOf(c) - 1].note); // ★ then nothing starts: it goes to Claude
+      const back = all.some((c) => c.options.some((o) => o.back && o.n === pickOf(c))); // ★ then nothing starts: it goes to Claude
       if (approve) out.push(press(back ? w.back : w.start, "btn go", () => can.actions && picked, "approve", () => ({ plan: approve.id, picks: all.map(pickOf) })));
       if (change) {
         const ask = button(doc, w.change, "btn", () => { asking = true; again(); });
@@ -252,19 +253,14 @@ export function createPlans({ doc, box, api, act, stop, go, openNote, openPlan, 
     if (!all.length) return [];
     return [el(doc, "h2", "", all.length === 1 ? w.one_choice : w.choices.replace("{n}", all.length)), ...all.map((c, n) => {
       const set = el(doc, "fieldset");
-      set.append(el(doc, "legend", "", c.question), ...c.options.map((o, i) => {
-        const label = el(doc, "label", "opt");
-        const r = el(doc, "input");
-        Object.assign(r, { type: "radio", name: `choice-${n}`, checked: pickOf(c) === i + 1 });
-        r.addEventListener("change", () => { picks.set(c.question, i + 1); again(); });
-        label.append(r, el(doc, "b", "", o.name), ...(o.why ? [el(doc, "em", "", w.suggested)] : []), ...(o.good ? [el(doc, "span", "", o.good)] : []),
-          ...(o.but ? [el(doc, "span", "dim", `${w.but} ${o.but}`)] : []), ...(o.why ? [el(doc, "span", "dim", `${w.why} ${o.why}`)] : []),
-          ...(o.note ? [el(doc, "span", "warn", o.note)] : []));
-        if (!o.ref) return label;
-        const both = el(doc, "div");
-        both.append(label, button(doc, w.open, "linkish basis", () => openNote(o.ref)));
-        return both;
-      }));
+      set.append(el(doc, "legend", "", c.question), ...compare(doc, c, w, (o) => { // the suggested one is picked already
+        const label = el(doc, "label", "cmp-pick"), r = el(doc, "input");
+        Object.assign(r, { type: "radio", name: `choice-${n}`, checked: pickOf(c) === o.n });
+        r.setAttribute("aria-label", `${w.choose}: ${o.name}`);
+        r.addEventListener("change", () => { picks.set(c.question, o.n); again(); });
+        label.append(r, w.choose);
+        return label;
+      }, openNote));
       return set;
     })];
   }

@@ -64,6 +64,7 @@ const places = createPlaces(act);
 const decisions = createDecisions({ doc: document, box: $("stack"), empty: "Nothing is waiting for you.", act: places.act, confirm,
   openNote: (ref) => showNote(ref), openPlan: (ref) => go(planPath(ref)) });
 places.add(decisions);
+$("ways").append(decisions.switch);
 let planRef = ""; // the plan whose page is open
 let waits = { items: [], without_you: [] }; // the server's list
 const can = () => controls({ role, ended, busy, talk });

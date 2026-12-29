@@ -37,7 +37,7 @@ from pathlib import Path
 from typing import Any
 
 from daedalus.app import describe
-from daedalus.core import activity, goals, messages, planruns, plans, queue, roles, worktree
+from daedalus.core import activity, goals, messages, planruns, plans, queue, rework, roles, worktree
 from daedalus.core.goals import Goal, GoalError
 from daedalus.core.planruns import PlanRun, PlanTask, RunError
 from daedalus.core.policy import PolicyError, check_argv
@@ -306,13 +306,14 @@ class PlanRunner:
         self._check_commands(tasks)
         limit = max_agents(self.session.active_repo) if self.parallel else 1
         if run is None:
-            made = worktree.create(self.session, f"plan-{slug}-v{n}")
+            before, had = self._goes_on_from(slug, n)
+            made = worktree.create(self.session, f"plan-{slug}-v{n}", start=before.branch if before else "HEAD")
             if made.warning:
                 self.ui.say(f"⚠ {made.warning}", "yellow")
             r, fresh = made.record, True
             run = planruns.create(plan_change_id=rec.id, project=self.session.active, slug=slug, version=n,
                                   branch=r.branch, worktree_path=r.path, wt_slug=r.slug,
-                                  task_rows=[(str(t.get("id")), str(t.get("summary", ""))) for t in fields])
+                                  task_rows=[(str(t.get("id")), str(t.get("summary", ""))) for t in fields], had=had)
             self.ui.say(f"Plan run {run.id}: {slug} v{n}, {len(tasks)} task(s), on {run.branch} ({run.worktree_path}).",
                         "bold")
         else:
@@ -369,6 +370,19 @@ class PlanRunner:
         self.ui.say(f"Plan {slug} v{n}: every task is done and the full suite passes on {run.branch}. Review it with "
                     f"/wt diff {run.wt_slug}, then /wt merge {run.wt_slug}.", "bold green")
         return planruns.get(run.id)
+
+    def _goes_on_from(self, slug: str, n: int) -> tuple[PlanRun | None, dict[str, PlanTask]]:
+        """★ A version that only changes the way of working goes on where the one before it got stuck (commit 25c): on its branch, with what
+        was finished. Doing that again would cost him twice what he approved."""
+        came = rework.made(self.session.active, slug, n)
+        if came is None:
+            return None, {}
+        before = planruns.get(came.from_run)
+        try:
+            worktree.head_of(self.session.active_repo, before.branch)
+        except worktree.WorktreeError:
+            raise RunError(f"the work {slug} v{n} goes on from is gone; ask Claude to change the plan") from None
+        return before, {t.task_id: t for t in planruns.tasks(before.id) if t.finished}
 
     def _check_setup(self, ref: str, fields: list[dict[str, Any]]) -> None:
         """★ Everything a plan needs from the project is there, or nothing starts (commit 22e): the same list its page shows."""

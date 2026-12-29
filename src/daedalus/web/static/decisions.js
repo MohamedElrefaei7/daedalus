@@ -4,7 +4,7 @@
 import { mark } from "./ask.js";
 import { steady } from "./careful.js";
 import { arrange, el } from "./dom.js";
-import { createAnswered, createHandled, createItems } from "./items.js";
+import { createAnswered, createHandled, createItems, createSwitch } from "./items.js";
 
 export const HOLD_MS = 1000;
 const EDGE = 12;
@@ -151,10 +151,13 @@ export function createDecisions({ doc, box, empty, scroller, mover, act, confirm
   const answered = createAnswered(doc, { act, openNote });
   const handled = createHandled(doc, { act, openNote });
   const stack = createStack({ doc, box, empty, scroller, mover });
+  const his = createSwitch(doc, act); // under everything else, on his own window only
   return {
-    set({ first = [], items: waits, without_you: without, kept: his }) {
+    switch: his.box,
+    set({ first = [], items: waits, without_you: without, kept }) {
       const settle = steady(box); // ★ a button this moves takes no press for a second
-      stack.set([...first, ...items.update(waits), ...(his ? handled.update(without || [], his) : [])]);
+      stack.set([...first, ...items.update(waits), ...(kept ? handled.update(without || [], kept) : [])]);
+      his.update(kept?.switch);
       settle();
     },
     setAnswered: (list) => answered.update(list), // on their own, outside the stack
@@ -163,6 +166,7 @@ export function createDecisions({ doc, box, empty, scroller, mover, act, confirm
       items.setEnabled(on);
       answered.setEnabled(on);
       handled.setEnabled(on);
+      his.setEnabled(on);
     },
     wait: items.wait,
     done: items.done,

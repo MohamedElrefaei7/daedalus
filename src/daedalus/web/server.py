@@ -435,6 +435,8 @@ class Server:
         self.version_control = self.app.version_control = VersionControl(self.app, changed=self.versions_changed, hand_over=lambda text: self.say(text, typed=text),
                                                                          job=self.run_job)  # commit 25a
         self.app.running_changed = self.post_status
+        self.app.work_waits = self.go_on
+        self.started: set[str] = set()  # what was let go on by itself already: one that couldn't start isn't tried for ever
         self.chatting = False  # a chat turn beside a running plan
         self.beside: set[threading.Thread] = set()
         self.busy = False
@@ -584,10 +586,26 @@ class Server:
             if after is not None:
                 after(result)
             self.version_control.settle_waiting()  # a clash the agents settle is a piece of work like this one
+            self.go_on()
 
         self.worker = threading.Thread(target=work, name="daedalus-ui-job", daemon=True)
         self.worker.start()
         return True
+
+    def go_on(self) -> None:
+        """★ A plan that goes on by itself (commit 25c), as soon as nothing else runs: after a piece of work, his answer, or an orchestrator's turn."""
+        with self._job_lock:
+            if self.busy or self.chatting or self.closing or (self.ui.cancelled.is_set() and not self.app.goes_on):
+                return  # it's looked at again when that's done. ★ After his Stop, only what he answers himself goes on
+        try:
+            ref = self.app.next_to_run(self.started)
+        except Exception:  # noqa: BLE001 - looked at again after the next thing
+            log.exception("what goes on next couldn't be looked up")
+            return
+        if ref and self.run_job(lambda: commands.dispatch(self.app, f"/run {ref}", self.registry)):
+            self.started.add(ref)
+        elif ref:
+            self.app.goes_on.insert(0, ref)
 
     def add_finished(self) -> None:
         """★ After every job, his answers too: work that was held up by a question goes in once that's settled (commit 25.0)."""
@@ -655,6 +673,7 @@ class Server:
                 after(result)
             if not chat:
                 self.version_control.look()  # his answer may be what finished work was waiting for
+            self.go_on()
 
         thread = threading.Thread(target=work, name="daedalus-ui-beside", daemon=True)
         self.beside.add(thread)
@@ -1174,6 +1193,8 @@ def create_app(server: Server) -> Any:
                 if warn is not None:  # ★ never cut silently: Mohamed sees it every time a tab takes the session
                     await ws.send_json(p.Notice(html_render.text(warn, "yellow"), "warn").to_json())
             await server.send_snapshot(ws)
+            if role == "live":
+                asyncio.get_running_loop().run_in_executor(None, server.go_on)  # one that was let go on while nothing ran here
             while True:
                 text = await ws.receive_text()
                 try:
@@ -1319,11 +1340,11 @@ class ActionRefused(ValueError):
 
 _ID = re.compile(r"^[0-9a-z]{4,40}$")
 ACTIONS = ("change", "approve", "reject", "run", "resume", "wt_merge", "discard", "agent_new", "answer", "correct",
-           "ask_claude", "undo", "promote", "checked", "fix", "check_lint", "answer_resume", "update", "checkup", "setup", "owns", "takeback", "plan", "planning_again", "planning_stop", "planning_drop", "again", "got_it", "finished", "take_out")
-BESIDE = ("plan", "planning_again", "planning_stop", "planning_drop", "agent_new", "change", "answer", "correct", "ask_claude", "undo", "promote", "takeback", "reject", "checked", "checkup", "got_it", "finished", "take_out")  # these run while a plan does: an agent may be waiting for one
+           "ask_claude", "undo", "promote", "checked", "fix", "check_lint", "answer_resume", "update", "checkup", "setup", "owns", "takeback", "plan", "planning_again", "planning_stop", "planning_drop", "again", "got_it", "finished", "take_out", "about", "settle", "rework", "ways")
+BESIDE = ("plan", "planning_again", "planning_stop", "planning_drop", "agent_new", "change", "answer", "correct", "ask_claude", "undo", "promote", "takeback", "reject", "checked", "checkup", "got_it", "finished", "take_out", "about", "settle", "rework", "ways")  # these run while a plan does: an agent may be waiting for one
 BESIDE_CARDS = ("answer_question",)
 LIVE_ACTIONS = ("run", "resume", "fix", "update", "again")  # their output goes to the chat and the live view, as a typed /run's does
-_HANDLED = re.compile(r"^(?:(?:answer|added):[0-9a-z]{4,40}|kept:shared:(?:lessons|practices)/[^\0\r\n/]{1,200})\Z")
+_HANDLED = re.compile(r"^(?:(?:answer|added|way):[0-9a-z]{4,40}|kept:shared:(?:lessons|practices)/[^\0\r\n/]{1,200})\Z")
 _REF = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,90}$")
 
 
@@ -1571,6 +1592,18 @@ def action_line(server: Server, name: str, args: dict) -> tuple[str, tuple[str, 
         if args["value"] not in versions.SETTINGS["finished"]:
             raise ActionRefused("value: add or ask")
         return f"/finished {args['value']}", None
+    if name == "ways":  # commit 25c: his switch under Decisions
+        _keys(args, {"value"})
+        if args["value"] not in versions.SETTINGS["ways"]:
+            raise ActionRefused("value: handle or ask")
+        return f"/ways {args['value']}", None
+    if name in ("settle", "rework"):  # commit 25c: his own words are the answer; or one of the ways to go on he was shown
+        _keys(args, {"id"} if name == "settle" else {"id", "option"})
+        if not isinstance(args["id"], str) or not _ID.match(args["id"]):
+            raise ActionRefused("id: what it's about")
+        if name == "rework" and (not isinstance(args["option"], int) or isinstance(args["option"], bool) or not 1 <= args["option"] <= items.MAX_OPTIONS):
+            raise ActionRefused("option: one of those you were shown")
+        return f"/{name} {args['id']}" + (f" {args['option']}" if name == "rework" else ""), None
     if name == "take_out":  # commit 25a: something that was added on his standing instruction, from "Handled for you"
         _keys(args, {"id"})
         if not isinstance(args["id"], str) or not _ID.match(args["id"]):
@@ -1584,13 +1617,13 @@ def action_line(server: Server, name: str, args: dict) -> tuple[str, tuple[str, 
         if not isinstance(seen, str) or not re.fullmatch(r"[0-9a-f]{12}", seen):
             raise ActionRefused("seen: which text he was shown")
         return f"/checked {shlex.join([ref, seen])}", None
-    if name in ("answer", "answer_resume", "correct"):  # commit 19b: an item in his list, or an answer given without him
+    if name in ("answer", "answer_resume", "correct", "about"):  # commit 19b: an item in his list, or an answer given without him
         _keys(args, {"id", "text"})
         text = _words(str(args["text"]))
         if not isinstance(args["id"], str) or not _ID.match(args["id"]) or not isinstance(args["text"], str):
             raise ActionRefused("id: what it answers; text: the answer")
         if not text:
-            raise ActionRefused("Say what the answer is.")
+            raise ActionRefused("Write something first.")
         if name == "answer_resume":  # ★ two of his commands, on one press: the second only if the first went through
             return f"/answer {args['id']} {text}", None
         return f"/{name} {args['id']} {text}", None

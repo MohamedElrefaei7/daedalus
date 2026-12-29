@@ -44,7 +44,7 @@ from .errors import (  # re-exported: callers import these from daedalus.core.qu
 
 STATE_ROOT = Path("~/.local/state/daedalus").expanduser()
 MAX_CONTENT_BYTES = 256 * 1024
-SCHEMA_VERSION = 25
+SCHEMA_VERSION = 26
 
 KINDS = ("create", "edit")
 STATUSES = ("pending", "applying", "applied", "rejected", "stale", "failed", "superseded")
@@ -414,6 +414,30 @@ _VERSION_TABLES = (
     )""",
     """CREATE TABLE version_settings (project TEXT NOT NULL, name TEXT NOT NULL, value TEXT NOT NULL, at TEXT NOT NULL, PRIMARY KEY (project, name))""",
 )
+# v26 (commit 25c): a plan that went on another way, and what he and the orchestrator said about a decision that's still open.
+_COMPARE_TABLES = (
+    """CREATE TABLE reworks (
+        id         TEXT PRIMARY KEY,
+        project    TEXT NOT NULL,
+        slug       TEXT NOT NULL,
+        was        INTEGER NOT NULL,  -- the version that got stuck
+        now        INTEGER NOT NULL,  -- the one that goes on
+        from_run   TEXT NOT NULL REFERENCES plan_runs (id),
+        task       TEXT NOT NULL,
+        pieces     INTEGER NOT NULL,  -- 1: only more tries
+        who        TEXT NOT NULL,     -- standing: his setting let it through; asked: he chose it
+        created_at TEXT NOT NULL
+    )""",
+    """CREATE TABLE item_talk (
+        id   TEXT PRIMARY KEY,
+        item TEXT NOT NULL REFERENCES items (id),
+        who  TEXT NOT NULL,  -- him or it
+        text TEXT NOT NULL,
+        his  TEXT,           -- his own words that it asks him to confirm as his answer
+        at   TEXT NOT NULL
+    )""",
+    "CREATE INDEX item_talk_by_item ON item_talk (item, id)",
+)
 # v25 (commit 25a): the conversation on the Versions page.
 _SAID_TABLES = (
     """CREATE TABLE version_says (
@@ -704,6 +728,9 @@ def _ensure_schema(con: sqlite3.Connection) -> None:
             con.execute("INSERT INTO version_settings VALUES ('*', 'since', ?, ?)", (_now(), _now()))
         if version < 25:  # a table added, nothing rebuilt
             for ddl in _SAID_TABLES:
+                con.execute(ddl)
+        if version < 26:  # tables added, nothing rebuilt
+            for ddl in _COMPARE_TABLES:
                 con.execute(ddl)
         for ddl in _INDEXES:
             con.execute(ddl)

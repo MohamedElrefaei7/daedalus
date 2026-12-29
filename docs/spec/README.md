@@ -8,7 +8,7 @@ Where each section went, in its old order:
 |---|---|---|
 | Where Daedalus is going (commit 17.0) | 2,012 | [CLAUDE.md](../../CLAUDE.md#where-daedalus-is-going-commit-170), whole |
 | ★ Naming contract | 444 | [CLAUDE.md](../../CLAUDE.md#-naming-contract), whole |
-| Repo layout | 18,310 | [layout.md](layout.md#repo-layout) |
+| Repo layout | 18,715 | [layout.md](layout.md#repo-layout) |
 | Templates are the source of truth | 421 | [vaults.md](vaults.md#templates-are-the-source-of-truth) |
 | Path policy | 6,102 | [policy.md](policy.md#path-policy) |
 | Search index | 1,196 | [vaults.md](vaults.md#search-index) |
@@ -45,10 +45,11 @@ Where each section went, in its old order:
 | Plans from Claude | 11,006 | [plans.md](plans.md#plans-from-claude) |
 | Agent roles (commit 18b) | 3,646 | [agents.md](agents.md#agent-roles-commit-18b) |
 | Messages between agents (commit 19a) | 2,576 | [agents.md](agents.md#messages-between-agents-commit-19a) |
-| The orchestrator (commit 19b) | 8,939 | [agents.md](agents.md#the-orchestrator-commit-19b) |
+| The orchestrator (commit 19b) | 9,292 | [agents.md](agents.md#the-orchestrator-commit-19b) |
+| When only the way of working changes (commit 25c) | 2,743 | [agents.md](agents.md#when-only-the-way-of-working-changes-commit-25c) |
 | Only what's true right now (commit 24.0) | 1,925 | [agents.md](agents.md#only-whats-true-right-now-commit-240) |
 | Working notes without a click (commit 19c) | 1,449 | [agents.md](agents.md#working-notes-without-a-click-commit-19c) |
-| Approving a plan | 2,883 | [plans.md](plans.md#approving-a-plan) |
+| Approving a plan | 3,225 | [plans.md](plans.md#approving-a-plan) |
 | Running a plan: `/run` | 17,403 | [plans.md](plans.md#running-a-plan-run) |
 | The whole suite, once per version of the code (commit 22e) | 1,143 | [plans.md](plans.md#the-whole-suite-once-per-version-of-the-code-commit-22e) |
 | The checkup (commit 22e) | 2,075 | [plans.md](plans.md#the-checkup-commit-22e) |
@@ -56,7 +57,8 @@ Where each section went, in its old order:
 | Finished work is added, and he's told (commit 25.0) | 993 | [versions.md](versions.md#finished-work-is-added-and-hes-told-commit-250) |
 | The version control agent (commit 25a) | 3,852 | [versions.md](versions.md#the-version-control-agent-commit-25a) |
 | The Versions page (commit 25b) | 2,478 | [versions.md](versions.md#the-versions-page-commit-25b) |
-| Plain words (commit 23d) | 4,371 | [plain.md](plain.md#plain-words-commit-23d) |
+| Plain words (commit 23d) | 4,513 | [plain.md](plain.md#plain-words-commit-23d) |
+| Options side by side (commit 25c) | 3,310 | [plain.md](plain.md#options-side-by-side-commit-25c) |
 | His picks, and asking for changes (commit 23d) | 1,372 | [plain.md](plain.md#his-picks-and-asking-for-changes-commit-23d) |
 | The conversation (commit 23e) | 3,264 | [planning.md](planning.md#the-conversation-commit-23e) |
 | What the orchestrator objects to (commit 24.0) | 1,454 | [planning.md](planning.md#what-the-orchestrator-objects-to-commit-240) |

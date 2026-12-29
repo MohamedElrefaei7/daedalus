@@ -13,9 +13,9 @@ import secrets as _stdlib_secrets
 import time
 from collections import deque
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Container
 
-from daedalus.core import activity, items, messages, planruns, plans, queue, roles, worktree
+from daedalus.core import activity, items, messages, planruns, plans, queue, rework, roles, worktree
 from daedalus.core.apply import apply, diff, is_plan_proposal, reject
 from daedalus.core.policy import PolicyError
 from daedalus.core.session import Session
@@ -33,7 +33,7 @@ from daedalus.terminal.deepseek import DeepSeek, DeepSeekError
 from daedalus.terminal.ledger import CapExceeded
 from daedalus.terminal.meter import Interrupted
 
-from . import describe, frontend, standing, versioning
+from . import describe, frontend, standing, versioning, waiting
 from .frontend import Cancelled, Frontend, Markdown, Plain, Say, Table
 
 log = logging.getLogger("daedalus.terminal")
@@ -93,6 +93,8 @@ class App:
         self.orchestrator: Any = None  # app.orchestrator.Orchestrator, where the front end shows several agents
         self.event_notes: list[str] = []
         self.running_changed: Callable[[], None] = lambda: None  # a plan started or ended running here
+        self.work_waits: Callable[[], None] = lambda: None  # there may be work that can go on by itself (commit 25c)
+        self.goes_on: list[str] = []  # the plans his answers let go on, in his order
 
     def his_words(self, messages: int) -> tuple[str, bool]:
         """★ His last ``messages`` messages to the orchestrator, to the letter, and whether he typed all of it."""
@@ -484,6 +486,38 @@ class App:
             self.orchestrator.wake(describe.EVENT_UPDATED, done["for_run"])
         self.say(describe.update_said(done["status"], bool(done.get("landed")), "" if done["done"] else uptodate.why_failed(done)), "bold")
         self.add_finished()
+
+    def go_on(self, ref: str) -> None:
+        """A plan his answer was all it was stopped for. Where work runs beside him it starts by itself; in the terminal he's told how."""
+        if self.orchestrator is None:
+            self.say(f"/run {ref} goes on with it.", "dim")
+            return
+        if ref not in self.goes_on:
+            self.goes_on.append(ref)
+        self.work_waits()
+
+    def next_to_run(self, tried: Container[str] = ()) -> str:
+        """The next plan that goes on by itself, or "". ★ Only one he let go on: by an answer, or by his standing setting. ``tried``: those that
+        were started already; one that couldn't start waits on its page, with Run."""
+        if self.goes_on:
+            return self.goes_on.pop(0)
+        ref = rework.waiting_to_start(self.session)
+        return "" if ref in tried else ref
+
+    def rework(self, run: planruns.PlanRun, task: str, pieces: list[Any], who: str) -> rework.Rework:
+        """A stuck plan goes on another way (commit 25c)."""
+        made = rework.carry_out(self.session, run, task, pieces, who)
+        if who == rework.STANDING:
+            self.say(describe.way_told(waiting.plan_title(self.session, run), task, made.pieces), "dim")
+        self.work_waits()
+        return made
+
+    def another_way(self, item: str, option: int) -> None:
+        """★ He chose it himself, on the item: exactly the option he was shown."""
+        i = items.get(item)
+        if i.project != self.session.active or not i.open or i.kind != items.FAILED or not 1 <= option <= len(i.choices) or not i.choices[option - 1].get("same"):
+            raise ValueError(describe.NOT_OPEN)
+        self.rework(planruns.get(i.ref), **i.choices[option - 1]["work"], who=rework.ASKED)
 
     def others_working(self) -> bool:
         """Whether a plan's task is running now, beside any that waits for an answer (commit 18c)."""

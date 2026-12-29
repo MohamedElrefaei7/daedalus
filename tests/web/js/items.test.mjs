@@ -2,25 +2,27 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { createAnswered, createItems } from "../../../src/daedalus/web/static/items.js";
+import { createAnswered, createItems, createSwitch } from "../../../src/daedalus/web/static/items.js";
 import { stepNode } from "../../../src/daedalus/web/static/windows.js";
 import { all, button as named, byClass, click, fakeDoc, find, seen } from "./fakedom.mjs";
 import { controls } from "../../../src/daedalus/web/static/session.js";
 
-// an option is a button with more than its name in it
-const button = (node, name) => named(node, name) || find(node, (e) => e.className === "opt" && e.children[0].textContent === name);
+// an option is chosen with the button under it
+const one = (node, name) => find(node, (e) => e.className?.startsWith("cmp-one") && find(e, (h) => h.tag === "h4")?.textContent === name);
+const button = (node, name) => named(node, name) || (one(node, name) && named(one(node, name), "Choose this"));
 
-const WORDS = { more: "More detail", suggested: "Suggested", but: "But:", why: "Why this one:", open: "Open it", claude: "What Claude suggests", send: "Send" };
-const option = (id, name, more = {}) => ({ name, good: "It's easy to spot", but: "It's one more thing to know", why: "", ref: "", do: "answer", args: { id, text: name }, ...more });
+const WORDS = { more: "More detail", get: "You get", give_up: "You give up", extra: "Extra work", choose: "Choose this", suggested: "I'd pick this", open: "Open it", claude: "What Claude suggests", send: "Send",
+  mine: "Yes, that's my answer", moment: "One moment…" };
+const option = (id, name, more = {}) => ({ name, good: "It's easy to spot", but: "It's one more thing to know", extra: "None", why: "", ref: "", basis: "", do: "answer", args: { id, text: name }, ...more });
 const item = (id, more = {}) => ({ id, kind: "decision", label: "Your call", heading: `${id}?`, why: "Backend can't go on.", made: "", checks: [], options: [option(id, "Exit 1")],
-  field: "Or tell it what you want instead", own: null, wait: "Only Backend waits.", buttons: [], claude: "", claude_note: "", saved_as: "", after: {}, words: WORDS,
+  others: "", none: "", same: "", talk: { said: [], mine: false }, field: "Ask about this, or say what you want instead", wait: "Only Backend waits.", buttons: [], claude: "", claude_note: "", after: {}, words: WORDS,
   more: [{ title: "Who asked, in their words", lines: [`Backend (t1) asks: <b>${id}</b>`] }], ...more });
 
 test("an open card says why, what each answer costs and who waits, and the records are one press away, whole", () => { // break 4
   const items = createItems(fakeDoc(), () => {});
   const [{ body, small, title }] = items.update([item("a", { checks: [{ ok: false, text: "2 tests changed" }] })]);
   assert.deepEqual([small, title], ["Your call", "a?"]);
-  assert.match(seen(body), /^Backend can't go on\.\|2 tests changed\|Exit 1\|It's easy to spot\|But: It's one more thing to know\|Send\|Only Backend waits\./);
+  assert.match(seen(body), /^Backend can't go on\.\|2 tests changed\|Exit 1\|You get\|It's easy to spot\|You give up\|It's one more thing to know\|Extra work\|None\|Choose this\|Send\|Only Backend waits\./);
   const more = byClass(body, "more");
   assert.ok(!more.open, "the records are open before he asks for them");
   assert.match(more.textContent, /More detail\|?.*Backend \(t1\) asks: <b>a<\/b>/s, "as text, whole");
@@ -35,34 +37,43 @@ test("every plain field of a decision is text: markup stays characters", () => {
   for (const evil of ["<script>alert(1)</script>", '<img src=x onerror="alert(1)">']) {
     const items = createItems(fakeDoc(), () => {});
     const [{ body, small, title }] = items.update([item("a", { label: evil, heading: evil, why: evil, made: evil, wait: evil, field: evil, claude: evil, claude_note: evil,
-      checks: [{ ok: true, text: evil }], options: [option("a", evil, { good: evil, but: evil, why: evil, ref: "" })], buttons: [{ label: evil, do: "answer", args: { id: "a" } }],
+      checks: [{ ok: true, text: evil }], options: [option("a", evil, { good: evil, but: evil, extra: evil, why: evil, basis: evil })], others: evil, none: evil, same: evil,
+      talk: { said: [{ who: evil, his: true, text: evil }], mine: false }, buttons: [{ label: evil, do: "answer", args: { id: "a" } }],
       more: [{ title: evil, lines: [evil] }] })]);
     assert.deepEqual([small, title], [evil, evil]);
     assert.equal(all(body, (e) => ["script", "img"].includes(e.tag)).length, 0);
     byClass(body, "more").open = true;
-    assert.equal(seen(body).split(evil).length - 1, 13, "a plain field isn't shown as its characters");
+    assert.equal(seen(body).split(evil).length - 1, 20, "a plain field isn't shown as its characters");
   }
 });
 
-test("only an option with a reason he can check is Suggested, and what it rests on opens", () => {
+test("only an option with a reason he can check is one it would pick, and what it rests on opens", () => {
   const opened = [], items = createItems(fakeDoc(), () => {}, undefined, null, null, (ref) => opened.push(ref));
   const [{ body }] = items.update([item("a", { options: [option("a", "Exit 1"), option("a", "Print nothing", { why: "You chose it for the reader", ref: "[[quiet]]" })] })]);
   assert.equal(all(body, (e) => e.tag === "em").length, 1);
-  assert.match(seen(body), /Print nothing\|Suggested\|.*Why this one: You chose it for the reader/);
+  assert.match(seen(body), /I'd pick this\|Print nothing\|You chose it for the reader\|Open it/);
   click(button(body, "Open it"));
   assert.deepEqual(opened, ["[[quiet]]"]);
 });
 
-test("for a plan that went wrong, his own words go to Claude, by the plan", () => {
+test("what he writes under a decision is a question or an answer: the server says which, and the card stays", () => { // 25c's break 1
   const sent = [], items = createItems(fakeDoc(), (name, args) => sent.push([name, args]));
-  const [{ body }] = items.update([item("f", { own: { do: "change", args: { plan: "x-v1" } }, options: [option("f", "Have Claude change the plan", { do: "change", args: { plan: "x-v1", text: "Find out why" } })] })]);
+  const [{ body }] = items.update([item("f", { options: [option("f", "Two pieces", { do: "rework", args: { id: "f", option: 1 } })] })]);
   items.setEnabled(true);
-  click(byClass(body, "opt"));
+  click(button(body, "Two pieces"));
   items.done("f", false, "no");
   const form = find(body, (e) => e.tag === "form");
-  form.children[0].value = "Use one file";
+  form.children[0].value = "What does that mean?";
   form.listeners.submit({ isTrusted: true, preventDefault() {} });
-  assert.deepEqual(sent, [["change", { plan: "x-v1", text: "Find out why" }], ["change", { plan: "x-v1", text: "Use one file" }]]);
+  assert.deepEqual(sent, [["rework", { id: "f", option: 1 }], ["about", { id: "f", text: "What does that mean?" }]]);
+  assert.match(seen(body), /One moment…/);
+  items.done("f", true, "");
+  assert.equal(form.children[0].value, "", "his words are still in the field after they were sent");
+  assert.equal(button(body, "Yes, that's my answer"), undefined);
+  items.update([item("f", { talk: { said: [{ who: "You", his: true, text: "Two, maybe" }, { who: "The orchestrator", his: false, text: "Is that your answer?" }], mine: true } })]);
+  assert.match(seen(body), /You\| \|Two, maybe\|The orchestrator\| \|Is that your answer\?/);
+  click(button(body, "Yes, that's my answer"));
+  assert.deepEqual(sent.pop(), ["settle", { id: "f" }]);
 });
 
 test("an answer names its own item, wherever the list has moved it, on a real click only", () => { // break 6
@@ -78,34 +89,38 @@ test("an answer names its own item, wherever the list has moved it, on a real cl
   const form = find(b, (e) => e.tag === "form");
   form.children[0].value = " Print nothing ";
   form.listeners.submit({ isTrusted: true, preventDefault() {} });
-  assert.deepEqual(sent, [["answer", { id: "b", text: "Print nothing" }]]);
+  assert.deepEqual(sent, [["about", { id: "b", text: "Print nothing" }]]);
 });
 
-test("an answer of more than one line, and one that also starts the plan, are read in the field before they're sent", () => {
-  const sent = [], opened = [], doc = fakeDoc();
-  const items = createItems(doc, (name, args) => sent.push([name, args]), undefined, (ref) => opened.push(ref), (id) => opened.push(id));
-  const long = "Exit 1.\nSay why on stderr.", after = { resume: "x-v1", both: "Answer and resume", only: "Only answer", text: "" };
-  const [a, b, c] = items.update([item("a", { options: [option("a", long), option("a", "Exit 1")] }), item("b", { after, saved_as: "Your answer is saved as the decision “B”." }),
+test("choosing lets the plan go on too, and what's still needed is one press away", () => {
+  const sent = [], opened = [];
+  const items = createItems(fakeDoc(), (name, args) => sent.push([name, args]), undefined, (ref) => opened.push(ref), (id) => opened.push(id));
+  const [b, c] = items.update([item("b", { after: { resume: "x-v1", text: "Once you choose, the work goes on by itself." } }),
     item("c", { plan: "x-v1", plan_text: "Open the plan's page", after: { text: "The plan still waits for “b?”.", open: "b", button: "Open the other question" } })]).map((x) => x.body);
   items.setEnabled(true);
-  const field = (n) => find(n, (e) => e.tag === "textarea");
-  click(button(a, long));
-  assert.deepEqual([sent, field(a).value], [[], long], "it was sent before he saw it whole");
-  assert.equal(button(a, "Only answer"), undefined);
-  field(a).listeners.keydown({ key: "Enter", shiftKey: true, isTrusted: true, preventDefault() { assert.fail("Shift+Enter is a new line"); } });
-  field(a).listeners.keydown({ key: "Enter", isTrusted: true, preventDefault() {} });
-  assert.deepEqual(sent.pop(), ["answer", { id: "a", text: long }]);
   click(button(b, "Exit 1"));
-  assert.deepEqual([sent, field(b).value], [[], "Exit 1"], "an option started the plan by itself");
-  assert.match(seen(b), /saved as the decision “B”/);
-  find(b, (e) => e.tag === "form").listeners.submit({ isTrusted: true, preventDefault() {} });
   assert.deepEqual(sent.pop(), ["answer_resume", { id: "b", text: "Exit 1" }], "the plan still has to be resumed from its page");
-  items.done("b", true, "");
-  click(button(b, "Only answer"));
-  assert.deepEqual(sent.pop(), ["answer", { id: "b", text: "Exit 1" }]);
   assert.match(seen(c), /still waits for “b\?”/);
   click(button(c, "Open the other question"));
   assert.deepEqual(opened, ["b"]);
+  click(button(c, "Exit 1"));
+  assert.deepEqual(sent.pop(), ["answer", { id: "c", text: "Exit 1" }]);
+});
+
+test("his switch sends his own change of it, and nothing else does", () => { // 25c's break 5, on the page
+  const sent = [], s = createSwitch(fakeDoc(), (name, args) => sent.push([name, args]));
+  const words = { label: "When only the way of working changes", handle: "Handle it, then tell me", ask: "Ask me first", now: "handle" };
+  s.update(words);
+  s.setEnabled(true);
+  const pick = s.box.children[1];
+  assert.deepEqual([seen(s.box), pick.value, sent], ["When only the way of working changes|Handle it, then tell me|Ask me first", "handle", []]);
+  pick.value = "ask";
+  pick.listeners.change({ isTrusted: false });
+  assert.deepEqual(sent, []);
+  pick.listeners.change({ isTrusted: true });
+  assert.deepEqual(sent, [["ways", { value: "ask" }]]);
+  s.update(null);
+  assert.ok(s.box.hidden, "it shows on a plan's page, where it isn't his whole list");
 });
 
 test("while an answer is on its way its buttons wait, and a refusal is said on its own card", () => {

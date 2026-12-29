@@ -223,12 +223,30 @@ dialog:not(.duo) #decisions, dialog:not(.duo) #grip, dialog:not(.duo) .pane h2, 
 .item .checks { margin: 0 0 4px; padding: 0; list-style: none; line-height: 1.6; }
 .item .checks .ok::before { content: "✓ "; color: var(--good); }
 .item .checks .warn::before { content: "! "; font-weight: 600; color: var(--warn); }
-.opt { display: block; width: 100%; max-width: 68ch; margin: 10px 0 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--raise); color: inherit; font: inherit; line-height: 1.45; text-align: left; overflow-wrap: anywhere; cursor: pointer; }
-.opt:hover:enabled, label.opt:hover, .opt:has(:checked) { border-color: var(--dim); }
-.opt em { margin-left: 10px; font-size: 13px; font-style: normal; color: var(--good); }
-.opt span { display: block; margin-top: 3px; font-size: 15px; }
-.opt input { margin: 0 8px 0 0; }
-.basis { display: block; margin: 2px 0 0 14px; font-size: 14px; }
+.cmp-in { container-type: inline-size; margin: 12px 0; } /* options side by side (commit 25c) */
+.cmp { display: grid; grid-template-columns: repeat(var(--n, 1), minmax(0, 1fr)); gap: 10px; }
+.cmp.n2 { --n: 2; }
+.cmp.n3 { --n: 3; }
+.cmp-one { display: flex; flex-direction: column; padding: 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); overflow-wrap: anywhere; }
+.cmp-one:has(:checked) { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
+.cmp-one em { font-size: 13px; font-style: normal; color: var(--good); }
+.it-body .cmp-one h4, .cmp-one h4 { margin: 0 0 6px; font-size: 16px; font-weight: 600; line-height: 1.3; color: var(--ink); }
+.cmp-one .cmp-why { margin: 0 0 4px; font-size: 14px; line-height: 1.4; }
+.cmp-one dl { margin: 0 0 14px; font-size: 15px; line-height: 1.4; }
+.cmp-one dt { margin-top: 8px; font-size: 13px; color: var(--dim); }
+.cmp-one dd { margin: 0; }
+.cmp-one > .btn, .cmp-pick { margin-top: auto; }
+.cmp-one > .btn { text-align: center; }
+.cmp-pick { display: flex; align-items: center; gap: 8px; min-height: 38px; cursor: pointer; }
+.cmp-note { margin: 0 0 8px; font-size: 14px; }
+@container (max-width: 520px) { .cmp { grid-template-columns: minmax(0, 1fr); } }
+@container (min-width: 380px) and (max-width: 520px) { .cmp.n2 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.item-talk p { max-width: 68ch; margin: 10px 0 0; font-size: 15px; line-height: 1.5; white-space: pre-wrap; }
+.item-talk .its { padding-left: 12px; border-left: 2px solid var(--line); }
+.item-talk .btn { margin-top: 10px; }
+.his-switch:not([hidden]) { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 12px 24px; border-top: 1px solid var(--line); font-size: 14px; color: var(--dim); }
+.his-switch select { min-height: 36px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--ink); font: inherit; }
+.basis { display: block; font-size: 14px; text-align: left; }
 .item-wait { margin: 12px 0 0; font-size: 15px; }
 .more { margin-top: 16px; }
 .more > summary { min-height: 32px; cursor: pointer; font-weight: 600; }

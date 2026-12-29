@@ -14,7 +14,9 @@ from contextlib import closing
 from typing import Any, Callable, Iterable
 
 # How long each may be, in characters.
-LIMITS = {"headline": 90, "summary": 140, "adds": 80, "option": 60, "good": 140, "but": 140, "why": 260, "line": 140}
+LIMITS = {"headline": 90, "summary": 140, "adds": 80, "line": 140, "said": 260,
+          "question": 90, "why": 160, "option": 40, "good": 80, "but": 80, "reason": 120}  # the second row: what he's asked to choose (commit 25c)
+CHOICE = frozenset({"question", "why", "option", "good", "but", "reason"})  # ★ these say what he will notice, never how it's built
 TRIES = 2  # a writer whose words fail this often isn't asked again: they're made from the records
 
 # Daedalus's own words, and what to say instead. Names the project's own users see are fine.
@@ -54,6 +56,34 @@ _TECHNICAL = re.compile(r"\b(?:merg(?:e[sd]?|ing)|commit(?:s|ted|ting)?|branch(?
 _HEAD = re.compile(r"\bHEAD\b")
 
 
+# ★ What a choice of his never says (commit 25c), with what stands in for it. ``main`` only as the name of a branch: "the main screen" is fine.
+_BUILDING: tuple[tuple[str, str], ...] = (
+    (r"error codes?", "message"), (r"(?:test )?suites?", "all the checks"), (r"tests?", "check"), (r"tested", "checked"), (r"testing", "checking"),
+    (r"steps?", "part"), (r"tasks?", "part"), (r"files", "documents"), (r"file", "document"), (r"functions?", "feature"),
+    (r"merges?", "add"), (r"merged", "added"), (r"merging", "adding"), (r"commits?", "save"), (r"committed", "saved"), (r"committing", "saving"),
+    (r"branch(?:es|ed|ing)?", "version"), (r"rebas(?:e[sd]?|ing)", "bring up to date"), (r"conflict(?:s|ed|ing)?", "clash"),
+    (r"(?:(?<=into )|(?<=onto )|(?<=to ))main|main(?!\s+[a-z])", "your project"), (r"sha", "one of the records"), (r"diffs?", "change"),
+    (r"push(?:es)?", "send"), (r"pushed", "sent"), (r"pushing", "sending"), (r"worktrees?", "separate copy"), (r"repositor(?:y|ies)|repos?", "project"),
+    (r"stash(?:e[sd])?", "set aside"))
+_BUILT = tuple((re.compile(rf"\b(?:{p})\b", re.I), instead) for p, instead in _BUILDING) + ((_HEAD, "your project"),)
+
+
+def building(text: str) -> list[str]:
+    """The words in ``text`` that are about how it's built."""
+    return list(dict.fromkeys(m.group(0) for p, _ in _BUILT for m in p.finditer(text)))
+
+
+_NOTHING = re.compile(r"^\W*(?:it (?:has|costs) )?(?:nothing|none|no (?:downsides?|costs?)|n/?a)(?: (?:at all|really|much))?\W*$", re.I)
+
+
+def nothing(text: Any) -> bool:
+    """★ "You give up: nothing". It's allowed only where the server can see nothing more has to be done for it (``extra``)."""
+    return isinstance(text, str) and _NOTHING.match(text) is not None
+
+
+NONE, SMALL, BIG = EXTRA = ("none", "small", "big")
+
+
 def technical(text: str, names: Iterable[str] = ()) -> list[str]:
     """The technical words in ``text``. ``names``: what his things are called, which are his own words."""
     for n in sorted(filter(None, names), key=len, reverse=True):
@@ -81,6 +111,8 @@ def problems(text: Any, kind: str) -> list[str]:
             bare = pattern.sub(" ", bare)
     if m := _own(bare):
         out.append(f"{m.group(0)!r} is one of Daedalus's own words; say it in everyday ones")
+    if kind in CHOICE and (how := building(bare)):
+        out.append(f"{', '.join(map(repr, how))} {'is' if len(how) == 1 else 'are'} about how it's built; say what he, or whoever uses the project, will notice")
     if kind == "adds":
         words = re.findall(r"[a-z]+", text.lower())
         if words and words[0] in _DOING and not (len(words) > 1 and words[1] in _NOUN_NEXT):
@@ -102,6 +134,8 @@ def made(text: Any, kind: str, otherwise: str = "It has no plain words yet") -> 
             out = pattern.sub(f" {instead} " if instead else " ", out)
         while m := _own(out):
             out = out[:m.start()] + OWN_WORDS[m.group(0).lower()] + out[m.end():]
+        for pattern, instead in _BUILT if kind in CHOICE else ():
+            out = pattern.sub(lambda m, i=instead: _many(i, m.group(0)), out)
         out = re.sub(r"\s+([.,;:!?)]|['’]s\b)", r"\1", " ".join(out.split()))
         out = re.sub(r"\bthe code (?:file|files|function|module|test|tests)\b", "the code", out)
         out = re.sub(r"\bthe code(?:(?:,| and| or| in|:)? the code)+\b", "the code", out)
@@ -112,6 +146,13 @@ def made(text: Any, kind: str, otherwise: str = "It has no plain words yet") -> 
         out = out[:limit - 1].rsplit(" ", 1)[0].rstrip(" ,;:.-") + "…"
     out = out if re.match(r"[a-z][A-Z]", out) else out[:1].upper() + out[1:]  # iPhone
     return out if re.search(r"\w", out) and ok(out, kind) else otherwise
+
+
+def _many(instead: str, was: str) -> str:
+    """The word that stands in, in the number and the case of the one it stands for."""
+    if was[-1] in "sS" and instead in ("message", "check", "part", "feature", "version", "change", "separate copy", "project"):
+        instead = instead[:-1] + "ies" if instead.endswith("y") else instead + "s"
+    return instead[:1].upper() + instead[1:] if was[:1].isupper() and was[1:].islower() else instead
 
 
 def said(text: Any, kind: str, instead: Any = None, otherwise: str = "It has no plain words yet") -> tuple[str, bool]:
@@ -127,7 +168,7 @@ def _say(where: str, text: Any, kind: str) -> list[str]:
     return [f"{where}: {'; '.join(p)}"] if (p := problems(text, kind)) else []
 
 
-def _options(where: str, options: Any) -> list[str]:
+def _options(where: str, options: Any, more: str = "changes_tasks") -> list[str]:
     out = []
     for n, o in enumerate(options, 1):
         if not isinstance(o, dict):
@@ -135,8 +176,8 @@ def _options(where: str, options: Any) -> list[str]:
             continue
         out += _say(f"{where}[{n}].name", o.get("name"), "option") + _say(f"{where}[{n}].good", o.get("good"), "good") \
             + _say(f"{where}[{n}].but", o.get("but"), "but")
-        if extra := sorted(set(o) - {"name", "good", "but", "changes_tasks"}):
-            out.append(f"{where}[{n}]: unknown {', '.join(extra)}; an option has name, good, but and changes_tasks")
+        if extra := sorted(set(o) - {"name", "good", "but", more}):
+            out.append(f"{where}[{n}]: unknown {', '.join(extra)}; an option has name, good, but and {more}")
     names = [str(o.get("name")).strip().casefold() for o in options if isinstance(o, dict)]
     return out + ([f"{where}: two options have the same name"] if len(set(names)) < len(names) else [])
 
@@ -169,13 +210,15 @@ def plan_problems(fm: dict[str, Any], basis: Callable[[Any], str]) -> list[str]:
                        f"({', '.join(map(str, sorted(new))) or 'there are none'})")
         else:
             taken.add(which)
-        out += _say(f"{where}.question", c.get("question"), "headline")
+        out += _say(f"{where}.question", c.get("question"), "question")
         options = c.get("options")
-        if not isinstance(options, list) or not 2 <= len(options) <= 4:
-            out.append(f"{where}.options: 2 to 4 of them, and the first is what your tasks build")
+        if not isinstance(options, list) or not 2 <= len(options) <= 6:
+            out.append(f"{where}.options: 2 to 6 of them, and the first is what your tasks build")
             continue
         out += _options(f"{where}.options", options)
         for m, o in enumerate(options, 1):
+            if isinstance(o, dict) and o.get("changes_tasks") is True and nothing(o.get("but")):
+                out.append(f"{where}.options[{m}].but: {NOT_NOTHING}")
             if isinstance(o, dict) and not isinstance(o.get("changes_tasks"), bool):
                 out.append(f"{where}.options[{m}].changes_tasks: true or false: would your tasks have to change if he picks it?")
         if isinstance(options[0], dict) and options[0].get("changes_tasks") is True:
@@ -184,25 +227,28 @@ def plan_problems(fm: dict[str, Any], basis: Callable[[Any], str]) -> list[str]:
             if not isinstance(s, dict) or set(s) != {"why", "basis"}:
                 out.append(f"{where}.suggested: {{why, basis}}, or leave it out")
             else:
-                out += _say(f"{where}.suggested.why", s["why"], "good")
+                out += _say(f"{where}.suggested.why", s["why"], "reason")
                 out += [f"{where}.suggested.basis: {why}"] if (why := basis(s["basis"])) else []
     out += [f"choices: decision {n} is new, so it's his to choose: add a choice for it" for n in sorted(new - taken)]
     return out
 
 
-def decision_problems(headline: Any, why: Any, options: Any = (), suggested: Any = None) -> list[str]:
-    """★ Every part of the orchestrator's words for a decision that can't be shown, at once."""
-    out = _say("headline", headline, "headline") + _say("why", why, "why")
+NOT_NOTHING = "more has to be built for it, so he does give something up; say what"
+
+
+def decision_problems(headline: Any, why: Any, options: Any = (), suggested: Any = None, more: str = "work") -> list[str]:
+    """★ Every part of the orchestrator's words for a decision that can't be shown, at once. ``more``: the key that says what an option would take."""
+    out = _say("headline", headline, "question") + _say("why", why, "why")
     if not isinstance(options, (list, tuple)):
         return [*out, "options: must be a list of {name, good, but}"]
-    out += _options("options", options)
+    out += _options("options", options, more)
     if suggested is not None:
         if not isinstance(suggested, dict) or not {"option", "why", "basis"} >= set(suggested) or set(suggested) < {"option", "why", "basis"}:
             out.append("suggested: {option, why, basis}, or leave it out")
         else:
             if suggested["option"] not in range(1, len(options) + 1) or isinstance(suggested["option"], bool):
                 out.append(f"suggested.option: the number of one of your options, 1 to {len(options)}")
-            out += _say("suggested.why", suggested["why"], "good")
+            out += _say("suggested.why", suggested["why"], "reason")
     return out
 
 
@@ -241,4 +287,4 @@ def counts() -> dict[str, int]:
     return dict(zip(("texts", "fields", "templated"), row))
 
 
-__all__ = ["LIMITS", "OWN_WORDS", "TRIES", "counts", "decision_problems", "failed", "made", "ok", "plan_problems", "problems", "said", "settled", "technical"]
+__all__ = ["BIG", "CHOICE", "EXTRA", "LIMITS", "NONE", "NOT_NOTHING", "OWN_WORDS", "SMALL", "TRIES", "building", "counts", "decision_problems", "failed", "made", "nothing", "ok", "plan_problems", "problems", "said", "settled", "technical"]

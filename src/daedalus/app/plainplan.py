@@ -9,12 +9,12 @@ from datetime import datetime
 from statistics import median
 from typing import Any
 
-from daedalus.core import plain, planruns, plans
+from daedalus.core import plain, planruns, plans, rework
 from daedalus.core.planruns import PlanRun, PlanTask
 from daedalus.core.session import Session
 from daedalus.sandbox.config import max_agents
 
-from . import describe
+from . import compare, describe
 
 Rows = list[tuple[plans.TaskView, "PlanTask | None"]]
 MOST_PAST = 10  # of the project's finished plans, for the time
@@ -62,7 +62,13 @@ def _row(t: plans.TaskView, row: PlanTask | None, names: dict[str, str], started
 def groups(rows: Rows, names: dict[str, str], at_once: int, run: PlanRun | None, asking: set[str]) -> list[dict[str, Any]]:
     """What it adds, and who does it. ★ The order is the tasks' own, whatever anyone wrote."""
     by_id = {t.id: (t, r) for t, r in rows}
-    show = lambda ids: [_row(*by_id[i], names, run is not None, i in asking) for i in ids]  # noqa: E731
+    same: dict[str, list[str]] = {}  # the parts that were split into pieces (commit 25c) all add the one thing
+    for t, _ in rows:
+        same.setdefault(adds(t)[0], []).append(t.id)
+
+    def show(ids: list[str]) -> list[dict[str, str]]:
+        out = [_row(*by_id[i], names, run is not None, i in asking) for i in ids]
+        return [{**r, "what": describe.piece(r["what"], all_.index(r["id"]) + 1, len(all_))} if len(all_ := same[r["what"]]) > 1 else r for r in out]
     if run is not None and run.status != "running":
         done = [t.id for t, r in rows if r is not None and r.finished]
         bad = [t.id for t, r in rows if r is not None and r.status in ("failed", "stopped")]
@@ -120,13 +126,22 @@ def cost(session: Session, rows: Rows, run: PlanRun | None) -> str:
     return describe.plan_costs(median(past) * len(levels([t for t, _ in rows])) if past else None, len(past), budget)
 
 
-def now(status: str, why: str, rows: Rows, names: dict[str, str], run: PlanRun | None) -> str:
-    """Where it is, in one or two sentences, from the records alone."""
+def now(status: str, why: str, rows: Rows, names: dict[str, str], run: PlanRun | None, another_way: bool = False) -> str:
+    """Where it is, in one or two sentences, from the records alone. ``another_way``: this version only changes how the work is done, so ★ it
+    never says that he approved it."""
     if run is None:
+        if another_way and status == "needs_you":
+            return describe.ANOTHER_WAY_NOT_RUN
         return describe.APPROVED_NOT_RUN if status == "needs_you" else "" if status == "pending" else plain.made(why, "why", "") if why else ""
     done = sum(r is not None and r.finished for _, r in rows)
     busy = [(names.get(t.agent, t.agent.capitalize()), adds(t)[0]) for t, r in rows if r is not None and r.status == "running"]
     return describe.plan_now(status, done, len(rows), busy, plain.made(why, "summary", "") if why else "", run)
+
+
+def went_on(session: Session, pv: plans.PlanView) -> bool:
+    """Whether this version only changes how the work is done, and he didn't choose that himself."""
+    made = rework.made(session.active, pv.slug, pv.version)
+    return made is not None and made.who == rework.STANDING
 
 
 def view(session: Session, pv: plans.PlanView, rows: Rows, run: PlanRun | None, status: str, why: str, names: dict[str, str],
@@ -138,12 +153,12 @@ def view(session: Session, pv: plans.PlanView, rows: Rows, run: PlanRun | None, 
     out = [x for x in pv.not_included if plain.ok(x, "line")]
     made = own or any(adds(t)[1] for t, _ in rows) or any(c.made for c in choices)
     return {
-        "title": title(pv), "one": one, "now": now(status, why, rows, names, run), "made": describe.FROM_TASKS if made else "",
+        "title": title(pv), "one": one, "now": now(status, why, rows, names, run, went_on(session, pv)), "made": describe.FROM_TASKS if made else "",
         "adds": describe.WHO_ADDS if run is None else describe.HOW_FAR, "groups": groups(rows, names, max_agents(session.active_repo), run, asking),
-        "choices": [{"question": c.question, "picked": 1 if c.suggested or len(c.options) == 1 else 0,
-                     "options": [{"name": o.name, "good": o.good, "but": o.but, "note": describe.CHANGES_TASKS if o.changes_tasks else "",
-                                  "why": c.suggested[0] if n == 0 and c.suggested else "", "ref": note_ref(c.suggested[1]) if n == 0 and c.suggested else ""}
-                                 for n, o in enumerate(c.options)]} for c in choices],
+        "choices": [{"question": c.question, "picked": 1 if c.suggested or len(c.options) == 1 else 0, **compare.shown([
+            {**compare.option(o.name, o.good, o.but, plain.BIG if o.changes_tasks else plain.NONE, *((c.suggested[0], note_ref(c.suggested[1]), c.suggested[1]) if n == 1 and c.suggested else ()), n=n, back=o.changes_tasks),
+             **({"extra": describe.CHANGES_TASKS} if o.changes_tasks else {})}
+            for n, o in enumerate(c.options, 1)])} for c in choices],
         "follows": [{"text": plain.made(f["text"], "line", "One of your decisions"), "ref": f["ref"]} for f in follows],
         "leaves": left, "not": out, "cost": cost(session, rows, run)}
 

@@ -14,12 +14,12 @@ from contextlib import closing
 from dataclasses import dataclass
 from typing import Any, Iterable
 
-from . import activity, messages, plain, queue
+from . import activity, messages, plain, plans, queue
 from .messages import OPEN, PASSED, WAITING, Message, MessageError
 
 DECISION, PRACTICE, MERGE, CHECKIN, LINT, CAP, FAILED, PLANNING, PLANNED, UNANSWERED = queue.ITEM_KINDS
 MAX_SUMMARY = plain.LIMITS["why"]
-MAX_OPTIONS = 4
+MAX_OPTIONS = plans.MAX_OPTIONS
 MAX_TITLE = 70
 MAX_BRIEF = 1_200
 
@@ -44,7 +44,7 @@ class Item:
     title: str | None = None  # of the decision his answer becomes
     headline: str | None = None  # commit 23d: the question, or the problem itself
     suggested: dict[str, Any] | None = None  # {option, why, ref}: ★ never without something he can check
-    choices: tuple[dict[str, str], ...] = ()  # the options whole: {name, good, but}
+    choices: tuple[dict[str, Any], ...] = ()  # the options whole, as ``Words.options`` has them
 
     @property
     def open(self) -> bool:
@@ -161,7 +161,7 @@ class Words:
 
     headline: str
     why: str
-    options: tuple[dict[str, str], ...] = ()
+    options: tuple[dict[str, Any], ...] = ()  # {name, good, but, extra, same, work}: ★ extra and same are the server's
     suggested: dict[str, Any] | None = None
 
 
@@ -173,8 +173,10 @@ class NotPlain(MessageError):
         self.problems = problems
 
 
-def worded(headline: Any, why: Any, options: Any = None, suggested: Any = None, basis: Any = None) -> Words:
-    """``basis``: (reference, why not) for what a suggestion rests on. ★ Without one that holds there's no suggestion."""
+def worded(headline: Any, why: Any, options: Any = None, suggested: Any = None, basis: Any = None, extra: Any = None) -> Words:
+    """``basis``: (reference, why not) for what a suggestion rests on. ★ Without one that holds there's no suggestion. ``extra``: for what an
+    option would take, (how much extra work that is, whether only the way of working changes, why it can't be told). ★ That's worked out from
+    the plan, never taken from the writer."""
     options = options or []
     wrong = plain.decision_problems(headline, why, options, suggested)
     if isinstance(options, list) and len(options) > MAX_OPTIONS:
@@ -183,12 +185,21 @@ def worded(headline: Any, why: Any, options: Any = None, suggested: Any = None, 
         if isinstance(o, dict) and isinstance(o.get("name"), str) and (bad := unfinished(o["name"])):
             wrong.append(f"options: {o['name']!r} is saved word for word as his decision, so it has to be a whole answer: {bad}. Rewrite it, or "
                          "leave it out: he has a field for his own answer")
+    sizes: list[tuple[str | None, bool]] = []
+    for n, o in enumerate(options if isinstance(options, list) else (), 1):
+        size, same, no = extra(o.get("work")) if extra and isinstance(o, dict) else (None, False, "")
+        sizes.append((size, same))
+        if no:
+            wrong.append(f"options[{n}].work: {no}")
+        elif isinstance(o, dict) and plain.nothing(o.get("but")) and size != plain.NONE:
+            wrong.append(f"options[{n}].but: {plain.NOT_NOTHING}")
     ref, no = basis(suggested["basis"]) if isinstance(suggested, dict) and "basis" in suggested and basis else ("", "")
     if no:
         wrong.append(f"suggested.basis: {no}")
     if wrong:
         raise NotPlain("Mohamed couldn't read this, so it isn't on his list yet. " + "; ".join(wrong), wrong)
-    return Words(headline.strip(), why.strip(), tuple({k: o[k].strip() for k in ("name", "good", "but")} for o in options),
+    return Words(headline.strip(), why.strip(), tuple({**{k: o[k].strip() for k in ("name", "good", "but")}, "extra": size, "same": same,
+                                                              "work": o.get("work")} for o, (size, same) in zip(options, sizes)),
                  {"option": suggested["option"], "why": suggested["why"].strip(), "ref": ref} if suggested else None)
 
 
@@ -264,6 +275,25 @@ def saved_in_plan(plan_run: str) -> list[Item]:
 
 def unanswered_by_claude(project: str) -> int:
     return sum(i.suggestion is None for i in for_claude(project))
+
+
+@dataclass(frozen=True)
+class Talk:
+    """One thing said about a decision that's still open (commit 25c)."""
+
+    who: str  # him or it
+    text: str
+    his: str | None = None  # his own words that it asks him to confirm
+
+
+def say(item: str, who: str, text: str, his: str | None = None) -> None:
+    with closing(queue.connect()) as con:
+        con.execute("INSERT INTO item_talk VALUES (?, ?, ?, ?, ?, ?)", (queue.new_id(), item, who, text, his, activity.now()))
+
+
+def talk(item: str) -> list[Talk]:
+    with closing(queue.connect()) as con:
+        return [Talk(*r) for r in con.execute("SELECT who, text, his FROM item_talk WHERE item = ? ORDER BY id", (item,))]
 
 
 def suggest(project: str, item: str, text: str) -> Item:

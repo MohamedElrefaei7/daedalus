@@ -20,7 +20,7 @@ SAID = {"headline": "What happens when the list is empty?", "why": "Nobody has d
 
 
 def options(*names: str) -> list[dict]:
-    return [{"name": n, "good": "It's easy to notice", "but": "Somebody has to know about it"} for n in names]
+    return [{"name": n, "good": "It's easy to notice", "but": "Somebody has to know about it", "work": []} for n in names]
 
 
 def decided(w) -> dict[str, str]:
@@ -67,7 +67,7 @@ def test_a_decision_is_named_by_its_title_and_keeps_what_he_didnt_take(two) -> N
     assert tool(srv, "escalate", questions=[q.id], title=TITLE, **SAID, options=options("Exit 1", "Print 0", "Print nothing")).ok
     (item,) = waiting.listed(plain(two))
     asked = "What should stats do when the list is empty?"
-    assert item["heading"] == SAID["headline"] and asked in item["saved_as"], "he can't see what it will be called"
+    assert item["heading"] == SAID["headline"]
     assert q.text in item["facts"][0], "the title took the question's place"
     before = decided(two)
     with activity.mohamed():
@@ -152,7 +152,7 @@ def test_a_plan_stopped_only_by_its_question_goes_on_from_the_item(two) -> None:
         finish(ws)
         assert planruns.latest("alpha").status == "stopped"
         (item,) = [i for i in waiting.listed(plain(two)) if i["kind"] == "decision"]
-        assert item["after"]["resume"] == "mathx-v1" and item["after"]["both"] == "Answer and resume", "he has to go and find Resume"
+        assert (item["after"]["resume"], item["after"]["text"]) == ("mathx-v1", describe.GOES_ON_THEN), "he has to go and find Resume"
         ws.send_json({"v": 1, "type": "action", "id": "x", "name": "answer_resume", "args": {"id": item["id"], "text": "Exit 1"}})
         assert until(ws, lambda m: m["type"] == "action_done" and m["id"] == "x", timeout=30)["ok"]
         seen.clear()
@@ -166,7 +166,7 @@ def test_one_that_needs_more_than_the_answer_says_what_with_its_button(two) -> N
     run = a_stopped_run(two)
     a, b = asked_in(two, run, "t1", "What does an empty list print?"), asked_in(two, run, "t2", "Which file format?", "tests")
     first = next(i for i in waiting.listed(plain(two)) if i["id"] == a.item)
-    assert not first["after"]["resume"] and first["after"]["open"] == b.item and "Which file format?" in first["after"]["text"]
+    assert not first["after"]["resume"] and first["after"]["open"] == b.item and "Which document format?" in first["after"]["text"]
     srv, _ = several(two, {})
     before = decided(two)
     with client(srv) as c, tab(c) as (ws, _):

@@ -39,7 +39,7 @@ from daedalus.terminal import loop as goal_loop
 from daedalus.terminal.deepseek import DeepSeekError
 from daedalus.toolset import refusal
 
-from . import describe, frontend, newagent, panels, reading, waiting
+from . import about, describe, frontend, newagent, panels, reading, waiting
 from .state import App, LoopView
 
 HELP = """\
@@ -71,6 +71,10 @@ HELP = """\
 /version copy [name]   a separate copy of the project to work in; /version back <commit> <when> goes back to how it was then
 /version send|tidy     put the project on GitHub, or remove finished copies: both ask first
 /version undo <id>     take one of these back; /version yes|no <id> answers what you were asked
+/about <id> <words>    ask about a decision that waits for you, or say what you want instead
+/settle <id>           yes, those words of yours are the answer
+/rework <id> <option>  go on with a stuck plan the way that option says
+/ways handle|ask       when only the way of working changes, it's handled and you're told, or you're asked first
 /finished add|ask      finished work that passes its checks is added and you're told, or you're asked first
 /start <command> [--no-page]  how this project is started, to try something before it's in
 /code <slug> [agent]   coder mode: an agent (backend, if you don't say) edits and runs checks in that worktree
@@ -341,6 +345,8 @@ def answer(app: App, a: Args) -> None:
     if not change_id or not text.strip():
         raise ValueError('usage: /answer <question-id> <option-number | "free text">')
     if messages.exists(change_id) or items.exists(change_id):  # what agents asked (commit 19)
+        if about.is_question(app, change_id, text):  # ★ it would be saved word for word as his decision (commit 25c)
+            raise ValueError(describe.asked_instead(change_id))
         made = accept.answer_message(app.session, change_id, text)
         app.plain(f"answered: {made.chosen}")
         app.plain(f"accepted {made.decision_ref} (source: human) in commit {made.commit_sha[:7]}; it goes to every agent "
@@ -352,6 +358,33 @@ def answer(app: App, a: Args) -> None:
     app.plain(f"answered {done.question_ref}: {done.chosen}")
     app.plain(f"accepted {done.decision_ref} (source: human); one commit, {done.commit_sha[:7]}, "
               "holds the decision and the answered question.")
+
+
+@command("/about")
+def about_(app: App, a: Args) -> None:
+    """★ Mohamed's alone (commit 25c): a question about a decision, or his own answer to it. A question never closes it."""
+    item, _, text = a.rest.partition(" ")
+    if not item or not text.strip():
+        raise ValueError("usage: /about <decision-id> <what you want to ask, or your answer>")
+    app.plain(about.hear(app, messages.get(item).item or item if messages.exists(item) else item, text))
+
+
+@command("/settle")
+def settle(app: App, a: Args) -> None:
+    """★ Mohamed's alone: yes, the words he was asked about are his answer."""
+    if not a.rest or " " in a.rest:
+        raise ValueError("usage: /settle <decision-id>")
+    app.plain(about.settle(app, a.rest))
+
+
+@command("/rework")
+def rework_(app: App, a: Args) -> None:
+    """★ Mohamed's alone: one of the ways to go on that he was shown, by its number."""
+    item, _, n = a.rest.partition(" ")
+    if not item or not n.isdigit():
+        raise ValueError("usage: /rework <id> <option>")
+    app.another_way(item, int(n))
+    app.plain(describe.CHOSEN)
 
 
 @command("/correct")
@@ -548,6 +581,15 @@ def finished(app: App, a: Args) -> None:
     app.plain(describe.FINISHED_SET[a.rest])
     if a.rest == "add":
         app.add_finished()
+
+
+@command("/ways")
+def ways(app: App, a: Args) -> None:
+    """★ His switch, and only his (commit 25c): whether he's asked when only the way of working changes."""
+    if a.rest not in versions.SETTINGS["ways"]:
+        raise ValueError(f"usage: /ways handle|ask (now: {versions.setting(app.session.active, 'ways')})")
+    versions.set_setting(app.session.active, "ways", a.rest)
+    app.plain(describe.WAYS_SET[a.rest])
 
 
 @command("/start")

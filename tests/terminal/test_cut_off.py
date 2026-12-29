@@ -129,7 +129,7 @@ def test_a_try_that_was_cut_off_says_so_everywhere(proj, fake) -> None:  # noqa:
     assert all(i["verdict"].startswith(describe.CUT_OFF_TRY) for i in tries), "it reads as if the agent had chosen to do nothing"
     assert "its replies were cut off in all 2 tries" in t1.text, "the reason he's given isn't the real one"
     (item,) = [i for i in waiting.listed(proj.session) if i["kind"] == items.FAILED]
-    assert item["checks"][0] == {"ok": False, "text": "Its replies were cut off in all 2 tries, at the limit on one reply, so it may not be the plan that was wrong"}
+    assert item["facts"][-1] == "Its replies were cut off in all 2 tries, at the limit on one reply, so it may not be the plan that was wrong"
     assert describe.CUT_OFF_TRY in t1.text and describe.CUT_OFF_TRY in str(planrun.read_runs(proj.session, "mathx"))
     assert "Its reply was cut off" in describe.try_sentence(tries[0])
     note = next((proj.session.active_vault / "logs").glob("*t1-01.md")).read_text()

@@ -16,7 +16,7 @@ import shlex
 from datetime import datetime
 from typing import Any, Iterable, Sequence
 
-from daedalus.core import goals
+from daedalus.core import goals, plain
 
 MAX_LINE = 160  # a collapsed card's summary line
 
@@ -425,7 +425,14 @@ PLAN_WORDS = {"back": "All plans", "stands": "Where it stands", "tasks": "What w
 WHO_ADDS, HOW_FAR = "What it adds, and who does it", "What it adds, and how far it is"
 GROUPS_AFTER = ("Added", "Stopped", "Not started")
 APPROVED_NOT_RUN = "You approved it. It hasn't started."
-CHANGES_TASKS = "Picking this sends the plan back to Claude first."
+ANOTHER_WAY_NOT_RUN = "It goes on another way, and it hasn't started again yet."
+
+
+def piece(what: str, n: int, of: int) -> str:
+    return f"{what} (piece {n} of {of})"
+
+
+CHANGES_TASKS = "Big. The plan goes back to Claude first"
 # How every plan stands (commit 24.0): what the orchestrator is given with each call, and what's shown under what it says.
 STANDING_HEAD = ("[From Daedalus' records, not Mohamed: how every plan stands at this moment. It was read just now, so it's newer than everything above, your "
                  "own earlier words included. Where they differ, this is what's true. It isn't a message: go on with what came before it.]")
@@ -451,10 +458,12 @@ def standing_instead(lines: list[str]) -> str:
         "\nAsk again for anything else."
 
 
+# Options side by side (commit 25c), the same in a decision and in a plan.
+COMPARE = {"get": "You get", "give_up": "You give up", "extra": "Extra work", "choose": "Choose this", "suggested": "I'd pick this", "open": "Open it"}
 PLAIN_WORDS = {"one_choice": "One choice for you", "choices": "{n} choices for you", "follows": "Your decisions it follows", "leaves": "What it leaves alone",
                "not": "Not part of this plan:", "more": "More detail", "start": "Approve and start", "back": "Send it back to Claude", "change": "Ask for changes",
                "change_hint": "What should be different?", "send": "Send to Claude", "never_mind": "Never mind", "pick": "Pick an answer to each choice first.",
-               "open": "Open it", "suggested": "Suggested", "but": "But:", "why": "Why this one:"}
+               **COMPARE}
 CHANGING = "Claude hasn't picked it up yet. It will when you next talk to it."
 CHANGING_NOW = "Claude and the orchestrator are working on the new version."
 CHANGING_WAITS = "What you asked for is kept: start it from the plan's page."
@@ -511,7 +520,7 @@ UNSETTLED = {"heading": "What isn't settled", "who": "The orchestrator and Claud
 def _aloud(text: str, before: str, otherwise: str) -> str:
     from daedalus.core import plain
 
-    return f"{before} “{text}”" if plain.ok(text, "why") else otherwise
+    return f"{before} “{text}”" if plain.ok(text, "said") else otherwise
 
 
 def claude_asked(question: str, choice: bool) -> str:
@@ -523,9 +532,9 @@ def _plain_part(text: str) -> str:
     from daedalus.core import plain
 
     text = " ".join(text.split())
-    if plain.ok(text, "why"):
+    if plain.ok(text, "said"):
         return text
-    parts = [p for p in re.split(r"(?<=[.!?])\s+(?=[A-Z])", text) if plain.ok(p, "why")]
+    parts = [p for p in re.split(r"(?<=[.!?])\s+(?=[A-Z])", text) if plain.ok(p, "said")]
     return next((p for p in parts if p.endswith("?")), "")
 
 
@@ -1438,6 +1447,7 @@ def _done_line(name: str, args: dict[str, Any], result: dict[str, Any] | None) -
         "read_messages": lambda: "Read what the agents said to each other",
         "brief": lambda: "Updated its summary of the plan",
         "summarize": lambda: "Summed up something that waits for Mohamed",
+        "rework": lambda: f"Went on with {args.get('task')} another way, {'in ' + plural(len(args.get('pieces') or []), 'piece') if len(args.get('pieces') or []) > 1 else 'with more tries'}",
         "order": lambda: "Put Mohamed's list in order",
         "reply": lambda: "Answered" if r.get("known", True) else "Said it doesn't know",
     }
@@ -1534,6 +1544,7 @@ DOING = {
     "read_messages": lambda t, d: "Reading what the agents said to each other",
     "brief": lambda t, d: "Updating its summary of the plan",
     "summarize": lambda t, d: "Summing up something that waits for you",
+    "rework": lambda t, d: "Going on with the stuck part another way",
     "order": lambda t, d: "Putting your list in order",
     "open_questions": lambda t, d: "Reading the questions saved for it",
     "suggest_answer": lambda t, d: "Suggesting an answer to you",
@@ -1729,13 +1740,66 @@ ORCHESTRATOR_LATE = "The orchestrator took too long, so this comes straight to y
 ORCHESTRATOR_SILENT = "The orchestrator didn't settle it, so this comes straight to you."
 ORCHESTRATOR_OUT = "Out of its budget for this plan: questions come straight to you"
 # What waits for him, in plain words (commit 23d). ★ What kind it is comes from the records.
-YOUR_CALL, WENT_WRONG, READY, KEEP = "Your call", "Something went wrong", "Ready to merge", "Worth keeping?"
+YOUR_CALL, WENT_WRONG, READY, KEEP = "Your call", "Something is stuck", "Ready to merge", "Worth remembering?"
 FROM_RECORDS, FROM_TASKS = "Written from the records", "Written from the task list"
 MORE = {"title": "More detail", "asked_for": "What you asked for", "asked": "Who asked, in their words", "touches": "What it touches", "alone": "Why nobody else could answer",
         "records": "From the records", "also": "Answers it suggested that couldn't be shown", "saved": "What your answer becomes", "claude": "What Claude suggests",
-        "whole": "What would be saved", "rests": "What the suggestion rests on", "from": "Where it came from"}
-OWN_ANSWER = "Or tell it what you want instead"
-SUGGESTED, BUT, WHY_THIS = "Suggested", "But:", "Why this one:"
+        "whole": "What would be saved", "tries": "Its tries", "from": "Where it came from"}
+OWN_ANSWER = "Ask about this, or say what you want instead"
+# ★ The size of the work is the server's, from the plan and what's left of its money.
+EXTRA_WORK = {plain.NONE: "None", plain.SMALL: "Small. It fits what this plan may still cost", plain.BIG: "Big. It needs a new plan", None: "Not worked out yet"}
+GET_UNKNOWN = GIVE_UP_UNKNOWN = "Not written down. Ask about it below"
+NO_FAVOURITE = "I don't have a favourite here."
+SAME_RESULT = "What you get is the same with each of these. Only how the work is done changes."
+GOES_ON_THEN = "Once you choose, the work goes on by itself."
+CHOSEN, NOT_OPEN, NOTHING_TO_SETTLE = "Got it", "That isn't waiting for you any more", "There's nothing of yours to save there"
+READ_HIS_WORDS = "Read what you wrote under a decision"
+MINE, ONE_MOMENT = "Yes, that's my answer", "One moment…"
+TALK_NAMES = {"him": "You", "it": "The orchestrator"}
+
+
+def rests_on(ref: str) -> str:
+    """What a suggestion rests on, when it isn't a note he can open."""
+    return "That's from what you asked for." if ref.startswith("asked:") else f"You can check it in {ref.removeprefix('file:')}."
+
+
+def other_options(n: int) -> str:
+    return f"There {'is' if n == 1 else 'are'} {plural(n, 'other option')} too. Ask, and I'll tell you about {'it' if n == 1 else 'them'}."
+
+
+def asked_instead(item: str) -> str:
+    return f"that's a question, so nothing was saved: /about {item} asks it, and the decision stays open"
+
+
+def is_that_it(text: str) -> str:
+    return f"Is that your answer: “{one_line(text, 200)}”? I'll save it word for word. If you meant to ask something, just ask."
+
+
+def cant_explain(why: str) -> str:
+    return f"I can't say it better than this yet: {why}"
+
+
+# When only the way of working changes (commit 25c)
+WAYS = {"label": "When only the way of working changes", "handle": "Handle it, then tell me", "ask": "Ask me first"}
+WAYS_SET = {"handle": "From now on, when only the way of working changes, it's handled and you're told.", "ask": "From now on you're asked first, also when only the way of working changes."}
+
+
+def went_another_way(title: str, pieces: int, status: str | None, asked: bool) -> str:
+    """★ From the records: it's moving only while the next version's run is. ``status``: that run's, None when there's none yet."""
+    did = "split the work into smaller pieces" if pieces > 1 else "gave it more time to get there"
+    return f"{title} got stuck. {'You chose, and I' if asked else 'I'} {did}, and {'it goes on as soon as nothing else is in the way' if status is None else "it's moving again" if status == 'running' else 'it went on'}."
+
+
+def may_rework(task: str) -> str:
+    return (f"## {task} is stuck\n\nIf it only needs another way of working, such as smaller pieces or more tries, go on with rework now: Mohamed doesn't want to be asked "
+            "about that. If the plan itself is wrong, summarize it for him instead.")
+
+
+def way_told(title: str, task: str, pieces: int) -> str:
+    return f"{title}: {task} is {f'done in {pieces} pieces' if pieces > 1 else 'given more tries'} now, by his standing setting"
+
+
+WAY_NOTE = "What you get, what it may cost and what's checked are the same."
 
 
 def why_asked(who: Sequence[str]) -> str:
@@ -1754,7 +1818,7 @@ def and_more(n: int) -> str:
     return f"It's {n + 1} questions that need the same answer."
 
 
-HAVE_CLAUDE = {"name": "Have Claude change the plan", "good": "You'll see the new version before anything runs.", "but": "Nothing more is built until then."}
+HAVE_CLAUDE = {"name": "Have Claude change the plan", "good": "You see the new version before anything starts.", "but": "Nothing more is built until then."}
 
 
 def times(n: int) -> str:
@@ -1770,7 +1834,7 @@ def failed_why(who: str, tries: int, what: str, done: int, total: int) -> str:
            f"{'is' if done == 1 else 'are'} done."
 
 
-FAILED_SUITE = "Every part is done, but some tests fail once it's all put together. More detail has what they said."
+FAILED_SUITE = "Every part is done, but it doesn't work yet once it's all put together."
 KEEP_CHECKS = ("If you keep it, every agent in every project gets it", "You can take it back at any time")
 KEEP_WHY = "An agent learned this while it worked, and thinks it holds for other projects too."
 SUITE_OK = "All the tests pass, with everything the plan added"
@@ -1814,14 +1878,14 @@ def cap_why(spent: float, cap: float, free: bool) -> str:
     return f"${spent:.2f} of today's {dollars(cap)} is spent." + (" There's room again now." if free else " It starts again at midnight, or when you raise it. More detail says how.")
 
 
-CHECKIN_WHY = "It wants to know how to go on. More detail has what it did so far."
+CHECKIN_WHY = "It wants to know how to go on."
 VC_CHANGE = {"clash": "The project changed in the same places since this plan was built, so it can't be added. Plan it again on what's in the project now.",
              "tests": "It doesn't work together with what's in the project now. Plan it again on what's there.",
              "outside": "It changed files the plan didn't allow. Keep to what was agreed, or put those files in the plan and say why.",
              "not_followed": "Something that was decided wasn't followed. Plan it the way it was decided."}
 FAILED_WORDS = "This plan couldn't be finished. Read how its run went, find out what was wrong with the plan, and change it."
 BUTTONS_WORDS = (*VC_CHANGE.values(), FAILED_WORDS)  # what a button asks Claude for: he pressed it, and didn't write it
-ITEM_WORDS = {"more": MORE["title"], "suggested": SUGGESTED, "but": BUT, "why": WHY_THIS, "open": "Open it", "claude": MORE["claude"], "send": "Send"}
+ITEM_WORDS = {**COMPARE, "more": MORE["title"], "claude": MORE["claude"], "send": "Send", "mine": MINE, "moment": ONE_MOMENT}
 
 
 def checkin_why(panel: str, facts: list[str]) -> str:
@@ -1875,7 +1939,6 @@ PRACTICE_HEADING = "A lesson from this work. Keep it for every project?"
 GOES_ON = "The agent goes on as soon as you answer."
 PLAN_ENDED = "Your answer is kept as a decision, but the plan has ended, so nothing goes on by itself."
 CAP_FIRST = "After you answer, the plan still can't go on: today's cap is used up."
-ANSWER_RESUME, ANSWER_ONLY = "Answer and resume", "Only answer"
 OPEN_CAP, OPEN_OTHER = "See what the cap stopped", "Open the other question"
 
 
@@ -1891,17 +1954,12 @@ def titles_saved(n: int, sha: str) -> str:
     return f"{plural(n, 'decision')} got a clearer title, in commit {sha[:7]}"
 
 
-def saved_as(title: str) -> str:
-    return f"Your answer is saved as the decision “{title}”."
-
-
 def also_answer(n: int, title: str) -> str:
     more = f" and {plural(n - 1, 'more question')}" if n > 1 else ""
     return f"After you answer, the plan still waits for your answer to “{one_line(title, 90)}”{more}."
 
 
-def checkin_comes_back(tasks: list[str]) -> str:
-    return f"Resuming also asks you again about {' and '.join(tasks)}, which stopped at a check-in."
+CHECKIN_COMES_BACK = "Once you choose, the work goes on, and then you're asked again about the part that stopped to check in."
 
 
 def merge_button(what: str) -> str:

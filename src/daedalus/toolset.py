@@ -55,7 +55,7 @@ CODER_NAMES = NAMES[:8] + ("edit_code", "write_code", "delete_code", "run", "fin
 READ_NAMES = NAMES[:7] + ("find_precedent",)
 ANSWER_NAMES = READ_NAMES + ("reply",)
 # The orchestrator's own (commit 19b), in the browser's chat and in its event turns; app.orchestrator runs them.
-ORCHESTRATOR_NAMES = ("answer", "escalate", "save_for_claude", "tell", "brief", "read_messages", "summarize", "order",
+ORCHESTRATOR_NAMES = ("answer", "escalate", "save_for_claude", "tell", "brief", "read_messages", "summarize", "rework", "order",
                       "write_note", "edit_note")
 CODE_TOOLS = ("edit_code", "write_code", "delete_code", "run")
 
@@ -656,9 +656,11 @@ DESCRIPTIONS = {
         f"leaves_alone: one line on what stays as it is, at most {_P['line']} characters. not_included: a list of what somebody might expect and won't get, "
         "one line each, [] if nothing. "
         "choices: one for every decision whose basis is \"new\", [] if there are none: {decision (its number in decisions, from 1), question (what he has "
-        f"to choose, at most {_P['headline']}), options, suggested?}}. options are 2 to 4 of {{name (at most {_P['option']}), good (what's good about it), but (what it costs "
-        f"him; at most {_P['good']} each), changes_tasks}}: the FIRST is what your tasks build; changes_tasks is true when the tasks would have to change if he "
-        "picks it, and then the plan comes back to you before anything runs. suggested is {why, basis}, for the first option only, and basis is something "
+        f"to choose, at most {_P['question']}), options, suggested?}}. options are 2 to {plans.MAX_OPTIONS} of {{name (at most {_P['option']}), good (what he gets), but (what he gives "
+        f"up, never empty; at most {_P['good']} each), changes_tasks}}; he sees three side by side, so give no more than three unless they're all real. Say what he, or whoever uses "
+        "the project, will notice, never how it's built: not the words test, step, task, file, function, error code, merge, commit, branch, conflict, push or repository, and "
+        "\"Nothing\" in but only when the tasks stay as they are: the FIRST is what your tasks build; changes_tasks is true when the tasks would have to change if he "
+        "picks it, and then the plan comes back to you before anything runs. suggested is {why (at most 120 characters), basis}, for the first option only, and basis is something "
         "he can check: a \"[[wikilink]]\" to a decision or practice he accepted, the plan's spec, or \"file:<path>\". Leave it out if you have none. "
         "spec: a wikilink to the spec note in the active vault, e.g. \"[[mathx-cli-spec]]\". "
         "decisions: a list of {category, choice, basis, consequences?}, one per design choice the plan makes; "

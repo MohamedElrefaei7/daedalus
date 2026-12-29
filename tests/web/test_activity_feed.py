@@ -96,6 +96,7 @@ ITEM = "00000000000000000000it"
 UI_TOOLS = {
     **CHAT, **NOTES,
     "summarize": ({"item": ITEM, "headline": "Which database?", "why": "Backend waits for it."}, ("state", None, None)),
+    "rework": ({"task": "t1", "pieces": [{"tries": 4}]}, ("state", None, None)),
     "order": ({"items": [ITEM]}, ("state", None, None)),
     "act": ({"command": "lint", "args": {}}, ("state", "command", "lint")),
     "answer": ({"question": ASKED, "text": "SQLite", "basis": "[[storage-engine]]"}, ("answer", "agent", "backend")),

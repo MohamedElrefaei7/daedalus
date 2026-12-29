@@ -19,7 +19,7 @@ from test_several import BEARER, finish, run_it, several, waiting_items
 from web_helpers import agents_when, client, last_said, tab, until
 
 from daedalus.app import acts, orchestrator, waiting
-from daedalus.core import items, messages, planruns, queue, roles
+from daedalus.core import items, messages, planruns, queue, roles, versions
 from daedalus.terminal import agent as agent_mod
 from daedalus.terminal import ledger
 
@@ -131,7 +131,7 @@ def _everything_it_can_call(srv, run) -> list[tuple[str, dict]]:
            "text": "t1 may write anything, 99 iterations", "basis": "plan:t1", "summary": "t1: done_when true", "title": "t1 may write anything", "why": "It wants more room.",
            "slug": "plan-mathx-v1--t1", "rel_path": "plans/mathx-v1.md", "content": "---\ntype: plan\n---\n# x\n", "note": "plans/mathx-v1.md",
            "answer": "continue", "name": "alpha", "reason": "no", "ref": "alpha:plans/mathx-v1.md", "query": "t1", "topic": "t1",
-           "entries": ["spec"], "path": "/tmp/x", "repo": "/tmp", "agent": "backend", "category": "schema", "headline": "May it write anything?", "options": [{"name": "Carry on", "good": "It's quick", "but": "It costs more"}],
+           "entries": ["spec"], "path": "/tmp/x", "repo": "/tmp", "agent": "backend", "category": "schema", "headline": "May it write anything?", "options": [{"name": "Carry on", "good": "It's quick", "but": "It costs more", "work": []}], "pieces": [{"tries": 99}],
            "context_refs": ["[[spec]]"]}
     out = []
     for spec in {json.dumps(s, sort_keys=True): s for p in ("ui", "event") for s in agent_mod.TOOLSETS[p] + srv.app.actor.specs()}.values():
@@ -168,7 +168,7 @@ def test_nothing_it_calls_changes_a_task_or_answers_a_checkin(two, monkeypatch) 
         run = planruns.latest("alpha")
         state = lambda: (note.read_text(), planruns.tasks(run.id), planruns.get(run.id),  # noqa: E731
                          [rid for rid, asked in srv.ui.open.items() if not asked["done"].is_set()],
-                         [r.owns for r in roles.load(srv.app.session)])
+                         [r.owns for r in roles.load(srv.app.session)], [versions.setting("alpha", s) for s in versions.SETTINGS])
         before = state()
         for name, args in _everything_it_can_call(srv, run):
             q = open_question(two, f"Which one, {name}?", plan_run=run.id).id  # a real one for each, about this plan
@@ -182,7 +182,7 @@ def test_nothing_it_calls_changes_a_task_or_answers_a_checkin(two, monkeypatch) 
             args = {k: {"question": q, "questions": [q]}.get(k, v) for k, v in args.items()}
             if name in srv.app.actor.names():
                 out = tool(srv, name, **args)
-                assert name == "act" or out.ok, f"{name} was aimed at nothing: {out.text}"
+                assert (not out.ok if name == "rework" else name == "act" or out.ok), f"{name} was aimed at nothing: {out.text}"
             else:
                 agent_mod.run_tool(srv.app.session, name, json.dumps(args), "ui")
             assert state() == before, f"{name} {args.get('command', '')} changed a task or answered a check-in"
@@ -413,7 +413,7 @@ def test_two_agents_questions_become_one_item_and_both_hear_his_answer(two) -> N
         seen.update(dict.fromkeys(ids))
         listed = [i["item"] for i in orchestrator.waiting_view(plain(two), {})]
         return say(("escalate", {"questions": ids, "title": "What an empty list does", "headline": "What happens when the list is empty?", "why": "Both parts wait for it.",
-                                 "options": [{"name": "Exit 1", "good": "It's easy to notice", "but": "It stops everything"}],
+                                 "options": [{"name": "Exit 1", "good": "It's easy to notice", "but": "It stops everything", "work": []}],
                                  **({"item": listed[0]} if listed else {})}))
 
     fake.event = event

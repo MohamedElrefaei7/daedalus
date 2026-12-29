@@ -249,7 +249,7 @@ def cards(session: Session, prompts: Any = (), live_run: str | None = None, limi
             made = [g for g in plainplan.groups(rows, names, at_once, run, asking)]
             by_status.setdefault(status, []).append({
                 "ref": ref_of(slug, v.version), "title": plainplan.title(pv), "summary": plainplan.summary(pv)[0], "status": status, "label": label,
-                "tone": tone, "now": plainplan.now(status, why, rows, names, run), "groups": made, "finished": status in describe.PLAN_FINISHED, "here": run is not None and run.id == live_run,
+                "tone": tone, "now": plainplan.now(status, why, rows, names, run, plainplan.went_on(session, pv)), "groups": made, "finished": status in describe.PLAN_FINISHED, "here": run is not None and run.id == live_run,
                 "newest": queue.get(v.id).created_at if v.id else str(plans._fm_of(_text(session, v)).get("created", ""))})
     out = [c for s in by_status for c in sorted(by_status[s], key=lambda c: (c["newest"], c["ref"]), reverse=True)]
     done = sum(c["finished"] for c in out)
