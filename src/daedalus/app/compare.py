@@ -75,10 +75,12 @@ def extra(session: Session, m: messages.Message | None, work: Any) -> tuple[str 
 
 def another_way(session: Session, run: PlanRun, work: Any) -> tuple[str | None, bool, str]:
     """The same for a plan that got stuck: another way of doing the part that's stuck, or a new plan."""
+    if work == plain.END:  # nothing more is done for it: it's set aside when he takes it
+        return plain.NONE, False, ""
     if work in (None, [], {}):
         return plain.BIG, False, ""
     if not isinstance(work, dict) or set(work) != {"task", "pieces"}:
-        return None, False, "{task, pieces}, as in rework, or leave it out when Claude would have to change the plan"
+        return None, False, "{task, pieces}, as in rework, \"end\" when nothing more would be done for the plan, or leave it out when Claude would have to change the plan"
     if not rework.only_way(session, run, work):
         return plain.BIG, False, ""
     return plain.NONE if len(work["pieces"]) == 1 else plain.SMALL, True, ""

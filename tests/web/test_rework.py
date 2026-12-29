@@ -192,13 +192,13 @@ def test_a_turn_thats_over_leaves_the_next_ones_plan_alone(calc, monkeypatch) ->
 
     def turn_(batch) -> None:
         if not turns:
-            o.wake("the plan ended", run.id)
+            o.wake("the plan ended", run.id, short="The plan ended")
         asked.append(waiting.listed(plain(calc)))
         turns.append(batch)
         if len(turns) == 2:
             done.set()
     monkeypatch.setattr(o, "_turn", turn_)
-    o.wake("t2 failed", run.id)
+    o.wake("t2 failed", run.id, short="A part stopped")
     assert done.wait(10) and asked == [[], []], "he was asked between two of its turns"
 
 
@@ -282,7 +282,7 @@ def test_he_isnt_asked_while_the_orchestrator_is_looking_at_it_and_is_when_it_do
     srv, fake = several(calc, {})
     during: list = []
     fake.event = lambda said: during.append([i["kind"] for i in waiting.listed(plain(calc))])
-    srv.orchestrator.wake("The plan failed", run.id)
+    srv.orchestrator.wake("The plan failed", run.id, short="The plan stopped")
     deadline = time.monotonic() + 20
     while srv.orchestrator.busy() and time.monotonic() < deadline:
         time.sleep(0.02)

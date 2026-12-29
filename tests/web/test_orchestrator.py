@@ -242,7 +242,7 @@ def test_one_event_turn_at_a_time(two) -> None:  # noqa: F811
     fake.event = event
     orch = srv.orchestrator
     for burst in range(4):
-        threads = [threading.Thread(target=orch.wake, args=(f"event {burst}.{n}", None)) for n in range(5)]
+        threads = [threading.Thread(target=orch.wake, args=(f"event {burst}.{n}", None), kwargs={"short": "x"}) for n in range(5)]
         for t in threads:
             t.start()
         for t in threads:

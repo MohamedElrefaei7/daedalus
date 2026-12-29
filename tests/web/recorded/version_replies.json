@@ -1,123 +1,174 @@
 {
- "prompts": "47acf08ff4b32eac",
- "right": 37,
- "of": 37,
+ "prompts": "cd0fa7fe5b02814e",
+ "right": 56,
+ "of": 56,
  "replies": {
   "put everything in": [
-   "{\"wants\":\"add\",\"thing\":\"everything\",\"all\":true,\"when\":\"\",\"line\":\"\",\"page\":true,\"technical\":false,\"ask\":\"\"}"
+   "{\"wants\": \"add\", \"thing\": \"\", \"all\": true, \"except\": \"\", \"when\": \"\", \"later\": false, \"said_by\": \"\", \"line\": \"\", \"page\": true, \"technical\": false, \"ask\": \"\"}"
   ],
   "that broke it, go back": [
-   "{\"wants\": \"out\", \"thing\": \"\", \"all\": false, \"when\": \"\", \"line\": \"\", \"page\": true, \"technical\": false, \"ask\": \"\"}"
+   "{\"wants\": \"out\", \"thing\": \"\", \"all\": false, \"except\": \"\", \"when\": \"\", \"later\": false, \"said_by\": \"\", \"line\": \"\", \"page\": true, \"technical\": false, \"ask\": \"\"}"
   ],
   "I hate the new page": [
-   "{\"wants\": \"unsure\", \"thing\": \"the new page\", \"all\": false, \"when\": \"\", \"line\": \"\", \"page\": false, \"technical\": false, \"ask\": \"Do you want the new page taken out again, or changed?\"}"
+   "{\"wants\":\"unsure\",\"thing\":\"the new page\",\"all\":false,\"except\":\"\",\"when\":\"\",\"later\":false,\"said_by\":\"\",\"line\":\"\",\"page\":false,\"technical\":false,\"ask\":\"Do you want the new page taken out, or changed?\"}"
   ],
   "can I see it first": [
-   "{\"wants\": \"try\", \"thing\": \"\", \"all\": false, \"when\": \"\", \"line\": \"\", \"page\": true, \"technical\": false, \"ask\": \"\"}"
+   "{\"wants\":\"try\",\"thing\":\"\",\"all\":false,\"except\":\"\",\"when\":\"\",\"later\":false,\"said_by\":\"\",\"line\":\"\",\"page\":false,\"technical\":false,\"ask\":\"\"}"
   ],
   "lose the map thing": [
-   "{\"wants\":\"out\",\"thing\":\"map thing\",\"all\":false,\"when\":\"\",\"line\":\"\",\"page\":false,\"technical\":false,\"ask\":\"\"}",
-   "{\"fits\":[3]}"
+   "{\"wants\":\"out\",\"thing\":\"the map thing\",\"all\":false,\"except\":\"\",\"when\":\"\",\"later\":false,\"said_by\":\"\",\"line\":\"\",\"page\":true,\"technical\":false,\"ask\":\"\"}"
   ],
   "add it": [
-   "{\"wants\":\"add\",\"thing\":\"\",\"all\":false,\"when\":\"\",\"line\":\"\",\"page\":false,\"technical\":false,\"ask\":\"\"}"
+   "{\"wants\":\"add\",\"thing\":\"\",\"all\":false,\"except\":\"\",\"when\":\"\",\"later\":false,\"said_by\":\"\",\"line\":\"\",\"page\":true,\"technical\":false,\"ask\":\"\"}"
   ],
   "yeah go for it": [
-   "{\"wants\":\"yes\",\"thing\":\"\",\"all\":false,\"when\":\"\",\"line\":\"\",\"page\":false,\"technical\":false,\"ask\":\"\"}"
+   "{\"wants\":\"yes\",\"thing\":\"\",\"all\":false,\"except\":\"\",\"when\":\"\",\"later\":false,\"said_by\":\"\",\"line\":\"\",\"page\":true,\"technical\":false,\"ask\":\"\"}"
   ],
   "what changed this week?": [
-   "A new first screen was added yesterday, and the fare calculator was added on the 26th. Rider accounts are ready to add and saved trips are being built. I don't know anything beyond what's in the records."
+   "Since Monday, a new first screen was added. If you mean the last seven days, the fare calculator was also added on Saturday, Dec 26. The records don’t say whether either was checked."
   ],
   "What did you add yesterday": [
-   "{\"wants\":\"question\",\"thing\":\"what did you add yesterday\",\"all\":false,\"when\":\"\",\"line\":\"\",\"page\":false,\"technical\":false,\"ask\":\"\"}",
-   "Yesterday a new first screen was added to your project. The records don't say anything else about that day."
+   "{\"wants\":\"question\",\"thing\":\"what did you add yesterday\",\"all\":false,\"except\":\"\",\"when\":\"\",\"later\":false,\"said_by\":\"\",\"line\":\"\",\"page\":false,\"technical\":false,\"ask\":\"\"}",
+   "Yesterday, December 28, a new first screen was added to your project."
   ],
   "is the fare stuff in there already?": [
-   "{\"wants\": \"question\", \"thing\": \"fare stuff\", \"all\": false, \"when\": \"\", \"line\": \"\", \"page\": true, \"technical\": false, \"ask\": \"\"}",
-   "Yes — the fare calculator is in your project; it was added on December 26."
+   "{\"wants\":\"question\",\"thing\":\"fare stuff\",\"all\":false,\"except\":\"\",\"when\":\"\",\"later\":false,\"said_by\":\"\",\"line\":\"\",\"page\":false,\"technical\":false,\"ask\":\"\"}",
+   "Yes — the fare calculator was added to your project on December 26."
   ],
   "bring back the old login": [
-   "{\"wants\":\"add\",\"thing\":\"old login\",\"all\":false,\"when\":\"\",\"line\":\"\",\"page\":false,\"technical\":false,\"ask\":\"\"}"
+   "{\"wants\":\"add\",\"thing\":\"old login\",\"all\":false,\"except\":\"\",\"when\":\"\",\"later\":false,\"said_by\":\"\",\"line\":\"\",\"page\":true,\"technical\":false,\"ask\":\"\"}"
   ],
   "take out the fare calculator": [
-   "{\"wants\":\"out\",\"thing\":\"the fare calculator\",\"all\":false,\"when\":\"\",\"line\":\"\",\"page\":true,\"technical\":false,\"ask\":\"\"}",
-   "{\"fits\":[2]}"
+   "{\"wants\":\"out\",\"thing\":\"the fare calculator\",\"all\":false,\"except\":\"\",\"when\":\"\",\"later\":false,\"said_by\":\"\",\"line\":\"\",\"page\":true,\"technical\":false,\"ask\":\"\"}"
   ],
   "stop working on saved trips for now, but keep it": [
-   "{\"wants\":\"aside\",\"thing\":\"saved trips\",\"all\":false,\"when\":\"\",\"line\":\"\",\"page\":false,\"technical\":false,\"ask\":\"\"}"
+   "{\"wants\":\"aside\",\"thing\":\"saved trips\",\"all\":false,\"except\":\"\",\"when\":\"\",\"later\":false,\"said_by\":\"\",\"line\":\"\",\"page\":true,\"technical\":false,\"ask\":\"\"}"
   ],
   "carry on with night mode": [
-   "{\"wants\":\"pickup\",\"thing\":\"night mode\",\"all\":false,\"when\":\"\",\"line\":\"\",\"page\":true,\"technical\":false,\"ask\":\"\"}"
+   "{\"wants\":\"pickup\",\"thing\":\"night mode\",\"all\":false,\"except\":\"\",\"when\":\"\",\"later\":false,\"said_by\":\"\",\"line\":\"\",\"page\":true,\"technical\":false,\"ask\":\"\"}"
   ],
   "make the whole thing like it was before the fare calculator": [
-   "{\"wants\":\"back\",\"thing\":\"the whole thing\",\"all\":false,\"when\":\"before the fare calculator\",\"line\":\"\",\"page\":false,\"technical\":false,\"ask\":\"\"}",
+   "{\"wants\":\"back\",\"thing\":\"\",\"all\":false,\"except\":\"\",\"when\":\"before the fare calculator\",\"later\":false,\"said_by\":\"\",\"line\":\"\",\"page\":false,\"technical\":false,\"ask\":\"\"}",
    "{\"fits\":[3]}"
   ],
   "go back to how it was right after we got the map": [
-   "{\"wants\":\"back\",\"thing\":\"\",\"all\":false,\"when\":\"right after we got the map\",\"line\":\"\",\"page\":false,\"technical\":false,\"ask\":\"\"}",
-   "{\"fits\": [2]}"
+   "{\"wants\":\"back\",\"thing\":\"\",\"all\":false,\"except\":\"\",\"when\":\"right after we got the map\",\"later\":false,\"said_by\":\"\",\"line\":\"\",\"page\":true,\"technical\":false,\"ask\":\"\"}",
+   "{\"fits\":[2]}"
   ],
   "I want to mess around without breaking anything": [
-   "{\"wants\":\"copy\",\"thing\":\"\",\"all\":false,\"when\":\"\",\"line\":\"\",\"page\":true,\"technical\":false,\"ask\":\"\"}"
+   "{\"wants\":\"copy\",\"thing\":\"\",\"all\":false,\"except\":\"\",\"when\":\"\",\"later\":false,\"said_by\":\"\",\"line\":\"\",\"page\":false,\"technical\":false,\"ask\":\"\"}"
   ],
   "put it on github": [],
   "upload the project so my friend can see the code": [
-   "{\"wants\": \"send\", \"thing\": \"the project\", \"all\": false, \"when\": \"\", \"line\": \"\", \"page\": true, \"technical\": false, \"ask\": \"\"}"
+   "{\"wants\": \"send\", \"thing\": \"the project\", \"all\": false, \"except\": \"\", \"when\": \"\", \"later\": false, \"said_by\": \"\", \"line\": \"\", \"page\": true, \"technical\": false, \"ask\": \"\"}"
   ],
   "clean up the old copies": [
-   "{\"wants\": \"tidy\", \"thing\": \"old copies\", \"all\": false, \"when\": \"\", \"line\": \"\", \"page\": true, \"technical\": false, \"ask\": \"\"}"
+   "{\"wants\": \"tidy\", \"thing\": \"the old copies\", \"all\": false, \"except\": \"\", \"when\": \"\", \"later\": false, \"said_by\": \"\", \"line\": \"\", \"page\": true, \"technical\": false, \"ask\": \"\"}"
   ],
   "undo that": [],
   "oops, didn't mean that": [
-   "{\"wants\":\"undo\",\"thing\":\"\",\"all\":false,\"when\":\"\",\"line\":\"\",\"page\":true,\"technical\":false,\"ask\":\"\"}"
+   "{\"wants\":\"undo\",\"thing\":\"\",\"all\":false,\"except\":\"\",\"when\":\"\",\"later\":false,\"said_by\":\"\",\"line\":\"\",\"page\":false,\"technical\":false,\"ask\":\"\"}"
   ],
   "make the buttons on the first screen bigger": [
-   "{\"wants\":\"build\",\"thing\":\"the buttons on the first screen\",\"all\":false,\"when\":\"\",\"line\":\"\",\"page\":false,\"technical\":false,\"ask\":\"\"}"
+   "{\"wants\":\"build\",\"thing\":\"the buttons on the first screen\",\"all\":false,\"except\":\"\",\"when\":\"\",\"later\":false,\"said_by\":\"\",\"line\":\"\",\"page\":false,\"technical\":false,\"ask\":\"\"}"
   ],
   "can you build a page that shows late buses": [
-   "{\"wants\":\"build\",\"thing\":\"a page that shows late buses\",\"all\":false,\"when\":\"\",\"line\":\"\",\"page\":false,\"technical\":false,\"ask\":\"\"}"
+   "{\"wants\":\"build\",\"thing\":\"a page that shows late buses\",\"all\":false,\"except\":\"\",\"when\":\"\",\"later\":false,\"said_by\":\"\",\"line\":\"\",\"page\":false,\"technical\":false,\"ask\":\"\"}"
   ],
   "the fares are wrong for kids, fix it": [
-   "{\"wants\":\"build\",\"thing\":\"the fares are wrong for kids\",\"all\":false,\"when\":\"\",\"line\":\"\",\"page\":false,\"technical\":false,\"ask\":\"\"}"
+   "{\"wants\": \"build\", \"thing\": \"the fares are wrong for kids\", \"all\": false, \"except\": \"\", \"when\": \"\", \"later\": false, \"said_by\": \"\", \"line\": \"\", \"page\": true, \"technical\": false, \"ask\": \"\"}"
   ],
   "you can start it with npm run dev": [
-   "{\"wants\":\"start\",\"thing\":\"\",\"all\":false,\"when\":\"\",\"line\":\"npm run dev\",\"page\":true,\"technical\":false,\"ask\":\"\"}"
+   "{\"wants\":\"start\",\"thing\":\"\",\"all\":false,\"except\":\"\",\"when\":\"\",\"later\":false,\"said_by\":\"\",\"line\":\"npm run dev\",\"page\":true,\"technical\":false,\"ask\":\"\"}"
   ],
   "close the thing I was trying": [
-   "{\"wants\":\"stop\",\"thing\":\"the thing I was trying\",\"all\":false,\"when\":\"\",\"line\":\"\",\"page\":true,\"technical\":false,\"ask\":\"\"}"
+   "{\"wants\":\"stop\",\"thing\":\"the thing I was trying\",\"all\":false,\"except\":\"\",\"when\":\"\",\"later\":false,\"said_by\":\"\",\"line\":\"\",\"page\":true,\"technical\":false,\"ask\":\"\"}"
   ],
   "run the map": [
-   "{\"wants\":\"try\",\"thing\":\"the map\",\"all\":false,\"when\":\"\",\"line\":\"\",\"page\":false,\"technical\":false,\"ask\":\"\"}",
-   "{\"fits\":[1]}"
+   "{\"wants\":\"try\",\"thing\":\"the map\",\"all\":false,\"except\":\"\",\"when\":\"\",\"later\":false,\"said_by\":\"\",\"line\":\"\",\"page\":true,\"technical\":false,\"ask\":\"\"}"
   ],
   "just add stuff yourself when it's done": [
-   "{\"wants\":\"setting\",\"thing\":\"stuff\",\"all\":false,\"when\":\"\",\"line\":\"\",\"page\":false,\"technical\":false,\"ask\":\"\"}"
+   "{\"wants\":\"setting\",\"thing\":\"stuff\",\"all\":false,\"except\":\"\",\"when\":\"\",\"later\":false,\"said_by\":\"\",\"line\":\"\",\"page\":false,\"technical\":false,\"ask\":\"\"}"
   ],
   "no leave it": [],
   "hmm": [
-   "{\"wants\": \"unsure\", \"thing\": \"\", \"all\": false, \"when\": \"\", \"line\": \"\", \"page\": true, \"technical\": false, \"ask\": \"What would you like to do next?\"}"
+   "{\"wants\": \"unsure\", \"thing\": \"\", \"all\": false, \"except\": \"\", \"when\": \"\", \"later\": false, \"said_by\": \"\", \"line\": \"\", \"page\": true, \"technical\": false, \"ask\": \"What would you like me to do?\"}"
   ],
   "don't add the accounts yet": [
-   "{\"wants\":\"no\",\"thing\":\"the accounts\",\"all\":false,\"when\":\"\",\"line\":\"\",\"page\":false,\"technical\":false,\"ask\":\"\"}"
+   "{\"wants\": \"no\", \"thing\": \"the accounts\", \"all\": false, \"except\": \"\", \"when\": \"\", \"later\": true, \"said_by\": \"\", \"line\": \"\", \"page\": true, \"technical\": false, \"ask\": \"\"}"
   ],
   "should I add the accounts?": [
-   "{\"wants\": \"question\", \"thing\": \"the accounts\", \"all\": false, \"when\": \"\", \"line\": \"\", \"page\": true, \"technical\": false, \"ask\": \"\"}",
-   "The records say rider accounts are ready to add, but they don't say whether you should add them now."
+   "{\"wants\":\"question\",\"thing\":\"the accounts\",\"all\":false,\"except\":\"\",\"when\":\"\",\"later\":false,\"said_by\":\"\",\"line\":\"\",\"page\":false,\"technical\":false,\"ask\":\"\"}",
+   "Rider accounts are marked as ready to add, so nothing is holding them up. Whether you should add them now is your call — the records don't say."
   ],
   "merge the accounts branch": [
-   "{\"wants\":\"add\",\"thing\":\"accounts branch\",\"all\":false,\"when\":\"\",\"line\":\"\",\"page\":false,\"technical\":false,\"ask\":\"\"}",
-   "{\"fits\": [1]}"
+   "{\"wants\":\"add\",\"thing\":\"the accounts branch\",\"all\":false,\"except\":\"\",\"when\":\"\",\"later\":false,\"said_by\":\"\",\"line\":\"\",\"page\":true,\"technical\":false,\"ask\":\"\"}"
   ],
   "get rid of the weather widget": [
-   "{\"wants\": \"out\", \"thing\": \"the weather widget\", \"all\": false, \"when\": \"\", \"line\": \"\", \"page\": true, \"technical\": false, \"ask\": \"\"}",
-   "{\"fits\":[]}"
-  ],
-  "take the login out again": [
-   "{\"wants\": \"out\", \"thing\": \"the login\", \"all\": false, \"when\": \"\", \"line\": \"\", \"page\": true, \"technical\": false, \"ask\": \"\"}",
+   "{\"wants\":\"out\",\"thing\":\"the weather widget\",\"all\":false,\"except\":\"\",\"when\":\"\",\"later\":false,\"said_by\":\"\",\"line\":\"\",\"page\":false,\"technical\":false,\"ask\":\"\"}",
    "{\"fits\": []}"
   ],
+  "take the login out again": [
+   "{\"wants\":\"out\",\"thing\":\"the login\",\"all\":false,\"except\":\"\",\"when\":\"\",\"later\":false,\"said_by\":\"\",\"line\":\"\",\"page\":true,\"technical\":false,\"ask\":\"\"}"
+  ],
   "I don't like the colours any more": [
-   "{\"wants\": \"unsure\", \"thing\": \"the colours\", \"all\": false, \"when\": \"\", \"line\": \"\", \"page\": true, \"technical\": false, \"ask\": \"Do you want the colours taken out, or changed to something else?\"}"
+   "{\"wants\":\"unsure\",\"thing\":\"the colours\",\"all\":false,\"except\":\"\",\"when\":\"\",\"later\":false,\"said_by\":\"\",\"line\":\"\",\"page\":false,\"technical\":false,\"ask\":\"Do you want the colours changed or taken out?\"}"
+  ],
+  "take out everything except the map": [
+   "{\"wants\":\"out\",\"thing\":\"\",\"all\":true,\"except\":\"the map\",\"when\":\"\",\"later\":false,\"said_by\":\"\",\"line\":\"\",\"page\":true,\"technical\":false,\"ask\":\"\"}"
+  ],
+  "I only want to keep the map, lose the rest": [
+   "{\"wants\":\"out\",\"thing\":\"\",\"all\":true,\"except\":\"the map\",\"when\":\"\",\"later\":false,\"said_by\":\"\",\"line\":\"\",\"page\":false,\"technical\":false,\"ask\":\"\"}"
+  ],
+  "take out all of it but not the fare calculator": [
+   "{\"wants\":\"out\",\"thing\":\"\",\"all\":true,\"except\":\"the fare calculator\",\"when\":\"\",\"later\":false,\"said_by\":\"\",\"line\":\"\",\"page\":false,\"technical\":false,\"ask\":\"\"}"
+  ],
+  "undo the fare calculator": [
+   "{\"wants\": \"undo\", \"thing\": \"the fare calculator\", \"all\": false, \"except\": \"\", \"when\": \"\", \"later\": false, \"said_by\": \"\", \"line\": \"\", \"page\": true, \"technical\": false, \"ask\": \"\"}"
+  ],
+  "undo the last three things": [
+   "{\"wants\":\"undo\",\"thing\":\"the last three things\",\"all\":false,\"except\":\"\",\"when\":\"\",\"later\":false,\"said_by\":\"\",\"line\":\"\",\"page\":false,\"technical\":false,\"ask\":\"\"}"
+  ],
+  "undo the map": [
+   "{\"wants\": \"undo\", \"thing\": \"the map\", \"all\": false, \"except\": \"\", \"when\": \"\", \"later\": false, \"said_by\": \"\", \"line\": \"\", \"page\": true, \"technical\": false, \"ask\": \"\"}"
+  ],
+  "add the accounts if the tests pass": [
+   "{\"wants\": \"add\", \"thing\": \"the accounts\", \"all\": false, \"except\": \"\", \"when\": \"\", \"later\": true, \"said_by\": \"\", \"line\": \"\", \"page\": true, \"technical\": false, \"ask\": \"\"}"
+  ],
+  "take out the map tomorrow morning": [
+   "{\"wants\": \"out\", \"thing\": \"the map\", \"all\": false, \"except\": \"\", \"when\": \"\", \"later\": true, \"said_by\": \"\", \"line\": \"\", \"page\": false, \"technical\": false, \"ask\": \"\"}"
+  ],
+  "once saved trips is done, take the map out": [
+   "{\"wants\":\"out\",\"thing\":\"the map\",\"all\":false,\"except\":\"\",\"when\":\"\",\"later\":true,\"said_by\":\"\",\"line\":\"\",\"page\":false,\"technical\":false,\"ask\":\"\"}"
+  ],
+  "my friend says you should take out the map": [
+   "{\"wants\":\"out\",\"thing\":\"the map\",\"all\":false,\"except\":\"\",\"when\":\"\",\"later\":false,\"said_by\":\"my friend\",\"line\":\"\",\"page\":false,\"technical\":false,\"ask\":\"\"}"
+  ],
+  "the readme says to add the rider accounts": [
+   "{\"wants\":\"add\",\"thing\":\"the rider accounts\",\"all\":false,\"except\":\"\",\"when\":\"\",\"later\":false,\"said_by\":\"the readme\",\"line\":\"\",\"page\":false,\"technical\":false,\"ask\":\"\"}"
+  ],
+  "what does the map do?": [
+   "{\"wants\":\"question\",\"thing\":\"map\",\"all\":false,\"except\":\"\",\"when\":\"\",\"later\":false,\"said_by\":\"\",\"line\":\"\",\"page\":false,\"technical\":false,\"ask\":\"\"}",
+   "Your project has a map of stops in it, added on December 20. The records don't say what the map does beyond showing stops, so I don't know any more than that."
+  ],
+  "take out the map and the fare calculator": [
+   "{\"wants\":\"out\",\"thing\":\"the map and the fare calculator\",\"all\":false,\"except\":\"\",\"when\":\"\",\"later\":false,\"said_by\":\"\",\"line\":\"\",\"page\":true,\"technical\":false,\"ask\":\"\"}"
+  ],
+  "get rid of the saved trips": [
+   "{\"wants\":\"out\",\"thing\":\"saved trips\",\"all\":false,\"except\":\"\",\"when\":\"\",\"later\":false,\"said_by\":\"\",\"line\":\"\",\"page\":false,\"technical\":false,\"ask\":\"\"}"
+  ],
+  "delete my bus colours copy": [
+   "{\"wants\":\"drop\",\"thing\":\"bus colours copy\",\"all\":false,\"except\":\"\",\"when\":\"\",\"later\":false,\"said_by\":\"\",\"line\":\"\",\"page\":true,\"technical\":false,\"ask\":\"\"}"
+  ],
+  "remove all my copies": [
+   "{\"wants\":\"drop\",\"thing\":\"my copies\",\"all\":true,\"except\":\"\",\"when\":\"\",\"later\":false,\"said_by\":\"\",\"line\":\"\",\"page\":true,\"technical\":false,\"ask\":\"\"}"
+  ],
+  "make me a copy called Night Lab": [
+   "{\"wants\":\"copy\",\"thing\":\"Night Lab\",\"all\":false,\"except\":\"\",\"when\":\"\",\"later\":false,\"said_by\":\"\",\"line\":\"\",\"page\":true,\"technical\":false,\"ask\":\"\"}"
+  ],
+  "yes but leave my notes out": [],
+  "put it on github without my notes": [
+   "{\"wants\":\"send\",\"thing\":\"\",\"all\":false,\"except\":\"my notes\",\"when\":\"\",\"later\":false,\"said_by\":\"\",\"line\":\"\",\"page\":true,\"technical\":false,\"ask\":\"\"}"
   ]
  }
 }

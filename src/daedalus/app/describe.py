@@ -351,8 +351,8 @@ SETUP = {
     "lint_ok": "{command} looks for small problems in the code", "lint_missing": "{program} should look for small problems in the code, but it isn't installed",
     "lint_missing_how": "Add {program} to the dependencies, or take the line that names it out of daedalus.toml.",
     "start_ok": "To try something, it's started with {line}", "start_none": "How this project is started isn't known, so nothing can be tried before it's added",
-    "start_no_page": "To try something, it's started with {line}, but daedalus.toml doesn't let it open a page on this computer",
-    "start_no_page_how": "Add allow_localhost = true under [sandbox]. The agents' own commands can then reach pages on this computer too.",
+    "start_no_page": "To try something, it's started with {line}, but it may not open a page on this computer yet",
+    "start_no_page_how": "The first time you try something, you're asked whether it may.",
     "start_none_how": "Say the line you'd type to start it, such as python -m app.",
     "tests_unknown": "Can the tests be collected? Not checked yet", "tests_ok": "pytest finds the tests ({n})",
     "tests_none": "There are no tests yet. A plan's first task can write them.",
@@ -405,12 +405,14 @@ def collect_why(output: str) -> str:
 PLAN_STATUSES = {"needs_you": ("Needs you", "warn"), "setup": ("Setup needed", "warn"), "progress": ("In progress", "good"), "ready": ("Ready to add", "good"),
                  "unchecked": ("Not checked against your project", "warn"), "conflict": ("Clashes with your project", "warn"),
                  "revise": ("Something went wrong", "warn"), "pending": ("Waiting for your approval", "warn"), "changing": ("Going back to Claude", "dim"), "merged": ("In your project", "dim"),
+                 "out": ("Taken out but kept", "dim"), "aside": ("Set aside", "dim"),
                  "rejected": ("Rejected", "dim"), "discarded": ("Discarded", "dim")}
-PLAN_FINISHED = ("merged", "rejected", "discarded")
+PLAN_FINISHED = ("merged", "out", "rejected", "discarded")
 PLAN_REPLACED = "Replaced by a newer version"
 PLAN_WHY = {"pending": "Read it and approve it, or say why not", "broken": "It couldn't be approved as it is",
             "old_format": "It's from before agents had roles, so it can't run as it is", "not_run": "Approved, and not run yet",
             "question": "Something waits for your answer", "answered": "Your answer is in. Resume it to go on.", "discarded": "Its work was thrown away",
+            "aside": "Nothing happens with it until you pick it up again on the Versions page",
             "ready": "Every part is done and all the tests passed"}
 PLANS_WORDS = {"heading": "Plans", "search": "Search plans", "stands": "Where it stands", "tasks": "Tasks",
                "empty": "No plans yet. Say what you want to build, and the first one shows up here.", "none_found": "No plan matches that."}
@@ -436,6 +438,7 @@ CHANGES_TASKS = "Big. The plan goes back to Claude first"
 # How every plan stands (commit 24.0): what the orchestrator is given with each call, and what's shown under what it says.
 STANDING_HEAD = ("[From Daedalus' records, not Mohamed: how every plan stands at this moment. It was read just now, so it's newer than everything above, your "
                  "own earlier words included. Where they differ, this is what's true. It isn't a message: go on with what came before it.]")
+STANDING_MOVES = "What was done with their work lately, from the same records, the oldest first:"
 STANDING_UNKNOWN = "The plans couldn't be read just now, so say nothing about how any plan stands."
 STANDING_UNKNOWN_HIM = "The plans changed while the orchestrator was answering, and they can't be read right now. The Plans page has them."
 WROTE_AGAIN = "A plan changed while it was writing this, so it wrote its answer again"
@@ -655,6 +658,8 @@ def plan_now(status: str, done: int, total: int, busy: list[tuple[str, str]], wh
     parts = "Everything is done." if done == total else f"{done} of {plural(total, 'part')} {'is' if done == 1 else 'are'} done."
     if status == "merged":
         return f"It's in your project since {_day(run.updated_at)}."
+    if status == "out":
+        return f"{why}."
     if status == "ready":
         return f"{parts} It only has to be added."
     if status == "progress":
@@ -690,7 +695,7 @@ def _about(minutes: float) -> str:
 def plan_costs(minutes: float | None, past: int, budget: float) -> str:
     """★ A time only when this project's past plans say so."""
     most = f"up to ${budget:.2f}"
-    return most[:1].upper() + most[1:] if minutes is None else f"About {_about(minutes)}, going by {plural(past, 'finished plan')} here, {most}"
+    return most[:1].upper() + most[1:] if minutes is None else f"{'' if minutes < 1 else 'About '}{_about(minutes) if minutes >= 1 else 'Less than a minute'}, going by {plural(past, 'finished plan')} here, {most}"
 
 
 def plan_spent(minutes: float, spent: float, budget: float, over: bool) -> str:
@@ -706,6 +711,10 @@ DIFF_CUT = "The rest of this file's changes are too long to show here."
 
 def merged_line(sha: str | None) -> str:
     return "It's in your project" + (f", as {str(sha)[:7]}" if sha else "")
+
+
+def out_since(at: str, back: bool = False) -> str:
+    return f"{'It went out of your project when you went back to an earlier time, on' if back else 'You took it out of your project on'} {_day(at)}. All of it is kept, and it can be put back on the Versions page"
 
 
 def brief_note(at: str, old: str = "") -> str:
@@ -762,8 +771,28 @@ def taken_back(ref: str, sha: str) -> str:
     return f"took back {ref} ({sha[:7]}): agents aren't given it from their next call on. The note stays, and says when"
 
 
-def event_merged(sha: str) -> str:
-    return f"Mohamed merged the plan into main ({sha[:7]}). Write your summary of it again: the old one is from before the merge"
+def event_merged(sha: str, asked: bool) -> str:
+    """★ Who put it in is from the record of it: him, or his standing setting."""
+    who = "Mohamed merged the plan into main" if asked else "The plan was merged into main by Mohamed's standing setting, not by a click of his"
+    return f"{who} ({sha[:7]}). Write your summary of it again: the old one is from before the merge"
+
+
+# What his own window says of the same events (commit 25e): plain, and nothing that's only an instruction to the orchestrator.
+HEARD_UPDATED = "The plan was brought up to date with your project"
+HEARD_PLAN_DONE = "The plan is finished: every part is done, and all the tests pass"
+HEARD_WAITS = "A part of the plan waits for your answer"
+
+
+def heard_added(asked: bool) -> str:
+    return "You added the plan's work to your project" if asked else "The plan's work was added to your project, by your standing setting"
+
+
+def heard_task(agent: str, status: str) -> str:
+    return f"{agent.capitalize()} finished its part" if status in ("done", "satisfied_at_base") else f"{agent.capitalize()} stopped before its part was done"
+
+
+def heard_plan(status: str) -> str:
+    return HEARD_PLAN_DONE if status == "done" else "The plan stopped before it was finished"
 
 
 EVENT_UPDATED = ("The plan was brought up to date with main, and its branch has new code. Write your summary of it again, and the merge "
@@ -997,7 +1026,7 @@ def start_set(line: str) -> str:
 
 WAITS_WHY = {"tests": "it doesn't work together with what's in the project now", "outside": "it changed files the plan didn't allow", "clash": "it changes the same places as something else",
              "question": "a question about it is still open", "not_followed": "something you decided wasn't followed", "edited": "you changed its plan, and that isn't saved",
-             "edits": "your own unsaved edits are in the way", "late": "its tests took too long to finish", "unread": "I couldn't check all of it", "failed": "I couldn't check all of it"}
+             "edits": "your own unsaved edits are in the way", "late": "its tests took too long to finish", "keys": "it holds something that looks like a key or a password", "unread": "I couldn't check all of it", "failed": "I couldn't check all of it"}
 
 
 def version_waits(title: str, why: list[dict[str, Any]]) -> str:
@@ -1008,6 +1037,7 @@ VERSION_ANSWERED = "That question is settled already."
 VERSION_LEFT = "All right, I left everything as it is."
 VERSION_NOTHING_TO_TIDY = "There are no finished copies to remove."
 TRY_STOPPED = "I closed the running copy."
+TRY_NOT_RUNNING = "No copy is running, so there was nothing to close."
 YOUR_COPY = "Your own copy"
 YOUR_EDITS = "Your edits"
 
@@ -1021,7 +1051,25 @@ def version_ask_keep(why: str) -> str:
 
 
 def version_ask_many(kind: str, titles: list[str]) -> str:
-    return f"Do you want me to add {names(titles)}, one after the other?" if kind == "add" else f"Do you want me to take out {names(titles)}? I'd keep all of it."
+    return {"add": f"Do you want me to add {names(titles)}, one after the other?", "out": f"Do you want me to take out {names(titles)}? I'd keep all of it.",
+            "aside": f"Do you want me to set aside {names(titles)}? I'd keep all of it.", "pickup": f"Do you want {names(titles)} to go on?"}[kind]
+
+
+def version_ask_drop(titles: list[str], lost: list[str]) -> str:
+    """★ What wouldn't come back is named, before he says yes."""
+    many, n = len(titles) > 1, len(lost)
+    gone = f" Only {names(lost[:3])}{f' and {n - 3} more' if n > 3 else ''} would be gone for good, because {'those are' if n > 1 else 'that is'} never saved with a project." if lost else ""
+    return f"Do you want me to remove {names(titles)}? {'Their folders go' if many else 'Its folder goes'}. What you changed in {'them' if many else 'it'} is kept, so I can bring {'them' if many else 'it'} back.{gone}"
+
+
+def copy_named(title: str, taken: Iterable[str]) -> str:
+    """★ No two of his copies have the same name."""
+    have, n = {t.casefold() for t in taken}, 2
+    if title.casefold() not in have:
+        return title
+    while f"{title} {n}".casefold() in have:
+        n += 1
+    return f"{title} {n}"
 
 
 def version_ask_back(title: str) -> str:
@@ -1064,6 +1112,10 @@ def version_done(a: Any) -> str:
         return f"{what} is set aside. Nothing is lost."
     if a.kind == "pickup":
         return f"{what} goes on where it was."
+    if a.kind == "drop":
+        return f"I removed {what}. I can bring {'them' if many else 'it'} back."
+    if a.kind == "copy" and d.get("again"):
+        return f"{what} {'are' if many else 'is'} back, just as {'they were' if many else 'it was'}."
     if a.kind == "copy":
         return f"Here's a copy of the project to work in: {d['path']}. Try anything you like there. Your project isn't touched."
     if a.kind == "keep":
@@ -1083,6 +1135,12 @@ VC_TAKE_OUT_ANY_TIME = "You can take it out again at any time."
 VC_NOTHING_ASKED = "I hadn't asked you anything just now. What would you like?"
 VC_SETTING = "That's yours to switch, and I can't do it for you. It's the choice called “Finished work”, above."
 VC_UNSURE = "I'm not sure what you'd like. Should I add something, take something out, or have something changed?"
+VC_HEARD = "That's what somebody or something else says, so I'm asking you first."
+VC_LATER = "I can only do something now, not later and not on a condition, so I haven't done it."
+VC_ONE_AT_A_TIME = "I undo one thing at a time, so I haven't undone anything yet."
+VC_UNDO_NOT_THAT = "I didn't do anything with that here that I could undo."
+VC_ONLY_AS_ASKED = "I can only do it the way I asked, so I haven't done anything."
+VC_ALL_OR_NOTHING = "All of the project goes to GitHub, your notes too. I can't leave a part out, and who can see it is set on GitHub itself."
 VC_WHICH_TIME = "Which moment do you mean?"
 VC_START_HOW = "Tell me the exact line you'd type to start it, and I'll remember it."
 VC_HANDED_OVER = "That's something to build, so I passed it to the orchestrator, in your words. It answers you on the Overview page."
@@ -1096,11 +1154,11 @@ VC_QUIET_WEEK = "I don't have anything on that."
 VC_NO_ANSWER = "It didn't have an answer."
 VC_JUST = {"add": "Something was added to the project.", "out": "Something was taken out of the project.", "back": "The whole project went back to an earlier time.",
            "aside": "Something was set aside.", "pickup": "Something that was set aside goes on.", "copy": "A separate copy was made.",
-           "keep": "His own edits were kept in a separate copy.", "send": "The project was sent to GitHub.", "tidy": "Finished copies were removed."}
+           "keep": "His own edits were kept in a separate copy.", "send": "The project was sent to GitHub.", "tidy": "Finished copies were removed.", "drop": "A separate copy of his was removed."}
 VC_BUTTONS = {"add": "Add it", "add_anyway": "Add it anyway", "try": "Let me try it first", "aside": "Set it aside", "change": "Have it changed", "settle": "Have them settle it",
               "out": "Take it out", "undo": "Undo that", "stop": "Close it", "try_so_far": "Try what's there", "try_in": "Open it",
               "add_back": "Put it back in", "pickup": "Pick it up again", "see_question": "See the question", "plan": "Open the plan",
-              "as_it_was": "Open it as it was", "go_back": "Go back to here"}
+              "as_it_was": "Open it as it was", "go_back": "Go back to here", "remove": "Remove it"}
 # The tree (commit 25b): where a line stands, always written beside it.
 TREE_STATE = {**VERSION_STATE, "checks": "Final checks"}
 STUCK_WHY = {"question": "It has a question for you.", "checkin": "It stopped to ask you how to go on.", "setup": "Your project needs something set up first.",
@@ -1110,7 +1168,9 @@ WORKS_TOGETHER = "It works together with everything already in the project"
 POINT_THEN = "This is how the project was at that moment."
 POINT_IS_NOW = "This is the project as it is now."
 VC_YES_NO = {"add": ("Yes, add them", "No, leave it"), "out": ("Yes, take them out", "No, leave it"), "back": ("Yes, go back", "No, stay here"),
-             "tidy": ("Yes, remove them", "No, keep them"), "keep": ("Yes, keep them there", "No, leave it"), "send": ("Yes, send it", "No, don't send it")}
+             "tidy": ("Yes, remove them", "No, keep them"), "keep": ("Yes, keep them there", "No, leave it"), "send": ("Yes, send it", "No, don't send it"),
+             "aside": ("Yes, set them aside", "No, leave them"), "pickup": ("Yes, go on with them", "No, leave them"), "drop": ("Yes, remove it", "No, keep it"),
+             "safe": ("Yes, it's safe to send", "No, don't send it"), "safe_add": ("Yes, add it anyway", "No, leave it out"), "pages": ("Yes, let it", "No, leave it")}
 VC_NAMES = {"name": "Version control", "about": "Looks after what's in your project", "him": "You", "asked": "Asked the orchestrator", "answered": "It said",
             "hint": "Say what you want", "send": "Send", "facts": "From the records", "technical": "The technical version", "busy": "Working on it",
             "finished": "Finished work", "add": "Add it, then tell me", "ask": "Ask me before adding it", "empty": "Nothing has happened here yet.",
@@ -1119,7 +1179,7 @@ VC_NAMES = {"name": "Version control", "about": "Looks after what's in your proj
             "parts": "Finished so far", "keys": "Use the arrow keys to move along it.", "from": "left after", "back": "came in at", "where": "Where it is"}
 ON_VERSIONS = "He answers this on the Versions page, not here. You can't do it for him."
 VC_STARTERS = ("What changed this week?", "Try something risky", "Put it on GitHub")
-_VC_DO = {"add": "add", "out": "take out", "aside": "set aside", "pickup": "go on with", "try": "try", "stop": "close"}
+_VC_DO = {"add": "add", "out": "take out", "aside": "set aside", "pickup": "go on with", "try": "try", "stop": "close", "drop": "remove"}
 
 
 def vc_ready(title: str) -> str:
@@ -1144,9 +1204,37 @@ def vc_mean(kind: str, title: str) -> str:
     return f"I'll {do} if you mean {title}. Do you?"
 
 
+def vc_shall_i(kind: str, title: str = "") -> str:
+    what = title or "it"
+    return {"add": f"Shall I add {what}?", "out": f"Shall I take out {what}?" if title else "Shall I take it out?", "aside": f"Shall I set {what} aside? Nothing is lost.",
+            "pickup": f"Shall I go on with {what}?", "drop": f"Shall I remove {what}?"}[kind]
+
+
+def vc_stands(kind: str, title: str, state: str) -> str:
+    """What he asked for can't be done to this: how it stands, from the records."""
+    how = {"building": "It's still being built", "ready": "It's finished, but not added yet", "stuck": "It stopped before it was finished", "aside": "It's set aside, and nothing happens with it",
+           "in": "It's in your project", "out": "It's taken out already, and kept", "yours": "It's a separate copy of yours"}[state]
+    no = {"add": "" if state == "in" else f"{title} can't be added as it is.", "out": f"{title} isn't in your project.", "aside": f"{title} isn't being built.",
+          "pickup": f"{title} isn't set aside.", "stop": f"No copy of {title} is running.", "try": f"I can't open {title} yet.", "drop": f"{title} isn't a separate copy."}[kind]
+    return f"{no} {how}.".strip() if no else f"{title} is in your project already."
+
+
+def vc_what_stays(kind: str, titles: list[str]) -> str:
+    return f"I'm not sure which ones should stay as they are, so I did nothing. Which one should I {_VC_DO[kind]}: {_or(titles)}?"
+
+
+def vc_all_stay(titles: list[str]) -> str:
+    return f"{names(titles)} {'is all there is' if len(titles) == 1 else 'are all there are'}, so nothing changed."
+
+
+def vc_undo_which(did: list[str]) -> str:
+    return f"Shall I undo this: {did[0]}?" if len(did) == 1 else f"Which one should I undo: {_or(did)}?"
+
+
 def vc_nothing(kind: str) -> str:
     return {"add": "There's nothing waiting to be added.", "out": "There's nothing in the project that I can take out.", "aside": "Nothing is being built that I could set aside.",
-            "pickup": "Nothing is set aside.", "try": "There's nothing to try yet.", "stop": "No copy is running."}[kind]
+            "pickup": "Nothing is set aside.", "try": "There's nothing to try yet.", "stop": "No copy is running.",
+            "drop": "You have no separate copies."}[kind]
 
 
 def vc_none_fits(kind: str, titles: list[str]) -> str:
@@ -1167,13 +1255,43 @@ def added_row(titles: Iterable[str]) -> str:
     return f"{names(said)} {'were' if len(said) > 1 else 'was'} added to your project"
 
 
+DID = {"add": "Added", "out": "Took out", "aside": "Set aside", "pickup": "Went on with", "back": "Went back from", "drop": "Removed"}
+
+
 def did_named(a: Any) -> str:
     """One thing that was done, as a button to undo it."""
-    return f"{ {'add': 'Added', 'out': 'Took out', 'aside': 'Set aside', 'pickup': 'Went on with', 'back': 'Went back from'}[a.kind]} {names(a.titles)}"
+    return f"{DID[a.kind]} {names(a.titles)}"
 
 
 def after_point(title: str, at: int | float) -> str:
     return f"on {day(at)}, after “{title}”"
+
+
+def moved(a: Any) -> str:
+    """One thing that was done with his work: when, what, and on whose word."""
+    who = "when Mohamed asked for it" if a.who == "asked" else "by his standing setting, without asking him"
+    return f"{iso_day(a.created_at)}: {did_named(a)}, {who}{'. That was undone since' if a.status == 'undone' else ''}"
+
+
+def iso_day(at: str) -> str:
+    return day(datetime.fromisoformat(at.replace("Z", "+00:00")).timestamp())
+
+
+def record_of_work(added: Any | None, cost: float | None) -> str:
+    """What the records say of one thing that's in his project, after when it was added."""
+    said = []
+    if added is not None:
+        said.append("You asked for it" if added.who == "asked" else "It was added by itself, by your standing setting")
+        said.append("All the tests passed before it went in" if (added.detail or {}).get("checked") else "There were no tests to check it with")
+    if cost:
+        said.append(f"Building it cost ${cost:.2f} at DeepSeek; what Claude's plan cost isn't known here")
+    return "".join(f". {s}" for s in said)
+
+
+def record_of_github(address: bool, last: Any | None, since: int) -> str:
+    if last is None:
+        return "GitHub: nothing was sent from here yet." if address else "GitHub: this project has no address there, and nothing was sent."
+    return f"GitHub: last sent on {iso_day(last.created_at)}. {'Nothing was' if not since else plural(since, 'thing') + (' was' if since == 1 else ' were')} added, taken out or put back here since."
 
 
 def point_said(what: str, title: str) -> str:
@@ -1206,6 +1324,8 @@ def version_technical(a: Any, detail: str) -> str:
 
 TRY_NO_START = "I don't know how to start this project yet. Tell me the line you'd type, and I'll remember it."
 TRY_BAD_START = "Type it as you would in a terminal, starting with the program's name, such as python -m app."
+TRY_ONE_PROGRAM = "I can only start one program, with nothing before or after it. Start with the program's name, such as python -m app."
+TRY_NO_PLACE = "I couldn't get this project's own environment ready, so I didn't start it. The checkup on the Plans page says what's missing. Your project wasn't touched."
 TRY_FAILED = "I couldn't start it. Your project wasn't touched."
 FROM_GITHUB = "What GitHub had"
 SEND_NOWHERE = "This project has no place on GitHub yet, so there's nowhere to send it. Nothing changed."
@@ -1225,14 +1345,36 @@ def try_running(title: str) -> str:
     return f"{title} is running, but it hasn't said where to look."
 
 
-def try_stopped(title: str, network: bool) -> str:
-    return f"{title} stopped right after it started." + (" It wanted to open a page, and this project's settings don't allow that yet." if network else "")
+def try_no_program(name: str) -> str:
+    return (f"I couldn't start it: {name} isn't one of the programs installed in this project's own Python environment, and I can only start those. "
+            "Your project wasn't touched.")
+
+
+def try_stopped(title: str, last: str) -> str:
+    """``last``: the program's own last words."""
+    return f"{title} stopped right after it started." + (f" The last thing it said: “{last}”" if last else "")
+
+
+def try_ask_pages(title: str) -> str:
+    """★ What he'd let through, whole: it's more than showing a page."""
+    return (f"{title} wants to open a page on this computer, and I haven't let anything do that yet. Shall I let what you try here do it? It could then also reach "
+            "other programs that run on this computer, but still not the internet.")
 
 
 def send_keys(found: list[tuple[str, str]]) -> str:
     """★ Which file and what kind of thing; never the thing itself."""
-    said = names(f"{path} looks like it holds {what}" if what.startswith(("a p", "an ", "a G", "a S")) else f"{path} is {what}" for path, what in found[:3])
-    return f"I didn't send anything. {said}{f', and {len(found) - 3} more' if len(found) > 3 else ''}. Once it's on GitHub, it can't be taken back."
+    return (f"I didn't send anything. {_key_like(found)} Older versions of your project go along to GitHub too, and what's there can't be taken back, so taking it out of your "
+            "project isn't enough. If it isn't a real one, or it no longer works because you replaced it with a new one, it's safe. Is it safe to send?")
+
+
+def add_keys(title: str, found: list[tuple[str, str]]) -> str:
+    return (f"I didn't add {title}. {_key_like(found)} What's in your project once stays in its older versions, even after it's taken out, and goes along to GitHub. "
+            "If it isn't a real one, that's fine. Shall I add it anyway?")
+
+
+def _key_like(found: list[tuple[str, str]]) -> str:
+    said = names(f"{path} is {what}" if what.startswith("a file") else f"{path} looks like it holds {what}" for path, what in found[:3])
+    return f"{said}{f', and {len(found) - 3} more' if len(found) > 3 else ''}."
 
 
 def names(titles: Iterable[str]) -> str:
@@ -1326,6 +1468,17 @@ def version_not_aside(title: str) -> str:
 
 def no_copy(slug: str) -> str:
     return f"There's no copy called {slug}, or it's gone already. Nothing was removed."
+
+
+def throws_away(title: str, unadded: bool) -> str:
+    return (f"Throw away everything that was built for “{title}”, for good. "
+            + ("It isn't in your project. If you only want it left alone, set it aside on the Versions page: then it's kept, and nothing is spent on it." if unadded
+               else "Your project has all of it, and keeps it."))
+
+
+def thrown_away_with_it(saved: int, unsaved: bool, copies: int) -> list[str]:
+    return [f"Saved changes your project doesn't have: {saved}", f"Unsaved changes: {'yes' if unsaved else 'none'}",
+            *([f"Copies its parts were made in: {copies}"] if copies else [])]
 
 
 def discarded_line(ref: str, branches: list[str]) -> str:
@@ -1642,6 +1795,14 @@ def tool_result(name: str, args: dict[str, Any], ok: bool, result: dict[str, Any
     return "\n".join(out)
 
 
+AGAINST_BEFORE = "Against the code from before this work, where a new test has to fail: "
+
+
+def ran_before(body: str) -> str:
+    """The same for a run against the code as it was before the work: whatever came back, it's no news about the work."""
+    return f"{MARK_RAN} {AGAINST_BEFORE}{body.partition(' ')[2]}"
+
+
 def changed_lines(old: str, new: str) -> list[str]:
     import difflib
 
@@ -1788,6 +1949,8 @@ SAME_RESULT = "What you get is the same with each of these. Only how the work is
 GOES_ON_THEN = "Once you choose, the work goes on by itself."
 CHOSEN, NOT_OPEN, NOTHING_TO_SETTLE = "Got it", "That isn't waiting for you any more", "There's nothing of yours to save there"
 READ_HIS_WORDS = "Read what you wrote under a decision"
+LEAVE_PLAN = "Leave it as it is"
+LEFT_ASIDE = "You can go on with it on the Versions page."
 MINE, ONE_MOMENT = "Yes, that's my answer", "One moment…"
 TALK_NAMES = {"him": "You", "it": "The orchestrator"}
 
@@ -1805,7 +1968,9 @@ def asked_instead(item: str) -> str:
     return f"that's a question, so nothing was saved: /about {item} asks it, and the decision stays open"
 
 
-def is_that_it(text: str) -> str:
+def is_that_it(text: str, stuck: bool = False) -> str:
+    if stuck:  # ★ his yes starts Claude, so that's what he's asked
+        return f"Shall I have Claude change the plan with this: “{one_line(text, 200)}”? That uses your own Claude account. To leave it as it is, press “{LEAVE_PLAN}”."
     return f"Is that your answer: “{one_line(text, 200)}”? I'll save it word for word. If you meant to ask something, just ask."
 
 
@@ -2193,7 +2358,7 @@ def asked_something(asker: str) -> str:
 
 def turn_line(happened: list[str], did: list[str], why: str) -> str:
     """An event turn in the orchestrator's window: what happened, and what it did, from the server's records."""
-    what = "; ".join(did).replace("Mohamed's", "your").replace("Mohamed", "you")
+    what = "; ".join(did).replace("by his standing", "by your standing").replace("Mohamed's", "your").replace("Mohamed", "you")
     what = re.sub(r" \(item \w+\)", "", what)
     return one_line(f"{'. '.join(x.rstrip('.') for x in happened)}. " + (why or (f"The orchestrator {what}." if what else "Nothing was needed.")), 300)
 
@@ -2426,7 +2591,9 @@ def plain_did(e: dict[str, Any], outcome: str | None, back: str, n: int) -> str:
     kind, what = e["kind"], e["target_kind"]
     if kind == "say":
         return ""
-    if kind == "run":
+    if kind == "run" and back.startswith(f"{MARK_RAN} {AGAINST_BEFORE}"):  # ★ it's meant to fail there: nothing is wrong
+        said = "Tried the new checks on the code from before"
+    elif kind == "run":
         said = "Ran the checks" if "pytest" in str(e["target"]) else "Tried something out"
         said += ". They passed" if back.startswith(MARK_RAN) and "pytest" in str(e["target"]) else ". It worked" if back.startswith(MARK_RAN) else ". Something isn't right yet" if back.startswith(MARK_BAD_NEWS) else ""
     elif kind in ("read", "write") and what in ("file", "note", "plan"):

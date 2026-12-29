@@ -78,7 +78,7 @@ def test_a_technical_word_is_said_again_and_then_changed(two, fake) -> None:  # 
         assert "words he doesn't use: merge, branch, main" in sent
         assert "merge the branch" not in str(fake.bodies()[-1]["messages"][1:]), "it's still in the conversation"
         ask(ws, "And the other one?")
-        assert ("said", "The version has a clash, in src/merge.py.") in said(c), "the second time the words are changed here"
+        assert ("said", "The version has a clash, in merge.py.") in said(c), "the second time the words are changed here"
     assert len(fake.bodies()) == 4, "it's asked again once, never more"
 
 

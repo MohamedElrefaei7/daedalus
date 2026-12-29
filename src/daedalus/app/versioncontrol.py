@@ -25,11 +25,11 @@ from collections.abc import Callable, Container
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
-from daedalus.core import activity, messages, plain, roles, versions
-from daedalus.core.versions import ADD, ANSWERED, ASIDE, ASKED_IT, BACK, COPY, HIM, IT, OUT, PICKUP, SEND, TIDY
+from daedalus.core import activity, messages, plain, planruns, roles, versions, worktree
+from daedalus.core.versions import ADD, ANSWERED, ASIDE, ASKED_IT, BACK, COPY, DROP, HIM, IT, OUT, PICKUP, SEND, TIDY
 from daedalus.sandbox.config import version_control_budget
 from daedalus.sandbox.exec import stopping
-from daedalus.terminal import closing, ledger, trying, uptodate
+from daedalus.terminal import closing, ledger, sending, trying, uptodate
 from daedalus.terminal import versions as acts
 from daedalus.terminal.deepseek import DeepSeekError
 from daedalus.terminal.ledger import CapExceeded
@@ -52,9 +52,13 @@ STEPS = 60  # how far back an answer looks
 FITS = {ADD: (READY, TAKEN_OUT, YOURS, SET_ASIDE), OUT: (IN,), ASIDE: (BUILDING, READY, STUCK), PICKUP: (SET_ASIDE,),
         TRY: (BUILDING, READY, STUCK, SET_ASIDE, IN, TAKEN_OUT, YOURS), STOP: (BUILDING, READY, STUCK, SET_ASIDE, IN, TAKEN_OUT, YOURS)}
 START, QUESTION, BUILD, SETTING, YES, NO, UNSURE = "start", "question", "build", "setting", "yes", "no", "unsure"
-WANTS = (*FITS, BACK, COPY, SEND, TIDY, UNDO, START, QUESTION, BUILD, SETTING, YES, NO, UNSURE)
+WANTS = (*FITS, BACK, COPY, SEND, TIDY, DROP, UNDO, START, QUESTION, BUILD, SETTING, YES, NO, UNSURE)
 _YES = {"yes", "yep", "yeah", "yes please", "ok", "okay", "sure", "do it", "go ahead", "go", "y", "please do", "yes do it"}
 _NO = {"no", "nope", "no thanks", "not now", "leave it", "dont", "don't", "n", "no leave it", "stop"}
+_SEVERAL = re.compile(r"\b(?:all|everything|both|twice|(?:two|three|four|five|\d+) (?:times|things|changes|steps)|last (?:two|three|four|five|few|couple|\d+))\b", re.I)
+_EXCEPT = re.compile(r"\b(?:except|excluding|apart from|but not|other than|everything but|all (?:of (?:it|them) )?but|besides|aside from|only (?:want to )?keep|keep only|keep (?:just|the)\b.*\b(?:rest|others?)|leave (?:just|only)|but (?:keep|leave) (?!it\b|them\b|that\b|all\b|everything\b))\b", re.I)
+_COPIES = re.compile(r"\bcop(?:y|ies)\b", re.I)
+_PARTLY = re.compile(r"\b(?:but|except|without|unless|if|only|not|leave out|leaving out)\b", re.I)
 _UNDO = {"undo", "undo that", "undo it", "take that back", "undo the last thing"}
 _IT = {"", "it", "that", "this", "that one", "this one", "them", "the last thing", "the last one", "the new thing", "the latest"}
 
@@ -64,7 +68,8 @@ UNDERSTAND = """\
 You read one message Mohamed wrote on a page about what is in his project and what isn't yet, and say what he wants. You do nothing yourself.
 
 Answer with one JSON object and nothing else:
-{"wants": "...", "thing": "...", "all": false, "when": "...", "line": "...", "page": true, "technical": false, "ask": "..."}
+{"wants": "...", "thing": "...", "all": false, "except": "...", "when": "...", "later": false, "said_by": "...", "line": "...", "page": true, "technical": false, \
+"ask": "..."}
 
 wants is one of:
 - "add": put something that's finished, or was taken out earlier, into the project. Also "bring it back" for something that's out, and \
@@ -78,7 +83,8 @@ a developer's words for it, such as "merge it".
 - "copy": a separate copy to experiment in, where nothing can break.
 - "send": put the project on GitHub, or bring GitHub up to date.
 - "tidy": clean up finished copies.
-- "undo": take back the last thing that was done here.
+- "drop": remove a separate copy he made, finished or not ("get rid of my second copy").
+- "undo": take back something that was done here: the last thing, or the one he names.
 - "start": he says which line starts his project.
 - "question": he asks what happened, what something is, or how things stand.
 - "build": he wants something made, changed or fixed in the project.
@@ -87,8 +93,13 @@ a developer's words for it, such as "merge it".
 ("oops, I didn't mean that") are "undo".
 - "unsure": it could be more than one of these, or none.
 
-thing: his own words for what it's about, copied from his message; "" when he only says it, that, or nothing.
+thing: his own words for what it's about, copied from his message; "" when he only says it, that, or nothing. For "copy", only a name he gives it.
 all: true only when he says he means all of them.
+except: his own words for what is to stay as it is, copied; otherwise "". "Take out everything except the map" is "out", with all true and except \
+"the map", and so are "I only want to keep the map" and "keep the map, lose the rest". What's in except is never in thing.
+later: true when he wants it done only at a later time, or only if something happens or holds; otherwise false.
+said_by: when the wish isn't his own, and he passes on what somebody or something else says, writes or wants ("the notes say: add it", "the \
+orchestrator wants it out"), who that is; "" when he wants it himself.
 when: for "back", his own words for the time or the moment, copied; otherwise "".
 line: for "start", the line, copied exactly; otherwise "". page: for "start", whether it opens a web page; true if he doesn't say.
 technical: true when he asks for the technical version.
@@ -135,10 +146,37 @@ def _dated(at: float) -> str:
 _SMALL = {"the", "that", "this", "and", "for", "with", "from", "into", "out", "add", "put", "take", "thing", "things", "stuff", "one", "your", "his", "new", "old", "get", "rid"}
 
 
+_KIND_OF = {"my", "copy", "branch", "feature", "plan", "part", "work", "a", "of", "all"}
+
+
 def _named_in(text: str, title: str) -> bool:
     """Whether his words have a word of this name in them, whole or by its beginning: "fares" and "Fare calculator"."""
     his, its = ({w for w in _norm(t).split() if len(w) > 2 and w not in _SMALL} for t in (text, title))
     return not its or any(a[:max(3, min(len(a), len(b)) - 1)] == b[:max(3, min(len(a), len(b)) - 1)] for a in his for b in its)
+
+
+def _shares(his: str, title: str) -> bool:
+    """The same, for a name that has words of its own: one without any fits nothing."""
+    return bool(re.search(r"[^\W\d]{3}", " ".join(w for w in _norm(title).split() if w not in _SMALL))) and _named_in(his, title)
+
+
+def _plainly(thing: str, found: list[Work], works: list[Work]) -> list[Work]:
+    """★ What he named with words that are all in one name and in no other's: no model is asked about that. "The map and the fares" is both.
+    Nothing, unless every part of it is that plain."""
+    out: list[Work] = []
+    for part in re.split(r"\s+and\s+|\s*[,&]\s*", thing):
+        his = {w for w in _norm(part).split() if w not in _SMALL and w not in _KIND_OF}
+        fits = [w for w in works if his and his <= set(_norm(w.title).split())]
+        if len(fits) != 1 or fits[0] not in found:
+            return []
+        out.append(fits[0])
+    return list(dict.fromkeys(out))
+
+
+def _a_name(text: str, thing: str) -> str:
+    """★ What he calls a copy: only a name he gave it ("a copy called X", "a copy named X"), and never a piece of his sentence."""
+    m = re.search(r"\b(?:called|named|call it|name it)\s+[\"'“]?([^\"'”.,!?]{1,40})", text, re.I)
+    return " ".join(m[1].split()) if m else ""
 
 
 def _object(text: str) -> dict[str, Any]:
@@ -231,7 +269,7 @@ class VersionControl:
         self.changed()
         return said
 
-    def report(self, got: Outcome, technical: bool = False, undid: bool = False) -> None:
+    def report(self, got: Outcome, technical: bool = False, undid: bool = False, lead: str = "") -> None:
         """★ What came of it, once the server knows. Never before."""
         detail: dict[str, Any] = {"undid": True} if undid else {}
         if got.trying is not None:
@@ -241,7 +279,7 @@ class VersionControl:
         text = got.text
         if got.what == "did" and got.action is not None and got.action.kind == ADD and got.undo and not undid:
             text += f" {describe.VC_TAKE_OUT_ANY_TIME}"
-        self.say(text, action=got.action.id if got.action else None, ask=got.asked.id if got.asked else None, **detail)
+        self.say(f"{lead} {text}".strip(), action=got.action.id if got.action else None, ask=got.asked.id if got.asked else None, **detail)
         if got.action is not None:
             self.app.version_landed([got.action])
             self.app.add_finished()  # what waited for this, or can go in now
@@ -257,7 +295,7 @@ class VersionControl:
         """★ A button of his, or his own words once they're understood: the only two ways to an action."""
         self._later(lambda: self._do(kind, technical=technical, undid=undid or kind == UNDO, **what))
 
-    def _do(self, kind: str, *, technical: bool = False, undid: bool = False, **what: Any) -> None:
+    def _do(self, kind: str, *, technical: bool = False, undid: bool = False, lead: str = "", **what: Any) -> None:
         s = self.app.session
         if kind == BACK and not what.get("title"):  # from the page, which says only where
             p = next((p for p in acts.points(s) if what.get("ref") in p.steps), None)
@@ -266,14 +304,14 @@ class VersionControl:
                 return
             what["title"] = describe.after_point(p.title, p.at)
         got = versioning.do(s, kind, runner=self.app.runner, stop=self.app.stop_plan, **what)
-        self.report(got, technical, undid)
+        self.report(got, technical, undid, lead)
         if kind == ADD and got.what == "no" and len(what.get("keys", ())) == 1:
             w = next((w for w in acts.works(s) if w.key == what["keys"][0] and w.state == READY and w.run is not None), None)
             if w is not None and (files := closing.fits_main(s, w.run)[0]):
                 self._settle(w, files)
 
     def answer(self, ask: str, yes: bool) -> None:
-        self._later(lambda: self.report(versioning.settle(self.app.session, ask, yes, runner=self.app.runner)))
+        self._later(lambda: self.report(versioning.settle(self.app.session, ask, yes, runner=self.app.runner, stop=self.app.stop_plan)))
 
     # What he says ----------------------------------------------------------------------------------------------------------------
 
@@ -288,13 +326,15 @@ class VersionControl:
     def _hear(self, text: str, before: list[versions.Said]) -> None:
         asked, plainly = versions.open_ask(self.app.session.active), _norm(text)
         if asked is not None and plainly in _YES | _NO:
-            return self.report(versioning.settle(self.app.session, asked.id, plainly in _YES, runner=self.app.runner))
+            return self.report(self._settled(asked, plainly in _YES))
         if plainly in _UNDO:
             return self._undo(before)
         if asked is None and plainly in _YES | _NO:
             return self._yes_or_no(plainly in _YES, before)
         if plainly in _STARTERS:
             return self._carry_out(text, {"wants": _STARTERS[plainly]}, before, asked)
+        if asked is not None and _norm(text).split()[:1] in (["yes"], ["ok"], ["okay"], ["sure"], ["yep"], ["yeah"]) and _PARTLY.search(text):
+            return self._partly(asked)
         try:
             got = self._understand(text, before, asked)
         except Unavailable as e:
@@ -305,12 +345,21 @@ class VersionControl:
     def _carry_out(self, text: str, got: dict[str, Any], before: list[versions.Said], asked: versions.Asked | None) -> None:
         wants, technical = got["wants"], bool(got.get("technical")) or bool(plain.technical(text, self._titles()))
         if wants in (YES, NO):
-            if asked is None:
+            if asked is None and wants == YES and self._doubt(text, got):
+                self.say(describe.VC_NOTHING_ASKED)
+            elif asked is None:
                 self._yes_or_no(wants == YES, before, technical)
-                return
-            self.report(versioning.settle(self.app.session, asked.id, wants == YES, runner=self.app.runner), technical)
+            elif wants == YES and (_PARTLY.search(text) or self._doubt(text, got)):
+                self._partly(asked)
+            else:
+                self.report(self._settled(asked, wants == YES), technical)
         elif wants == UNDO:
-            self._undo(before, technical)
+            self._undo(before, technical, text, got)
+        elif wants in (DROP, OUT, TIDY, ASIDE) and _COPIES.search(f"{got.get('thing') or ''} {got.get('except') or ''}" if wants != DROP else "copy") \
+                and not re.search(r"\bfinished\b", text, re.I) and self._copies():
+            self._thing(DROP, text, got, before, technical)
+        elif wants == SEND and re.search(r"\b(?:without|except|not|leave out|leaving out|private)\b", text, re.I):
+            self._do(SEND, technical=technical, lead=describe.VC_ALL_OR_NOTHING)
         elif wants == QUESTION:
             self._question(text, technical)
         elif wants == BUILD:
@@ -322,14 +371,33 @@ class VersionControl:
         elif wants in (SEND, TIDY):
             self._do(wants, technical=technical)
         elif wants == COPY:
-            self._do(COPY, technical=technical, title=str(got.get("thing") or "")[:60])
+            self._do(COPY, technical=technical, title=_a_name(text, str(got.get("thing") or "")))
         elif wants == BACK:
             self._back(text, str(got.get("when") or ""), technical)
+        elif wants == DROP:
+            self.say(describe.vc_nothing(DROP))
         elif wants in FITS:
             self._thing(wants, text, got, before, technical)
         else:
             ask = str(got.get("ask") or "").strip()
             self.say(ask if ask.endswith("?") and len(ask) <= 200 and not plain.technical(ask) else describe.VC_UNSURE)
+
+    def _settled(self, asked: versions.Asked, yes: bool) -> Outcome:
+        return versioning.settle(self.app.session, asked.id, yes, runner=self.app.runner, stop=self.app.stop_plan)
+
+    def _partly(self, asked: versions.Asked) -> None:
+        """★ "Yes, but …" is no yes to what he was asked: that question stays, and nothing is done."""
+        self.say(f"{describe.VC_ALL_OR_NOTHING if asked.kind == SEND else describe.VC_ONLY_AS_ASKED} {asked.text}", ask=asked.id)
+
+    def _doubt(self, text: str, got: dict[str, Any]) -> str:
+        """★ Why he's asked before something he said is done (commit 25e): it isn't his own wish, or it's for later or for a condition. His words are
+        looked at here too, so it doesn't hang on the model."""
+        if str(got.get("said_by") or "").strip() or plain.hearsay(text):
+            return describe.VC_HEARD
+        return describe.VC_LATER if got.get("later") is True or plain.conditional(text) else ""
+
+    def _copies(self) -> list[Work]:
+        return [w for w in acts.works(self.app.session) if w.kind == "copy" and w.slug]
 
     def _yes_or_no(self, yes: bool, before: list[versions.Said], technical: bool = False) -> None:
         """An answer to "Shall I add it?" or "Do you mean …?", which it asks without writing the question down. ★ Only if that was the last
@@ -347,48 +415,108 @@ class VersionControl:
         else:
             self.say(describe.VERSION_LEFT)
 
-    def _undo(self, before: list[versions.Said], technical: bool = False) -> None:
-        """★ Only the last thing that was done here, and only if that wasn't an undo itself. Otherwise he's asked what he means."""
+    def _undo(self, before: list[versions.Said], technical: bool = False, text: str = "", got: dict[str, Any] | None = None) -> None:
+        """★ Only the last thing that was done here, and only if that wasn't an undo itself; or the one he names. Otherwise he's asked what he means."""
+        thing, all_ = _norm(str((got or {}).get("thing") or "")), [a for a in reversed(versions.actions(self.app.session.active)) if acts.can_undo(a) and a.titles and not a.detail.get("undoes")]
+        if _SEVERAL.search(text) or (got or {}).get("all") is True:
+            self.say(f"{describe.VC_ONE_AT_A_TIME} {describe.vc_undo_what([describe.did_named(a) for a in all_[:3]])}", choices=self._undos(all_[:3]))
+            return
+        if thing not in _IT:  # ★ what he named is what's undone, and never something else that happened last
+            about = [a for a in all_ if any(_shares(thing, t) for t in a.titles)]
+            if not about:
+                self.say(f"{describe.VC_UNDO_NOT_THAT} {describe.vc_undo_what([describe.did_named(a) for a in all_[:3]])}", choices=self._undos(all_[:3]))
+            elif (doubt := self._doubt(text, got or {})) or len({a.titles for a in about}) > 1:
+                self.say(f"{doubt} {describe.vc_undo_which([describe.did_named(a) for a in about[:3]])}".strip(), choices=self._undos(about[:3]))
+            else:
+                self._do(UNDO, technical=technical, undid=True, ref=about[0].id)
+            return
+        if doubt := self._doubt(text, got or {}):
+            self.say(f"{doubt} {describe.vc_undo_which([describe.did_named(a) for a in all_[:1]])}" if all_ else describe.vc_undo_what([]), choices=self._undos(all_[:1]))
+            return
         last = next((s for s in reversed(before) if s.action), None)
         if last is not None and not last.detail.get("undid") and acts.can_undo(versions.action(last.action)):
             self._do(UNDO, technical=technical, undid=True, ref=last.action)
             return
-        can = [a for a in reversed(versions.actions(self.app.session.active)) if acts.can_undo(a) and a.titles and not a.detail.get("undoes")][:3]
-        self.say(describe.vc_undo_what([describe.did_named(a) for a in can]), choices=[{"label": describe.did_named(a), "do": UNDO, "args": {"ref": a.id}} for a in can])
+        self.say(describe.vc_undo_what([describe.did_named(a) for a in all_[:3]]), choices=self._undos(all_[:3]))
+
+    def _undos(self, can: list[versions.Action]) -> list[dict[str, Any]]:
+        return [{"label": describe.did_named(a), "do": UNDO, "args": {"ref": a.id}} for a in can]
 
     def _thing(self, kind: str, text: str, got: dict[str, Any], before: list[versions.Said], technical: bool) -> None:
         """Which of his things he means. ★ One that fits is done, two or more are asked about, and none is said so."""
-        found = [w for w in acts.works(self.app.session) if w.state in FITS[kind] and (w.state != SET_ASIDE or kind != ADD or w.run is None or w.run.status == "done")]
+        works = acts.works(self.app.session)
+        found = [w for w in works if w.kind == "copy" and w.slug] if kind == DROP else \
+            [w for w in works if w.state in FITS[kind] and (w.state != SET_ASIDE or kind != ADD or w.run is None or w.run.status == "done")]
+        thing, stays = _norm(str(got.get("thing") or "")), _norm(str(got.get("except") or ""))
         if kind == STOP:
             found = [w for w in found if w.key in trying.live()]
         if kind == OUT:  # the newest first
             at = {s: n for n, p in enumerate(acts.points(self.app.session)) for s in p.steps}
             found.sort(key=lambda w: max((at.get(s, -1) for s in w.steps), default=-1), reverse=True)
+        if thing not in _IT and got.get("all") is not True and not any(_shares(thing, w.title) for w in found):
+            if (other := next((w for w in works if w not in found and _shares(thing, w.title)), None)) is not None:
+                self._instead(kind, other)  # ★ he named something that this can't be done to: he hears how it stands, and nothing else is offered
+                return
         if not found:
             self.say(describe.vc_nothing(kind))
+            return
+        doubt = self._doubt(text, got) if kind not in (TRY, STOP) else ""
+        if stays or _EXCEPT.search(text):  # ★ what he wants to keep is never what's acted on
+            every = [w for w in found if w.state != TAKEN_OUT and w.state != SET_ASIDE] if kind == ADD else found
+            kept = self._fitting(kind, stays, stays, every, before) if stays and stays not in _IT else []
+            fits = [w for w in every if w not in kept]
+            if not kept or not fits:
+                self.say(describe.vc_what_stays(kind, [w.title for w in every[:6]]) if not kept else describe.vc_all_stay([w.title for w in kept]),
+                         choices=self._choices(kind, every[:6]) if not kept else [])
+                return
+            if kind == TRY and len(fits) > 1:
+                self.say(describe.vc_which(kind, [w.title for w in fits[:6]]), choices=self._choices(kind, fits[:6]))
+            elif kind in (TRY, STOP):
+                self._do(kind, technical=technical, keys=tuple(w.key for w in fits))
+            else:
+                self._sure(kind, fits, doubt, technical)
             return
         if got.get("all") is True:
             fits = [w for w in found if w.state != TAKEN_OUT and w.state != SET_ASIDE] if kind == ADD else found
         else:
-            fits = self._fitting(kind, text, _norm(str(got.get("thing") or "")), found, before)
+            fits = self._fitting(kind, text, thing, found, before)
         if not fits:
             self.say(describe.vc_none_fits(kind, [w.title for w in found[:6]]), choices=self._choices(kind, found[:6]))
-        elif len(fits) == 1 and kind in (ADD, OUT, ASIDE, PICKUP) and got.get("all") is not True and _norm(str(got.get("thing") or "")) not in _IT \
+        elif doubt and (len(fits) == 1 or got.get("all") is True):
+            self._sure(kind, fits, doubt, technical)
+        elif len(fits) == 1 and kind in (ADD, OUT, ASIDE, PICKUP) and got.get("all") is not True and thing not in _IT \
                 and not _named_in(text, fits[0].title):  # ★ the model's word for it isn't enough: the name has to be in his, or he's asked
             self.say(describe.vc_mean(kind, fits[0].title), choices=self._choices(kind, fits))
-        elif len(fits) > 1 and got.get("all") is not True:
+        elif len(fits) > 1 and (kind == TRY or got.get("all") is not True and fits != _plainly(thing, found, works)):  # one at a time can be tried
             self.say(describe.vc_which(kind, [w.title for w in fits[:6]]), choices=self._choices(kind, fits[:6]))
         else:
             self._do(kind, technical=technical, keys=tuple(w.key for w in fits))
+
+    def _sure(self, kind: str, fits: list[Work], lead: str, technical: bool) -> None:
+        """Asked before it's done, although it could be undone. About more than one, or a copy that would go, ``versioning`` asks anyway."""
+        if len(fits) > 1 or kind == DROP:
+            self._do(kind, technical=technical, lead=lead, keys=tuple(w.key for w in fits))
+        else:
+            self.say(f"{lead} {describe.vc_shall_i(kind, fits[0].title)}".strip(), choices=self._choices(kind, fits))
+
+    def _instead(self, kind: str, w: Work) -> None:
+        """He asked for something that can't be done to what he named. ★ How it really stands, and the one thing that comes closest to his wish."""
+        do = {OUT: {BUILDING: ASIDE, READY: ASIDE, STUCK: ASIDE, YOURS: DROP}, ASIDE: {IN: OUT, YOURS: DROP}, ADD: {}, PICKUP: {TAKEN_OUT: ADD, READY: ADD}}.get(kind, {}).get(w.state)
+        said = describe.vc_stands(kind, w.title, w.state)
+        self.say(f"{said} {describe.vc_shall_i(do)}" if do else said, choices=self._choices(do, [w]) if do else [])
 
     def _choices(self, kind: str, found: list[Work]) -> list[dict[str, Any]]:
         return [{"label": w.title, "do": kind, "args": {"keys": [w.key], "given": acts.seen(self.app.session, w.key)}} for w in found]
 
     def _fitting(self, kind: str, text: str, thing: str, found: list[Work], before: list[versions.Said]) -> list[Work]:
-        if thing not in _IT and not (kind == STOP and len(found) == 1):
+        if thing not in _IT and not (kind == STOP and len(found) == 1) and not (kind == DROP and set(thing.split()) <= _SMALL | _KIND_OF | {"copies", "own", "separate"}):
             if exact := [w for w in found if _norm(w.title) == thing]:
                 return exact
+            if plainly := _plainly(thing, found, acts.works(self.app.session)):
+                return plainly
             return [found[n] for n in self._pick(text, [f"{w.title} ({describe.VERSION_STATE[w.state]})" for w in found])]
+        if kind == DROP:
+            return found
         # ★ "it": with one thing it can only be that one; with two he's asked.
         last = next((s for s in reversed(before) if s.who == IT and (s.action or s.detail.get("needs"))), None)
         done = versions.action(last.action) if last is not None and last.action else None
@@ -464,9 +592,22 @@ class VersionControl:
 
     def _records(self) -> tuple[list[str], list[str]]:
         """(everything an answer may rest on, what happened in the last seven days, which is shown under it)"""
-        points, now = acts.points(self.app.session)[-STEPS:], _now()
-        rows = ["What happened to the project, oldest first:", *(f"- {describe.day(p.at)}: {describe.point_said(p.what, p.title)}" for p in points), "", "What isn't in it:"]
-        rows += [f"- {w.title}: {describe.VERSION_STATE[w.state]}" for w in acts.works(self.app.session) if w.state != IN]
+        s = self.app.session
+        points, now, works = acts.points(s)[-STEPS:], _now(), {w.key: w for w in acts.works(s)}
+        done = [a for a in versions.actions(s.active) if a.status == "done"]
+
+        def more(p: acts.Point) -> str:  # who put it in, how it was checked and what it cost: what he asks about most
+            about = [works[k] for k in p.works if k in works]
+            if p.what != "work" or not about:
+                return ""
+            cost = sum(ledger.spent(run_id=t.run_id) for w in about if w.run is not None for t in planruns.tasks(w.run.id) if t.run_id)
+            return describe.record_of_work(next((a for a in reversed(done) if a.kind == ADD and about[0].key in a.keys), None), cost)
+        rows = ["What happened to the project, oldest first:", *(f"- {describe.day(p.at)}: {describe.point_said(p.what, p.title)}{more(p)}." for p in points), "", "What isn't in it:"]
+        copies = worktree.records(s.active)
+        rows += [f"- {w.title}: {describe.VERSION_STATE[w.state]}" + (f". Its folder: {copies[w.slug].path}" if w.kind == "copy" and w.slug in copies else "")
+                 for w in works.values() if w.state != IN]
+        sent = next((n for n in range(len(done) - 1, -1, -1) if done[n].kind == SEND), None)
+        rows += ["", describe.record_of_github(bool(sending.address(s)), done[sent] if sent is not None else None, len(done) - 1 - sent if sent is not None else 0)]
         week = [f"{describe.day(p.at)}: {describe.point_said(p.what, p.title)}" for p in points if now - p.at < 7 * 86400 and p.what != acts.NOTES]
         return rows, week
 
@@ -626,8 +767,8 @@ class VersionControl:
 
 # What needs him, and what the page shows ----------------------------------------------------------------------------------------------
 
-TRIED = ("tests", "late", "edits", "failed")  # what only trying to add it could find
-HIS = ("outside", "not_followed", "edited", "edits", "unread", "failed", "late", "clash", "tests")
+TRIED = ("tests", "late", "edits", "failed", "keys")  # what only trying to add it could find
+HIS = ("outside", "not_followed", "edited", "edits", "unread", "failed", "late", "clash", "tests", "keys")
 
 
 def needs(session: Any, settling: Container[str] = (), works: list[Work] | None = None, shown: bool = True) -> list[dict[str, Any]]:
@@ -676,11 +817,13 @@ def conversation(session: Any, settling: Container[str] = (), waits: list[dict[s
     last = max((i for i, s in enumerate(said) if s.who == HIM), default=-1)
     out, live = [], trying.live()
     for i, s in enumerate(said):
-        d, buttons = s.detail, []
+        d, buttons, careful = s.detail, [], False
         if s.action and acts.can_undo(a := versions.action(s.action)):
             buttons.append({"label": describe.VC_BUTTONS["out" if a.kind == ADD and len(a.titles) else "undo"], "do": UNDO, "args": {"ref": a.id}})
         if s.ask and versions.asked(s.ask).status == "open":
-            yes, no = describe.VC_YES_NO[versions.asked(s.ask).kind]
+            kind = versions.asked(s.ask).kind
+            yes, no = describe.VC_YES_NO[kind]
+            careful = kind in (DROP, versioning.SAFE, versioning.SAFE_ADD)  # ★ neither answer to these stands out
             buttons += [{"label": yes, "do": "yes", "args": {"id": s.ask}}, {"label": no, "do": "no", "args": {"id": s.ask}}]
         if d.get("trying") in live:
             buttons.append({"label": describe.VC_BUTTONS["stop"], "do": STOP, "args": {"keys": [d["trying"]]}})
@@ -692,7 +835,7 @@ def conversation(session: Any, settling: Container[str] = (), waits: list[dict[s
                 buttons += [{**b, "label": f"{b['label']}: {n['title']}"} for b in n["buttons"][:1]] if len(d["needs"]) > 1 else n["buttons"]
         out.append({"id": s.id, "who": s.who, "text": s.text, "at": datetime.fromisoformat(s.at.replace("Z", "+00:00")).timestamp(), "buttons": buttons,
                     "facts": d.get("facts", []), "technical": d.get("technical", ""), "link": d.get("link", "") if d.get("trying") in live else "",
-                    "line": d.get("line", "")})
+                    "line": d.get("line", ""), "which": len(d.get("choices", ())) > 1 or len(d.get("needs", ())) > 1 or careful})
     return out
 
 

@@ -235,7 +235,8 @@ class App:
         asks for the technical version."""
         with contextlib.suppress(OSError, ValueError):
             names = [w.title for w in versions.works(self.session)]
-            return None if plain.wants_technical(said, names) else (lambda text: plain.spoken(text, names), lambda text: plain.swapped(text, names))
+            return None if plain.wants_technical(said, names) else (lambda text: [*plain.spoken(text, names), *plain.inside(text)],
+                                                                          lambda text: plain.without_inside(plain.swapped(text, names)))
         return None
 
     def ask_again(self, item: str) -> None:
@@ -493,7 +494,7 @@ class App:
         finally:
             self.carried_proposals += lo.proposals
         if done.get("landed") and self.orchestrator is not None:
-            self.orchestrator.wake(describe.EVENT_UPDATED, done["for_run"])
+            self.orchestrator.wake(describe.EVENT_UPDATED, done["for_run"], short=describe.HEARD_UPDATED)
         self.say(describe.update_said(done["status"], bool(done.get("landed")), "" if done["done"] else uptodate.why_failed(done)), "bold")
         self.add_finished()
 
@@ -566,7 +567,7 @@ class App:
         else:
             sha = closing.merge(self.session, run, self.runner)
             if self.orchestrator is not None:
-                self.orchestrator.wake(describe.event_merged(sha), run.id)
+                self.orchestrator.wake(describe.event_merged(sha, True), run.id, short=describe.heard_added(True))
         self.plain(f"merged agent/{slug} into {self.session.active_repo} as {sha[:7]} (--no-ff)")
         if run is None:
             self.say(f"  /wt drop {slug} removes the worktree and its branch.", "dim")
@@ -580,7 +581,7 @@ class App:
         return self._versioned(got)
 
     def version_answer(self, ask: str, yes: bool) -> versioning.Outcome:
-        return self._versioned(versioning.settle(self.session, ask, yes, runner=self.runner))
+        return self._versioned(versioning.settle(self.session, ask, yes, runner=self.runner, stop=self.stop_plan))
 
     def _versioned(self, got: versioning.Outcome) -> versioning.Outcome:
         self.plain(got.text)
@@ -602,7 +603,7 @@ class App:
             if a.kind == "add" and self.orchestrator is not None:
                 for key in a.keys:
                     if key.startswith("plan:"):
-                        self.orchestrator.wake(describe.event_merged(a.target), key[5:])
+                        self.orchestrator.wake(describe.event_merged(a.target, a.who == versions.ASKED), key[5:], short=describe.heard_added(a.who == versions.ASKED))
 
     def add_finished(self) -> list[Any]:
         """★ His standing setting (commit 25.0): finished work that passed everything goes in, and he's told. Called when a plan or fix ends."""
@@ -760,7 +761,7 @@ class TaskView(LoopView):
 
     def _wake(self, text: str) -> None:
         if self.app.orchestrator is not None:
-            self.app.orchestrator.wake(text, self.app.live_run)
+            self.app.orchestrator.wake(text, self.app.live_run, short=describe.HEARD_WAITS)
 
     def satisfied(self, info: goal_loop.Satisfied) -> tuple[str, str | None]:
         self._wake(f"{self.task} ({self.agent}) says there's nothing to change, and waits for Mohamed at a check-in")

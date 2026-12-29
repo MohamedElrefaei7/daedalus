@@ -36,10 +36,10 @@ export function createVersions({ doc, box, api, act, send, open = () => {}, stil
     else if (ELSEWHERE.has(b.do)) act(b.do, b.args);
     else send({ type: "versions_press", do: b.do, args: b.args });
   }
-  const buttons = (list_) => {
+  const buttons = (list_, which = false) => { // ★ `which`: he's asked which one he means, and none of them stands out as if it were suggested
     if (!list_.length) return [];
     const row = el(doc, "div", "row");
-    row.append(...list_.map((b, i) => carefulButton(doc, b.label, i ? "btn" : "btn go", () => press(b))));
+    row.append(...list_.map((b, i) => carefulButton(doc, b.label, i || (list_.length > 1 && which) ? "btn" : "btn go", () => press(b))));
     return [row];
   };
   const more = (words, lines) => {
@@ -69,7 +69,7 @@ export function createVersions({ doc, box, api, act, send, open = () => {}, stil
       }
     }
     if (s.line) node.append(el(doc, "div", "code", s.line));
-    node.append(...more(w.facts, s.facts), ...more(w.technical, s.technical ? [s.technical] : []), ...buttons(s.buttons));
+    node.append(...more(w.facts, s.facts), ...more(w.technical, s.technical ? [s.technical] : []), ...buttons(s.buttons, Boolean(s.which)));
     return node;
   }
 

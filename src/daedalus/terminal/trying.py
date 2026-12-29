@@ -32,6 +32,7 @@ PREFIX = "try-"
 WAIT_S = 8.0  # for a page to say where it is
 _LINK = re.compile(r"https?://(?:127\.0\.0\.1|localhost|0\.0\.0\.0|\[::1?\])(?::(\d{2,5}))[^\s\"'<>]*")
 OUTPUT = 2_000
+_SHELL = frozenset(("&&", "||", "|", ";", "&", ">", ">>", "<", "2>&1"))
 
 
 @dataclass
@@ -42,6 +43,7 @@ class Trying:
     line: str = ""  # to type, for a program in a terminal
     said: str = ""
     detail: str = ""
+    wants_page: bool = False  # it stopped because it may not open one: he's asked whether it may
 
 
 _live: dict[str, tuple[threading.Event, threading.Thread]] = {}
@@ -63,12 +65,17 @@ def check_start(line: str) -> list[str]:
         argv = []
     if not argv or "/" in argv[0]:
         raise ValueError(describe.TRY_BAD_START)
+    if "=" in argv[0] or argv[0] == "cd" or any(a in _SHELL or a.endswith(";") for a in argv):  # ★ no shell runs it, so these would only fail later
+        raise ValueError(describe.TRY_ONE_PROGRAM)
     return argv
 
 
 def _settings(session: Session, argv: list[str]) -> Any:
-    """The project's own sandbox settings, and the one program he named."""
+    """The project's own sandbox settings, and the one program he named. ★ Opening a page on this computer is let through here alone, once he
+    has said yes to it (``versions.setting``, "pages"): the agents' own commands keep to daedalus.toml."""
     config = load_config(session.active_repo)
+    if versions.setting(session.active, "pages") == "yes":
+        config = replace(config, allow_localhost=True)
     return replace(config, allow=tuple(dict.fromkeys((*config.allow, argv[0]))))
 
 
@@ -93,6 +100,20 @@ class _Folder:
             self.made.__exit__(*a)
 
 
+def _env(p: Any, folder: Path) -> dict[str, str]:
+    """★ The code that's tried is this folder's, wherever the project keeps it: nothing of it is installed."""
+    return {**p.env, "PYTHONUNBUFFERED": "1", "PYTHONPATH": os.pathsep.join(str(d) for d in (folder / "src", folder) if d.is_dir())}
+
+
+def _why(e: BaseException, argv: list[str]) -> VersionError:
+    """What kept it from starting, in words for him; the rest is in the detail."""
+    if isinstance(e, VersionError):
+        return e
+    if isinstance(e, PolicyError):
+        return VersionError(describe.try_no_program(argv[0]), str(e))
+    return VersionError(describe.TRY_NO_PLACE if isinstance(e, SandboxError) else describe.TRY_FAILED, str(e))
+
+
 def start(session: Session, key: str) -> Trying:
     w, argv = find(session, key), command(session)
     if versions.setting(session.active, "start_kind") == "terminal":
@@ -106,7 +127,7 @@ def start(session: Session, key: str) -> Trying:
             with _Folder(session, w) as folder, tempfile.TemporaryFile() as out:
                 config = _settings(session, argv)
                 with runner.prepared(replace(session, worktree=folder), argv, folder, config, spawn) as p:
-                    proc = subprocess.Popen(p.argv, cwd=p.cwd, env={**p.env, "PYTHONUNBUFFERED": "1"}, stdin=subprocess.DEVNULL, stdout=out,
+                    proc = subprocess.Popen(p.argv, cwd=p.cwd, env=_env(p, folder), stdin=subprocess.DEVNULL, stdout=out,
                                             stderr=subprocess.STDOUT, start_new_session=True, preexec_fn=Limits(3600).apply)
                     try:
                         _watch(proc, out, got, ready, end, config.allow_localhost)
@@ -126,7 +147,7 @@ def start(session: Session, key: str) -> Trying:
     thread.start()
     ready.wait(120)  # the first time, its environment is built
     if problem:
-        raise problem[0] if isinstance(problem[0], VersionError) else VersionError(describe.TRY_FAILED, str(problem[0]))
+        raise _why(problem[0], argv)
     if not got.link and not got.said:
         got.said = describe.try_running(w.title)
     return got
@@ -142,10 +163,17 @@ def _watch(proc: subprocess.Popen, out: Any, got: Trying, ready: threading.Event
         if proc.poll() is not None:
             got.detail = text
             if not ready.is_set():
-                got.said = describe.try_stopped(got.title, not localhost and "Operation not permitted" in text)
+                got.wants_page = not localhost and "Operation not permitted" in text
+                got.said = describe.try_stopped(got.title, _last_line(text))
             return
         if time.monotonic() > deadline:
             ready.set()
+
+
+def _last_line(text: str) -> str:
+    """The last thing it said, for him to see. ★ It's the program's own text: shown as text, and never more than a line of it."""
+    lines = [" ".join(re.sub(r"\x1b\[[0-9;]*[A-Za-z]|[\x00-\x08\x0b-\x1f\x7f]", "", ln).split()) for ln in text.splitlines()]
+    return describe.one_line(next((ln for ln in reversed(lines) if ln), ""), 160)
 
 
 def _tail(out: Any) -> str:
@@ -177,7 +205,7 @@ def in_terminal(session: Session, key: str) -> int:
     """``daedalus try <project> <what>``: the program itself in this terminal, in the same sandbox."""
     w, argv = find(session, key), command(session)
     with _Folder(session, w) as folder, runner.prepared(replace(session, worktree=folder), argv, folder, _settings(session, argv), spawn) as p:
-        env = {**p.env, "TERM": os.environ.get("TERM", "xterm-256color")}
+        env = {**_env(p, folder), "TERM": os.environ.get("TERM", "xterm-256color")}
         return subprocess.run(p.argv, cwd=p.cwd, env=env).returncode
 
 

@@ -13,7 +13,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from daedalus.core import freenotes, goals, items, links, messages, planning, planruns, plans, queue, roles, worktree
+from daedalus.core import freenotes, goals, items, links, messages, planning, planruns, plans, queue, roles, versions, worktree
 from daedalus.core.plans import Version
 from daedalus.core.planruns import PlanRun
 from daedalus.core.session import Session
@@ -92,10 +92,13 @@ def status_of(session: Session, v: Version, run: PlanRun | None, waits: set[str]
         # ★ What the project lacks is never the plan's fault, so it has its own status (commit 22e)
         stuck = setup_of(session, v)[1]
         return ("setup", stuck[0].text) if stuck else ("needs_you", describe.PLAN_WHY["not_run"])
-    if run.closed:
-        return "merged", describe.merged_line(run.merged_sha)
+    if run.closed:  # ★ it was added; whether it's still in is the version actions' to say (commit 25e)
+        out = versions.taken_out(session.active).get(f"plan:{run.id}")
+        return ("merged", describe.merged_line(run.merged_sha)) if out is None else ("out", describe.out_since(out.updated_at, out.kind == versions.BACK))
     if run.status == "running":
         return ("needs_you", describe.PLAN_WHY["question"]) if run.id in waits else ("progress", "")
+    if f"plan:{run.id}" in versions.aside(session.active) and has_work(session, run):
+        return "aside", describe.PLAN_WHY["aside"]
     if not has_work(session, run):
         return "discarded", describe.PLAN_WHY["discarded"]
     if run.status == "done":
@@ -463,7 +466,7 @@ def planning_actions(p: planning.Planning) -> list[dict[str, Any]]:
 
 def changeable(session: Session, v: Version, run: PlanRun | None, status: str) -> bool:
     return plans.versions(session, v.slug)[-1].version == v.version and v.status in ("pending", "applied", "accepted", "rejected", "failed") \
-        and status not in ("progress", "merged") and not (run is not None and run.status == "running")
+        and status not in ("progress", "merged", "out") and not (run is not None and run.status == "running")
 
 
 def _actions(session: Session, v: Version, ref: str, run: PlanRun | None, status: str, waits: set[str], pv: plans.PlanView,

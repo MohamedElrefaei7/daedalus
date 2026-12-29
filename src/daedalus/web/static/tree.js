@@ -12,7 +12,9 @@ export function createTree({ doc, box, list, still = { matches: false }, onPick 
   svg.setAttribute("role", "group");
   box.append(svg);
   const known = new Map();
-  let pen = null, tree = null, words = {}, picked = "", whole = false, was = null, scrolled = false, order = [];
+  let pen = null, tree = null, words = {}, picked = "", whole = false, was = null, atNow = true, order = [];
+  // ★ Whether he's at "Now" is known from his own scrolling (commit 25e): once the window is narrower, it can't be told from where the box is.
+  box.addEventListener("scroll", () => { atNow = box.scrollLeft + box.clientWidth >= box.scrollWidth - 40; });
   function measure(text, kind) {
     const k = `${kind}${text}`;
     if (!known.has(k)) {
@@ -69,7 +71,6 @@ export function createTree({ doc, box, list, still = { matches: false }, onPick 
   function draw() {
     const shown = fold(tree, whole), at = layout(shown, { width: box.clientWidth || 0, measure, project: shown.hidden ? words.earlier : words.project });
     const held = order.find((o) => o.node === doc.activeElement)?.key;
-    const atNow = box.scrollLeft + (box.clientWidth || 0) >= (box.scrollWidth || 0) - 40;
     order = [];
     svg.setAttribute("viewBox", `0 0 ${at.width} ${at.height}`);
     svg.setAttribute("width", at.width);
@@ -105,10 +106,7 @@ export function createTree({ doc, box, list, still = { matches: false }, onPick 
     order.sort((p, q) => p.x - q.x);
     const here = order.find((o) => o.key === (held || picked)) || order[order.length - 1];
     if (here) stop(here, Boolean(held));
-    if (!scrolled || atNow) { // ★ it opens showing "Now", and stays there until he looks elsewhere
-      scrolled = true;
-      box.scrollLeft = at.width;
-    }
+    if (atNow) box.scrollLeft = at.width; // ★ it opens showing "Now", and stays there until he looks elsewhere
     was = new Map(tree.works.map((w) => [w.key, w.state]));
     drawList(shown);
   }

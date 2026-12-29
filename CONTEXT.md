@@ -1427,6 +1427,37 @@ Above the graph there's a strip that says what needs him. An agent's window star
 - **Tests:** 2,794 by default, 157 JS, 21 live sandbox. New: `test_strip.py`, `test_agent_windows.py`, `test_everyday_words.py`. The graph is measured at 45 sizes: the 15 from commit 23, each without the strip, with the small one and with the whole one.
 - **Breaks:** 21 more in [docs/breaks/commit-25.txt](docs/breaks/commit-25.txt).
 
+### 2026-12-29 — Commit 25's live check and edge tests (Claude Code)
+
+The live check ran on `scratch2` in Chrome, the edge tests on throwaway copies of it with their own records. Nothing of Mohamed's was changed. It cost about $0.10 at DeepSeek.
+
+- **What held:** a hard kill at every step of building, adding and taking out lost nothing. Approving or sending twice did it once. Unsaved edits were never overwritten. Clashes and broken work stayed out. Harmful start lines and HTML in names did nothing. A decision answered in his own words was built exactly. A second tab was read-only. Typos, Spanish, Arabic and French were understood.
+- **What didn't:** 27 faults, 8 from the live check and 19 from the edge tests, fixed in 25e.
+- **Not tested:** the real GitHub (only a folder standing in for it), "Ask for changes" with the real Claude, reaching the daily cap, an empty project, switching projects while something runs, a kill during a send, and screen readers.
+
+### 2026-12-29 — Commit 25e: what the live check and the edge tests found
+
+All 27 are fixed. The contract is in [versions.md](docs/spec/versions.md), [plain.md](docs/spec/plain.md), [workspace.md](docs/spec/workspace.md) and [agents.md](docs/spec/agents.md).
+
+- **His words.** A question no longer closes a decision. "Everything except", "if", "later", "yes, but" and what somebody else says are looked for in his words beside the model, and he's asked. "Undo the map" undoes the map. Several plans are set aside or picked up only after a yes. What he names is what he hears about, how it stands and what can be done.
+- **Leaving a stuck plan** sets it aside. It used to start Claude, from his words and from an option that said nothing more would be spent.
+- **Keys.** Work with one waits for his word before it goes in, since it can't be taken out of the older versions. He can say that one isn't real or no longer works, about exactly that content; sending is asked after that. More kinds are found: in an address, in settings files without quotes, Amazon's secret keys, test keys, sign-in keys, UTF-16 files.
+- **His copies** can be removed, with what he did in them kept, and brought back.
+- **Trying** says why something didn't start. Whether it may open a page is asked once, for what he tries only.
+- **What's said.** Work that's out is never "In your project". An event in the orchestrator's window has a plain sentence of its own and says who really added the work. Answers know who added what, how it was checked, what it cost and why a plan stopped. No ids or folders in the orchestrator's answers. The garbled titles, "About less than a minute" and "Something isn't right yet" on finished work are gone.
+- **Speed:** adding back 1,000 files took 39 s, with three git calls a file. Now git is asked once per commit. 1,000 files took 0.7 s here, with the project's tests played. The test counts calls (under 60 for 120 files).
+- **Decisions the request didn't specify:**
+  - Leaving a stuck plan means setting aside, never discarding, whatever word he uses.
+  - His standing setting never adds work with something like a key in it.
+  - `pages` is a setting of its own, so `daedalus.toml` and the agents' commands stay as they were.
+  - A file's name stays in the orchestrator's answers, and the folders before it go. That changes 25d, where the whole path stayed.
+  - No button stands out when he's asked which one he means, or about removing a copy or a key.
+- **Still open, small:** a stopped plan can be hidden under "2 more" on the strip and isn't in "waiting for you"; after a restart an open tab says "Disconnected" with a "Take over" that does nothing; the Ask button floats up after a double click; the conversation isn't at its end after a resize; "put everything in" would add a copy too, when that's the only one ready; three things named with commas are asked about instead of taken together. The key search can still miss a key.
+- **The real model** was asked again: 56 of 56 requests came to what he meant, 19 of them new. The first time it was 48 of 56: two were a fault in matching names, fixed, and six were how the test wrote its expectation or two things named at once, which is now understood.
+- **Looked at in Chrome** on a throwaway copy: "Now" stays in view when the page gets narrower, and stays put when he scrolled away. Removing a copy, "get rid of the triple command if it's still stuck" and "who added the last thing and what did it cost?" with the real model.
+- **Tests:** 2,920 by default, 159 JS, 22 live sandbox. New: `test_his_words.py`, `test_version_words.py`, `test_said_plainly.py`, `test_keys_and_copies.py`.
+- **Breaks:** 39 more in [docs/breaks/commit-25.txt](docs/breaks/commit-25.txt).
+
 ## Key decisions
 
 - ★ **A reply that was cut off isn't an answer, and more room is given only after one was** (after 23). Raising the limit for every call would make each one reserve four times as much, and stop small budgets early.
@@ -1661,7 +1692,7 @@ The overhaul (commit 17.0; direction in CLAUDE.md, "Where Daedalus is going"), i
 
 1. **23: plain words, a clear graph, and planning with Claude** is in (23.0 to 23f), and so are the two fixes its live check led to. What that check didn't record is at the end of its log entry.
 2. **24: loose ends from 23's live check** (24.0, 24a, 24b). All three are in, and he did the live check. Still missing: his Claude usage before and after a plan, and the checkup on the real project.
-3. **25: Versions, and the director's view**, in five commits: 25.0 the version actions (in), 25a the version control agent (in), 25b the Versions page (in), 25c decisions side by side (in), 25d the overview strip, plain windows and everyday words (in). His live check is next. What he asked for is under "From Mohamed".
+3. **25: Versions, and the director's view**, in five commits: 25.0 the version actions (in), 25a the version control agent (in), 25b the Versions page (in), 25c decisions side by side (in), 25d the overview strip, plain windows and everyday words (in). The live check and the edge tests are done, and their 27 faults are fixed (25e, in). What he asked for is under "From Mohamed".
 4. **Then the first real project**, start to finish. If it isn't all Python, running its tests and lint comes first. The checkup on that project comes before anything else.
 5. **Later:** a frontend agent, which needs JavaScript support in the sandbox and in the "done" checks.
 

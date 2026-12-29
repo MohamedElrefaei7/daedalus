@@ -73,7 +73,7 @@ def test_an_event_turn_knows_every_version(built, fake) -> None:
     two, _run = built
     pending_plan(two, "other")
     srv = make_server(two, fake)
-    srv.orchestrator.wake("something happened", None)
+    srv.orchestrator.wake("something happened", None, short="Something happened")
     srv.orchestrator.worker.join(20)
     (told,) = fake.events
     assert "one-v1: one plan, version 1: Ready to add" in told and "other-v1: other plan, version 1: Waiting for your approval" in told

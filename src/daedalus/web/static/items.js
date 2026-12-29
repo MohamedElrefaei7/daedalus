@@ -105,7 +105,7 @@ export function createItems(doc, act, confirm = () => {}, openPlan = null, openI
     const made = [...item.buttons.map((b) => press(b.label, b.name, b.args)),
       ...(item.confirm ? choiceButtons(item.confirm.panel, item.confirm.choices) : []) // ★ exactly the check-in's choices
         .map((c) => carefulButton(doc, c.label, "btn", () => confirm(item.confirm.id, c.value)))];
-    if (made.length && !options.length) made[0].className = "btn go";
+    if (made.length === 1 && !options.length) made[0].className = "btn go";
     const row = el(doc, "div", "choices");
     row.append(...made);
     choices.replaceChildren(...options, ...(made.length ? [row] : []));

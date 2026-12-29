@@ -9,6 +9,8 @@ from __future__ import annotations
 import os
 import re
 import subprocess
+import tempfile
+from collections.abc import Container, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -24,15 +26,47 @@ from .versions import VersionError
 
 NET_TIMEOUT_S = 120.0
 PUBLIC, PRIVATE, UNKNOWN = "public", "private", "unknown"
+KEY_FILE = "a file for keys or passwords"
 _KEYS = {
     "a private key": rb"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----",
-    "an API key": rb"\bsk-(?:ant-|proj-|live-)?[A-Za-z0-9_-]{20,}|\bAIza[A-Za-z0-9_-]{30,}|\bsk_live_[A-Za-z0-9]{16,}",
-    "an Amazon key": rb"\b(?:AKIA|ASIA)[A-Z0-9]{16}\b",
+    "an API key": rb"\bsk-(?:ant-|proj-|live-)?[A-Za-z0-9_-]{20,}|\bAIza[A-Za-z0-9_-]{30,}|\b[sr]k_(?:live|test)_[A-Za-z0-9]{16,}|\bnpm_[A-Za-z0-9]{36}\b|\bglpat-[A-Za-z0-9_-]{20,}",
+    "an Amazon key": rb"\b(?:AKIA|ASIA)[A-Z0-9]{16}\b|(?i:aws_?secret_?(?:access_?)?key)[\"']?\s*[:=]\s*[\"']?[A-Za-z0-9/+=]{40}(?![A-Za-z0-9/+=])",
+    "a sign-in key": rb"\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{16,}",
     "a GitHub key": rb"\bgh[pousr]_[A-Za-z0-9]{30,}|\bgithub_pat_[A-Za-z0-9_]{30,}",
     "a Slack key": rb"\bxox[abprs]-[A-Za-z0-9-]{10,}",
     "a password": rb"(?i)\b(?:[a-z0-9_]*(?:password|passwd|api_?key|secret|token))[\"']?\s*[:=]\s*[\"']((?=[^\"'\s]*[0-9])(?=[^\"'\s]*[a-zA-Z])[^\"'\s{}$<>]{12,})[\"']",
 }
 _FOUND = {what: re.compile(p) for what, p in _KEYS.items()}
+# ★ In an address, whatever kind of file it's in; and in a file of settings, where a password needs no quotes (commit 25e).
+_IN_ADDRESS = re.compile(rb"\b[a-z][a-z0-9+.-]{1,20}://[^\s:/@\"'<>]{0,100}:([^\s:/@\"'<>]{4,200})@([A-Za-z0-9.-]{1,200}|\[[0-9a-f:]+\])", re.I)
+_SETTINGS = re.compile(r"(?:\.(?:ya?ml|ini|cfg|conf|toml|properties|sh|bash|zsh|tf|tfvars|json|env)|(?:^|/)\.env[\w.-]*)$", re.I)
+_UNQUOTED = re.compile(rb"(?im)^[ \t]*(?:export[ \t]+|-[ \t]+)?[\"']?[a-z0-9_.-]*(password|passwd|api[_-]?key|secret(?:[_-](?:access[_-])?key)?|token)[\"']?[ \t]*[:=][ \t]*[\"']?([^\s\"'#,]{8,200})[\"']?,?[ \t]*(?:#.*)?$")
+_STANDS_IN = re.compile(rb"[${}<>()*]|^(?:pass(?:word|wd)?|secret|token|user(?:name)?|postgres|root|admin|example|changeme|change[_-]me|your[_-].*|x+|\.+|none|null|true|false|placeholder|dummy)$", re.I)
+_HERE = re.compile(rb"^(?:localhost|127\.\d+\.\d+\.\d+|0\.0\.0\.0|\[::1\]|(?:[\w-]+\.)*example(?:\.\w+)?|[\w-]*host[\w-]*)$", re.I)
+
+
+@dataclass(frozen=True)
+class Found:
+    """★ Which file and what kind of thing; never the thing itself. ``mark``: git's name for the content it's in."""
+
+    path: str
+    what: str
+    mark: str
+
+
+def _looks_like(path: str, data: bytes) -> str:
+    """What kind of key ``data`` has in it, or ""."""
+    if data[:2] in (b"\xff\xfe", b"\xfe\xff"):  # written the way some Windows programs do
+        data = data.decode("utf-16", "replace").encode()
+    if what := next((what for what, p in _FOUND.items() if p.search(data)), ""):
+        return what
+    if any(not _STANDS_IN.search(m[1]) and not _HERE.match(m[2]) for m in _IN_ADDRESS.finditer(data)):
+        return "a password"
+    if _SETTINGS.search(path) and any(not _STANDS_IN.search(m[2]) and (m[1].lower().startswith(b"passw") or re.search(rb"\d", m[2])) for m in _UNQUOTED.finditer(data)):
+        return "a password"
+    return ""
+
+
 _EXAMPLE = re.compile(r"\.(?:example|sample|template|dist)$")
 _BROAD = ("*credentials*", "*secret*")  # a note or a test may be called that; what's in it is looked at all the same
 
@@ -104,29 +138,60 @@ def look(session: Session) -> Look:
                 visibility(worktree._out(repo, "remote", "get-url", "--push", remote).strip()), main)
 
 
-def keys_in(repo: Path, main: str, there: str) -> list[tuple[str, str]]:
-    """★ (the file, what it looks like) for everything in what would be sent that shouldn't leave: every version of every file."""
-    listed = worktree._out(repo, "rev-list", "--objects", main, *([f"^{there}"] if there else []))
-    paths: dict[str, str] = {}
-    for line in listed.splitlines():
+def address(session: Session) -> str:
+    """Where on GitHub this project goes, or "". ★ Nothing is asked over the net."""
+    try:
+        remote, _ = _where(session.active_repo)
+        return worktree._out(session.active_repo, "remote", "get-url", "--push", remote).strip()
+    except (VersionError, worktree.WorktreeError):
+        return ""
+
+
+def _contents(repo: Path, shas: list[str]) -> Iterator[tuple[str, bytes]]:
+    """Each of these that's a file's content, read one after the other by a single git."""
+    with tempfile.TemporaryFile() as asked:
+        asked.write("".join(f"{s}\n" for s in shas).encode())
+        asked.seek(0)
+        with subprocess.Popen(["git", "-C", str(repo), "cat-file", "--batch"], stdin=asked, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as git:
+            for _ in shas:
+                head = git.stdout.readline().split()
+                if len(head) != 3:
+                    raise VersionError(describe.VERSION_FAILED, "what would leave couldn't be read")  # ★ never "nothing found" about that
+                data = git.stdout.read(int(head[2]))
+                git.stdout.read(1)
+                if head[1] == b"blob":
+                    yield head[0].decode(), data
+
+
+def keys_in(repo: Path, main: str, there: str, safe: Container[str] = ()) -> list[Found]:
+    """★ Everything in what ``main`` has and ``there`` hasn't that shouldn't leave: every version of every file, wherever the same content is.
+    ``safe``: content he has said holds nothing that still works (``versions.said_safe``)."""
+    what_goes = [main, *([f"^{there}"] if there else [])]
+    paths: dict[str, dict[str, None]] = {}
+    for line in worktree._out(repo, "rev-list", "--objects", *what_goes).splitlines():
         sha, _, path = line.partition(" ")
-        if path:
-            paths.setdefault(sha, path)
-    kinds = worktree._feed(repo, "".join(f"{s}\n" for s in paths), "cat-file", "--batch-check=%(objectname) %(objecttype)") if paths else ""
-    out: list[tuple[str, str]] = []
-    for line in kinds.splitlines():
-        sha, kind = line.split()
-        if kind != "blob":
-            continue
-        path = paths[sha]
-        hit = secret_match(path)
-        if hit and not _EXAMPLE.search(path) and not (hit[1] in _BROAD and path.endswith((".md", ".py", ".js", ".ts", ".html"))):
-            out.append((path, "a file for keys or passwords"))
-            continue
-        data = worktree._bytes(repo, "cat-file", "blob", sha)
-        if what := next((what for what, p in _FOUND.items() if p.search(data)), None):
-            out.append((path, what))
+        if path and sha not in safe:
+            paths[sha] = {path: None}
+    # ★ That names one place for each content. The same content may be in a second file, and that one be called .env.
+    raw = worktree._out(repo, "-c", "log.showRoot=true", "log", "-m", "--raw", "--no-abbrev", "--no-renames", "--diff-filter=AMT", "--format=", "-z", *what_goes).split("\0")
+    for change, path in zip(raw[::2], raw[1::2]):
+        if (sha := change.split(" ")[3] if change.count(" ") >= 4 else "") in paths:
+            paths[sha][path] = None
+    out: list[Found] = []
+    for sha, data in _contents(repo, list(paths)):
+        for path in paths[sha]:
+            hit = secret_match(path)
+            if hit and not _EXAMPLE.search(path) and not (hit[1] in _BROAD and path.endswith((".md", ".py", ".js", ".ts", ".html"))):
+                out.append(Found(path, KEY_FILE, sha))
+            elif what := _looks_like(path, data):
+                out.append(Found(path, what, sha))
     return list(dict.fromkeys(out))
+
+
+def refuse_keys(session: Session, at: Look) -> None:
+    if found := keys_in(session.active_repo, at.main, at.there, versions.said_safe(session.active)):
+        raise VersionError(describe.send_keys([(f.path, f.what) for f in found]), "; ".join(f"{f.path}: {f.what}" for f in found),
+                           tuple(dict.fromkeys(f.path for f in found)), why="keys", marks=tuple(dict.fromkeys(f.mark for f in found)))
 
 
 def send(session: Session, *, runner: Any = None, given: str | None = None) -> Action:
@@ -142,8 +207,7 @@ def send(session: Session, *, runner: Any = None, given: str | None = None) -> A
             raise VersionError(describe.VERSION_MOVED_ON, "GitHub got more work meanwhile")
         if not at.mine:
             raise VersionError(describe.SEND_NOTHING)
-        if found := keys_in(repo, at.main, at.there):
-            raise VersionError(describe.send_keys(found), "; ".join(f"{p}: {w}" for p, w in found), tuple(p for p, _ in found), why="keys")
+        refuse_keys(session, at)
         a = versions.begin(session.active, SEND, (), (), ASKED, target=at.main, remote=at.remote, branch=at.branch, n=at.mine)
         try:
             _net(repo, "-c", "push.followTags=false", "push", "-q", at.remote, f"{at.main}:refs/heads/{at.branch}")

@@ -68,6 +68,7 @@ _GIT: tuple[tuple[str, str], ...] = (
     (r"(?:(?<=into )|(?<=onto )|(?<=to ))main|main(?!\s+[a-z])", "your project"), (r"sha", "one of the records"), (r"diffs?", "change"),
     (r"push(?:es)?", "send"), (r"pushed", "sent"), (r"pushing", "sending"), (r"worktrees?", "separate copy"), (r"repositor(?:y|ies)|repos?", "project"),
     (r"stash(?:e[sd])?", "set aside"))
+_WHICH_CODE = "existing|current|new|old|same|shared|whole|other|original|present"
 _SWAPS = tuple((re.compile(rf"\b(?:{p})\b", re.I), instead) for p, instead in _GIT) + ((_HEAD, "your project"),)
 _BUILT = tuple((re.compile(rf"\b(?:{p})\b", re.I), instead) for p, instead in _HOW) + _SWAPS
 
@@ -125,12 +126,77 @@ def swapped(text: str, names: Iterable[str] = ()) -> str:
     return text
 
 
+_RECORD = re.compile(r"\s*[(\[]?\b(?:(?:item|record|proposal|question|id)s? )?`?(?=[0-9a-hjkmnp-tv-zA-HJKMNP-TV-Z]*\d)[0-9a-hjkmnp-tv-zA-HJKMNP-TV-Z]{26}\b`?[)\]]?")
+_PLACE = re.compile(rf"(?<![\w/:])(?:~?/)?(?:[\w.@-]+/)+([\w.@-]+\.{_FILE})\b(?!/)")
+
+
+def inside(text: str) -> list[str]:
+    """What only means something inside Daedalus or the project's folders: a record's id, and where a file is (commit 25e)."""
+    text = _URL.sub(" ", text)
+    return list(dict.fromkeys([m.group(0).strip() for m in _RECORD.finditer(text)] + [m.group(0) for m in _PLACE.finditer(text)]))
+
+
+def without_inside(text: str) -> str:
+    """The same text without the ids, and with a file's name for the way to it."""
+    kept = _URL.findall(text)
+    text = _URL.sub("\x01", text)
+    text = _PLACE.sub(lambda m: m.group(1), _RECORD.sub("", text))
+    return re.sub("\x01", lambda _m: kept.pop(0), text)
+
+
 _NOTHING = re.compile(r"^\W*(?:it (?:has|costs) )?(?:nothing|none|no (?:downsides?|costs?)|n/?a)(?: (?:at all|really|much))?\W*$", re.I)
 
 
 def nothing(text: Any) -> bool:
     """★ "You give up: nothing". It's allowed only where the server can see nothing more has to be done for it (``extra``)."""
     return isinstance(text, str) and _NOTHING.match(text) is not None
+
+
+# ★ Words for leaving something as it is (commit 25e): they never start any work. Only when they're all he says.
+_LEAVES = re.compile(r"^(?:(?:please|just|ok|okay|no|let's|we can|you can|i want to|i'd like to) )*(?:never mind|leave it|(?:i )?(?:don't|do not|no longer) (?:want|need) (?:it|this|that|(?:the|this|that) (?:whole )?(?:plan|thing))"
+                     r"|(?:forget|drop|leave|stop|cancel|abandon|scrap|end|delete|remove|skip|get rid of|give up(?: on)?)(?: about)?"
+                     r"(?: (?:it|this|that|(?:(?:the|this|that) )?(?:whole |entire )?(?:plan|thing|work)))?)"
+                     r"(?: (?:here|there|now|please|then|alone|be|as (?:it )?is|entirely|completely|altogether|any ?more|for good|for now|at all))*$")
+_AGAIN = re.compile(r"^(?:(?:please|just|ok|okay|let's|can you) )*(?:run|try|start|do|build)(?: (?:it|this|that|the plan))? (?:again|once more|one more time)(?: please)?$")
+_NOTHING_MORE = re.compile(r"\bnothing (?:more|else|further) (?:is|gets|will be) (?:spent|done|built)\b(?!.*\b(?:until|before)\b)", re.I)
+END = "end"  # what an option's ``work`` says when it means that nothing more is done for the plan
+
+
+def bare(text: str) -> str:
+    """His words without their marks, to compare them with."""
+    return " ".join(re.sub(r"[^\w\s']", " ", text.replace("’", "'")).casefold().split())
+
+
+def leaves(text: str) -> bool:
+    return "?" not in text and _LEAVES.match(bare(text)) is not None
+
+
+def again(text: str) -> bool:
+    return _AGAIN.match(bare(text)) is not None
+
+
+def ends(option: dict[str, Any]) -> bool:
+    """Whether taking this way out of a stuck plan means that nothing more is done for it: its writer says so, or its own words do."""
+    return option.get("work") == END or leaves(str(option.get("name") or "")) or any(_NOTHING_MORE.search(str(option.get(k) or "")) for k in ("name", "good", "but"))
+
+
+# ★ His words that aren't, or aren't quite, his wish for right now (commit 25e): what somebody or something else says, and what only holds under a
+# condition or at a later time. Nothing is done or saved on those alone: he's asked first.
+_WHO = r"(?:my \w+|the \w+(?: \w+)?|a \w+|(?:he|she|they|it|someone|somebody|claude|deepseek|backend|orchestrator)|(?-i:[A-Z])\w+)"
+_HEARSAY = re.compile(rf"\b{_WHO} (?:says?|said|wants?|wanted|tells?|told|thinks?|thought|asks?|asked|suggests?|suggested|recommends?|recommended|writes?|wrote)\b"
+                      r"|\b(?:that|which) (?:says?|said|tells?|reads)\b|\baccording to\b|\bit says\b", re.I)
+_POLITE = re.compile(r"\b(?:if|when|whenever) (?:you (?:can|could|want|like|don'?t mind|have (?:time|a moment)|get (?:a|the) chance|'?re (?:ready|free))|possible|that'?s (?:ok(?:ay)?|fine|possible|all right)|(?:it'?s )?ok(?:ay)?)\b"
+                     r"|\bat once\b|\bonce (?:more|again)\b|\bnow that\b|\bif not,? why\b", re.I)
+_CONDITION = re.compile(r"\b(?:if|unless|when|whenever|once|until|as soon as|as long as|only when|provided|in case|later|afterwards|tomorrow|tonight|next (?:week|month|time)|in (?:a|an|\d+) (?:minutes?|hours?|days?|weeks?|bit|while)"
+                        r"|after (?!all\b))\b", re.I)
+
+
+def hearsay(text: str) -> bool:
+    return bool(_HEARSAY.search(text)) and not re.match(r"\W*(?:i|we)\b(?! (?:heard|read)\b)[^,.]*\b(?:said|want|think|told)\b", text, re.I)
+
+
+def conditional(text: str) -> bool:
+    return bool(_CONDITION.search(_POLITE.sub(" ", text)))
 
 
 NONE, SMALL, BIG = EXTRA = ("none", "small", "big")
@@ -197,6 +263,10 @@ def made(text: Any, kind: str, otherwise: str = "It has no plain words yet") -> 
         out = re.sub(r"\bthe code (?:file|files|function|module|test|tests)\b", "the code", out)
         out = re.sub(r"\bthe code(?:(?:,| and| or| in|:)? the code)+\b", "the code", out)
         out = re.sub(r"\b(?:the|a|an) (the code|the plan|another part|a change)\b", r"\1", out, flags=re.I)
+        # ★ And with a word for which code before it: "the existing the code" (commit 25e).
+        out = re.sub(rf"\b(?:(?:the|a|an) )?({_WHICH_CODE}) the (code|plan)\b", lambda m: f"{'' if m[1].lower() == 'new' and m[2] == 'code' else 'the '}{m[1].lower()} {m[2]}", out, flags=re.I)
+        out = re.sub(r"\b(?:tasks?|parts?|steps?) (another part)\b", r"\1", out, flags=re.I)
+        out = re.sub(r"\s*\([\w-]+ v\d+\)", "", out)  # which plan of theirs it was
         out = re.sub(r"\(\s*\)|\[\s*\]", "", out)
         out = " ".join(out.split()).strip(" ,;:-")
     if len(out) > limit:

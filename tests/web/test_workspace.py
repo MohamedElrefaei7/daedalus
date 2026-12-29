@@ -219,7 +219,7 @@ def test_the_try_count_comes_from_the_plan(proj) -> None:
     with planruns.claim("alpha", run.id):
         planruns.set_run(run.id, "running")
         planruns.set_task(run.id, "t1", status="running", iterations=1)
-        assert workspace.agents(proj.session)["agents"][1]["state"] == "Task another part, try 2 of 4"
+        assert workspace.agents(proj.session)["agents"][1]["state"] == "Another part, try 2 of 4"
 
 
 def test_the_cards_come_over_the_socket_with_lint_and_the_meter_in_pieces(gworld, fake) -> None:

@@ -114,3 +114,45 @@ RED  25d/8b a failed check is said to have passed | tests/web/test_agent_windows
 RED  25d/9 a button's answer changes a note's own lines | tests/web/test_everyday_words.py::test_what_a_button_says_when_its_done_has_none_and_keeps_a_notes_own_ | E       AssertionError: assert '@@ -1 +1 @@\...dd on Monday.' == '@@ -1 +1 @@\...ge on Monday.' E
 RED  25d/10 the list is drawn over the panel | tests/web/test_version_tree.py::test_the_panel_under_the_tree_is_never_squeezed | E       AssertionError: assert ('flex: none;' in ' flex: none; overflow-x: auto; overflow-y: hidden; margin-top: 8px; ' and 'flex: 1 0 auto;' in ' flex: 1; padding: 18px 28px 20px; border-top: 1px solid var(--line); min-height: 210px; ')
 RED  25d/11 a card repeats an agent's question from the code | tests/web/test_agent_windows.py::test_what_it_asked_is_on_its_card_without_names_from_the_code[What hap | E       AssertionError: What happens when a rider saves the same trip twice in TripStore.add()? E       assert ('What happens when a rider saves the same trip twice in TripStore.add()?' and not [] and '()' not in 'What happen...Store.add()?'
+
+Commit 25e.
+
+RED  25e/1 a kept thing goes | tests/web/test_version_words.py::test_what_he_wants_to_keep_is_never_what_goes | 1 failed
+RED  25e/2 except missed | tests/web/test_version_words.py -k 'except_the_model_missed' | 4 failed
+RED  25e/3 conditions and hearsay | tests/web/test_version_words.py -k 'condition_or_somebody' | 2 failed, 2 passed
+RED  25e/3b hearsay | tests/web/test_version_words.py -k 'condition_or_somebody' | 2 failed, 2 passed
+RED  25e/4 undo ignores the name | tests/web/test_version_words.py::test_undo_is_about_what_he_names | 1 failed
+RED  25e/5 undo several | tests/web/test_version_words.py -k 'isnt_one_thing' | 2 failed, 2 passed
+RED  25e/8 many at once | tests/web/test_version_words.py::test_several_plans_are_only_set_aside_once_he_said_yes | 1 failed
+RED  25e/8b running one isn't stopped | tests/web/test_version_words.py::test_a_running_plan_he_said_yes_about_is_stopped | 1 failed
+RED  25e/9 something else offered | tests/web/test_version_words.py::test_what_he_named_is_what_he_hears_about | 1 failed
+RED  25e/10 yes but | tests/web/test_version_words.py -k 'yes_but_is' | 2 failed, 2 passed
+RED  25e/10b yes but, said otherwise | tests/web/test_version_words.py -k 'yes_but_is' | 1 failed, 3 passed
+RED  25e/11 the copy's work isn't saved | tests/web/test_version_words.py::test_a_copy_goes_when_he_says_so_and_comes_back_whole | 1 failed
+RED  25e/12 he isn't told what's lost | tests/web/test_version_words.py::test_a_copy_goes_when_he_says_so_and_comes_back_whole | 1 failed
+RED  25e/13 a copy taken for a plan | tests/web/test_version_words.py::test_get_rid_of_my_copy_is_never_about_a_finished_plan | 1 failed
+RED  25e/14 out said to be in | tests/web/test_version_words.py::test_work_thats_out_is_never_said_to_be_in | 1 failed
+RED  25e/15 records | tests/web/test_version_words.py::test_an_answer_has_who_added_it_how_it_was_checked_and_githubs_state | 1 failed
+RED  25e/16 kinds of key | tests/terminal/test_keys_and_copies.py -k 'more_kinds' | 3 failed, 5 passed
+RED  25e/16b addresses | tests/terminal/test_keys_and_copies.py -k 'more_kinds' | 1 failed, 7 passed
+RED  25e/17 one place only | tests/terminal/test_keys_and_copies.py::test_the_same_content_in_a_second_file_is_looked_at_there_too | 1 failed
+RED  25e/18 keys go in | tests/terminal/test_keys_and_copies.py::test_work_with_a_key_in_it_waits_for_his_word | 1 failed
+RED  25e/19 his word sends it | tests/terminal/test_keys_and_copies.py::test_he_can_say_its_safe_and_then_hes_still_asked_about_sending | 1 failed
+RED  25e/19b his word covers anything | tests/terminal/test_keys_and_copies.py::test_he_can_say_its_safe_and_then_hes_still_asked_about_sending | 1 failed
+RED  25e/20 a call per file | tests/terminal/test_keys_and_copies.py::test_putting_back_many_files_asks_git_a_few_times_not_once_a_file | 1 failed
+RED  25e/21 shell | tests/terminal/test_keys_and_copies.py -k 'needs_a_shell' | 5 failed
+RED  25e/22 pages without asking | tests/terminal/test_keys_and_copies.py::test_a_page_is_let_through_only_by_his_yes | 1 failed
+RED  25e/23 short left out | tests/web/test_said_plainly.py::test_every_event_says_what_he_sees_of_it | 1 failed
+RED  25e/24 who | tests/web/test_said_plainly.py -k 'who_put_it_in' | 1 failed, 1 passed
+RED  25e/25 red check | tests/web/test_said_plainly.py::test_a_check_that_has_to_fail_isnt_bad_news | 1 failed
+RED  25e/26 garble | tests/web/test_said_plainly.py -k 'leaves_a_sentence' | 2 failed, 1 passed
+RED  25e/27 ids | tests/web/test_said_plainly.py::test_the_orchestrators_answer_has_no_ids_and_no_folders | 1 failed
+RED  25e/d1 a question decides | tests/web/test_his_words.py::test_an_options_name_with_a_question_mark_is_a_question[2?] | 6 failed
+RED  25e/d2 not quite his answer | tests/web/test_his_words.py -k 'isnt_quite_his or unclear_words' | 8 failed, 5 passed
+RED  25e/d2b leaving saved as an answer | tests/web/test_his_words.py -k 'isnt_quite_his' | 5 failed, 5 passed
+RED  25e/d3 leaving starts claude | tests/web/test_his_words.py -k 'starts_nothing' | 9 failed
+RED  25e/d4 an option that ends it | tests/web/test_his_words.py::test_an_option_that_ends_it_does_just_that | 1 failed
+RED  25e/d5 not shown to it | tests/web/test_his_words.py::test_the_orchestrator_is_told_the_id_of_what_it_has_to_sum_up | 1 failed, 36 passed
+RED  25e/28 why it stopped | tests/web/test_his_words.py::test_why_it_stopped_is_in_what_an_answer_rests_on | 1 failed
+RED  25e/6 one of the choices stands out | tests/web/js/versions.test.mjs: when he's asked which one he means, none of them stands out
+RED  25e/7 Now is out of sight in a narrower window | tests/web/js/versions.test.mjs: in a window made narrower it still shows Now

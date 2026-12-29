@@ -13,13 +13,14 @@ import re
 from dataclasses import dataclass
 from typing import Callable
 
-from daedalus.core import items, planruns, plans
+from daedalus.core import items, planruns, plans, versions
 from daedalus.core.session import Session
 
 from . import describe
 
 log = logging.getLogger("daedalus.app")
 MOST_BESIDE = 4  # lines under one message
+MOST_MOVES = 12
 
 
 @dataclass(frozen=True)
@@ -41,6 +42,7 @@ class Now:
     """★ ``plans`` None: they couldn't be read, and then nothing may be said about them."""
 
     plans: tuple[Plan, ...] | None
+    moves: tuple[str, ...] = ()  # what was added, taken out and put back lately, the oldest first (commit 25e)
 
     @property
     def stamp(self) -> tuple[tuple[str, str], ...] | None:
@@ -52,7 +54,8 @@ class Now:
         """For the model, after the conversation. "" with no plans at all: then nothing said earlier can be out of date."""
         if self.plans is None:
             return f"{describe.STANDING_HEAD}\n\n{describe.STANDING_UNKNOWN}"
-        return f"{describe.STANDING_HEAD}\n\n" + "\n".join(f"- {p.ref}: {p.line}" for p in self.plans) if self.plans else ""
+        return f"{describe.STANDING_HEAD}\n\n" + "\n".join(f"- {p.ref}: {p.line}" for p in self.plans) + \
+            ("\n\n" + describe.STANDING_MOVES + "\n" + "\n".join(f"- {m}" for m in self.moves) if self.moves else "") if self.plans else ""
 
     def beside(self, message: str) -> str:
         """★ The records' lines for the plans ``message`` speaks of, or ""."""
@@ -85,7 +88,13 @@ def read(session: Session) -> Now:
     except Exception:  # noqa: BLE001 - ★ whatever went wrong, nothing is claimed about the plans
         log.warning("the plans couldn't be read for the orchestrator", exc_info=True)
         return Now(None)
-    return Now(tuple(sorted(out, key=lambda p: (p.newest, p.ref))))
+    return Now(tuple(sorted(out, key=lambda p: (p.newest, p.ref))), _moves(session))
+
+
+def _moves(session: Session) -> tuple[str, ...]:
+    """★ That a plan's work is in the project says nothing of its having been taken out in between: he asks about that too."""
+    done = [a for a in versions.actions(session.active) if a.status in ("done", "undone") and a.titles and a.kind in describe.DID]
+    return tuple(describe.moved(a) for a in done[-MOST_MOVES:])
 
 
 def _one(session: Session, planpage: object, slug: str, v: plans.Version, waits: set[str]) -> Plan:

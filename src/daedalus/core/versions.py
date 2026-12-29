@@ -14,11 +14,12 @@ from typing import Any
 
 from . import activity, queue
 
-ADD, OUT, BACK, ASIDE, PICKUP, COPY, SEND, TIDY, KEEP = KINDS = ("add", "out", "back", "aside", "pickup", "copy", "send", "tidy", "keep")
+ADD, OUT, BACK, ASIDE, PICKUP, COPY, SEND, TIDY, KEEP, DROP = KINDS = ("add", "out", "back", "aside", "pickup", "copy", "send", "tidy", "keep", "drop")
+SAFE = "safe"  # he said that something which looks like a key may go (commit 25e): on record like any action, and never something to press by itself
 MOVES_MAIN = (ADD, OUT, BACK)
 ASKED, STANDING = "asked", "standing"
 # name -> what it can be, the start setting first. ★ Only ``set_setting`` changes one, and only his own press reaches it.
-SETTINGS = {"finished": ("add", "ask"), "ways": ("handle", "ask"), "start": (), "start_kind": ("web", "terminal")}
+SETTINGS = {"finished": ("add", "ask"), "ways": ("handle", "ask"), "start": (), "start_kind": ("web", "terminal"), "pages": ("no", "yes")}
 
 
 @dataclass(frozen=True)
@@ -95,6 +96,24 @@ def action(aid: str) -> Action:
 def actions(project: str) -> list[Action]:
     """Oldest first."""
     return [_action(r) for r in _all(f"SELECT {', '.join(_COLS)} FROM version_actions WHERE project = ? ORDER BY id", project)]
+
+
+def taken_out(project: str) -> dict[str, Action]:
+    """What was in the project and isn't now, by an action that's on record: each thing, and what took it out."""
+    out: dict[str, Action] = {}
+    for a in actions(project):
+        if a.status in ("done", "undone") and a.kind in MOVES_MAIN:
+            for key in a.keys:
+                if a.kind == ADD:
+                    out.pop(key, None)
+                else:
+                    out[key] = a
+    return out
+
+
+def said_safe(project: str) -> set[str]:
+    """The content, by git's own name for it, that he said holds no key that still works. ★ One changed letter, and he's asked again."""
+    return {m for a in actions(project) if a.kind == SAFE and a.status == "done" for m in a.detail["marks"]}
 
 
 # What he's asked before it happens --------------------------------------------------------------------------------------------------

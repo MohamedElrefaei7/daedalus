@@ -1,7 +1,8 @@
 """What he writes under a decision (commit 25c): a question gets an answer and the decision stays open; his own answer closes it.
 
 ★ His words close a decision only when they're clearly an answer: they name one of the options, or nothing here reads them as a question and the
-model, asked, doesn't either. Without a model, or when it can't tell, he's asked whether to save them, with a button that does. ★ Nothing the
+model, asked, doesn't either. ★ A question mark is a question, an option's name before it or not (commit 25e). What somebody else says, what holds
+only under a condition, and words for dropping the whole thing are asked about; for a plan that got stuck the last ones set it aside. Without a model, or when it can't tell, he's asked whether to save them, with a button that does. ★ Nothing the
 model says is saved, and nothing it says chooses for him."""
 
 from __future__ import annotations
@@ -12,7 +13,7 @@ import re
 import time
 from typing import TYPE_CHECKING, Any
 
-from daedalus.core import accept, activity, items, messages, plain, planning, planruns
+from daedalus.core import accept, activity, items, messages, plain, planning, planruns, versions
 from daedalus.core.items import Item
 from daedalus.sandbox.config import orchestrator_budget
 from daedalus.terminal.deepseek import DeepSeekError
@@ -28,7 +29,7 @@ log = logging.getLogger("daedalus.about")
 HIM, IT = "him", "it"
 CALL_S = 45.0
 MOST = 520  # characters of an answer
-PICK, QUESTION, UNSURE, SAYS = "pick", "question", "unsure", "says"
+PICK, QUESTION, UNSURE, SAYS, LEAVES = "pick", "question", "unsure", "says", "leaves"
 
 _ASKS = re.compile(r"\?|^(?:and |but |so |ok(?:ay)?,? |well,? |hm+,? |wait,? )*(?:what|why|how|which|who|whose|when|where|is|are|was|were|does|did|do (?:you|i|we|they|riders|people|users|both)"
                    r"|can|could|would|will|should|explain|tell me|show me|describe|compare|give me an? example|say more|help me)\b"
@@ -37,7 +38,7 @@ _ASKS = re.compile(r"\?|^(?:and |but |so |ok(?:ay)?,? |well,? |hm+,? |wait,? )*(
 _HEDGE = re.compile(r"\b(?:maybe|perhaps|probably|possibly|i (?:guess|think|suppose)|not sure|unsure|either|both work|whatever|any of|don'?t care|you (?:choose|decide|pick)|up to you|your call"
                     r"|depends|later|not yet|wait|hm+|idk|let me think|no|yes|ok(?:ay)?|sure|fine)\b", re.I)
 _LEAD = re.compile(r"^(?:(?:ok(?:ay)?|yes|sure|please|just|let'?s|i(?:'?d| would)? (?:like|want|choose|pick|take|go(?: with)?)|go(?: with| for)?|choose|pick|take|use|do|the|option|number)[\s,:]+)+", re.I)
-_ORDER = {"first": 1, "1": 1, "one": 1, "1st": 1, "left": 1, "second": 2, "2": 2, "two": 2, "2nd": 2, "third": 3, "3": 3, "three": 3, "3rd": 3}
+_ORDER = {"first": 1, "1": 1, "one": 1, "1st": 1, "left": 1, "second": 2, "2": 2, "two": 2, "2nd": 2, "third": 3, "3": 3, "three": 3, "3rd": 3, "last": -1}
 
 READ = """\
 Mohamed directs a project and doesn't write code. He has to choose something, and wrote a line under it. You get the question, the options he sees, what \
@@ -58,24 +59,27 @@ class Unavailable(Exception):
     pass
 
 
-def _norm(text: str) -> str:
-    return " ".join(re.sub(r"[^\w\s']", " ", text.replace("’", "'")).casefold().split())
+_norm = plain.bare
 
 
 def read(text: str, names: list[str]) -> tuple[str, int]:
     """★ What his words are, without a model: (PICK, which one of ``names`` from 1), or a question, unsure, or something he says. A question is
     never read as an answer, however it begins."""
     said, called = _norm(text), [_norm(n) for n in names]
+    if "?" in text and text.strip() not in names:
+        return QUESTION, 0
     bare = _norm(_LEAD.sub("", text.strip()))
     for words in (said, bare):
         if words in called and called.count(words) == 1:
             return PICK, called.index(words) + 1
+    if plain.leaves(text):
+        return LEAVES, 0
     short = re.sub(r" (?:one|option|please|then)$", "", re.sub(r" (?:one|option|please|then)$", "", bare))
-    if "?" not in text and short in _ORDER and _ORDER[short] <= len(names):
-        return PICK, _ORDER[short]
+    if short in _ORDER and _ORDER[short] <= len(names) and names:
+        return PICK, _ORDER[short] if _ORDER[short] > 0 else len(names)
     if _ASKS.search(text.strip()):
         return QUESTION, 0
-    if _HEDGE.search(said) or len(said.split()) < 2:
+    if _HEDGE.search(said) or len(said.split()) < 2 or plain.hearsay(text) or plain.conditional(text) or plain.again(text):
         return UNSURE, 0
     return SAYS, 0
 
@@ -103,8 +107,21 @@ def facts(app: "App", i: Item, shown: dict[str, Any]) -> str:
             out += ["", f"The plan: {v.title}. {v.summary}", *(f"- decided: {d.choice}" for d in v.decisions), tools_cut(v.body, 3_000)]
         except (OSError, ValueError):
             pass
+        out += _stopped(i.plan_run)
     before = items.talk(i.id)[-7:-1]
     return "\n".join(out + (["", "Said before:", *(f"- {'He' if t.who == HIM else 'You'}: {t.text}" for t in before)] if before else []))
+
+
+def _stopped(plan_run: str) -> list[str]:
+    """★ Why a plan stopped, from its run (commit 25e): without it, "why did it stop?" had no answer."""
+    run = planruns.get(plan_run)
+    if run.status not in ("failed", "stopped"):
+        return []
+    out = ["", "How the plan stopped, from the records (say it in everyday words):", f"- the plan: {describe.event_plan(run.status, run.stop_reason, run.stop_text)}"]
+    for t in planruns.tasks(plan_run):
+        out.append(f"- the part “{t.summary}”: " + ("finished" if t.finished else describe.task_state(t.status, t.stop_reason)[0]
+                                                   + (f". {describe.one_line(t.text, 600)}" if t.text else "")))
+    return out
 
 
 def _call(app: "App", i: Item, system: str, user: str) -> str:
@@ -156,6 +173,10 @@ def hear(app: "App", item: str, text: str) -> str:
     shown = waiting.view(app.session, i, waiting._names(app.session), {}, app.cfg)
     items.say(i.id, HIM, text)
     kind, n = read(text, [o["name"] for o in shown["options"]])
+    if kind == LEAVES and i.kind == items.FAILED:
+        return choose(app, i, "leave", {"id": i.id})
+    if kind == LEAVES:  # ★ a question can't be left out of the way by saving that as its answer
+        kind = UNSURE
     if kind == PICK:
         o = shown["options"][n - 1]
         return choose(app, i, o["do"], o["args"])
@@ -172,7 +193,7 @@ def hear(app: "App", item: str, text: str) -> str:
         reply = reply or describe.cant_explain(shown["why"])
         items.say(i.id, IT, reply)
     else:
-        reply = describe.is_that_it(text)
+        reply = describe.is_that_it(text, i.kind == items.FAILED)
         items.say(i.id, IT, reply, text)
     return reply
 
@@ -192,6 +213,8 @@ def settle(app: "App", item: str, text: str | None = None) -> str:
 
 def choose(app: "App", i: Item, do: str, args: dict[str, Any]) -> str:
     """What pressing one of its options does."""
+    if do == "leave":
+        return leave(app, i)
     if do == "rework":
         app.another_way(i.id, args["option"])
         return describe.CHOSEN
@@ -206,6 +229,17 @@ def choose(app: "App", i: Item, do: str, args: dict[str, Any]) -> str:
     return describe.CHOSEN
 
 
+def leave(app: "App", i: Item) -> str:
+    """★ A stuck plan stays as it is (commit 25e): it's set aside, and nothing is started, spent or thrown away."""
+    from . import versioning
+
+    got = versioning.do(app.session, versions.ASIDE, keys=(f"plan:{i.plan_run or i.ref}",))
+    if got.what != "did":
+        raise ValueError(got.text)
+    app.version_control.note(got) if app.version_control is not None else None
+    return f"{got.text} {describe.LEFT_ASIDE}"
+
+
 def _open(app: "App", item: str) -> Item:
     i = items.get(item)
     if i.project != app.session.active or not i.open or i.kind not in (items.DECISION, items.FAILED):
@@ -213,4 +247,4 @@ def _open(app: "App", item: str) -> Item:
     return i
 
 
-__all__ = ["choose", "hear", "is_question", "read", "settle"]
+__all__ = ["choose", "hear", "is_question", "leave", "read", "settle"]

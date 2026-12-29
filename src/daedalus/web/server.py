@@ -328,7 +328,7 @@ class WebUI:
         self.send(request)
         if item:
             self.server.wake_feed()
-            self.server.orchestrator.wake(describe.event_checkin(heading, activity.task()), self.server.app.live_run)
+            self.server.orchestrator.wake(describe.event_checkin(heading, activity.task()), self.server.app.live_run, short=describe.HEARD_WAITS)
         while not done.wait(0.1):
             if self.server.closing or self.cancelled.is_set():
                 break
@@ -1353,8 +1353,8 @@ class ActionRefused(ValueError):
 
 _ID = re.compile(r"^[0-9a-z]{4,40}$")
 ACTIONS = ("change", "approve", "reject", "run", "resume", "wt_merge", "discard", "agent_new", "answer", "correct",
-           "ask_claude", "undo", "promote", "checked", "fix", "check_lint", "answer_resume", "update", "checkup", "setup", "owns", "takeback", "plan", "planning_again", "planning_stop", "planning_drop", "again", "got_it", "finished", "take_out", "about", "settle", "rework", "ways")
-BESIDE = ("plan", "planning_again", "planning_stop", "planning_drop", "agent_new", "change", "answer", "correct", "ask_claude", "undo", "promote", "takeback", "reject", "checked", "checkup", "got_it", "finished", "take_out", "about", "settle", "rework", "ways")  # these run while a plan does: an agent may be waiting for one
+           "ask_claude", "undo", "promote", "checked", "fix", "check_lint", "answer_resume", "update", "checkup", "setup", "owns", "takeback", "plan", "planning_again", "planning_stop", "planning_drop", "again", "got_it", "finished", "take_out", "about", "settle", "rework", "ways", "leave")
+BESIDE = ("plan", "planning_again", "planning_stop", "planning_drop", "agent_new", "change", "answer", "correct", "ask_claude", "undo", "promote", "takeback", "reject", "checked", "checkup", "got_it", "finished", "take_out", "about", "settle", "rework", "ways", "leave")  # these run while a plan does: an agent may be waiting for one
 BESIDE_CARDS = ("answer_question",)
 HIS_WORDS = ("plan", "change", "answer", "answer_resume", "correct", "about", "settle", "reject", "again")  # what these say repeats what he wrote
 LIVE_ACTIONS = ("run", "resume", "fix", "update", "again")  # their output goes to the chat and the live view, as a typed /run's does
@@ -1402,7 +1402,7 @@ def _start_after(server: Server, msg: p.Action, preset: tuple[str, str] | None) 
 
 
 PRESSES = {versions.ADD: {"keys"}, versions.OUT: {"keys"}, versions.ASIDE: {"keys"}, versions.PICKUP: {"keys"}, versioning.TRY: {"keys"}, versioning.STOP: {"keys"},
-           versioning.UNDO: {"ref"}, versions.BACK: {"ref"}, versions.COPY: set(), versions.SEND: set(), versions.TIDY: set(), "yes": {"id"}, "no": {"id"}}
+           versioning.UNDO: {"ref"}, versions.BACK: {"ref"}, versions.COPY: set(), versions.SEND: set(), versions.TIDY: set(), versions.DROP: {"keys"}, "yes": {"id"}, "no": {"id"}}
 _KEY = re.compile(r"^(?:(?:plan|fix):[0-9A-Za-z_-]{1,80}|copy:[A-Za-z0-9][A-Za-z0-9_-]{0,90}|step:[0-9a-f]{40}(?:\.\.[0-9a-f]{40})?|github:[0-9a-f]{40})\Z")
 
 
@@ -1618,6 +1618,11 @@ def action_line(server: Server, name: str, args: dict) -> tuple[str, tuple[str, 
         if name == "rework" and (not isinstance(args["option"], int) or isinstance(args["option"], bool) or not 1 <= args["option"] <= items.MAX_OPTIONS):
             raise ActionRefused("option: one of those you were shown")
         return f"/{name} {args['id']}" + (f" {args['option']}" if name == "rework" else ""), None
+    if name == "leave":  # commit 25e: a plan that got stuck stays as it is
+        _keys(args, {"id"})
+        if not isinstance(args["id"], str) or not _ID.match(args["id"]) or not items.exists(args["id"]) or items.get(args["id"]).kind != items.FAILED:
+            raise ActionRefused("id: a plan that got stuck")
+        return f"/about {args['id']} {describe.LEAVE_PLAN}", None
     if name == "take_out":  # commit 25a: something that was added on his standing instruction, from "Handled for you"
         _keys(args, {"id"})
         if not isinstance(args["id"], str) or not _ID.match(args["id"]):

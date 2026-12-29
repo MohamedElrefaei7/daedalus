@@ -498,7 +498,7 @@ s.serve_forever()
 """
 
 
-@pytest.mark.parametrize("allowed", [True, False])
+@pytest.mark.parametrize("allowed", ["by the project", "by him", ""])
 def test_trying_a_page_runs_in_the_agents_sandbox_and_ends_with_it(live, monkeypatch, allowed) -> None:
     import urllib.error
     import urllib.request
@@ -511,11 +511,11 @@ def test_trying_a_page_runs_in_the_agents_sandbox_and_ends_with_it(live, monkeyp
     (live.worktree / "page.py").write_text(PAGE)
     monkeypatch.setattr(trying, "find", lambda s, key: Work(key, "The page", "x", "agent/x", "1" * 40, READY))
     monkeypatch.setattr(trying, "_Folder", lambda s, w: nullcontext(live.worktree))
-    monkeypatch.setattr(trying, "load_config", lambda repo: ProjectConfig(allow=("pytest",), allow_localhost=allowed))
-    monkeypatch.setattr(versions, "setting", lambda project, name: {"start": "python page.py", "start_kind": "web"}[name])
+    monkeypatch.setattr(trying, "load_config", lambda repo: ProjectConfig(allow=("pytest",), allow_localhost=allowed == "by the project"))
+    monkeypatch.setattr(versions, "setting", lambda project, name: {"start": "python page.py", "start_kind": "web", "pages": "yes" if allowed == "by him" else "no"}[name])
     got = trying.start(live.session, "plan:x")
     if not allowed:
-        assert not got.link and "settings don't allow that yet" in got.said, got.said + got.detail
+        assert not got.link and got.wants_page, got.said + got.detail
         return
     assert got.link, got.said + got.detail
     assert urllib.request.urlopen(got.link, timeout=5).status == 200

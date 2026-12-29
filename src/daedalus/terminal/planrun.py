@@ -291,15 +291,15 @@ class PlanRunner:
     def run(self, plan_ref: str) -> PlanRun:
         try:
             done = self._run(plan_ref)
-            self._wake(done, describe.event_plan(done.status, done.stop_reason, done.stop_text))
+            self._wake(done, describe.event_plan(done.status, done.stop_reason, done.stop_text), describe.heard_plan(done.status))
             return done
         finally:
             if self.orchestrator is not None:
                 self.orchestrator.follow(None)  # ★ only now: it has heard how the run ended
 
-    def _wake(self, run: PlanRun, text: str) -> None:
+    def _wake(self, run: PlanRun, text: str, short: str) -> None:
         if self.orchestrator is not None:
-            self.orchestrator.wake(text, run.id)
+            self.orchestrator.wake(text, run.id, short=short)
 
     def _run(self, plan_ref: str) -> PlanRun:
         fresh = False
@@ -334,7 +334,7 @@ class PlanRunner:
             if self.orchestrator is not None:
                 self.orchestrator.spent.discard(run.id)
                 self.orchestrator.follow(run.id)
-            self._wake(run, describe.PLAN_STARTED if fresh else describe.PLAN_RESUMED)
+            self._wake(run, *(describe.PLAN_STARTED if fresh else describe.PLAN_RESUMED,) * 2)
             self.schedule = schedule.Schedule(jobs, limit, lambda job: self._work(run, job), threads=self.parallel,
                                               stop_asked=stop_asked, refusals=(RunError,))
             before = {j.id: j.status for j in jobs}
@@ -457,7 +457,7 @@ class PlanRunner:
                               ended_at=queue._now())
             if setup:
                 self._say_stop(run, job.id, "stopped", "setup", _said(e), ui)
-                self._wake(run, describe.event_task(job.id, goal.agent, "stopped", "setup", _said(e)))
+                self._wake(run, describe.event_task(job.id, goal.agent, "stopped", "setup", _said(e)), describe.heard_task(goal.agent, "stopped"))
                 return schedule.STOPPED
             if not isinstance(e, Exception):
                 self.schedule.stop()
@@ -471,10 +471,10 @@ class PlanRunner:
             self.schedule.stop()
         if status in queue.FINISHED_TASK:
             self._drop_copy(run, job.id)
-            self._wake(run, describe.event_task(job.id, goal.agent, status, None))
+            self._wake(run, describe.event_task(job.id, goal.agent, status, None), describe.heard_task(goal.agent, status))
             return schedule.DONE
         self._say_stop(run, job.id, status, reason, text, ui)
-        self._wake(run, describe.event_task(job.id, goal.agent, status, reason, text))
+        self._wake(run, describe.event_task(job.id, goal.agent, status, reason, text), describe.heard_task(goal.agent, status))
         return schedule.FAILED if status == "failed" else schedule.STOPPED
 
     # What was decided (commit 22a) -------------------------------------------------------
@@ -870,7 +870,7 @@ class PlanRunner:
             for rel in copied:
                 (tmp / rel).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(wt / rel, tmp / rel)
-            result = self.loop.runner(replace(self.session, worktree=tmp), argv, tmp)
+            result = self.loop.runner_before(replace(self.session, worktree=tmp), argv, tmp)
         except subprocess.CalledProcessError as e:  # a run the sandbox refuses is the setup's: the try waits for it (commit 22e)
             return goals.Guard("counterfactual", False, f"the red test couldn't be run against the code before your "
                                                         f"change: {e}")

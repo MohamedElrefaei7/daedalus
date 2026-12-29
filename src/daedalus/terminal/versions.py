@@ -19,6 +19,7 @@ import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
 from datetime import datetime
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -27,7 +28,7 @@ from daedalus.core import history, items, messages, planruns, rework, versions, 
 from daedalus.core.planruns import PlanRun
 from daedalus.core.session import Session
 from daedalus.core.vaultio import write_lock
-from daedalus.core.versions import ADD, ASIDE, ASKED, BACK, COPY, KEEP, OUT, PICKUP, STANDING, TIDY, Action
+from daedalus.core.versions import ADD, ASIDE, ASKED, BACK, COPY, DROP, KEEP, OUT, PICKUP, SAFE, STANDING, TIDY, Action
 from daedalus.core.worktree import WorktreeError
 from daedalus.sandbox.exec import stop_asked
 from daedalus.sandbox.runner import run as sandbox_run
@@ -49,9 +50,9 @@ BUILDING, READY, STUCK, SET_ASIDE, IN, TAKEN_OUT, YOURS = "building", "ready", "
 class VersionError(WorktreeError):
     """Why nothing happened, in words he can read. ``detail`` is the technical side of it, for the records."""
 
-    def __init__(self, text: str, detail: str = "", files: tuple[str, ...] = (), needs: tuple[str, ...] = (), why: str = "") -> None:
+    def __init__(self, text: str, detail: str = "", files: tuple[str, ...] = (), needs: tuple[str, ...] = (), why: str = "", marks: tuple[str, ...] = ()) -> None:
         super().__init__(text)
-        self.detail, self.files, self.needs, self.why = detail, files, needs, why
+        self.detail, self.files, self.needs, self.why, self.marks = detail, files, needs, why, marks
 
 
 @dataclass(frozen=True)
@@ -465,6 +466,9 @@ def _add(session: Session, w: Work, runner: Any, who: str, detail: dict[str, Any
 
     target = make(main)
     _clear(session, main, target)
+    if found := _keys_in(session, target, main):  # ★ before it's in: what was in once stays in the history
+        raise VersionError(describe.add_keys(w.title, [(f.path, f.what) for f in found]), "; ".join(f"{f.path}: {f.what}" for f in found),
+                           tuple(dict.fromkeys(f.path for f in found)), why="keys", marks=tuple(f.mark for f in found))
     if back and not _is_back(repo, main, target, w):
         raise VersionError(describe.version_not_back(w.title), "what was taken out isn't all there again")
     settled = w.run is not None and w.tip != "" and uptodate.landed(w.run, w.tip) is not None
@@ -488,6 +492,13 @@ def _broken(session: Session, w: Work, e: VersionError) -> None:
         closing.needs_revision(what, describe.merge_breaks(failed, 1), e.detail[-FINAL_OUTPUT_CHARS:])
 
 
+def _keys_in(session: Session, new: str, old: str) -> list[Any]:
+    """What looks like a key in what ``new`` has that ``old`` hasn't, without what he said is safe."""
+    from . import sending
+
+    return sending.keys_in(session.active_repo, new, old, versions.said_safe(session.active))
+
+
 def _coming_back(session: Session, w: Work) -> list[tuple[list[str], str]]:
     """How something that was taken out is brought back: undo that, if it was the only thing it took out, or make its own steps again."""
     if not w.out_by:
@@ -502,16 +513,18 @@ def _is_back(repo: Path, main: str, target: str, w: Work) -> bool:
     """★ Every file the thing had changed is as it had left it, unless somebody changed it since: then it isn't as it is without it.
     A plain merge would bring nothing and say it worked."""
     want: dict[str, tuple[str | None, str | None]] = {}
+    has = lru_cache(maxsize=None)(lambda commit: history.files_of(repo, commit))  # ★ each commit is read once: with a call per file, 1,000 files took 40 s
     for s in w.steps:
-        for f in history.files_between(repo, history.parent(repo, s), s):
+        before = history.parent(repo, s)
+        for f in history.files_between(repo, before, s):
             if not worktree._under_vault(f):
-                want[f] = (want[f][0] if f in want else history.blob(repo, history.parent(repo, s), f), history.blob(repo, s, f))
+                want[f] = (want[f][0] if f in want else has(before).get(f), has(s).get(f))
     newer = set(history.files_between(repo, w.steps[-1], w.tip)) if w.tip and not worktree.contains(repo, w.steps[-1], w.tip) else set()
     for f, (without, its) in want.items():
-        now = history.blob(repo, target, f)
+        now = has(target).get(f)
         if now == its or its == without:
             continue
-        if f not in newer and history.blob(repo, main, f) == without:
+        if f not in newer and has(main).get(f) == without:
             return False
         if now == without:
             return False
@@ -735,10 +748,50 @@ def tidy_up(session: Session, keys: Iterable[str], given: str | None = None) -> 
     return versions.settle(a.id, "done", removed=len(removed))
 
 
+def drop_copies(session: Session, keys: Iterable[str], given: str | None = None) -> Action:
+    """★ He said yes to it: copies of his go, finished or not (commit 25e). What he did in one is saved on its branch first, notes and new files
+    too, so undoing it brings the folder back as it was. Only what git ignores goes with the folder, and he was told of that."""
+    keys = tuple(keys)
+    _still(session, given, *keys)
+    found = [find(session, k) for k in keys]
+    records = worktree.records(session.active)
+    if any(w.kind != "copy" or w.slug not in records for w in found):
+        raise VersionError(describe.VERSION_NOT_THERE)
+    a = versions.begin(session.active, DROP, keys, tuple(w.title for w in found), ASKED, copies=[{"slug": w.slug, "title": w.title, "path": records[w.slug].path,
+                                                                                               "branch": records[w.slug].branch, "base": records[w.slug].base} for w in found])
+    for w in found:
+        path = records[w.slug].path
+        if worktree._dirty_in(path):
+            worktree._git(path, "add", "-A")
+            worktree._git(path, "commit", "-q", "-m", f"his changes in {w.title}, kept", "-m", f"{worktree.TRAILER}: {w.slug}")
+        worktree.drop(session.registry, session.active, w.slug, force=True, keep=True)
+        versions.forget_copy(session.active, w.slug)
+    return versions.settle(a.id, "done")
+
+
+def not_kept(session: Session, keys: Iterable[str]) -> list[str]:
+    """What would go for good with these copies' folders."""
+    records = worktree.records(session.active)
+    return sorted({f for k in keys if (rec := records.get(k.partition(":")[2])) is not None and not worktree._gone(rec.path) for f in worktree.only_there(rec.path)})
+
+
+def _bring_copies_back(session: Session, a: Action) -> Action:
+    for c in a.detail["copies"]:
+        worktree.take_up(session, worktree.Record(session.active, c["slug"], c["branch"], c["path"], c["base"]))
+        versions.name_copy(session.active, c["slug"], c["title"])
+    versions.settle(a.id, "undone")
+    return _done(session, COPY, a.keys, a.titles, path=a.detail["copies"][0]["path"], slug=a.detail["copies"][0]["slug"], again=True)
+
+
+def say_safe(session: Session, marks: Iterable[str]) -> Action:
+    """★ His own yes: what looked like a key there isn't one, or doesn't work any more."""
+    return _done(session, SAFE, (), (), marks=list(marks))
+
+
 # Undo -------------------------------------------------------------------------------------------------------------------------------------
 
 def can_undo(a: Action) -> bool:
-    return a.status == "done" and a.kind in (ADD, OUT, BACK, ASIDE, PICKUP)
+    return a.status == "done" and a.kind in (ADD, OUT, BACK, ASIDE, PICKUP, DROP)
 
 
 def undo(session: Session, aid: str, *, runner: Any = None) -> Action:
@@ -746,6 +799,8 @@ def undo(session: Session, aid: str, *, runner: Any = None) -> Action:
     a = versions.action(aid)
     if a.project != session.active or not can_undo(a):
         raise VersionError(describe.VERSION_UNDONE_ALREADY if a.status == "undone" else describe.VERSION_CANT_UNDO)
+    if a.kind == DROP:
+        return _bring_copies_back(session, a)
     if a.kind == ADD:
         return take_out(session, a.keys, runner=runner, undoes=aid)
     if a.kind == OUT and len(a.keys) == 1:
@@ -864,12 +919,12 @@ def add_finished(session: Session, runner: Any = None, order: Iterable[str] = ()
             except VersionError as e:
                 if str(e) in (describe.VERSION_ONE_AT_A_TIME, describe.VERSION_MOVED_ON):
                     continue  # it's looked at again
-                why = [{"why": e.why or "failed", "files": list(e.files), "said": [str(e)], "detail": e.detail[-2_000:]}]
+                why = [{"why": e.why if e.why in describe.WAITS_WHY else "failed", "files": list(e.files), "said": [str(e)], "detail": e.detail[-2_000:]}]
         versions.refuse(session.active, key, at, why)
         if then != at or [y["why"] for y in was] != [y["why"] for y in why]:  # ★ the same thing isn't said twice
             out.append(Refused(w, why))
     return out
 
 
-__all__ = ["Refused", "VersionError", "Work", "add", "add_finished", "find", "go_back", "keep_edits", "pick_up", "recover", "seen", "separate_copy",
+__all__ = ["Refused", "VersionError", "Work", "add", "add_finished", "drop_copies", "find", "go_back", "keep_edits", "pick_up", "recover", "seen", "separate_copy",
            "set_aside", "take_out", "tidy_up", "undo", "works"]

@@ -26,13 +26,13 @@ Where each section went, in its old order:
 | The words on the page (commit 16c) | 939 | [browser.md](browser.md#the-words-on-the-page-commit-16c) |
 | Lint (commit 15) | 4,727 | [lint.md](lint.md#lint-commit-15) |
 | The activity feed (commit 17a) | 3,994 | [workspace.md](workspace.md#the-activity-feed-commit-17a) |
-| The workspace (commit 17b) | 7,746 | [workspace.md](workspace.md#the-workspace-commit-17b) |
+| The workspace (commit 17b) | 7,952 | [workspace.md](workspace.md#the-workspace-commit-17b) |
 | The strip above the graph (commit 25d) | 1,571 | [workspace.md](workspace.md#the-strip-above-the-graph-commit-25d) |
 | A clear graph (commit 23a) | 2,175 | [workspace.md](workspace.md#a-clear-graph-commit-23a) |
 | The agents' cards (commit 23b) | 1,677 | [workspace.md](workspace.md#the-agents-cards-commit-23b) |
-| An agent's window (commit 25d) | 921 | [workspace.md](workspace.md#an-agents-window-commit-25d) |
+| An agent's window (commit 25d) | 1,053 | [workspace.md](workspace.md#an-agents-window-commit-25d) |
 | Adding an agent (commit 23c) | 1,547 | [workspace.md](workspace.md#adding-an-agent-commit-23c) |
-| The Plans page (commit 20a) | 2,755 | [workspace.md](workspace.md#the-plans-page-commit-20a) |
+| The Plans page (commit 20a) | 2,917 | [workspace.md](workspace.md#the-plans-page-commit-20a) |
 | What each agent is working from (commit 21b) | 717 | [workspace.md](workspace.md#what-each-agent-is-working-from-commit-21b) |
 | Claude on the graph (commit 23f) | 838 | [workspace.md](workspace.md#claude-on-the-graph-commit-23f) |
 | Never say what isn't known (commit 22a) | 3,162 | [lint.md](lint.md#never-say-what-isnt-known-commit-22a) |
@@ -49,19 +49,19 @@ Where each section went, in its old order:
 | Messages between agents (commit 19a) | 2,576 | [agents.md](agents.md#messages-between-agents-commit-19a) |
 | The orchestrator (commit 19b) | 9,292 | [agents.md](agents.md#the-orchestrator-commit-19b) |
 | When only the way of working changes (commit 25c) | 2,833 | [agents.md](agents.md#when-only-the-way-of-working-changes-commit-25c) |
-| Only what's true right now (commit 24.0) | 1,925 | [agents.md](agents.md#only-whats-true-right-now-commit-240) |
+| Only what's true right now (commit 24.0) | 2,021 | [agents.md](agents.md#only-whats-true-right-now-commit-240) |
 | Working notes without a click (commit 19c) | 1,449 | [agents.md](agents.md#working-notes-without-a-click-commit-19c) |
 | Approving a plan | 3,225 | [plans.md](plans.md#approving-a-plan) |
 | Running a plan: `/run` | 17,422 | [plans.md](plans.md#running-a-plan-run) |
 | The whole suite, once per version of the code (commit 22e) | 1,143 | [plans.md](plans.md#the-whole-suite-once-per-version-of-the-code-commit-22e) |
 | The checkup (commit 22e) | 2,075 | [plans.md](plans.md#the-checkup-commit-22e) |
-| The version actions (commit 25.0) | 4,263 | [versions.md](versions.md#the-version-actions-commit-250) |
+| The version actions (commit 25.0) | 5,613 | [versions.md](versions.md#the-version-actions-commit-250) |
 | Finished work is added, and he's told (commit 25.0) | 993 | [versions.md](versions.md#finished-work-is-added-and-hes-told-commit-250) |
-| The version control agent (commit 25a) | 3,852 | [versions.md](versions.md#the-version-control-agent-commit-25a) |
-| The Versions page (commit 25b) | 2,478 | [versions.md](versions.md#the-versions-page-commit-25b) |
+| The version control agent (commit 25a) | 5,149 | [versions.md](versions.md#the-version-control-agent-commit-25a) |
+| The Versions page (commit 25b) | 2,509 | [versions.md](versions.md#the-versions-page-commit-25b) |
 | Plain words (commit 23d) | 4,513 | [plain.md](plain.md#plain-words-commit-23d) |
-| Everyday words everywhere (commit 25d) | 1,447 | [plain.md](plain.md#everyday-words-everywhere-commit-25d) |
-| Options side by side (commit 25c) | 3,310 | [plain.md](plain.md#options-side-by-side-commit-25c) |
+| Everyday words everywhere (commit 25d) | 1,570 | [plain.md](plain.md#everyday-words-everywhere-commit-25d) |
+| Options side by side (commit 25c) | 4,075 | [plain.md](plain.md#options-side-by-side-commit-25c) |
 | His picks, and asking for changes (commit 23d) | 1,372 | [plain.md](plain.md#his-picks-and-asking-for-changes-commit-23d) |
 | The conversation (commit 23e) | 3,264 | [planning.md](planning.md#the-conversation-commit-23e) |
 | What the orchestrator objects to (commit 24.0) | 1,454 | [planning.md](planning.md#what-the-orchestrator-objects-to-commit-240) |

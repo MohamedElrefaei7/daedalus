@@ -17,6 +17,7 @@ Everything that changes the project itself is one of these, in `terminal/version
 | `send` | A normal push of `main`, after the checks below. |
 | `tidy` | Removes the folders whose work is fully in `main`. |
 | `keep` | His unsaved edits that are in the way, saved in a copy, only when he says yes. |
+| `drop` | Removes the folder of a copy of his, finished or not. ★ Always asked first. Everything in it is saved on its branch before, new files too, and undoing it brings the folder back. What git ignores there goes for good, and he's told which files that is (commit 25e). |
 
 **Nothing is ever lost**
 - ★ **History is never rewritten.** `core/history.py` makes every change as new commits beside the checkout (`merge-tree`, `commit-tree`), and `history.land` is the only thing that moves `main`: `git merge --ff-only`. No reset, rebase, amend or forced push, in any path; a test looks at the git calls that are really made.
@@ -28,13 +29,17 @@ Everything that changes the project itself is one of these, in `terminal/version
 
 **When it acts, and when he's asked**
 - It acts when he asked, one thing fits, and it can be undone. What it did carries **Undo**, which works once.
-- ★ It asks once before sending, going back, tidying up, moving his edits, and anything about more than one thing.
+- ★ It asks once before sending, going back, tidying up, moving his edits, removing a copy, letting something go that looks like a key, and anything about more than one thing (`MANY`: adding, taking out, setting aside, picking up).
 - ★ A press and a yes carry what he was shown (`versions.seen`: the code on `main`, and each thing's newest commit and state). If that changed, nothing happens and he's told. A newer question replaces the open one, so an old yes never answers it.
 - What's said is made from the record after the server did it (`describe.version_done`).
 
-**Sending to GitHub.** It fetches first. What GitHub has that isn't here comes in like other work, tested, and is never overwritten. ★ Every version of every file that would be sent is looked at, so a key that was taken out again is still found: private keys, the usual API keys, passwords written in code, and files on the secrets list. One hit refuses it, naming the file and the kind of thing, never the thing itself. Who can see the repository is asked without his login; without a clear answer he's told it isn't known.
+**Sending to GitHub.** It fetches first. What GitHub has that isn't here comes in like other work, tested, and is never overwritten. ★ Every version of every file that would be sent is looked at, so a key that was taken out again is still found: private keys, the usual API keys, sign-in keys, passwords written in code, in an address or in a settings file without quotes, and files on the secrets list. The same content in two files is looked at under both names. One hit stops it, naming the file and the kind of thing, never the thing itself.
 
-**Trying.** How the project starts is his setting alone (`/start`, in the state folder, so no plan can change it). ★ It runs through `runner.prepared`, the same sandbox as every agent's command, in a folder that's gone afterwards. A web page gives a link, which needs `allow_localhost`; a program for the terminal gives the line to type (`daedalus try <project> <what>`). It ends when he stops it or Daedalus closes; what a crash leaves is ended at the next start.
+★ **A key is looked for before work goes in, too** (commit 25e): what was in `main` once is in its older versions for good. His standing setting doesn't add such work; it waits for him. ★ **The way on is his alone:** he says that it isn't a real one, or that it no longer works (`safe`, kept as an action with git's names for exactly that content, `versions.said_safe`). It sends nothing by itself: he's asked about sending after that. One changed letter and he's asked again. The search can miss a key, and nothing may say a project has none.
+
+**Who can see it.** That is asked without his login; without a clear answer he's told it isn't known.
+
+**Trying.** How the project starts is his setting alone (`/start`, in the state folder, so no plan can change it). ★ It runs through `runner.prepared`, the same sandbox as every agent's command, in a folder that's gone afterwards. The start line is one program: anything that needs a shell is refused with why. A web page gives a link. ★ Opening a page on this computer is off until he says yes to being asked (`pages`, a setting per project that nothing else sets): it's for what he tries, and the agents' own commands keep to `allow_localhost` in `daedalus.toml`. A program for the terminal gives the line to type (`daedalus try <project> <what>`). It ends when he stops it or Daedalus closes; what a crash leaves is ended at the next start.
 
 ## Finished work is added, and he's told (commit 25.0)
 
@@ -59,8 +64,17 @@ He talks to it on the Versions page, and nowhere else: `app/versioncontrol.py`. 
 
 **What it does with the rest of what he says**
 - Something to build goes to the orchestrator in his words, as soon as it's free, and he's told.
-- A question is answered from the history and the plans' states. ★ The model words the answer, and what the records say is under it. An answer with a technical word is asked for again, then the records stand alone. It isn't, if he used such a word or asked for the technical version.
+- A question is answered from the history and the plans' states: who added each thing, what was checked, what it cost at DeepSeek, where his copies are, and when it was last sent (commit 25e). ★ The model words the answer, and what the records say is under it. An answer with a technical word is asked for again, then the records stand alone. It isn't, if he used such a word or asked for the technical version.
 - How the project starts is kept only if the line is in his message, letter for letter. His switch for finished work moves only when he moves it himself.
+- ★ **What limits a wish counts, whatever the model made of it** (commit 25e). `plain.conditional`, `plain.hearsay` and `_EXCEPT` look at his words beside the model:
+  - "Everything except the map": what stays is found first, and never touched. If it can't be told what stays, he's asked.
+  - "If", "when", "later", and what somebody or something else says or wants: nothing is done, and he's asked whether to do it now.
+  - "Yes, but …" is no yes. The question stays open, and he's told what can't be done.
+  - "Undo the map" undoes that, not the newest thing. More than one undo at once, or a name nothing was done with, gets the list.
+- ★ **What he names is what he hears about.** If the action can't be done to it, he's told how it stands and offered the closest thing that can (`_instead`); nothing else is offered in its place. "My copy" is only ever about his copies.
+- A name whose words are all in one thing's name and in no other's needs no second call, and "the map and the fares" is both.
+- A copy has the name he gave it ("called …"), or "Your own copy", with a number when that's taken.
+- When he's asked which one he means, no button stands out.
 - A complaint without a wish ("I hate the new page") gets a question.
 
 **Finished work**
@@ -85,7 +99,7 @@ He talks to it on the Versions page, and nowhere else: `app/versioncontrol.py`. 
 - ★ **The state is written beside every line**, and comes from the run's own record (`versiontree.state`): Being built, Final checks, Ready to add, Stuck, Set aside, In the project, Taken out but kept, Yours to play with. "Ready to add" shows only when it's waiting for his word. One with a question in Decisions is Stuck, and leads to it.
 - ★ **No two names overlap, and no line crosses a name.** The layout is pure. What doesn't fit gets more room and the tree scrolls sideways; it never drops a name. A test draws 160 generated histories, of up to 60 plans, at three widths, and measures what was drawn.
 - It shows the last 12 additions and everything unfinished. "Earlier" opens the rest.
-- It opens on Now, and stays there until he scrolls away. What's added draws itself back in over 0.9 s, once, and not with reduced motion.
+- It opens on Now, and stays there until he scrolls away, in a window made narrower too. What's added draws itself back in over 0.9 s, once, and not with reduced motion.
 
 **What he picks** shows below, read then (`/api/version_item`): one sentence, its state, what was checked, and buttons. A button sends `versions_press`, or only opens a place on the page.
 - ★ **"It works together with everything already in the project"** is said only of the very code a whole run of the tests passed on. For what's in, that's the code of a tested step that's the same as today's. For what isn't, its last check has to have run on today's code. Any newer code, by hand too, and it's gone until it's tested again. Notes aren't code.

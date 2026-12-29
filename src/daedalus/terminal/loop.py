@@ -377,14 +377,16 @@ def _then_forgets(fn: Callable) -> Callable:
     return inner
 
 
-def _with_its_result(runner: Runner) -> Runner:
-    """The loop's own checks aren't tool calls, so nothing else puts their result in the agent's transcript."""
+def _with_its_result(runner: Runner, before: bool = False) -> Runner:
+    """The loop's own checks aren't tool calls, so nothing else puts their result in the agent's transcript. ``before``: it runs against the
+    code from before the work, where the new test has to fail."""
     @functools.wraps(runner)
     def run(session: Session, argv: Any, wt: Any) -> Any:
         with activity.tool_call() as calls:
             result = runner(session, argv, wt)
         got = {"exit_code": result.exit_code, "timed_out": result.timed_out, "stdout_tail": goals.without_passed(result.stdout_tail)}
-        activity.result(calls, session, "run", describe.tool_result("run", {"argv": list(argv)}, True, got, ""), True)
+        body = describe.tool_result("run", {"argv": list(argv)}, True, got, "")
+        activity.result(calls, session, "run", describe.ran_before(body) if before else body, True)
         return result
     return run
 
@@ -397,6 +399,7 @@ class Loop:
         self.session, self.ds, self.cfg, self.session_id, self.ui = session, ds, cfg, session_id, ui
         self.meter = meter or Meter()
         self.runner = _with_its_result(runner or sandbox_runner.run)
+        self.runner_before = _with_its_result(runner or sandbox_runner.run, before=True)
         self.proposals: list[str] = []  # made by the run's agents (questions), for /end's review
         # Called with the state when every other guard held; returns one more Guard (or None). /run sets it.
         self.after_check: Callable[[dict], goals.Guard | None] | None = None

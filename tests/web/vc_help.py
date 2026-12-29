@@ -88,8 +88,8 @@ def small_world(monkeypatch, now: float, extra: tuple = ()) -> list[tuple[str, d
     def do(_session: Any, kind: str, *, runner: Any = None, stop: Callable = lambda _r: None, **what: Any) -> versioning.Outcome:  # noqa: ARG001
         what = {k: v for k, v in what.items() if k != "given"}
         keys = tuple(what.get("keys", ()))
-        many = kind in (versions.ADD, versions.OUT) and len(keys) > 1
-        did.append((f"ask {kind}" if many or kind in (versions.BACK, versions.SEND, versions.TIDY) else kind, what))
+        many = kind in versioning.MANY and len(keys) > 1
+        did.append((f"ask {kind}" if many or kind in (versions.BACK, versions.SEND, versions.TIDY, versions.DROP) else kind, what))
         if did[-1][0].startswith("ask "):
             text = {versions.ADD: "Do you want me to add them?", versions.OUT: "Do you want me to take them out?"}.get(kind, f"Do you want me to do that ({kind})?")
             return versioning.Outcome("ask", text, asked=versions.ask("alpha", kind, {}, "", text))
@@ -111,7 +111,10 @@ def small_world(monkeypatch, now: float, extra: tuple = ()) -> list[tuple[str, d
 def before(monkeypatch, vc, what: str) -> None:  # noqa: ARG001
     """What had just happened when he wrote."""
     project = "alpha"
-    if what.startswith("added "):
+    if what.startswith("added ") and "," in what:
+        for one in what[6:].split(","):
+            before(monkeypatch, vc, f"added {one}")
+    elif what.startswith("added "):
         key = f"plan:{what[6:]}"
         a = versions.settle(versions.begin(project, versions.ADD, (key,), (dict((k, t) for k, t, _s in WORLD)[key],), versions.STANDING).id, "done", steps=[f"step-{key}"], checked=1)
         vc.say(versioning.describe.version_done(a), action=a.id)

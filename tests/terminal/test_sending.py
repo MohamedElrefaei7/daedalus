@@ -75,7 +75,7 @@ def test_nothing_is_sent_while_a_key_would_go_with_it(w, hub, suite, name, text,
     git(w.alpha_repo, "commit", "-q", "-m", "oops")
     for _ in range(2):
         got = versioning.do(s, "send", runner=suite)
-        assert got.what == "no" and name in got.text and what in got.text, f"it would have been sent: {got.text}"
+        assert got.what == "ask" and name in got.text and what in got.text, f"it would have been sent: {got.text}"
         assert FAKE not in got.text + got.detail and "h4nds" not in got.text + got.detail
         with pytest.raises(VersionError):
             sending.send(s, runner=suite)

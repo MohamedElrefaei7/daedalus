@@ -422,7 +422,7 @@ SOMETHING IS STUCK
 Saved trips couldn't be finished
 Backend tried twice and stopped. It was working on: A list of saved trips on the first screen. 2 of 4 parts are done.
 (Written from the records)
-[Have Claude change the plan]
+[Have Claude change the plan] [Leave it as it is]
 ▭ Ask about this, or say what you want instead
 """)
     srv, _ = several(two, {})
@@ -437,7 +437,7 @@ Backend tried twice. The first screen reads the list before the new trip is stor
     You get: The list is always right.
     You give up: Saving takes a moment longer.
     Extra work: Big. It needs a new plan
-[Have Claude change the plan]
+[Have Claude change the plan] [Leave it as it is]
 ▭ Ask about this, or say what you want instead
 """)
 

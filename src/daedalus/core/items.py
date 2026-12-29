@@ -309,10 +309,12 @@ def suggest(project: str, item: str, text: str) -> Item:
 
 # The other three kinds: each stands for one record, its ``ref`` -------------------------------------------------
 
-def add(project: str, kind: str, ref: str, plan_run: str | None = None, task: str | None = None) -> Item:
-    """★ One item per record, ever: adding it again gives the one there is, settled or not."""
+def add(project: str, kind: str, ref: str, plan_run: str | None = None, task: str | None = None, again: bool = False) -> Item:
+    """★ One item per record, ever: adding it again gives the one there is, settled or not. ``again``: one that was settled waits again."""
     def go(con: Any) -> str:
         had = _rows("project = ? AND kind = ? AND ref = ?", (project, kind, ref), con)
+        if had and again and not had[0].open:
+            con.execute("UPDATE items SET status = 'open', updated_at = ? WHERE id = ?", (activity.now(), had[0].id))
         return had[0].id if had else _add(con, project, kind, plan_run, task, ref)
     return get(_transaction(go))
 

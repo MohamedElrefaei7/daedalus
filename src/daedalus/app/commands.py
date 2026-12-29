@@ -68,7 +68,7 @@ HELP = """\
 /wt drop <slug> [--force]  remove the worktree and its branch; unmerged work needs --force
 /version               what's in the project, what isn't yet, and what to call each thing
 /version add|out|aside|pickup|try|stop <what>  put it in the project, take it out, set it aside, go on with it, or try it
-/version copy [name]   a separate copy of the project to work in; /version back <commit> <when> goes back to how it was then
+/version copy [name]   a separate copy of the project to work in, and /version drop <what> removes one; /version back <commit> <when> goes back to how it was then
 /version send|tidy     put the project on GitHub, or remove finished copies: both ask first
 /version undo <id>     take one of these back; /version yes|no <id> answers what you were asked
 /about <id> <words>    ask about a decision that waits for you, or say what you want instead
@@ -566,10 +566,10 @@ def version(app: App, a: Args) -> None:
         app.version("copy", title=" ".join(rest))
     elif sub in ("send", "tidy") and not rest:
         app.version(sub)
-    elif sub in ("add", "out", "aside", "pickup", "try", "stop") and rest:
+    elif sub in ("add", "out", "aside", "pickup", "try", "stop", "drop") and rest:
         app.version(sub, keys=tuple(rest), given=seen)
     else:
-        raise ValueError("usage: /version [add|out|aside|pickup|try|stop <what> | copy [name] | back <commit> <when> | send | tidy | undo <id> | yes|no <id>]")
+        raise ValueError("usage: /version [add|out|aside|pickup|try|stop|drop <what> | copy [name] | back <commit> <when> | send | tidy | undo <id> | yes|no <id>]")
 
 
 @command("/finished")

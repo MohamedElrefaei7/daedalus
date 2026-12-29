@@ -343,15 +343,15 @@ def test_a_press_is_checked_and_an_old_one_does_nothing(w, suite) -> None:  # no
     srv, vc, _ = talking(w, suite)
     n = on_versions(srv.app.session)
     with client(srv) as c, tab(c) as (ws, _):
-        for do, args in (("drop", {}), ("add", {}), ("add", {"keys": []}), ("add", {"keys": ["plan:../x"]}), ("add", {"keys": [key(run)], "who": "standing"}),
+        for do, args in (("merge", {}), ("drop", {}), ("add", {}), ("add", {"keys": []}), ("add", {"keys": ["plan:../x"]}), ("add", {"keys": [key(run)], "who": "standing"}),
                          ("back", {"ref": "HEAD"}), ("yes", {"id": "../1"}), ("undo", {"ref": 7}), ("send", {"force": True})):
             try:
                 press(srv, do, args)
             except ActionRefused:
                 continue
             pytest.fail(f"it was taken: {do} {args}")
-        ws.send_json({"v": 1, "type": "versions_press", "do": "drop", "args": {}})
-        assert "drop" in until(ws, "error")["message"]
+        ws.send_json({"v": 1, "type": "versions_press", "do": "merge", "args": {}})
+        assert "merge" in until(ws, "error")["message"]
         assert not versions.actions("alpha")
         commit(w, {"src/new.py": "N = 1\n"})
         before = head(w.alpha_repo)
@@ -388,23 +388,24 @@ def test_no_technical_word_in_anything_it_can_say() -> None:
     for name, v in vars(describe).items():
         if re.match(r"(?:VC|VERSION|TRY|SEND|WAITS|FINISHED_SET|THEN|YOUR_COPY|YOUR_EDITS|FROM_GITHUB|HANDLED|PROJECT_STARTED|WENT_BACK_UNDONE|TREE|STUCK_WHY|WORKS_TOGETHER|POINT)", name):
             add(name, v)
-    kinds = ("add", "out", "aside", "pickup", "try", "stop")
+    kinds = ("add", "out", "aside", "pickup", "try", "stop", "drop")
     for k in versions.KINDS:
         add(f"version_done {k}", describe.version_done(act(k)))
         add(f"version_done {k} unsure", describe.version_done(act(k, unsure=["Round up"], left_out=["x"], undoes="1", checked=0)))
-    for k in ("add", "out", "aside", "pickup", "back"):
+    for k in ("add", "out", "aside", "pickup", "back", "drop"):
         add(f"did_named {k}", describe.did_named(act(k)))
     samples = {"title": "Fares", "titles": ["Fares", "Maps"], "one": "Fares", "two": "Maps", "others": ["Maps"], "kind": "add", "at": 1.8e9, "to": "on Monday", "did": ["Added Fares"],
                "why": [{"why": w} for w in describe.WAITS_WHY], "more": ["Maps"], "files": ("src/a.py",), "said": ("x",), "who": "public", "theirs": 2, "there": True,
-               "line": "npm start", "slug": "x", "network": True, "found": [("a.env", "an API key")], "what": "work", "kinds": ["tests"], "a": act("add"), "n": 2}
+               "line": "npm start", "slug": "x", "network": True, "found": [("a.env", "an API key")], "what": "work", "kinds": ["tests"], "a": act("add"), "n": 2,
+               "state": "stuck", "taken": ["Fares"], "name": "npm", "last": "", "lost": [".env"]}
     seen = 0
     for name, fn in vars(describe).items():
-        if inspect.isfunction(fn) and re.match(r"(?:vc_|version_|try_|send_keys|start_set|own_changes|fix_named|added_row|point_|after_point|took_out|put_back|notes_saved|part_named)", name) \
+        if inspect.isfunction(fn) and re.match(r"(?:vc_|version_|try_|send_keys|add_keys|copy_named|start_set|own_changes|fix_named|added_row|point_|after_point|took_out|put_back|notes_saved|part_named)", name) \
                 and name not in ("version_technical", "version_changes", "version_line", "version_done", "try_sentence", "try_count"):
             args = {p: samples[p] for p in inspect.signature(fn).parameters}
             if name in ("version_ask_needed", "version_ask_keep"):
                 args["why"] = "Maps needs Fares."
-            for k in (kinds[:4] if name == "vc_mean" else kinds) if "kind" in args else ("",):  # it's only unsure about what changes something
+            for k in ({"vc_mean": kinds[:4], "version_ask_many": kinds[:4], "vc_shall_i": (*kinds[:4], "drop")}.get(name, kinds)) if "kind" in args else ("",):  # it's only unsure about what changes something
                 add(f"{name} {k}", fn(**{**args, **({"kind": k} if k else {})}))
                 seen += 1
     assert len(said) > 120 and seen > 30, "most of what it says wasn't looked at"

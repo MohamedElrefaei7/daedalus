@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from daedalus.core import history, items, messages, plain, planruns, versions, worktree
-from daedalus.core.versions import ADD, ASIDE, BACK, OUT, PICKUP
+from daedalus.core.versions import ADD, ASIDE, BACK, DROP, OUT, PICKUP
 from daedalus.core.worktree import WorktreeError
 from daedalus.terminal import trying
 from daedalus.terminal import versions as acts
@@ -171,6 +171,8 @@ def _line(now: _Now, w: Work) -> dict[str, Any]:
         buttons = [_button(words["pickup"], PICKUP, **one)]
     elif s == YOURS:
         buttons = [_button(words["try_so_far"], versioning.TRY, keys=[w.key]), _button(words["add"], ADD, **one)]
+    if w.kind == "copy" and w.slug:  # ★ finished or not, it's his to remove (commit 25e)
+        buttons.append(_button(words["remove"], DROP, **one))
     if w.key in trying.live():
         buttons.append(_button(words["stop"], versioning.STOP, keys=[w.key]))
     if w.run is not None:

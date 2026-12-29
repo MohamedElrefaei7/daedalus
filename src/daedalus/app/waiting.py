@@ -64,8 +64,9 @@ def _options(i: Item, do: str, args: Any) -> dict[str, Any]:
             left += 1
             continue
         s = i.suggested if i.suggested and i.suggested["option"] == n and i.suggested.get("ref") and plain.ok(i.suggested["why"], "reason") else None
-        press = ("rework", {"id": i.id, "option": n}) if o.get("same") else (do, args(o["name"]))
-        out.append(compare.option(o["name"], *(o[k] if plain.ok(o[k], k) else "" for k in ("good", "but")), o.get("extra"),
+        end = i.kind == items.FAILED and plain.ends(o)  # ★ "leave it" never starts Claude, and what it takes is nothing
+        press = ("leave", {"id": i.id}) if end else ("rework", {"id": i.id, "option": n}) if o.get("same") else (do, args(o["name"]))
+        out.append(compare.option(o["name"], *(o[k] if plain.ok(o[k], k) else "" for k in ("good", "but")), plain.NONE if end else o.get("extra"),
                                   *((s["why"], _opens(s["ref"]), s["ref"]) if s else ()), do=press[0], args=press[1]))
     return {**compare.shown(out, left), "same": describe.SAME_RESULT if out and all(o["do"] == "rework" for o in out) else ""}
 
@@ -269,7 +270,7 @@ def _failed(session: Session, i: Item, names: dict[str, str]) -> dict[str, Any]:
     cut, tries = _cut_tries(bad.run_id if bad is not None else None)
     return {"label": describe.WENT_WRONG, "heading": heading, "why": i.summary if plain.ok(i.summary, "why") else plain.made(why, "why", describe.failed_some(done, len(tasks))), "made": made,
             "checks": _versions_now(session, run), **_options(i, "change", lambda text: {"plan": ref, "text": text}),
-            "buttons": [_button(describe.HAVE_CLAUDE["name"], "change", plan=ref, text=describe.FAILED_WORDS)], "field": describe.OWN_ANSWER,
+            "buttons": [_button(describe.HAVE_CLAUDE["name"], "change", plan=ref, text=describe.FAILED_WORDS), _button(describe.LEAVE_PLAN, "leave", id=i.id)], "field": describe.OWN_ANSWER,
             "more": _more("records", [*(describe.failed_task(t) for t in tasks if t.status in ("failed", "stopped")), run.stop_text or ""])
             + _more("tries", [describe.cut_off_check(cut, tries)[1]] if cut else [])}
 
@@ -393,7 +394,7 @@ def sync(session: Session) -> None:
     items.standing(session.active, items.CAP, bool(capped(session)))
     for r in planruns.runs(session.active):
         if unfinished(session, r):
-            items.add(session.active, items.FAILED, r.id, r.id)
+            items.add(session.active, items.FAILED, r.id, r.id, again=True)
     asked = planning.waiting(session.active)
     stuck = {f"{p.id}:{p.pauses}" for p in asked if p.status == planning.PAUSED}
     for ref in stuck:  # each pause is an item of its own: one that was settled never comes back
@@ -424,8 +425,8 @@ def _pending(session: Session, ref: str) -> bool:
 
 
 def unfinished(session: Session, run: planruns.PlanRun) -> bool:
-    """★ It ended without being done, and nothing came of that yet: there's no newer version, and its work is still there."""
-    if run.status != "failed" or run.closed or not Path(run.worktree_path).is_dir():
+    """★ It ended without being done, and nothing came of that yet: there's no newer version, its work is still there, and he didn't leave it."""
+    if run.status != "failed" or run.closed or not Path(run.worktree_path).is_dir() or f"plan:{run.id}" in versions.aside(session.active):
         return False
     return planruns.for_plan(session.active, run.plan_change_id).id == run.id \
         and not any(v.version > run.version for v in plans.versions(session, run.slug))
@@ -472,12 +473,13 @@ def _names(session: Session) -> dict[str, str]:
     return {r.slug: r.name for r in roles.load(session)}
 
 
-def listed(session: Session, prompts: dict[str, Any] | None = None, cfg: Any = None) -> list[dict[str, Any]]:
-    """``prompts``: the check-ins open in this process, by id. ``cfg``: the settings it runs with (the daily cap)."""
+def listed(session: Session, prompts: dict[str, Any] | None = None, cfg: Any = None, held: bool = False) -> list[dict[str, Any]]:
+    """``prompts``: the check-ins open in this process, by id. ``cfg``: the settings it runs with (the daily cap). ``held``: a stuck plan the
+    orchestrator is still looking at too, which only it is shown."""
     sync(session)
     names, prompts = _names(session), prompts or {}
     return [view(session, i, names, prompts, cfg) for i in items.waiting(session.active)
-            if not sent_back(session, i) and not (i.kind == items.FAILED and not_yet(i.ref)) and (i.kind != items.CHECKIN or i.ref in prompts) and (i.kind != items.LINT or session.active in found_lint)]
+            if not sent_back(session, i) and not (i.kind == items.FAILED and not held and not_yet(i.ref)) and (i.kind != items.CHECKIN or i.ref in prompts) and (i.kind != items.LINT or session.active in found_lint)]
 
 
 def _basis_ref(session: Session, basis: str, kind: str | None) -> str | None:

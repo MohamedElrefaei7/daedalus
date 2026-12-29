@@ -44,7 +44,7 @@ Overview, Plans, Versions, Decisions, "Handled for you", the add-an-agent form a
 
 - **What stays technical:** "Every step", a plan's "More detail", the logs, what a slash command he typed answers, a note's own text, and the names of files. ★ A sentence in `describe.py` that has such a word is on the list in `tests/web/test_everyday_words.py` (`ON_PURPOSE`), with why no page shows it. That test also opens every page in every state.
 - **What a button answers** is said plainly (`describe.on_page`): commit ids are left out and the words are swapped. A change in a note (`@@`) isn't touched.
-- ★ **The conversation follows the same words** (`plain.spoken`, `Agent.wording`). A reply that has one is asked for again, once. The second time the server swaps the words (`plain.swapped`). The names of his things and of files stay. **When he uses such a word himself, or asks for the technical version, he gets it.** In the terminal nothing is changed.
+- ★ **The conversation follows the same words** (`plain.spoken`, `Agent.wording`). A reply that has one is asked for again, once. The second time the server swaps the words (`plain.swapped`). The names of his things and of files stay. ★ A record's id, and the folders on the way to a file, are treated the same as such a word (`plain.inside`, commit 25e). **When he uses such a word himself, or asks for the technical version, he gets it.** In the terminal nothing is changed.
 
 ## Options side by side (commit 25c)
 
@@ -62,6 +62,9 @@ Overview, Plans, Versions, Decisions, "Handled for you", the add-an-agent form a
 - ★ **A question gets an answer, and the decision stays open**, whatever a model makes of it. What reads like a question is one (`about.read`).
 - Naming an option, or its place ("the second one"), chooses it, without a model.
 - His own answer closes it, word for word, only when nothing in it reads like a question or a doubt **and** the model, asked once, takes it for an answer too. ★ The model chooses nothing: what's saved is what he wrote.
+- ★ **What isn't quite his answer isn't saved** (commit 25e): one with a question mark, a condition, somebody else's wish ("Backend wants the second"), "try again", or "forget it" (`plain.hearsay`, `conditional`, `again`, `leaves`). He's asked. Only an option's exact name counts with a question mark in it.
+- ★ **Leaving a stuck plan starts nothing** (commit 25e). "Drop it" under one, the button **Leave it as it is**, and an option that says nothing more is done (`work: "end"`, `plain.ends`) set the plan aside. None of them asks Claude for anything, spends or throws away. Picking it up again brings the item back. Before other words of his go to Claude, he's told that they start it.
+- Why a plan stopped is in what an answer rests on (`about._stopped`).
 - Anything else, and everything while no model answers, is asked about: "Is that your answer: “…”?", with a button (`/settle <id>`), which saves the words the server kept.
 - The answer to a question comes from the item's facts, in plain words. One that has a refused word is asked for again, then replaced by the reason he's asked. ★ He gets the technical version when he uses such a word himself or asks for it.
 - What was said is kept with the item (`item_talk`). For a stuck plan his answer goes to Claude (`/change`). In the terminal `/answer` refuses a question, and saves nothing.

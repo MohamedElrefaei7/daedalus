@@ -18,16 +18,24 @@ REQUESTS, REPLIES = HERE / "version_requests.json", HERE / "version_replies.json
 NOW = datetime(2026, 12, 29, 12).timestamp()  # a Tuesday, noon: what "this week" and "yesterday" are counted from
 
 
+COPIES = (("copy:mine", "Bus colours", "yours"), ("copy:mine-2", "Your own copy", "yours"))
+
+
 def requests() -> list[dict[str, Any]]:
     return json.loads(REQUESTS.read_text())
 
 
 def came_of_it(did: list[tuple[str, dict[str, Any]]], said: list[Any], handed: list[str], start: str) -> Any:
     """What really came of a request, in the same words as ``expect``."""
+    from vc_help import WORLD
+
     from daedalus.app import describe
+    from daedalus.core import versions
 
     if did:
         kind, what = did[-1]
+        if kind == "undo":  # what it undid, by what that was about
+            return [kind, next((",".join(a.keys) for a in versions.actions("alpha") if a.id == what.get("ref")), "the last")]
         at = {"step-plan:maps": "plan:maps", "s2": "step:own"}.get(what.get("ref", ""), "") if kind == "ask back" else ",".join(what.get("keys", ()))
         return [kind, at]
     if handed:
@@ -37,6 +45,8 @@ def came_of_it(did: list[tuple[str, dict[str, Any]]], said: list[Any], handed: l
     text = said[-1].text if said else ""
     if text == describe.VC_SETTING:
         return "his switch"
+    if any(text == describe.vc_stands(kind, w[1], state) for w in WORLD for state in describe.VERSION_STATE if state != "yours" for kind in ("add", "out", "aside", "pickup")):
+        return "says how it stands"
     if text == describe.VERSION_LEFT:
         return "leaves it"
     if said and said[-1].detail.get("model") or text in (describe.VC_FROM_RECORDS, describe.VC_QUIET_WEEK):
@@ -67,7 +77,7 @@ def play(monkeypatch: Any, w: Any, one: dict[str, Any], model: Any) -> tuple[Any
     with closing(queue.connect()) as con:  # ★ each on its own: nothing of the one before is known
         for t in ("version_says", "version_asks", "version_actions", "version_settings"):
             con.execute(f"DELETE FROM {t} WHERE project = 'alpha'")
-    did = small_world(monkeypatch, NOW)
+    did = small_world(monkeypatch, NOW, COPIES if one.get("copies") else ())
     monkeypatch.setattr(versioncontrol, "_now", lambda: NOW)
     srv, vc, _ = talking(w)
     handed: list[str] = []

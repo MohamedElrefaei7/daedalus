@@ -403,17 +403,25 @@ def _d_drop(a: dict[str, Any], app: "App") -> str:
     w = _worktree(app, a["slug"])
     lost = " Its work isn't in your project, and it's thrown away." if w["needs_force"] else ""
     if w["run"] and not w["task"]:
-        return f"Discard the work of plan {w['run']['plan']}: {w['branch']} and every copy its parts left.{lost}"
+        return describe.throws_away(_title_of(app, a["slug"]), w["needs_force"])
     return f"Remove the copy {w['slug']} ({w['path']}, {w['branch']}).{lost}"
+
+
+def _title_of(app: "App", slug: str) -> str:
+    from .orchestrator import plan_view
+    from .plainplan import title
+
+    run = planruns.for_worktree(app.session.active, slug)
+    return title(plan_view(app.session, run))
 
 
 def _f_drop(a: dict[str, Any], app: "App") -> list[str]:
     w = _worktree(app, a["slug"])
+    if w["run"] and not w["task"]:  # ★ no folder and no branch: he can't judge by those (commit 25e)
+        return describe.thrown_away_with_it(w["ahead"], w["dirty"], sum(c.slug != w["slug"] for c in _copies(app, planruns.for_worktree(app.session.active, a["slug"]))))
     return [f"The copy: {w['branch']}", f"Saved changes your project doesn't have: {w['ahead']}",
             "Unsaved changes: " + ("yes" if w["dirty"] else "none"),
-            "In your project: " + ("yes, so it's safe to remove" if not w["needs_force"] else "no"),
-            *([describe.copy_line(c) for c in _copies(app, planruns.for_worktree(app.session.active, a["slug"])) if c.slug != w["slug"]]
-              if w["run"] and not w["task"] else [])]
+            "In your project: " + ("yes, so it's safe to remove" if not w["needs_force"] else "no")]
 
 
 def _c_drop(a: dict[str, Any], app: "App") -> dict[str, Any] | None:

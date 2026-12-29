@@ -1,7 +1,7 @@
 """When a version action is carried out and when he's asked first (commit 25.0), for every front end, and what he's told.
 
 ★ It acts at once when he asked for it, one thing fits, and it can be undone. ★ It asks once before sending, going back, tidying up, moving
-his edits, and anything about more than one thing. A yes is tied to what he was shown (``versions.seen``) and counts once.
+his edits, removing a copy, letting something go that looks like a key, and anything about more than one thing. A yes is tied to what he was shown (``versions.seen``) and counts once.
 ★ Everything said here is made from the records after the server did it; nothing says "done" before that.
 """
 
@@ -13,7 +13,7 @@ from typing import Any
 
 from daedalus.core import versions, worktree
 from daedalus.core.session import Session
-from daedalus.core.versions import ADD, ASIDE, BACK, COPY, KEEP, OUT, PICKUP, SEND, TIDY, Action, Asked
+from daedalus.core.versions import ADD, ASIDE, BACK, COPY, DROP, KEEP, OUT, PICKUP, SAFE, SEND, TIDY, Action, Asked
 from daedalus.terminal import closing, fixes, sending, trying
 from daedalus.terminal import versions as acts
 from daedalus.terminal.versions import Refused, VersionError
@@ -21,6 +21,8 @@ from daedalus.terminal.versions import Refused, VersionError
 from . import describe
 
 TRY, STOP, UNDO = "try", "stop", "undo"
+SAFE_ADD, PAGES = "safe_add", "pages"  # questions of its own: whether what looks like a key may go in, and whether a copy he tries may open a page
+MANY = (ADD, OUT, ASIDE, PICKUP)  # ★ about more than one thing, each of these is asked first (commit 25e)
 KINDS = (*versions.KINDS, TRY, STOP, UNDO)
 
 
@@ -60,6 +62,9 @@ def do(session: Session, kind: str, *, keys: tuple[str, ...] = (), title: str = 
             return _ask(session, OUT, {"keys": both}, acts.seen(session, *both), describe.version_ask_needed(str(e)))
         if e.why == "edits" and kind in (ADD, OUT, BACK, SEND) and not any(worktree._under_vault(f) for f in e.files):
             return _ask(session, KEEP, {"files": e.files}, acts.edits_seen(session, e.files), describe.version_ask_keep(str(e)))
+        if e.why == "keys" and e.marks:  # ★ only he can say that it's no key, or that the old one doesn't work any more
+            return _ask(session, *((SAFE, {"marks": e.marks}) if kind == SEND else (SAFE_ADD, {"marks": e.marks, "kind": kind, "keys": keys, "ref": ref})),
+                        acts.seen(session, *keys, exact=True), str(e))
         return Outcome("no", str(e), detail=e.detail)
 
 
@@ -67,9 +72,14 @@ def _do(session: Session, kind: str, keys: tuple[str, ...], title: str, ref: str
     if kind not in KINDS:
         raise VersionError(describe.VERSION_CANT)
     acts._still(session, given, *keys)
-    if kind in (ADD, OUT, ASIDE, PICKUP, TRY, STOP) and not keys:
+    if kind in (*MANY, TRY, STOP, DROP) and not keys:
         raise VersionError(describe.VERSION_NOT_THERE)
-    if kind in (ADD, OUT) and len(keys) > 1:
+    if kind == DROP:
+        found = [acts.find(session, k) for k in keys]
+        if any(w.kind != "copy" for w in found):
+            raise VersionError(describe.VERSION_CANT)
+        return _ask(session, DROP, {"keys": keys}, acts.seen(session, *keys), describe.version_ask_drop([w.title for w in found], acts.not_kept(session, keys)))
+    if kind in MANY and len(keys) > 1:
         names = [acts.find(session, k).title for k in keys]
         return _ask(session, kind, {"keys": keys}, acts.seen(session, *keys), describe.version_ask_many(kind, names))
     if kind == ADD:
@@ -77,19 +87,19 @@ def _do(session: Session, kind: str, keys: tuple[str, ...], title: str, ref: str
     if kind == OUT:
         return _did(acts.take_out(session, keys, runner=runner, given=given))
     if kind == ASIDE:
-        w = acts.find(session, keys[0])
-        if w.run is not None and w.run.status == "running":
-            stop(w.run.id)
-        return _did(acts.set_aside(session, keys[0]))
+        return _did(_set_aside(session, keys[0], stop))
     if kind == PICKUP:
         return _did(acts.pick_up(session, keys[0], given=given))
     if kind == COPY:
-        return _did(acts.separate_copy(session, title or describe.YOUR_COPY))
+        return _did(acts.separate_copy(session, describe.copy_named(title or describe.YOUR_COPY, versions.copies(session.active).values())))
     if kind == TRY:
         got = trying.start(session, keys[0])
+        if got.wants_page:
+            return _ask(session, PAGES, {"keys": keys[:1]}, acts.seen(session, keys[0]), describe.try_ask_pages(got.title))
         return Outcome("try", got.said, trying=got, detail=got.detail)
     if kind == STOP:
-        return Outcome("did" if trying.stop(keys[0]) else "no", describe.TRY_STOPPED)
+        ended = [k for k in keys if trying.stop(k)]
+        return Outcome("did", describe.TRY_STOPPED) if ended else Outcome("no", describe.TRY_NOT_RUNNING)  # ★ never "closed" about nothing
     if kind == UNDO:
         return _did(acts.undo(session, ref, runner=runner))
     if kind == BACK:
@@ -104,13 +114,19 @@ def _do(session: Session, kind: str, keys: tuple[str, ...], title: str, ref: str
         at = sending.look(session)
         if not at.mine and not at.theirs:
             raise VersionError(describe.SEND_NOTHING)
-        if found := sending.keys_in(session.active_repo, at.main, at.there):
-            raise VersionError(describe.send_keys(found), "; ".join(f"{p}: {w}" for p, w in found), why="keys")
+        sending.refuse_keys(session, at)
         return _ask(session, SEND, {}, acts.seen(session, exact=True), describe.version_ask_send(at.who, at.theirs, bool(at.there)))
     raise VersionError(describe.VERSION_CANT)
 
 
-def settle(session: Session, aid: str, yes: bool, *, runner: Any = None) -> Outcome:
+def _set_aside(session: Session, key: str, stop: Callable[[str], None]) -> Action:
+    w = acts.find(session, key)
+    if w.run is not None and w.run.status == "running":
+        stop(w.run.id)
+    return acts.set_aside(session, key)
+
+
+def settle(session: Session, aid: str, yes: bool, *, runner: Any = None, stop: Callable[[str], None] = lambda _run: None) -> Outcome:
     """His yes or no to one question. ★ Once, and only while everything is as he was shown it; otherwise it looks again and says so."""
     try:
         a = versions.asked(aid)
@@ -135,8 +151,24 @@ def settle(session: Session, aid: str, yes: bool, *, runner: Any = None) -> Outc
             return _did(acts.keep_edits(session, args["files"], describe.YOUR_EDITS, given=a.seen))
         if a.kind == SEND:
             return _did(sending.send(session, runner=runner, given=a.seen))
+        if a.kind == DROP:
+            for k in args["keys"]:
+                trying.stop(k)
+            return _did(acts.drop_copies(session, args["keys"], given=a.seen))
+        if a.kind in (SAFE, SAFE_ADD):  # ★ his word on exactly the content he was told of; what he'd asked for goes on from there
+            given = args.get("keys", ())
+            acts._still(session, a.seen, *given, exact=True)
+            acts.say_safe(session, args["marks"])
+            return do(session, SEND, runner=runner) if a.kind == SAFE else do(session, args["kind"], keys=tuple(given), ref=args["ref"], runner=runner)
+        if a.kind == PAGES:
+            versions.set_setting(session.active, "pages", "yes")
+            return do(session, TRY, keys=tuple(args["keys"]))
         if a.kind == ADD:
-            return _add_all(session, args["keys"], a.seen, runner)
+            return _all(session, args["keys"], a.seen, lambda k: _after(session, acts.add(session, k, runner=runner)))
+        if a.kind == ASIDE:
+            return _all(session, args["keys"], a.seen, lambda k: _set_aside(session, k, stop))
+        if a.kind == PICKUP:
+            return _all(session, args["keys"], a.seen, lambda k: acts.pick_up(session, k))
     except VersionError as e:
         if str(e) == describe.VERSION_MOVED_ON:
             versions._do("UPDATE version_asks SET status = 'stale' WHERE id = ?", aid)
@@ -144,14 +176,17 @@ def settle(session: Session, aid: str, yes: bool, *, runner: Any = None) -> Outc
     return Outcome("no", describe.VERSION_CANT)
 
 
-def _add_all(session: Session, keys: list[str], given: str, runner: Any) -> Outcome:
-    """One at a time, each checked on what the one before left. The first that doesn't go in ends it, and he's told how far it got."""
+def _all(session: Session, keys: list[str], given: str, one: Callable[[str], Action]) -> Outcome:
+    """One at a time; what's added is each checked on what the one before left. The first that doesn't work ends it, and he's told how far it got."""
     acts._still(session, given, *keys)
     done: list[Action] = []
     for k in keys:
         try:
-            done.append(_after(session, acts.add(session, k, runner=runner)))
+            done.append(one(k))
         except VersionError as e:
+            if e.why == "keys" and e.marks:
+                asked = _ask(session, SAFE_ADD, {"marks": e.marks, "kind": ADD, "keys": [k], "ref": ""}, acts.seen(session, k, exact=True), str(e))
+                return Outcome("did" if done else "ask", " ".join([*(describe.version_done(a) for a in done), str(e)]), done[-1] if done else None, asked.asked, detail=e.detail)
             return Outcome("did" if done else "no", " ".join([*(describe.version_done(a) for a in done), str(e)]), done[-1] if done else None, detail=e.detail)
     return Outcome("did", " ".join(describe.version_done(a) for a in done), done[-1])
 

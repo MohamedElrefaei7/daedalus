@@ -26,6 +26,7 @@ import fcntl
 import json
 import logging
 import os
+import re
 import secrets
 import shutil
 import subprocess
@@ -44,6 +45,7 @@ WORKTREE_ROOT = Path("~/.cache/daedalus/worktrees").expanduser()
 BRANCH_PREFIX = "agent/"
 TRAILER = "Daedalus-Worktree"
 VAULT = "vault"
+MADE_AGAIN = re.compile(r"(?:^|/)(?:\.venv|venv|node_modules|__pycache__|\.(?:pytest|ruff|mypy)_cache|\.DS_Store|dist|build|[^/]*\.egg-info)(?:/|$)|\.pyc$")
 GIT_TIMEOUT_S = 60.0
 log = logging.getLogger("daedalus.worktree")
 
@@ -608,9 +610,28 @@ def merge(registry: Registry, project: str, slug: str, since: str | None = None,
         return checkout_head(repo)
 
 
-def drop(registry: Registry, project: str, slug: str, force: bool = False) -> Record | None:
+def take_up(session: Session, rec: Record) -> Record:
+    """A copy whose folder was put away (``drop`` with ``keep``), in its folder again."""
+    with write_lock():
+        if rec.slug in records(rec.project) or not _branch_exists(session.active_repo, rec.branch) or os.path.lexists(rec.path):
+            raise WorktreeError(f"{rec.slug} can't be put back in {rec.path}")
+        Path(rec.path).parent.mkdir(parents=True, exist_ok=True)
+        _git(session.active_repo, "worktree", "add", "-q", rec.path, rec.branch)
+        with _records() as data:
+            data.setdefault(rec.project, {})[rec.slug] = asdict(rec)
+    return rec
+
+
+def only_there(copy: str) -> list[str]:
+    """What git ignores in a copy, so nothing of it is ever saved, without what a program makes again by itself."""
+    lines = _out(copy, "status", "--porcelain", "--ignored", "-z").split("\0")
+    return [f for ln in lines if ln.startswith("!! ") and not MADE_AGAIN.search(f := ln[3:])]
+
+
+def drop(registry: Registry, project: str, slug: str, force: bool = False, keep: bool = False) -> Record | None:
     """Remove the worktree and delete agent/<slug>. Unmerged commits or uncommitted changes need ``force``. ★ None: it was gone already,
-    and whoever removed it has said so (commit 24b). Anything else that goes wrong is raised, and its record stays."""
+    and whoever removed it has said so (commit 24b). Anything else that goes wrong is raised, and its record stays. ``keep``: only the folder
+    goes, with everything in it saved on the branch already (commit 25e)."""
     repo = _repo(registry, project)
     with write_lock():
         if (rec := records(project).get(slug)) is None:
@@ -631,7 +652,7 @@ def drop(registry: Registry, project: str, slug: str, force: bool = False) -> Re
             exists = proc.returncode == 0
         if not exists:
             _git(repo, "worktree", "prune")
-        if _branch_exists(repo, rec.branch):
+        if not keep and _branch_exists(repo, rec.branch):
             _git(repo, "branch", "-D", rec.branch)
         with _records() as data:
             data.get(project, {}).pop(slug, None)

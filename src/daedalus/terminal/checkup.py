@@ -337,7 +337,7 @@ def _start_item(session: Session) -> Item:
     if not line:
         return Item("start", NOTE, say("start_none"), say("start_none_how"))
     try:
-        opens = versions.setting(session.active, "start_kind") == "terminal" or load_config(session.active_repo).allow_localhost
+        opens = "terminal" == versions.setting(session.active, "start_kind") or versions.setting(session.active, "pages") == "yes" or load_config(session.active_repo).allow_localhost
     except SandboxConfigError:  # the commands' own line says what's wrong with it
         opens = True
     return Item("start", OK, say("start_ok", line=line)) if opens else Item("start", NOTE, say("start_no_page", line=line), say("start_no_page_how"))

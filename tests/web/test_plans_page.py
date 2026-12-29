@@ -109,7 +109,7 @@ def test_a_merged_plans_summary_is_old_until_its_written_again(two) -> None:  # 
     run = planruns.latest("alpha")
     items.set_brief(run.id, "Waiting for your merge.")
     told = []
-    srv.app.orchestrator.wake = lambda text, plan_run, *_a: told.append((text, plan_run))
+    srv.app.orchestrator.wake = lambda text, plan_run, **_k: told.append((text, plan_run))
     srv.app.merge_worktree("alpha", run.wt_slug)
     stands = planpage.detail(srv.app.session, "mathx-v1")["stands"]
     assert "Waiting" not in stands["text"] and "before the plan was added" in stands["note"]
@@ -181,7 +181,7 @@ def test_waiting_and_rejected_plans_and_the_order_of_the_page(gworld, fake) -> N
     (card,) = planpage.cards(gworld.session)["cards"]
     assert card["status"] == "rejected" and card["finished"] and "too big" in card["now"]
     order = list(describe.PLAN_STATUSES)
-    assert order[:11] == ["needs_you", "setup", "progress", "ready", "unchecked", "conflict", "revise", "pending", "changing", "merged", "rejected"]
+    assert order[:13] == ["needs_you", "setup", "progress", "ready", "unchecked", "conflict", "revise", "pending", "changing", "merged", "out", "aside", "rejected"]
 
 
 # Only this project's, and only to look at -----------------------------------------------------------------------------

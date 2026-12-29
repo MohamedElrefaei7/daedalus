@@ -158,3 +158,25 @@ test("what was added by his standing setting can be taken out from its row, and 
   click(button(rows.body, "Take it out"));
   assert.deepEqual(acts, [["take_out", { id: "7" }]], "pressed twice, it goes out twice");
 });
+
+test("when he's asked which one he means, none of them stands out (commit 25e)", async () => {
+  const two = [{ label: "Saved trips", do: "add", args: { keys: ["plan:1"] } }, { label: "Night mode", do: "add", args: { keys: ["plan:2"] } }];
+  const p = await page({ ...PAGE, said: [line("1", "it", "Which one should I add?", { buttons: two, which: true })] });
+  assert.deepEqual(["Saved trips", "Night mode"].map((n) => button(p.box, n).className), ["btn", "btn"], "break 6: one of them looks suggested");
+  const one = await page({ ...PAGE, said: [line("1", "it", "Do you mean this?", { buttons: two.slice(0, 1), which: false })] });
+  assert.equal(button(one.box, "Saved trips").className, "btn go");
+});
+
+test("in a window made narrower it still shows Now, unless he looked elsewhere himself (commit 25e)", async () => {
+  const p = await page(), stage = byClass(p.box, "v-tree");
+  const width = Number(find(stage, (e) => e.tag === "svg").attrs?.width || 0);
+  Object.assign(stage, { clientWidth: 900, scrollWidth: Math.max(width, 900), scrollLeft: 0 });
+  stage.listeners.scroll?.();
+  Object.assign(stage, { clientWidth: 300, scrollWidth: 900 }); // the window is narrower now, and nobody scrolled
+  p.v.fit();
+  assert.ok(stage.scrollLeft > 0, "break 7: Now is out of sight");
+  Object.assign(stage, { scrollLeft: 0, scrollWidth: 900 });
+  stage.listeners.scroll();
+  p.v.fit();
+  assert.equal(stage.scrollLeft, 0, "it took him away from what he was looking at");
+});

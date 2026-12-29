@@ -105,7 +105,7 @@ SPECS = [
           "waits for Mohamed.", ()),
     _spec("summarize", "Writes the headline and the why of one thing that waits for Mohamed. The facts from the records stay beside them, and what "
           "you write never replaces one. headline, why, options and suggested are as in escalate. Give options only for a plan that went wrong: "
-          "each is what he'd ask Claude to do about it. An option that only does the stuck part another way has work: {task, pieces}, as in rework.", ("item", "headline", "why"), item={**_STR, "description": "the item's id"}, headline=_STR, why=_STR,
+          "each is what he'd ask Claude to do about it. An option that only does the stuck part another way has work: {task, pieces}, as in rework; one that means nothing more is done for the plan has work: \"end\", and taking it sets the plan aside.", ("item", "headline", "why"), item={**_STR, "description": "the item's id"}, headline=_STR, why=_STR,
           options=_OPTIONS, suggested=_SUGGESTED),
     _spec("rework", "Goes on with a plan that failed at one part, when only the way of working has to change: pieces is that part's work in 2 to "
           f"{rework.MAX_PIECES} smaller pieces, done one after the other, or one piece with more tries. Mohamed wants these handled without him, and he's told. ★ The "
@@ -283,13 +283,14 @@ class Orchestrator:
 
     # Waking ---------------------------------------------------------------------------------------------------
 
-    def wake(self, text: str, plan_run: str | None, question: str | None = None, short: str = "") -> None:
+    def wake(self, text: str, plan_run: str | None, question: str | None = None, *, short: str) -> None:
+        """``text`` is for the orchestrator. ★ ``short`` is what his window says of it, in plain words."""
         with self.lock:
             if self.closing:
                 return
             if plan_run is not None and question is None and self._can_rework(plan_run) is not None:
                 waiting.being_handled.add(plan_run)  # ★ until this turn is over, whatever comes of it
-            self.events.append(Event(self.app.session.active, plan_run, text, question, short or text))
+            self.events.append(Event(self.app.session.active, plan_run, text, question, short))
             if self.worker is None or not self.worker.is_alive():
                 self.worker = threading.Thread(target=self._work, name="daedalus-orchestrator", daemon=True)
                 self.worker.start()
@@ -303,7 +304,7 @@ class Orchestrator:
         """An agent waits here for its question to be answered or become Mohamed's. ★ Never longer than ``WAIT_S``."""
         if m.plan_run in self.spent:
             return items.hand_over(m, describe.ORCHESTRATOR_SPENT)
-        self.wake(describe.event_question(m.asker, m.id), m.plan_run, m.id, describe.asked_something(m.asker.capitalize()))
+        self.wake(describe.event_question(m.asker, m.id), m.plan_run, m.id, short=describe.asked_something(m.asker.capitalize()))
         until = time.monotonic() + WAIT_S
         with self.lock:
             while (now := messages.get(m.id)).holder == ORCHESTRATOR:
@@ -664,7 +665,7 @@ def waiting_view(session: Any, prompts: dict[str, Any]) -> list[dict[str, Any]]:
     from . import versioncontrol, waiting
 
     out = []
-    for i in waiting.listed(session, prompts):
+    for i in waiting.listed(session, prompts, held=True):  # ★ with a plan it's being woken about, which isn't his yet: it has to know its id
         said = {"item": i["id"], "kind": i["kind"], "headline": i["heading"] if i["worded"] else None, "why": i["why"] if i["worded"] else None,
                 "questions": [{"id": m.id, "from": m.asker, "text": m.text} for m in messages.in_item(i["id"])]}
         if not i["worded"]:
