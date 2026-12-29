@@ -44,7 +44,7 @@ from .errors import (  # re-exported: callers import these from daedalus.core.qu
 
 STATE_ROOT = Path("~/.local/state/daedalus").expanduser()
 MAX_CONTENT_BYTES = 256 * 1024
-SCHEMA_VERSION = 21
+SCHEMA_VERSION = 22
 
 KINDS = ("create", "edit")
 STATUSES = ("pending", "applying", "applied", "rejected", "stale", "failed", "superseded")
@@ -72,7 +72,7 @@ PICK_STATUSES = ("proposed", "over_cap", "applied", "undone")
 MESSAGE_KINDS = ("ask", "tell")
 MESSAGE_STATUSES = ("open", "passed", "waiting", "answered", "closed", "sent")
 BASIS_KINDS = ("plan", "decision", "practice", "fact")
-ITEM_KINDS = ("decision", "practice", "merge", "checkin", "lint", "cap", "failed", "planning", "planned")  # what waits for Mohamed (core.items)
+ITEM_KINDS = ("decision", "practice", "merge", "checkin", "lint", "cap", "failed", "planning", "planned", "unanswered")  # what waits for Mohamed (core.items)
 ITEM_STATUSES = ("open", "done", "gone")
 # v20 (commit 23d): what Mohamed asked Claude to plan, or to change in a plan (core.planning).
 # v21 (commit 23e): planning is Claude at work on it now, paused is where it stopped, with the reason beside it.
@@ -342,6 +342,23 @@ _CONVERSATION_TABLES = (
         at       TEXT NOT NULL
     )""",
 )
+# v22 (commit 24.0): what the orchestrator objected to in Claude's plan, and what came of it.
+_OBJECTION_TABLES = (
+    """CREATE TABLE planning_objections (
+        planning TEXT NOT NULL REFERENCES plannings (id),
+        id       TEXT NOT NULL,  -- o1, o2, ... in one conversation
+        about    TEXT NOT NULL,
+        quote    TEXT NOT NULL,  -- the plan's own words it's about
+        evidence TEXT NOT NULL,
+        detail   TEXT NOT NULL,
+        plain    TEXT NOT NULL,
+        status   TEXT NOT NULL,  -- dropped (it didn't hold), raised, answered, accepted, or his
+        answer   TEXT,           -- Claude's, in plain words
+        basis    TEXT,           -- what Claude's answer rests on
+        at       TEXT NOT NULL,
+        PRIMARY KEY (planning, id)
+    )""",
+)
 # v19 (commit 23.0): what lint said of a plan's finished code.
 _LINT_TABLES = (
     """CREATE TABLE plan_lints (
@@ -604,6 +621,9 @@ def _ensure_schema(con: sqlite3.Connection) -> None:
                 con.execute(ddl)
         if version < 21:  # columns and tables added, nothing rebuilt
             for ddl in _CONVERSATION_TABLES:
+                con.execute(ddl)
+        if version < 22:  # a table added, nothing rebuilt
+            for ddl in _OBJECTION_TABLES:
                 con.execute(ddl)
         for ddl in _INDEXES:
             con.execute(ddl)

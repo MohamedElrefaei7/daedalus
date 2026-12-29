@@ -54,11 +54,12 @@ class LiveView(Events):
         self.reasoning = ""
         self.content = ""
         self.line = ""
+        self.gone = ""  # why what was streamed doesn't count
 
     # One Live per model call.
     def call_start(self) -> None:
         self.end()
-        self.reasoning, self.content, self.line = "", "", ""
+        self.reasoning, self.content, self.line, self.gone = "", "", "", ""
         self.live = Live(self._render(), console=self.console, transient=True, refresh_per_second=12)
         self.live.start()
 
@@ -112,9 +113,17 @@ class LiveView(Events):
         self.end()
         if reply.reasoning:
             self.console.print(Text(f"▸ reasoning, {reading.reasoning_tokens:,} tokens (collapsed)", style="dim"))
-        if reply.content.strip():
+        if self.gone:  # ★ what was streamed doesn't count, so it isn't printed
+            self.console.print(Text(f"{self.gone}.", style="yellow"))
+        elif reply.content.strip():
             self.console.print(Markdown(reply.content))
         self.console.print(Text(render(reading), style="cyan"))
+
+    def taken_back(self, why: str) -> None:
+        self.gone = why
+
+    def records(self, text: str) -> None:
+        self.console.print(Text(text, style="dim"))
 
     def tool(self, outcome: ToolOutcome) -> None:
         label = tool_label(outcome.name, outcome.args)

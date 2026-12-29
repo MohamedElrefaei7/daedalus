@@ -16,7 +16,7 @@ from test_loop import plain, proj, turn  # noqa: F401  (proj is a fixture)
 from test_parallel import plan, two  # noqa: F401  (two is a fixture)
 from test_planrun import statuses
 from test_several import BEARER, finish, run_it, several, waiting_items
-from web_helpers import agents_when, client, tab, until
+from web_helpers import agents_when, client, last_said, tab, until
 
 from daedalus.app import acts, orchestrator, waiting
 from daedalus.core import items, messages, planruns, queue, roles
@@ -266,7 +266,7 @@ def test_mohamed_can_talk_to_it_while_a_plan_runs(two) -> None:  # noqa: F811
 
     def handler(request):
         body = json.loads(request.content)
-        if "How is it going?" in str(body["messages"][-1]["content"]):
+        if "How is it going?" in last_said(body):
             return httpx2.Response(200, headers={"content-type": "text/event-stream"}, content=_sse(reply_chunks("Well.")))
         return inner(request)
 

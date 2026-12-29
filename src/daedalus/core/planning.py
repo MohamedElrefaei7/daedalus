@@ -355,6 +355,61 @@ def undecided(pid: str) -> list[Question]:
     return [q for q in questions(pid) if q.choice and q.answer is None]
 
 
+# What the orchestrator objects to (commit 24.0) -------------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class Objection:
+    """★ What it says is wrong with the plan. ``status``: dropped (its quote or its evidence isn't there), raised, answered (Claude answered
+    instead of changing the plan), accepted (the orchestrator let it go), or his (they don't agree, so Mohamed has it)."""
+
+    id: str
+    about: str
+    quote: str
+    evidence: str
+    detail: str
+    plain: str
+    status: str
+    answer: str | None = None
+    basis: str | None = None
+
+
+DROPPED_IT, RAISED, ANSWERED, ACCEPTED, HIS = "dropped", "raised", "answered", "accepted", "his"
+
+
+def objections(pid: str) -> list[Objection]:
+    """Every one there was, in the order they came."""
+    with closing(queue.connect()) as con:
+        return [Objection(*r) for r in con.execute(
+            "SELECT id, about, quote, evidence, detail, plain, status, answer, basis FROM planning_objections WHERE planning = ? "
+            "ORDER BY CAST(substr(id, 2) AS INTEGER)", (pid,))]
+
+
+def object_to(pid: str, status: str, about: str, quote: str, evidence: str, detail: str, plain: str) -> Objection:
+    def go(con: Any) -> str:
+        oid = f"o{con.execute('SELECT COUNT(*) FROM planning_objections WHERE planning = ?', (pid,)).fetchone()[0] + 1}"
+        con.execute("INSERT INTO planning_objections VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?)",
+                    (pid, oid, about, quote, evidence, detail, plain, status, activity.now()))
+        return oid
+    return Objection(_transaction(go), about, quote, evidence, detail, plain, status)
+
+
+def settle_objection(pid: str, oid: str, status: str, answer: str | None = None, basis: str | None = None) -> None:
+    with closing(queue.connect()) as con:
+        con.execute("UPDATE planning_objections SET status = ?, answer = COALESCE(?, answer), basis = COALESCE(?, basis) WHERE planning = ? AND id = ?",
+                    (status, answer, basis, pid, oid))
+
+
+def _flat(text: str) -> str:
+    return re.sub(r"\s+", " ", text).strip().casefold()
+
+
+def same_objection(a: Objection, about: str, quote: str, evidence: str) -> bool:
+    """★ The same point again, however it's put this time: about the same thing, and on the same words of the plan. One Claude answered is the same
+    on the same evidence too, whatever words it picks now."""
+    mine, theirs = _flat(quote), _flat(a.quote)
+    return a.about == about and (mine in theirs or theirs in mine or (a.answer is not None and _flat(a.evidence) == _flat(evidence)))
+
+
 def exact(words: str, quote: Any) -> bool:
     """``quote`` is something he wrote, whatever the spacing."""
     flat = lambda t: re.sub(r"\s+", " ", str(t)).strip().casefold()  # noqa: E731

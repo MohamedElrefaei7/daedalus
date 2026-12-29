@@ -8,15 +8,15 @@ Where each section went, in its old order:
 |---|---|---|
 | Where Daedalus is going (commit 17.0) | 2,012 | [CLAUDE.md](../../CLAUDE.md#where-daedalus-is-going-commit-170), whole |
 | ★ Naming contract | 444 | [CLAUDE.md](../../CLAUDE.md#-naming-contract), whole |
-| Repo layout | 16,629 | [layout.md](layout.md#repo-layout) |
+| Repo layout | 16,769 | [layout.md](layout.md#repo-layout) |
 | Templates are the source of truth | 421 | [vaults.md](vaults.md#templates-are-the-source-of-truth) |
 | Path policy | 6,102 | [policy.md](policy.md#path-policy) |
 | Search index | 742 | [vaults.md](vaults.md#search-index) |
 | Frontmatter schema | 2,199 | [vaults.md](vaults.md#frontmatter-schema) |
 | Rule | 79 | [CLAUDE.md](../../CLAUDE.md#rule), whole |
-| Writes: proposals, the queue, apply | 6,471 | [policy.md](policy.md#writes-proposals-the-queue-apply) |
+| Writes: proposals, the queue, apply | 6,533 | [policy.md](policy.md#writes-proposals-the-queue-apply) |
 | daedalus-mcp | 4,501 | [mcp.md](mcp.md#daedalus-mcp) |
-| The terminal: `daedalus` | 13,389 | [terminal.md](terminal.md#the-terminal-daedalus) |
+| The terminal: `daedalus` | 13,744 | [terminal.md](terminal.md#the-terminal-daedalus) |
 | One command layer (commit 14a) | 3,706 | [browser.md](browser.md#one-command-layer-commit-14a) |
 | The browser: `daedalus ui` (commit 14a) | 8,342 | [browser.md](browser.md#the-browser-daedalus-ui-commit-14a) |
 | Actions through chat (commit 16a) | 6,808 | [chat.md](chat.md#actions-through-chat-commit-16a) |
@@ -45,7 +45,8 @@ Where each section went, in its old order:
 | Plans from Claude | 11,006 | [plans.md](plans.md#plans-from-claude) |
 | Agent roles (commit 18b) | 3,646 | [agents.md](agents.md#agent-roles-commit-18b) |
 | Messages between agents (commit 19a) | 2,576 | [agents.md](agents.md#messages-between-agents-commit-19a) |
-| The orchestrator (commit 19b) | 7,959 | [agents.md](agents.md#the-orchestrator-commit-19b) |
+| The orchestrator (commit 19b) | 8,067 | [agents.md](agents.md#the-orchestrator-commit-19b) |
+| Only what's true right now (commit 24.0) | 1,925 | [agents.md](agents.md#only-whats-true-right-now-commit-240) |
 | Working notes without a click (commit 19c) | 1,449 | [agents.md](agents.md#working-notes-without-a-click-commit-19c) |
 | Approving a plan | 2,883 | [plans.md](plans.md#approving-a-plan) |
 | Running a plan: `/run` | 17,326 | [plans.md](plans.md#running-a-plan-run) |
@@ -53,7 +54,8 @@ Where each section went, in its old order:
 | The checkup (commit 22e) | 1,969 | [plans.md](plans.md#the-checkup-commit-22e) |
 | Plain words (commit 23d) | 4,371 | [plain.md](plain.md#plain-words-commit-23d) |
 | His picks, and asking for changes (commit 23d) | 1,372 | [plain.md](plain.md#his-picks-and-asking-for-changes-commit-23d) |
-| The conversation (commit 23e) | 3,251 | [planning.md](planning.md#the-conversation-commit-23e) |
+| The conversation (commit 23e) | 3,264 | [planning.md](planning.md#the-conversation-commit-23e) |
+| What the orchestrator objects to (commit 24.0) | 1,454 | [planning.md](planning.md#what-the-orchestrator-objects-to-commit-240) |
 | Starting and watching it on the page (commit 23f) | 1,536 | [planning.md](planning.md#starting-and-watching-it-on-the-page-commit-23f) |
 | Starting Claude Code (commit 23e) | 2,332 | [planning.md](planning.md#starting-claude-code-commit-23e) |
 | When planning pauses (commit 23e) | 1,277 | [planning.md](planning.md#when-planning-pauses-commit-23e) |

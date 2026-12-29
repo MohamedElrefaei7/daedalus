@@ -83,7 +83,7 @@ def test_a_summary_from_before_main_moved_is_old_everywhere(two) -> None:  # noq
 
     def shown() -> tuple[str, str, str]:
         (i,) = [i for i in waiting.listed(srv.app.session) if i["kind"] == "merge"]
-        return planpage.detail(srv.app.session, "mathx-v1")["stands"]["text"], waiting.brief(srv.app.session), i["why"]
+        return planpage.detail(srv.app.session, "mathx-v1")["stands"]["text"], waiting.brief(srv.app.session).partition("\n")[0], i["why"]
 
     assert shown() == ("Ready for you.", "Ready for you.", "Merge it.")
     commit_later(two, "vault/logs/x.md", "a note\n")

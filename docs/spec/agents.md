@@ -57,7 +57,7 @@ An agent at work has two tools for the others (`core.messages`, `terminal.asking
 
 While a plan runs, Mohamed can talk to the orchestrator, answer and correct (`status.talk`); the project can't change until it stops. The terminal has no event turns: there, and in `/code`, a question for the orchestrator goes straight to him.
 
-**One list** (commit 19c). Everything that waits for him is an item, of seven kinds, each made by the server when its record appears (`waiting.sync` follows the records):
+**One list** (commit 19c). Everything that waits for him is an item, each made by the server when its record appears (`waiting.sync` follows the records):
 
 | Kind | Its facts | His buttons |
 |---|---|---|
@@ -70,6 +70,7 @@ While a plan runs, Mohamed can talk to the orchestrator, answer and correct (`st
 | planning (commit 23e) | why planning paused, and his words | Try again, or Don't plan it |
 | planned (commit 23e) | the plan the two wrote | read it, on its page |
 | check-in | as the check-in's panel | exactly its choices, answered by its id |
+| unanswered (commit 24.0) | what he asked, when the reply to it was cut off twice | Ask it again, or Leave it (`/again`) |
 
 - ★ **No press lands on the wrong item** (commit 22b, `static/decisions.js`). A card that opens in place of the one he just answered takes no press for 1 second (`HOLD_MS`), and the page scrolls so none of its buttons is under the pointer.
 - ★ **No accept, merge or approve button works in its first second on the screen** (commit 23.0, `static/careful.js`), wherever it is: an item, a card in the chat, a check-in, a plan's page. The browser says when the button came into sight, and out of sight and back starts again. A button that a change to the list moved starts its second again, so a new item never puts one under his press.
@@ -82,6 +83,16 @@ While a plan runs, Mohamed can talk to the orchestrator, answer and correct (`st
 - ★ **A merge item is there only when its plan's run is `done`** and not merged. Lessons are practice items, at most 3 per plan run. A check-in's item lives as long as its prompt.
 
 **Questions for Claude** (commit 19c). **Ask Claude** on a decision (`/claude`, his alone), or the orchestrator's `save_for_claude`, saves it. Claude reads them with `open_questions` and answers with `suggest_answer`; `read_context` and `plan_status` say how many wait. ★ **It's a suggestion**: the item shows it as "Claude suggests", nothing is written and no agent goes on until Mohamed accepts it or writes his own.
+
+## Only what's true right now (commit 24.0)
+
+It told Mohamed that a version "hadn't been removed" after he discarded it, and that "nothing has been built yet" while another version was finished. It had the conversation, and the one plan an event was about, and nothing newer.
+
+- ★ **Every call of the orchestrator's ends with how every plan stands** (`app/standing.py`, `Agent(now=...)`): every version of every plan, in the Plans page's own words, read from the records just before the call. It comes after the conversation, says it's newer than anything in it, and is never kept in the history. A project with no plans gets none. If the plans can't be read, it's told to say nothing about them.
+- ★ **A reply that a plan outran isn't shown.** The states are compared when the first word would be shown, and again when the reply is whole. If a plan came, went or moved on, nothing in the reply is said or run, what was on screen goes, and it's written once more with the new state. If that happens again, he's shown how the plans stand, from the records, and no sentence of the model's. How many of a running plan's parts are done is told to it, and isn't compared.
+- ★ **What it says about a plan has the records' line under it** (`Now.beside`, the transcript role `records`), written when it was said: the plans it names by reference, title or version number, or, if it only says "the plan" or what became of one, those that aren't settled. Its summary of the plan has one too, and a failed plan's card has how its other versions stand.
+- While it plans with Claude it gets the same states, and its replies aren't compared: they're about the plan being written, and are checked by themselves ([planning.md](planning.md)).
+- ★ **This can't catch every wrong sentence.** A reply can still misread what it was given, or be wrong about something that isn't a plan's state. The records' line beside it is what counts.
 
 ## Working notes without a click (commit 19c)
 

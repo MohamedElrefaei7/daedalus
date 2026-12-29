@@ -14,7 +14,7 @@ Daedalus is being overhauled. Today it feels like a chat wrapper around one agen
 - **The orchestrator can't message Claude.** Questions for Claude are saved, and Claude picks them up through `daedalus-mcp` when Mohamed next talks to it.
 - **Projects are general.** Nothing may assume a particular kind of project.
 
-Commit 19 built the orchestrator, the messages, the one list and the free working notes (see "The orchestrator" and "Working notes without a click"). ★ **The rest is direction, not current behaviour:** the path policy and the action cards change only in the commit that changes them, and that commit changes this file. The order is in `CONTEXT.md`'s Up Next (24 is the first real project).
+Commit 19 built the orchestrator, the messages, the one list and the free working notes (see "The orchestrator" and "Working notes without a click"). ★ **The rest is direction, not current behaviour:** the path policy and the action cards change only in the commit that changes them, and that commit changes this file. The order is in `CONTEXT.md`'s Up Next (24 is loose ends, 25 a Versions page, then the first real project).
 
 ## ★ Naming contract
 

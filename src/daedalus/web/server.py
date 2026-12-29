@@ -145,6 +145,9 @@ class WebEvents(Events):
     def end(self) -> None:
         self.ui.live_reading(self.task, None)
 
+    def taken_back(self, why: str) -> None:
+        self.ui.send(p.MessageDone(taken_back=True))  # the page takes the streamed words away; the feed says why
+
     def tool(self, outcome: ToolOutcome) -> None:
         pass  # the agent's window has every step, from the activity feed
 
@@ -172,6 +175,9 @@ class TaskEvents(WebEvents):
 
     def delta(self, kind: str, text: str) -> None:
         self.ui.check_cancel()
+
+    def taken_back(self, why: str) -> None:
+        pass  # none of it was in the chat
 
     def call_done(self, reply: Reply, reading: Reading) -> None:
         self.ui.live_reading(self.task, None)
@@ -1266,10 +1272,10 @@ class ActionRefused(ValueError):
 
 _ID = re.compile(r"^[0-9a-z]{4,40}$")
 ACTIONS = ("change", "approve", "reject", "run", "resume", "wt_merge", "discard", "agent_new", "answer", "correct",
-           "ask_claude", "undo", "promote", "checked", "fix", "check_lint", "answer_resume", "update", "checkup", "setup", "owns", "takeback", "plan", "planning_again", "planning_stop", "planning_drop")
+           "ask_claude", "undo", "promote", "checked", "fix", "check_lint", "answer_resume", "update", "checkup", "setup", "owns", "takeback", "plan", "planning_again", "planning_stop", "planning_drop", "again")
 BESIDE = ("plan", "planning_again", "planning_stop", "planning_drop", "agent_new", "change", "answer", "correct", "ask_claude", "undo", "promote", "takeback", "reject", "checked", "checkup")  # these run while a plan does: an agent may be waiting for one
 BESIDE_CARDS = ("answer_question",)
-LIVE_ACTIONS = ("run", "resume", "fix", "update")  # their output goes to the chat and the live view, as a typed /run's does
+LIVE_ACTIONS = ("run", "resume", "fix", "update", "again")  # their output goes to the chat and the live view, as a typed /run's does
 _REF = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,90}$")
 
 
@@ -1467,6 +1473,11 @@ def action_line(server: Server, name: str, args: dict) -> tuple[str, tuple[str, 
         if new := newagent.unseen(surprises, args["seen"]):  # ★ he adds it knowing this, or not at all
             raise ActionRefused(" ".join(new))
         return "/agent new " + shlex.join([asked.name, asked.good_at, "--owns", *asked.owns, "--run", *asked.can_run]), None
+    if name == "again":  # commit 24.0: what he asked, when the answer was cut off
+        _keys(args, {"id"}, {"drop"})
+        if not isinstance(args["id"], str) or not _ID.match(args["id"]) or not isinstance(args.get("drop", False), bool):
+            raise ActionRefused("id: the message that waits")
+        return f"/again {args['id']}{' drop' if args.get('drop') else ''}", None
     if name in ("ask_claude", "undo", "promote"):  # commit 19c: on an item, or on a note an agent wrote
         _keys(args, {"id"})
         if not isinstance(args["id"], str) or not _ID.match(args["id"]):

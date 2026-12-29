@@ -286,6 +286,7 @@ dialog:not(.duo) #log { padding-top: 18px; }
 #log .say > * { max-width: 68ch; margin-bottom: 16px; }
 #log .say > .u { width: fit-content; max-width: min(85%, 68ch); margin-inline-start: auto; padding: 12px 16px; border-radius: 12px; background: var(--panel); }
 .aside { font-size: 14.5px; color: var(--dim); }
+.records { font-size: 14.5px; color: var(--dim); white-space: pre-wrap; padding-inline-start: 14px; border-inline-start: 2px solid var(--line); }
 .aside.mono { font-size: 13px; line-height: 1.5; }
 .steps { font-size: 14.5px; color: var(--dim); }
 .steps > summary { min-height: 28px; padding: 2px 0; }

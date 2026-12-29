@@ -52,6 +52,7 @@ HELP = """\
 /answer <id> <n|text>  answer a design question: its option number, or your own answer in quotes
 /correct <id> <text>   correct an answer given without you: it becomes a decision, and the agent is told
 /claude <id>           save an agent's question for Claude, who can suggest an answer
+/again <id> [drop]     ask the orchestrator again what it couldn't finish answering, or leave it
 /undo <id>             take back one note an agent wrote
 /checked <note>        mark a note an agent wrote or changed as checked by you
 /promote <note> [dir]  accept an inbox draft into the folder its type maps to (e.g. components/)
@@ -364,6 +365,21 @@ def ask_claude(app: App, a: Args) -> None:
         raise ValueError(f"{item} isn't a question in {app.session.active}")
     items.ask_claude(item)
     app.plain("Saved for Claude. Ask it which questions are waiting, and its suggestion comes back here.")
+
+
+@command("/again")
+def again(app: App, a: Args) -> None:
+    """★ Mohamed's (commit 24.0): a message whose answer was cut off twice, asked once more, or left."""
+    item, _, rest = a.rest.strip().partition(" ")
+    if not item or rest not in ("", "drop"):
+        raise ValueError("usage: /again <id> [drop]")
+    if items.get(item).project != app.session.active:
+        raise ValueError(f"{item} isn't a message in {app.session.active}")
+    if not rest:
+        return app.ask_again(item)
+    items.what_he_asked(item)
+    items.settle(item)
+    app.plain(describe.LEFT_IT)
 
 
 @command("/undo")

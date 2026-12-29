@@ -49,6 +49,7 @@ daedalus/
 │   │   ├── newagent.py       # commit 23c: what "Add an agent" offers, and what would surprise Mohamed; read-only
 │   │   ├── plainplan.py      # commit 23d: a plan in plain words: what it adds, who does it, in which order, and what it costs; read-only
 │   │   ├── planner.py        # commit 23e: a plan the orchestrator and Claude write together: the rounds, the pauses, and what each of Claude's calls does
+│   │   ├── standing.py       # commit 24.0: how every plan stands right now, for the orchestrator's calls and under what it says
 │   │   ├── briefing.py       # commit 23e: the orchestrator's part in it: the briefing, its answers, its look at the plan, and Claude's instructions
 │   │   ├── connection.py     # commit 23e: the six tools Claude has while it plans, over HTTP for one conversation
 │   │   ├── looking.py        # commit 23e: the read tools the briefing has; read-only

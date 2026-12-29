@@ -17,6 +17,7 @@ from typing import Any
 
 from daedalus.core import accept, freenotes, items, messages, notes, plain, planning, planruns, plans, queue, roles
 from daedalus.core.errors import ProposalError
+from daedalus.core.goals import GoalError
 from daedalus.core.items import Item
 from daedalus.core.messages import Message
 from daedalus.core.session import Session
@@ -309,11 +310,38 @@ def _failed(session: Session, i: Item, names: dict[str, str]) -> dict[str, Any]:
         why = describe.FAILED_SUITE if done == len(tasks) else describe.failed_some(done, len(tasks))
     heading, made = plain.said(i.headline, "headline", instead=describe.failed_heading(plan_title(session, run)))
     options, left = _options(i, "change", lambda text: {"plan": ref, "text": text})
+    cut, tries = _cut_tries(bad.run_id if bad is not None else None)
     return {"label": describe.WENT_WRONG, "heading": heading, "why": i.summary if plain.ok(i.summary, "why") else why, "made": made,
+            "checks": [*([_check(*describe.cut_off_check(cut, tries))] if cut else []), *_versions_now(session, run)],
             "options": [*options, _option(*describe.HAVE_CLAUDE.values(), "change", {"plan": ref, "text": describe.FAILED_WORDS})],
             "field": describe.OWN_ANSWER, "own": {"do": "change", "args": {"plan": ref}},
             "more": _more("records", [*(describe.failed_task(t) for t in tasks if t.status in ("failed", "stopped")), run.stop_text or ""])
             + _more("rests", _rests(i)) + _more("also", left)}
+
+
+def _cut_tries(run_id: str | None) -> tuple[int, int]:
+    """(how many of a step's tries were cut off, how many there were), from the run's own record."""
+    from daedalus.terminal import loop
+
+    with contextlib.suppress(OSError, ValueError, LookupError, GoalError):
+        tries = loop.load_state(run_id)["iterations"] if run_id else []
+        return sum(bool(i.get("cut_off")) for i in tries), len(tries)
+    return 0, 0
+
+
+def _versions_now(session: Session, run: planruns.PlanRun) -> list[dict[str, Any]]:
+    """★ How the plan's other versions stand, beside words that may have been written without knowing (commit 24.0)."""
+    from . import standing
+
+    others = [p for p in standing.read(session).plans or () if p.slug == run.slug and p.version != run.version and p.status not in ("replaced", "rejected")]
+    return [_check(p.status in ("merged", "ready"), p.line) for p in others]
+
+
+def _unanswered(session: Session, i: Item, names: dict[str, str]) -> dict[str, Any]:
+    """A message of his that got no whole answer: the reply was cut off twice (commit 24.0)."""
+    return {"label": describe.WENT_WRONG, "heading": describe.UNANSWERED_HEADING, "why": describe.UNANSWERED_WHY,
+            "checks": [], "more": [{"title": describe.UNANSWERED_ASKED, "lines": [items.what_he_asked(i.id)[1]]}],
+            "buttons": [_button(describe.ASK_AGAIN, "again", id=i.id), _button(describe.LEAVE_IT, "again", id=i.id, drop=True)]}
 
 
 def _may_pass(session: Session, run: planruns.PlanRun) -> list[tuple[str, str]]:
@@ -390,7 +418,7 @@ def _planned(session: Session, i: Item, names: dict[str, str]) -> dict[str, Any]
             "why": describe.PLANNED_OPEN if open_ else describe.PLANNED_WHY, "open_plan": i.ref}
 
 
-VIEWS = {items.PLANNED: _planned, items.DECISION: _decision, items.PRACTICE: _practice, items.MERGE: _merge, items.LINT: _lint, items.FAILED: _failed}
+VIEWS = {items.PLANNED: _planned, items.DECISION: _decision, items.PRACTICE: _practice, items.MERGE: _merge, items.LINT: _lint, items.FAILED: _failed, items.UNANSWERED: _unanswered}
 
 
 def _checkin(session: Session, i: Item, names: dict[str, str], prompts: dict[str, Any]) -> dict[str, Any]:
@@ -542,11 +570,14 @@ def without_you(session: Session, plan_run: str | None = None) -> list[dict[str,
 
 def brief(session: Session) -> str:
     """The orchestrator's summary of the latest plan, for its window. ★ Not an old one: the window has the facts."""
-    from . import planpage
+    from . import planpage, standing
 
     run = planruns.latest(session.active)
     found = items.brief_of(run.id) if run is not None else None
-    return "" if found is None or planpage.outdated(session, run, found[1]) else found[0]
+    if found is None or planpage.outdated(session, run, found[1]):
+        return ""
+    now = [p.line for p in standing.read(session).plans or () if p.ref == f"{run.slug}-v{run.version}"]
+    return "\n\n".join([found[0], *([describe.standing_beside(now)] if now else [])])  # ★ the records' line under its words
 
 
 def everything(session: Session, prompts: dict[str, Any] | None = None, cfg: Any = None) -> dict[str, Any]:

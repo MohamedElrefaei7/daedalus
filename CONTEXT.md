@@ -1279,6 +1279,19 @@ Mohamed started it on scratch2 and asked Claude Code to run it. Claude Code pres
 - **Not seen for real yet:** more room after a cut-off reply. None has reached the limit since both fixes.
 - **Not recorded:** his Claude usage for a plan, the sentences he had to read twice, how the page looked, whether the file was dropped with the mouse, ten minutes without the terminal, and the checkup on the project he wants to use for real.
 
+### 2026-12-29 — Commit 24.0: only what's true right now
+
+What 23's live check found about the orchestrator's words. Each cause was looked up in the records first.
+
+- **"Version 1 hadn't been removed": old conversation text with nothing newer.** He discarded version 1 on its page at 04:18:00 UTC. The chat's call began at 04:18:28 and ran no tool. All it had was a card he had cancelled earlier, so nothing changed during the call; the new state just wasn't in the prompt.
+- **"Nothing has been built yet": a fact missing from the prompt.** It's in the words for version 2's failed item, written by an event turn at 23:44. That turn is given its own plan only, and version 1 had been finished since 23:37.
+- **Version 2's four tries were cut off, all four**: 8,000 tokens each, every one of them thinking. "18 tests across two files" wasn't why it failed.
+- **Fixed with one piece, `app/standing.py`**: how every version of every plan stands, read before each call and put after the conversation; compared again before a reply counts; and shown under what it says about a plan.
+- **Objections** need a quote from the plan and evidence, both looked up by the server. One without them is dropped and costs no round. Claude can answer one, and the same one never comes back: it goes to Mohamed.
+- **Cut off twice** is now an item with what he asked. Nothing half-written is kept, and a step that ends this way says so first, on its card too.
+- **Break records** are in `docs/breaks/` from now on. 23's was only in a temporary folder.
+- **Decisions the prompt didn't specify:** what counts as a change is a plan's status, not how many of a running plan's parts are done, or a busy plan would have every reply written twice. Words are still streamed: the state is compared before the first one shows, and what's on screen goes if the plan moves later. The records' line is written when the message is, so an old message keeps the state it was about. An objection that doesn't hold can be put right once in the same turn before it's dropped. A round is used only by an objection that holds, so a plan that's fine at first look has used none. Two points count as the same on overlapping words of the plan. The extra room that a task's own budget can't cover is still left out rather than ending the task: only the daily cap stops it. "Ask it again" waits for a running plan, as other actions that start work do.
+
 ## Key decisions
 
 - ★ **A reply that was cut off isn't an answer, and more room is given only after one was** (after 23). Raising the limit for every call would make each one reserve four times as much, and stop small budgets early.
@@ -1475,6 +1488,7 @@ Mohamed started it on scratch2 and asked Claude Code to run it. Claude Code pres
 - ★ **The orchestrator never settles a choice for Claude** (23e). An answer about one needs an accepted decision or his own words, and the server checks. What it would have picked isn't passed on either, or it would end up in the plan as if it had been decided.
 - **A round is a plan that passed the server's checks and was looked at** (23e). A plan sent back for a missing test costs no round, because no model looked at it. Claude's 40 turns and 10 minutes are what limits those.
 - ★ **The orchestrator starts planning with his messages, never its own words** (23f). It says how many it needs, and the server takes them from what he typed. What it could get wrong is then only how much, and he sees his words on the panel.
+- ★ **What the orchestrator knows about a plan is read, never remembered** (24.0). Better wording in the prompt wouldn't have helped: in both cases the new fact wasn't there. It's added to each call and not kept, so there's never an old copy to believe.
 - ★ **The orchestrator chooses what Claude sees, not Mohamed** (23f), and he sees what it chose, with why, on the plan. This replaces the sets of commit 13; the soft boundary and the read log stay as they were.
 
 ## From Mohamed
@@ -1492,17 +1506,26 @@ What he asked for, in his words or close to them. An item stays until it's in an
 7. Plans say exactly what gets added and by which agent. Decisions say what went wrong or what's needed, then a little more. No garble.
 8. The six-agent graph is easy to follow. Don't lose that.
 
+### 2026-12-29, for commit 25 (not started; he's still choosing how decisions should look)
+
+1. A separate page for version control: a visual tree with branches, and an agent only for that page. It talks with the orchestrator and with him, handles merges, and works out what to do from what he says. No technical language.
+2. The orchestrator's decisions leave out all lower-level detail.
+3. "For you to skim" items need a "Got it" button. (24a)
+4. Everywhere: less technical detail, and issues and solutions he can see at a glance, like a director.
+
 ## Up Next
 
 The overhaul (commit 17.0; direction in CLAUDE.md, "Where Daedalus is going"), in this order:
 
 1. **23: plain words, a clear graph, and planning with Claude** is in (23.0 to 23f), and so are the two fixes its live check led to. What that check didn't record is at the end of its log entry.
-2. **24:** the first real project, start to finish. If it isn't all Python, running its tests and lint comes first. The checkup on that project comes first. Of the seven things 23's live check found and didn't fix (in the log), 2, 4 and 5 would come up in any project, so Claude Code suggests them before or with it; Mohamed hasn't decided.
-3. **Later:** a frontend agent, which needs JavaScript support in the sandbox and in the "done" checks.
+2. **24: loose ends from 23's live check** (24.0, 24a, 24b). 24.0 is in.
+3. **25: a Versions page** with its own version control agent, decisions written for a director, and an overview strip. What he asked for is under "From Mohamed". Not started: he's still choosing how decisions should look.
+4. **Then the first real project**, start to finish. If it isn't all Python, running its tests and lint comes first. The checkup on that project comes before anything else.
+5. **Later:** a frontend agent, which needs JavaScript support in the sandbox and in the "done" checks.
 
 ### Carried over
 
-For Mohamed to decide: do it in 24, keep it for later, or drop it. Tidied in 22e and 23f (two about Claude's sets went with them).
+For Mohamed to decide: do it soon, keep it for later, or drop it. Tidied in 22e and 23f (two about Claude's sets went with them).
 
 1. **A question that cites a shared practice can't be saved** (since 16.0): `ask_user` puts it in `related`, where a link into the shared vault doesn't resolve. A bug, and small.
 2. **More tries for a plan task that ran out**: granted at a check-in, or as a retry of a failed one. Today only a revised plan can.

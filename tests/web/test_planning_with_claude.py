@@ -85,7 +85,7 @@ def test_the_two_write_a_plan_and_it_waits_for_him(two, srv, fake, child) -> Non
     p = begin(srv)
     assert p.status == planning.PLANNING
     p = done(srv)
-    assert (p.status, p.made, p.rounds, p.model) == ("done", "saved-trips-v1", 1, "claude-fake-1"), (p, child.answers())
+    assert (p.status, p.made, p.rounds, p.model) == ("done", "saved-trips-v1", 0, "claude-fake-1"), (p, child.answers())
     v = plans.resolve(plain(two), "saved-trips-v1")[1]
     assert v.status == "pending" and head(two.alpha_repo) == before, "a plan waits for him, and nothing is written"
     fm = plans._fm_of(plans._text_of(plain(two), v))
@@ -95,7 +95,7 @@ def test_the_two_write_a_plan_and_it_waits_for_him(two, srv, fake, child) -> Non
     (item,) = [i for i in waiting.listed(plain(two)) if i["kind"] == items.PLANNED]
     assert (item["heading"], item["plan"]) == ("A plan is ready: Saved trips", "saved-trips-v1")
     d = planpage.detail(plain(two), "saved-trips-v1")
-    assert d["by"] == "Claude wrote it (claude-fake-1), and the orchestrator looked at it once." and d["asked_for"]["words"] == [WORDS] and d["unsettled"] is None
+    assert d["by"] == "Claude wrote it (claude-fake-1), and the orchestrator checked it." and d["asked_for"]["words"] == [WORDS] and d["unsettled"] is None
 
 
 def test_the_briefing_has_everything_claude_needs(two, srv, fake, child) -> None:  # noqa: F811
@@ -342,14 +342,24 @@ def on_top(w) -> list[str]:
     return (planpage.detail(plain(w), "saved-trips-v1")["unsettled"] or {"lines": []})["lines"]
 
 
-def never_happy(said: str):
-    return tells("review_plan", problems=[{"about": "asked", "points_at": "Not shared with anyone!", "detail": "The plan doesn't say trips stay private.",
-                                          "plain": "It doesn't say whether saved trips stay private."}]) if "Look at Claude's plan" in said else None
+def look(*problems: dict, disagree: list[str] | None = None):
+    return tells("review_plan", problems=list(problems), **({"disagree": disagree} if disagree is not None else {}))
+
+
+def objects(quote: str = "Save a trip", evidence: str = "asked:Not shared with anyone!", about: str = "asked", **more) -> dict:
+    return {"about": about, "quote": quote, "evidence": evidence, "detail": "The plan doesn't say trips stay private.",
+            "plain": "It doesn't say whether saved trips stay private.", **more}
+
+
+def looks(*replies):
+    """The orchestrator's looks at the plan, one reply each; after the last, nothing is wrong."""
+    left = list(replies)
+    return lambda said: (left.pop(0) if left else None) if "Look at Claude's plan" in said or "Nothing was taken" in said else None
 
 
 def test_after_three_rounds_it_goes_to_him_with_whats_open_on_top(two, srv, fake, child) -> None:  # noqa: F811
     """Break 6 target: Claude would go on for ever, and so would the orchestrator."""
-    fake.planning = never_happy
+    fake.planning = looks(look(objects(TRIPS["title"])), look(objects(TRIPS["summary"])), look(objects(TRIPS["tasks"][0]["summary"])), look(objects(TRIPS["tasks"][1]["summary"])))
     child.plays({"steps": [*reads(two), *[handed_in()] * 5]})
     begin(srv)
     p = done(srv)
@@ -361,13 +371,84 @@ def test_after_three_rounds_it_goes_to_him_with_whats_open_on_top(two, srv, fake
         planning.next_round(p.id)
 
 
-def test_what_it_says_is_wrong_has_to_point_at_something(two, srv, fake, child) -> None:  # noqa: F811
-    fake.planning = lambda said: tells("review_plan", problems=[{"about": "asked", "points_at": "a dark mode", "detail": "No dark mode.", "plain": "There's no dark mode."}]) \
-        if "Look at Claude's plan" in said or "review_plan" in said else None
+def test_a_look_that_never_came_is_never_its_fine(two, srv, fake, child) -> None:  # noqa: F811
+    fake.planning = lambda said: reply_chunks("It looks good to me.") if "Look at Claude's plan" in said or "review_plan" in said else None
+    child.plays({"steps": [*reads(two), handed_in()]})
+    begin(srv)
+    assert done(srv).status == "done" and on_top(two) == [describe.NOBODY_LOOKED]
+
+
+# What it objects to (commit 24.0) -----------------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("bad", [
+    {"quote": "It gives 0.5 instead of 5"},  # the plan doesn't say that
+    {"quote": "trip"},  # too short to be about anything
+    {"evidence": "asked:a dark mode"}, {"evidence": "[[no-such-decision]]"}, {"evidence": "file:src/a.py:1-900"},
+    {"evidence": "file:src/a.py"}, {"evidence": "file:.env:1"}, {"evidence": "I know the code"}, {"evidence": ""}])
+def test_an_objection_with_nothing_behind_it_costs_nothing(two, srv, fake, child, bad: dict) -> None:  # noqa: F811
+    """Break 3 target of commit 24.0: it claimed a correct plan was wrong, and that took one of three rounds."""
+    wrong = look({**objects(TRIPS["title"]), **bad})
+    fake.planning = looks(wrong, wrong)  # told once what doesn't hold, and it says the same again
     child.plays({"steps": [*reads(two), handed_in()]})
     begin(srv)
     p = done(srv)
-    assert p.status == "done" and on_top(two) == [describe.NOBODY_LOOKED], "★ a look that didn't hold is never 'it's fine'"
+    assert p.rounds == 0, "an objection that quotes nothing, or points at nothing, used up a round"
+    assert (p.status, child.answers()[-1]["status"], on_top(two)) == ("done", "with_mohamed", [])
+    (kept,) = planning.objections(p.id)
+    assert kept.status == planning.DROPPED_IT and "orchestrator dropped" in kinds(p), "nobody can see that it was dropped"
+
+
+def test_a_slip_can_be_put_right_in_the_same_look(two, srv, fake, child) -> None:  # noqa: F811
+    fake.planning = looks(look(objects("words that aren't there")), look(objects(TRIPS["title"])))
+    child.plays({"steps": [*reads(two), handed_in(), handed_in()]})
+    begin(srv)
+    p = done(srv)
+    assert child.answers()[-2]["status"] == "sent_back" and p.rounds == 1
+    (sent,) = child.answers()[-2]["problems"]
+    assert (sent["objection"], sent["quote"], sent["evidence"]) == ("o1", TRIPS["title"], "asked:Not shared with anyone!")
+
+
+def test_the_quote_may_be_wrapped_or_quoted_by_yaml(two) -> None:  # noqa: F811
+    text = "---\ntitle: 'It''s a trip'\nsummary: >-\n  Riders can save\n  a trip.\n---\n\n# Why\n\nIt  stays\nprivate.\n"
+    assert briefing.in_plan(text, "It's a trip") and briefing.in_plan(text, "“riders can save a trip.”") and briefing.in_plan(text, "It stays private.")
+    assert not briefing.in_plan(text, "It stays public.")
+
+
+ANSWER = {"objection": "o1", "answer": "It says so where it lists what's left alone.", "evidence": "asked:Riders should be able to save a trip"}
+
+
+def test_what_claude_answered_is_never_sent_back_again(two, srv, fake, child) -> None:  # noqa: F811
+    """Break 4 target of commit 24.0. The same point in other words, on the same evidence: they don't agree, so it's his."""
+    again = objects(TRIPS["summary"], detail="Put another way: nothing says trips are private.")
+    fake.planning = looks(look(objects(TRIPS["title"])), look(again), look(again))
+    child.plays({"steps": [*reads(two), handed_in(), handed_in(answers=[ANSWER]), handed_in()]})
+    begin(srv)
+    p = done(srv)
+    got = [a.get("status", "over") for a in child.answers()[len(reads(two)):]]
+    assert got == ["sent_back", "with_mohamed", "over"], "Claude answered it, and it was sent back again"
+    assert p.rounds == 1 and [o.status for o in planning.objections(p.id)] == [planning.HIS]
+    assert on_top(two) == ["The orchestrator says: It doesn't say whether saved trips stay private. Claude says: It says so where it lists what's left alone."]
+
+
+@pytest.mark.parametrize("disagree, status, top", [([], planning.ACCEPTED, 0), (["o1"], planning.HIS, 1)])
+def test_claude_may_answer_instead_of_changing_the_plan(two, srv, fake, child, disagree, status, top) -> None:  # noqa: F811
+    fake.planning = looks(look(objects(TRIPS["title"])), look(disagree=disagree))
+    child.plays({"steps": [*reads(two), handed_in(), handed_in(answers=[ANSWER])]})
+    begin(srv)
+    p = done(srv)
+    (o,) = planning.objections(p.id)
+    assert (o.status, o.answer, o.basis, len(on_top(two)), p.rounds) == (status, ANSWER["answer"], ANSWER["evidence"], top, 1)
+    assert ANSWER["answer"] in fake.planned[-1], "it couldn't see what Claude answered"
+
+
+@pytest.mark.parametrize("bad, why", [({"evidence": "trust me"}, "isn't evidence"), ({"objection": "o7"}, "isn't an objection that's open"), ({"answer": "see `trips.py`"}, "answers[1].answer")])
+def test_claudes_answer_needs_evidence_too(two, srv, fake, child, bad: dict, why: str) -> None:  # noqa: F811
+    fake.planning = looks(look(objects(TRIPS["title"])))
+    child.plays({"steps": [*reads(two), handed_in(), handed_in(answers=[{**ANSWER, **bad}]), handed_in()]})
+    begin(srv)
+    done(srv)
+    refused = child.answers()[-2]
+    assert refused["status"] == "invalid" and any(why in e for e in refused["errors"])
 
 
 # Break 7: out of usage -----------------------------------------------------------------------------------------------------------------
@@ -428,7 +509,7 @@ def test_a_briefing_file_that_changed_is_looked_at_again(two, srv, fake, child) 
     p = done(srv)
     first, again, then = child.answers()
     assert first["status"] == "look_again" and [c["file"] for c in first["changed"]] == ["src/a.py"], "the plan was accepted without another look"
-    assert "someone else was here" in json.dumps(again) and then["status"] == "with_mohamed" and p.rounds == 1
+    assert "someone else was here" in json.dumps(again) and then["status"] == "with_mohamed" and p.rounds == 0
 
 
 def test_a_long_file_isnt_called_read(two, srv, fake, child) -> None:  # noqa: F811

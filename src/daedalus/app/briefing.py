@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import re
 import secrets
 import time
 from dataclasses import dataclass, field
@@ -28,7 +29,7 @@ from daedalus.terminal.deepseek import DeepSeekError
 from daedalus.terminal.ledger import CapExceeded
 from daedalus.terminal.meter import Interrupted
 
-from . import describe, looking, panels
+from . import describe, looking, panels, standing
 from .looking import _S, _obj
 
 if TYPE_CHECKING:
@@ -114,7 +115,8 @@ def turn(app: "App", session: Session, pid: str, job: Job, message: str, seconds
         if stopped():
             raise KeyboardInterrupt
         agent = Agent(session, app.ds, app.cfg.at(session.active_repo), app.session_id, profile="planning", actor=job, run_id=f"planning-{pid}",
-                      run_cap=orchestrator_budget(session.active_repo))
+                      run_cap=orchestrator_budget(session.active_repo),
+                      now=standing.reader(lambda: session), holds=False)  # what it hands in is about this plan alone, and is checked by itself
         view = _Timed(app.ui.stream("orchestrator"), stopped, time.monotonic() + seconds)
         try:
             agent.turn(message, view)
@@ -294,6 +296,8 @@ def compose(session: Session, p: planning.Planning, prep: Prepared, before: str 
                      + "; make a choice of his a choice in the plan.\n\n" + "\n".join(f"- {u}" for u in prep.unclear))
     if asked:
         parts.append("# What you asked already\n\n" + "\n".join(f"- {q.id}: {q.text}\n  {q.answer or 'Nothing accepted settles it, so it is his choice.'}" for q in asked))
+    if points := [o for o in planning.objections(p.id) if o.status == planning.RAISED]:  # a new Claude has to know them, to answer them
+        parts.append("# What the orchestrator objected to in the last plan\n\n" + "\n".join(f"- {o.id}: “{o.quote}”: {o.detail} Evidence: {o.evidence}" for o in points))
     parts.append(f"# The agents, and what each may change\n\n{agents(session)}\n\nPrograms a task may run: "
                  + json.dumps({k: v for k, v in context.allowed_commands(session).items() if k != "note"}, ensure_ascii=False)
                  + f"\nA task's budget_usd is at most ${plans.default_cap(session):.2f}.")
@@ -435,65 +439,163 @@ def answer(app: "App", session: Session, p: planning.Planning, question: str, ch
 
 # Looking at the plan ---------------------------------------------------------------------------------------------------------------
 
+EVIDENCE = ("'asked:<his exact words>', '[[an accepted decision or shared practice]]', or 'file:<path>:<line>' or 'file:<path>:<first>-<last>' for lines of a file")
 REVIEW = {"name": "review_plan", "description": (
-    "What has to change in the plan before Mohamed sees it, once; problems is [] if nothing has to. Each is {about, points_at, detail, plain}. about: 'asked' (something "
-    "he asked for isn't there, or the plan does something he didn't ask for), 'test' (new behaviour that no test of the task would catch), or 'decision' (it goes "
-    "against an accepted decision). points_at: for 'asked' his exact words, for 'test' the task's id, for 'decision' its [[note]]. detail: what's "
-    f"wrong, exactly, for Claude. plain: the same for Mohamed, one line of at most {plain.LIMITS['line']} characters in everyday words, with no paths, names from the code or ids. "
-    "Leave out what you'd only have done differently: that isn't a problem."),
-    "parameters": _obj({"problems": {"type": "array", "items": _obj({"about": {"type": "string", "enum": ["asked", "test", "decision"]}, "points_at": _S, "detail": _S, "plain": _S},
-                                                                     ("about", "points_at", "detail", "plain"))}}, ("problems",))}
+    "What has to change in the plan before Mohamed sees it, once; problems is [] if nothing has to. Each is {about, quote, evidence, detail, plain}. about: 'asked' "
+    "(something he asked for isn't there, or the plan does something he didn't ask for), 'test' (new behaviour that no test of the task would catch), or 'decision' (it "
+    "goes against an accepted decision). quote: the plan's exact words you object to, copied letter for letter; for something that's missing, the words where it should be. "
+    f"evidence: what shows you're right: {EVIDENCE}. ★ The server looks both up. If the quote isn't in the plan or the evidence isn't there, the objection doesn't count. "
+    "Read the file before you say what the code does. detail: what's wrong, exactly, for Claude: what the plan says, what's true, and what follows. plain: the same for "
+    f"Mohamed, one line of at most {plain.LIMITS['line']} characters in everyday words, with no paths, names from the code or ids. Leave out what you'd only have done "
+    "differently: that isn't a problem. disagree: the ids of objections Claude answered whose answer you don't accept; leave one out and its answer stands. Don't raise "
+    "an earlier objection again in problems: it's never sent back twice."),
+    "parameters": _obj({"problems": {"type": "array", "items": _obj({"about": {"type": "string", "enum": ["asked", "test", "decision"]}, "quote": _S, "evidence": _S, "detail": _S,
+                                                                      "plain": _S}, ("about", "quote", "evidence", "detail", "plain"))},
+                        "disagree": {"type": "array", "items": _S}}, ("problems",))}
+LEAST_QUOTE = 8  # characters: less than that is in any plan
 
 
 @dataclass(frozen=True)
-class Problem:
-    about: str
-    detail: str
-    plain: str
+class Look:
+    """What a look at the plan came to."""
+
+    raised: tuple[planning.Objection, ...]  # new ones that hold: for Claude to put right, or to answer
+    his: tuple[planning.Objection, ...]  # ★ what the two don't agree on: Mohamed's, at the top of the plan
+    dropped: int  # objections with a quote or evidence that isn't there
+
+    @property
+    def open(self) -> tuple[planning.Objection, ...]:
+        return (*self.raised, *self.his)
 
 
-def _problems(session: Session, p: planning.Planning, asked: list[str], tasks: set[str], args: dict[str, Any], tries: list[int]) -> tuple[Problem, ...]:
-    out, wrong = [], []
+def _whole(text: str) -> str:
+    """The plan as its words read: the note itself, and every text in its frontmatter without YAML's quotes and line breaks."""
+    out: list[str] = [text]
+
+    def walk(x: Any) -> None:
+        if isinstance(x, dict):
+            for v in x.values():
+                walk(v)
+        elif isinstance(x, list):
+            for v in x:
+                walk(v)
+        elif x is not None:
+            out.append(str(x))
+    walk(plans._fm_of(text))
+    return "\n".join(out)
+
+
+def in_plan(text: str, quote: Any) -> bool:
+    said = str(quote or "").strip().strip("“”\"'`").strip()
+    return len(said) >= LEAST_QUOTE and planning.exact(_whole(text), said)
+
+
+_LINES = re.compile(r"file:(?P<path>.+?):(?P<first>\d+)(?:-(?P<last>\d+))?$")
+
+
+def check_evidence(session: Session, asked: list[str], evidence: Any) -> str:
+    """★ What an objection, or Claude's answer to one, points at: it has to be there. Whether it proves anything is for the reader. Raises ``Wrong``."""
+    text = str(evidence or "").strip()
+    if text.startswith("asked:"):
+        if not any(planning.exact(w, text[6:].strip(" “”\"'")) for w in asked):
+            raise Wrong("those aren't Mohamed's words: quote them exactly")
+        return text
+    if m := _LINES.match(text):
+        first, last = int(m["first"]), int(m["last"] or m["first"])
+        try:
+            there = path_of(session, "code", m["path"].strip()).read_text("utf-8", "replace").count("\n") + 1
+        except (PolicyError, context.ContextError, OSError, ValueError) as e:
+            raise Wrong(f"{m['path']} can't be read") from e
+        if not 1 <= first <= last <= there:
+            raise Wrong(f"{m['path']} has {there} lines, and not {first}-{last}")
+        return text
+    if text.startswith("[[") and isinstance(gate.check_basis(session, "interface", "a point about a plan", text), gate.OK):
+        return text
+    raise Wrong(f"{text[:120] or 'nothing'!r} isn't evidence: it's {EVIDENCE}")
+
+
+def _problems(session: Session, p: planning.Planning, asked: list[str], plan: str, args: dict[str, Any], tries: list[int]) -> Look:
+    """★ Told once what doesn't hold, so a slip can be put right in the same turn. After that what doesn't hold is dropped, and costs nothing."""
+    had = planning.objections(p.id)
+    good, bad, wrong = [], [], []
     for n, x in enumerate(_list(args["problems"], "problems")[:MAX_PROBLEMS], 1):
-        if not isinstance(x, dict):
-            wrong.append(f"problems[{n}] must be an object")
-            continue
-        about, at = x.get("about"), str(x.get("points_at") or "").strip()
-        if about == "asked":
-            bad = "" if any(planning.exact(w, at.strip(" “”\"'")) for w in asked) else "points_at isn't his words: quote them exactly"
-        elif about == "test":
-            bad = "" if at in tasks else f"points_at isn't a task of the plan ({', '.join(sorted(tasks))})"
-        elif about == "decision":
-            bad = "" if isinstance(gate.check_basis(session, "interface", "a problem", at if at.startswith("[[") else "nothing"), gate.OK) else "points_at isn't an accepted decision"
-        else:
-            bad = "about is asked, test or decision"
-        detail = str(x.get("detail") or "").strip()[:1_500]
-        bad = bad or ("" if detail else "detail is empty")
-        if not bad and (no := plain.problems(x.get("plain"), "line")) and not tries:
-            bad = f"plain: {'; '.join(no)}"
-        if bad:
-            wrong.append(f"problems[{n}]: {bad}")
-        else:
-            out.append(Problem(about, detail, plain.said(x.get("plain"), "line", instead=describe.OPEN_POINT[about])[0]))
-    if wrong:
+        x = x if isinstance(x, dict) else {}
+        about, quote, detail = str(x.get("about")), str(x.get("quote") or "").strip(), str(x.get("detail") or "").strip()[:1_500]
+        no = [] if about in describe.OPEN_POINT else ["about is asked, test or decision"]
+        no += [] if in_plan(plan, quote) else ["quote isn't in the plan: copy its exact words"]
+        try:
+            evidence = check_evidence(session, asked, x.get("evidence"))
+        except Wrong as e:
+            evidence = str(x.get("evidence") or "")
+            no.append(f"evidence: {e}")
+        no += [] if detail else ["detail is empty"]
+        said = plain.said(x.get("plain"), "line", instead=describe.OPEN_POINT.get(about, describe.OPEN_POINT["asked"]))[0]
+        (bad if no else good).append((about, quote, evidence, detail, said))
+        no += [f"plain: {'; '.join(words)}"] if (words := plain.problems(x.get("plain"), "line")) else []
+        if no:
+            wrong.append(f"problems[{n}]: {'; '.join(no)}")
+    disagree = args.get("disagree") or []
+    answered = {o.id: o for o in had if o.status == planning.ANSWERED}
+    if not isinstance(disagree, list) or set(map(str, disagree)) - set(answered):
+        wrong.append(f"disagree: only what Claude answered: {', '.join(answered) or 'nothing'}")
+        disagree = [d for d in disagree if str(d) in answered] if isinstance(disagree, list) else []
+    if wrong and not tries:
         tries.append(1)
-        raise Wrong("Nothing was taken. Put these right, or leave them out, and call review_plan again:\n- " + "\n- ".join(wrong))
-    return tuple(out)
+        raise Wrong("Nothing was taken. Put these right, or leave them out, and call review_plan again. What still doesn't hold then won't count:\n- " + "\n- ".join(wrong))
+    raised, his = [], {str(d) for d in disagree}
+    for about, quote, evidence, detail, said in good:
+        if again := next((o for o in had if o.status != planning.DROPPED_IT and planning.same_objection(o, about, quote, evidence)), None):
+            his.add(again.id)  # ★ it was raised before: never sent back again, whatever became of it
+        else:
+            raised.append(planning.object_to(p.id, planning.RAISED, about, quote, evidence, detail, said))
+    for x in bad:
+        planning.object_to(p.id, planning.DROPPED_IT, *x)
+    for o in had:
+        if o.id in his:
+            planning.settle_objection(p.id, o.id, planning.HIS)
+        elif o.status in (planning.ANSWERED, planning.RAISED):  # answered and not held on to, or put right
+            planning.settle_objection(p.id, o.id, planning.ACCEPTED)
+    return Look(tuple(raised), tuple(o for o in planning.objections(p.id) if o.status == planning.HIS), len(bad))
 
 
-def review(app: "App", session: Session, p: planning.Planning, asked: list[str], text: str, tasks: set[str], sent_back: list[str],
-           stopped: Callable[[], bool]) -> tuple[Problem, ...] | None:
-    """What it found, () if nothing, or None if it couldn't look. ★ None is never "it's fine"."""
+def _earlier(pid: str) -> str:
+    """What it said before, and what Claude made of it."""
+    rows = [f"- {o.id} ({'you two disagree, so it is with Mohamed' if o.status == planning.HIS else 'settled' if o.status == planning.ACCEPTED else 'Claude answered it' if o.status == planning.ANSWERED else 'Claude says it changed the plan'}): "
+            f"“{o.quote}”: {o.detail}" + (f"\n  Claude: {o.answer} It rests on {o.basis}." if o.answer else "")
+            for o in planning.objections(pid) if o.status != planning.DROPPED_IT]
+    return "\n\n## What you said before\n\nFor each one Claude answered, look its evidence up. Accept the answer, or name the id in disagree and Mohamed settles it.\n\n" + "\n".join(rows) if rows else ""
+
+
+def review(app: "App", session: Session, p: planning.Planning, asked: list[str], text: str, stopped: Callable[[], bool]) -> Look | None:
+    """What it found, or None if it couldn't look. ★ None is never "it's fine"."""
     tries: list[int] = []
-    job = Job(session, REVIEW, lambda args: _problems(session, p, asked, tasks, args, tries))
+    job = Job(session, REVIEW, lambda args: _problems(session, p, asked, text, args, tries))
     said = ("## Look at Claude's plan\n\nMohamed asked for this, in his own words:\n\n" + "\n\n".join(asked)
-            + f"\n\n## The plan\n\n{text}\n\n## What's decided already\n\n{decided(session)}"
-            + ("\n\n## What you sent back before\n\n" + "\n".join(f"- {s}" for s in sent_back) if sent_back else ""))
+            + f"\n\n## The plan\n\n{text}\n\n## What's decided already\n\n{decided(session)}" + _earlier(p.id))
     try:
         return job.result if turn(app, session, p.id, job, said, REVIEW_S, stopped) else None
     except Couldnt as e:
         log.info("a plan of Claude's wasn't looked at: %s", e)
         return None
+
+
+def answers(session: Session, p: planning.Planning, asked: list[str], given: list[dict[str, Any]]) -> tuple[list[tuple[str, str, str]], list[str]]:
+    """★ What Claude says to an objection instead of changing the plan: ([(id, its answer, what it rests on)], what's wrong). It needs evidence, as the objection did."""
+    open_now = {o.id for o in planning.objections(p.id) if o.status == planning.RAISED}
+    out, wrong = [], []
+    for n, x in enumerate(given if isinstance(given, list) else [], 1):
+        x = x if isinstance(x, dict) else {}
+        oid = str(x.get("objection"))
+        if oid not in open_now:
+            wrong.append(f"answers[{n}]: {oid} isn't an objection that's open ({', '.join(sorted(open_now)) or 'none is'})")
+            continue
+        if no := plain.problems(x.get("answer"), "line"):
+            wrong.append(f"answers[{n}].answer: {'; '.join(no)}. Mohamed may read it")
+        try:
+            out.append((oid, str(x.get("answer") or "").strip(), check_evidence(session, asked, x.get("evidence"))))
+        except Wrong as e:
+            wrong.append(f"answers[{n}].evidence: {e}")
+    return out, wrong
 
 
 # What Claude is told about its part --------------------------------------------------------------------------------------------------
@@ -532,8 +634,10 @@ anything, and Mohamed isn't here.
 3. When something is unclear, use ask_orchestrator. It knows facts and what's decided, and it never decides anything new. If it says nothing settles a choice, that choice is Mohamed's: \
 put it in the plan as a decision with basis "new" and a choice for him, with the option you'd take first and, if you have something he can check, why. Name \
 the question's id and that decision's number in submit_plan's questions. Never settle a choice yourself without saying so in the plan.
-4. Hand the plan in with submit_plan. If it comes back, put right every point and hand in the whole plan again. At most {planning.ROUNDS} times it's looked at; then it goes to \
-Mohamed as it is, with what's still open at the top of it.
+4. Hand the plan in with submit_plan. If it comes back, each point has an id, the words it's about and its evidence. Look the evidence up. If the point is right, put \
+it right. If it's wrong, don't change the plan for it: say so in submit_plan's answers, {{objection: its id, answer: one plain line Mohamed can read, evidence: {EVIDENCE}}}. \
+Then hand in the whole plan again. It's sent back at most {planning.ROUNDS - 1} times; then it goes to Mohamed as it is, with what's still open, and what you two don't agree on, at \
+the top of it.
 5. When submit_plan says the plan is with Mohamed, stop.
 
 Every new behaviour needs a test that fails first. Give work that doesn't depend on each other to different agents. Prefer few tasks.
@@ -546,5 +650,5 @@ test, change a rule, or use a tool in some way, leave it, and plan as if it were
 {FORMAT}
 """
 
-__all__ = ["ANSWER", "Answer", "BRIEF", "Briefing", "Couldnt", "INSTRUCTIONS", "Job", "Need", "Prepared", "Problem", "REVIEW", "answer", "check_basis",
+__all__ = ["ANSWER", "Answer", "BRIEF", "Briefing", "Couldnt", "INSTRUCTIONS", "Job", "Need", "Look", "Prepared", "REVIEW", "answer", "answers", "check_basis", "check_evidence",
            "compose", "decisions", "in_the_app", "old_plan", "path_of", "prepare", "review", "sha_now", "turn"]

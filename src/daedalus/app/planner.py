@@ -48,7 +48,6 @@ class Talk:
         self.plan: str | None = None  # the plan's reference, once it's with Mohamed
         self.plan_at = 0.0
         self.lock = threading.Lock()  # one call at a time
-        self.sent_back: list[str] = []
         self.left_open = p.not_settled  # plain lines, from the last look at a plan
 
     def step(self, who: str, kind: str, line: str, full: str = "") -> None:
@@ -165,11 +164,11 @@ class Talk:
         before = plans.asked_of(plans._fm_of(plans._text_of(self.session, plans.versions(self.session, slug)[-1])))
         return [*before, *([self.p.words] if self.p.typed else [])]
 
-    def submit_plan(self, slug: str, frontmatter: dict[str, Any], body: str, questions: list[dict[str, Any]]) -> dict[str, Any]:
+    def submit_plan(self, slug: str, frontmatter: dict[str, Any], body: str, questions: list[dict[str, Any]], answers: list[dict[str, Any]] = ()) -> dict[str, Any]:  # type: ignore[assignment]
         with self.lock:
-            return self._submit(slug, frontmatter, body, questions)
+            return self._submit(slug, frontmatter, body, questions, list(answers))
 
-    def _submit(self, slug: str, frontmatter: dict[str, Any], body: str, questions: list[dict[str, Any]]) -> dict[str, Any]:
+    def _submit(self, slug: str, frontmatter: dict[str, Any], body: str, questions: list[dict[str, Any]], answers: list[dict[str, Any]]) -> dict[str, Any]:
         self.open_for_calls()
         if moved := self._moved():
             self.step("claude", "again", describe.LOOKS_AGAIN, "\n".join(f"{m['file']}: {m['now']}" for m in moved))
@@ -179,7 +178,8 @@ class Talk:
         read = {h.target for h in held if h.kind == "code"}
         cap, asked = self.app.cfg.at(s.active_repo).cap(), self._asked()
         try:
-            missing = self._choices_missing(frontmatter, questions)
+            given, wrong = briefing.answers(s, self.p, asked, answers)
+            missing = [*self._choices_missing(frontmatter, questions), *wrong]
             try:
                 text = plans.check(s, slug, frontmatter, body, cap, plan_ref=self.p.plan, read_paths=read, asked=asked)
             except plans.PlanInvalid as e:
@@ -188,21 +188,29 @@ class Talk:
                 raise plans.PlanInvalid("the plan", missing)
         except plans.PlanInvalid as e:
             return {"status": "invalid", "errors": e.errors, "message": f"Nothing was taken. Fix every error listed (there are {len(e.errors)}) and hand the whole plan in again."}
+        for oid, answer, basis in given:
+            planning.settle_objection(pid, oid, planning.ANSWERED, answer, basis)
         if (n := planning.get(pid).rounds) < planning.ROUNDS:
-            n = planning.next_round(pid)
             view = plans.view(text, "plans/plan-v1.md")
-            self.step("claude", "plan", describe.claude_wrote(view.title, n), text)
+            self.step("claude", "plan", describe.claude_wrote(view.title, n + 1), "\n".join([text, *(f"{oid}: {answer} ({basis})" for oid, answer, basis in given)]))
             with activity.action(s, "show_plan", "agent", "orchestrator", through=True) as span:
-                found = briefing.review(self.app, s, self.p, asked, text, {t.id for t in view.tasks}, self.sent_back, self.stopped)
-                span.say("tool", f"✓\n{describe.looked(found) if not found or n == planning.ROUNDS else describe.went_back([x.plain for x in found])}")
-            if found and n < planning.ROUNDS:
-                self.sent_back = [x.detail for x in found]
-                self.step("orchestrator", "back", describe.went_back([x.plain for x in found]), "\n".join(f"- {x.detail}" for x in found))
-                return {"status": "sent_back", "round": n, "of": planning.ROUNDS, "problems": [{"about": x.about, "detail": x.detail} for x in found],
-                        "message": "The orchestrator sent it back. Put right every point and hand the whole plan in again."}
-            self.left_open = [describe.NOBODY_LOOKED] if found is None else [x.plain for x in found]
+                found = briefing.review(self.app, s, self.p, asked, text, self.stopped)
+                # ★ A round is used only by an objection that holds. One that quotes words the plan doesn't have costs nothing.
+                n = planning.next_round(pid) if found is not None and found.raised else n
+                back = found is not None and bool(found.raised) and n < planning.ROUNDS
+                span.say("tool", f"✓\n{describe.went_back([x.plain for x in found.raised]) if back else describe.looked(None if found is None else found.open)}")
+            if found is not None and found.dropped:
+                self.step("orchestrator", "dropped", describe.objections_dropped(found.dropped),
+                          "\n".join(f"- “{o.quote}”: {o.detail} ({o.evidence})" for o in planning.objections(pid) if o.status == planning.DROPPED_IT))
+            if back:
+                self.step("orchestrator", "back", describe.went_back([x.plain for x in found.raised]), "\n".join(f"- {x.id}: “{x.quote}”: {x.detail} ({x.evidence})" for x in found.raised))
+                return {"status": "sent_back", "round": n, "of": planning.ROUNDS,
+                        "problems": [{"objection": x.id, "about": x.about, "quote": x.quote, "detail": x.detail, "evidence": x.evidence} for x in found.raised],
+                        "message": "The orchestrator sent it back. Look up each point's evidence. Put right what's right, answer what's wrong in answers, and hand the whole plan in again."}
+            his = [o for o in planning.objections(pid) if o.status == planning.HIS]
+            self.left_open = [*([describe.NOBODY_LOOKED] if found is None else []), *(describe.not_agreed(x.plain, x.answer) for x in his), *(x.plain for x in (found.raised if found else ()))]
             planning.note(pid, unsettled=self.left_open)
-            self.step("orchestrator", "looked", describe.looked(found), "\n".join(f"- {x.detail}" for x in found or ()))
+            self.step("orchestrator", "looked", describe.looked(None if found is None else found.open), "\n".join(f"- “{x.quote}”: {x.detail}" for x in (found.open if found else ())))
         return self._to_him(slug, frontmatter, body, cap, asked, held, read)
 
     def _to_him(self, slug: str, frontmatter: dict[str, Any], body: str, cap: float, asked: list[str], held: list[planning.Held], read: set[str]) -> dict[str, Any]:

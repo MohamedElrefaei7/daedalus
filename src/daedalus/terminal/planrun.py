@@ -965,6 +965,8 @@ def outcome(state: dict) -> tuple[str, str | None, str | None]:
         return "satisfied_at_base", None, f"the goal already held at {state['base'][:12]}: {claim}"
     checked = [i for i in state["iterations"] if i.get("guards")]
     last = checked[-1] if checked else None
+    cut = describe.tries_cut_off(sum(bool(i.get("cut_off")) for i in state["iterations"]), len(state["iterations"]))
+    lost = f"; {cut}" if cut else ""  # ★ why it really ended, said wherever its reason is (commit 24.0)
     if reason == "stopped at a check-in":
         return "stopped", "checkin", f"{STOP_TEXTS['checkin_stop']}: " + _checkin_text(state)
     if reason == goal_loop.DAILY_CAP:
@@ -976,8 +978,8 @@ def outcome(state: dict) -> tuple[str, str | None, str | None]:
     if last is not None and last.get("exit_code") == 0 and not last.get("done"):
         return "failed", "honest_done_refused", last.get("verdict", "the check passed, but a guard failed")
     if reason == "budget_usd":
-        return "failed", "budget", f"the task's budget ran out after {len(state['iterations'])} iteration(s)"
-    return "failed", "max_iterations", (f"{len(state['iterations'])} iteration(s) and not done"
+        return "failed", "budget", f"the task's budget ran out after {len(state['iterations'])} iteration(s){lost}"
+    return "failed", "max_iterations", (f"{len(state['iterations'])} iteration(s) and not done{lost}"
                                         + (f": {last['verdict']}" if last else ""))
 
 

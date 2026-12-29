@@ -420,6 +420,31 @@ WHO_ADDS, HOW_FAR = "What it adds, and who does it", "What it adds, and how far 
 GROUPS_AFTER = ("Added", "Stopped", "Not started")
 APPROVED_NOT_RUN = "You approved it. It hasn't started."
 CHANGES_TASKS = "Picking this sends the plan back to Claude first."
+# How every plan stands (commit 24.0): what the orchestrator is given with each call, and what's shown under what it says.
+STANDING_HEAD = ("[From Daedalus' records, not Mohamed: how every plan stands at this moment. It was read just now, so it's newer than everything above, your "
+                 "own earlier words included. Where they differ, this is what's true. It isn't a message: go on with what came before it.]")
+STANDING_UNKNOWN = "The plans couldn't be read just now, so say nothing about how any plan stands."
+STANDING_UNKNOWN_HIM = "The plans changed while the orchestrator was answering, and they can't be read right now. The Plans page has them."
+WROTE_AGAIN = "A plan changed while it was writing this, so it wrote its answer again"
+WROTE_AGAIN_TWICE = "The plans changed again while it was writing, so the records are shown instead"
+
+
+def standing_line(title: str, version: int, status: str, why: str, parts: tuple[int, int] | None) -> str:
+    """One plan, in the page's own words."""
+    label = PLAN_STATUSES.get(status, (PLAN_REPLACED,))[0]
+    done = f". {parts[0]} of {plural(parts[1], 'part')} done" if parts else ""
+    return f"{title}, version {version}: {label}{done}{f'. {why}' if why else ''}".rstrip(".") + "."
+
+
+def standing_beside(lines: list[str]) -> str:
+    return "From the records: " + "\n".join(lines)
+
+
+def standing_instead(lines: list[str]) -> str:
+    return "The plans changed while the orchestrator was answering, so here is how they stand, from the records:\n" + "\n".join(lines) + \
+        "\nAsk again for anything else."
+
+
 PLAIN_WORDS = {"one_choice": "One choice for you", "choices": "{n} choices for you", "follows": "Your decisions it follows", "leaves": "What it leaves alone",
                "not": "Not part of this plan:", "more": "More detail", "start": "Approve and start", "back": "Send it back to Claude", "change": "Ask for changes",
                "change_hint": "What should be different?", "send": "Send to Claude", "never_mind": "Never mind", "pick": "Pick an answer to each choice first.",
@@ -485,6 +510,15 @@ def looked(found: Any) -> str:
     return f"Checked it: {plural(len(found), 'thing')} still open, at the top of the plan" if found else "Checked it against what you asked for"
 
 
+def objections_dropped(n: int) -> str:
+    return f"{plural(n, 'point')} it raised didn't hold up, so {'it was' if n == 1 else 'they were'} dropped"
+
+
+def not_agreed(point: str, answer: str | None) -> str:
+    """★ What the two don't agree on, both sides, for the top of the plan."""
+    return f"The orchestrator says: {point} Claude says: {answer}" if answer else f"The orchestrator still says: {point}"
+
+
 # ★ Why planning is paused: (heading, what it means). Each pause ends only when he says so.
 PLANNING_PAUSED = {
     "missing": ("Claude isn't on this computer", "Planning starts Claude Code, and it isn't installed here. Install it, sign in, then try again."),
@@ -525,7 +559,8 @@ def planning_paused(p: Any, limits: tuple[int, int]) -> tuple[str, str]:
 def planned_by(model: str | None, rounds: int) -> str:
     if not model:
         return ""
-    return f"Claude wrote it ({model}), and the orchestrator looked at it {'once' if rounds == 1 else 'twice' if rounds == 2 else f'{rounds} times'}."
+    back = min(rounds, 2)  # the last round's points go to him, not back
+    return f"Claude wrote it ({model}), and the orchestrator checked it{f' and sent it back {times(back)}' if back else ''}."
 
 
 def sent_back_to_claude(decisions: int) -> str:
@@ -688,7 +723,27 @@ def task_line(agent: str, tries: int, most: Any, cost: float, budget: Any, after
 # A reply that reached the limit on one reply, which counts the model's thinking: never shown as if the agent had finished.
 CUT_OFF = "Its reply was cut off at the limit on one reply, so nothing in it was used"
 CUT_OFF_TWICE = "Stopped: its reply was cut off twice at the limit on one reply, the second time with more room."
-ANSWER_CUT_OFF = "The answer stops here because it reached the limit on one reply. Ask it to go on."
+ORCHESTRATOR_CUT_OFF = "The orchestrator's reply was cut off twice, so nothing in it was used"
+UNANSWERED_HEADING = "The orchestrator couldn't finish its answer to you"
+UNANSWERED_WHY = "Its reply was cut off twice at the limit on one reply, the second time with four times the room. Nothing it had written was kept or done."
+UNANSWERED_ASKED = "What you asked"
+ASK_AGAIN, LEAVE_IT = "Ask it again", "Leave it"
+LEFT_IT = "It won't be asked again."
+
+
+def tries_cut_off(cut: int, tries: int) -> str:
+    """★ Why a step really ended: said first, wherever its reason is."""
+    if not cut:
+        return ""
+    which = "in its only try" if tries == 1 else f"in all {tries} tries" if cut == tries else f"in {cut} of {tries} tries"
+    return f"its replies were cut off {which}, at the limit on one reply"
+
+
+def cut_off_check(cut: int, tries: int) -> tuple[bool, str]:
+    said = tries_cut_off(cut, tries)
+    return False, f"{said[:1].upper()}{said[1:]}, so it may not be the plan that was wrong"
+
+
 CUT_OFF_TRY = "its reply was cut off twice at the limit on one reply, before it finished"
 CUT_OFF_BEFORE = ("Your reply reached the limit on one reply, which counts your thinking, and then again with more room, so what you were "
                   "writing was lost. Don't work everything out first. Write the smallest useful part to your file with your first "
@@ -1942,6 +1997,9 @@ def transcript_entry(start: dict[str, Any], end: dict[str, Any] | None, said: li
     outcome = end["outcome"] if end else None
     kind, bad = start["kind"], outcome in ("refused", "failed")
     for role, body in said:
+        if role == "records":  # ★ the server's own words, under what the orchestrator said (commit 24.0)
+            lines.append({"cls": "records", "text": body})
+            continue
         if role != "tool":
             lines.append({"cls": "you" if role == "mohamed" else "said", "text": body if role == "mohamed" else plain_reply(body)})
             continue
@@ -1956,7 +2014,7 @@ def transcript_entry(start: dict[str, Any], end: dict[str, Any] | None, said: li
     event = start["label"] == EVENT_TURN
     if bad and not said:
         lines.append({"cls": "result", "text": OUTCOME_WORDS[str(outcome)].capitalize()})
-    spoke = kind == "say" and any(x["cls"] in ("you", "said") for x in lines)
+    spoke = kind == "say" and any(x["cls"] in ("you", "said", "records") for x in lines)
     show = "line" if event else "step" if turn and (spoke or bad) else "say" if spoke else \
         "none" if kind == "say" and end is not None and not bad else "step"
     if show == "none" and lines:

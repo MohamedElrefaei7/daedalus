@@ -38,7 +38,7 @@ from daedalus.terminal.deepseek import Reply
 from daedalus.terminal.ledger import CapExceeded
 from daedalus.terminal.meter import Interrupted, metered_call, render
 
-from . import describe
+from . import describe, standing
 
 if TYPE_CHECKING:
     from .state import App
@@ -348,9 +348,10 @@ class Orchestrator:
                 with activity.acting(ORCHESTRATOR, session):
                     agent = Agent(session, app.ds, app.cfg, app.session_id, profile="event", actor=EventActor(app.actor),
                                   run_id=f"orchestrator-{run_id}" if run_id else None,
-                                  run_cap=orchestrator_budget(session.active_repo) if run_id else None)
+                                  run_cap=orchestrator_budget(session.active_repo) if run_id else None, now=standing.reader(lambda: session))
                     view = _Timed(app.ui.stream("orchestrator"), self.stopped, time.monotonic() + TURN_S)
-                    agent.turn(event_message(session, run_id, batch, self._prompts()), view)
+                    if agent.turn(event_message(session, run_id, batch, self._prompts()), view).cut_off:
+                        why = describe.ORCHESTRATOR_CUT_OFF  # ★ its questions are his now
             except _Spent:
                 why = describe.ORCHESTRATOR_SPENT
             except CapExceeded as e:

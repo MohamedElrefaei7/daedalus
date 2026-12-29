@@ -455,6 +455,51 @@ V20_TABLES = (*V19_TABLES, "INSERT INTO item_kinds VALUES ('failed')",
     )""",
     "CREATE INDEX plannings_by_project ON plannings (project, status)",
 )
+# v21 (commit 23e), frozen: v20 plus the conversation a plan is written in.
+V21_TABLES = (*V20_TABLES, "INSERT INTO item_kinds VALUES ('planning'), ('planned')",
+    "INSERT INTO planning_statuses VALUES ('planning'), ('paused')",
+    "ALTER TABLE plannings ADD COLUMN claude TEXT",          # Claude's session id, to go on with
+    "ALTER TABLE plannings ADD COLUMN model TEXT",           # the model that wrote the plan, as its start-up message says
+    "ALTER TABLE plannings ADD COLUMN rounds INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE plannings ADD COLUMN pauses INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE plannings ADD COLUMN paused_for TEXT",      # why it stopped: a key of describe.PLANNING_PAUSED
+    "ALTER TABLE plannings ADD COLUMN paused_text TEXT",     # what was said about it, for "More detail"
+    "ALTER TABLE plannings ADD COLUMN until TEXT",           # when Claude says it can go on
+    "ALTER TABLE plannings ADD COLUMN held_by TEXT",         # the daedalus process Claude runs under
+    "ALTER TABLE plannings ADD COLUMN unsettled TEXT NOT NULL DEFAULT '[]'",  # what the two didn't agree on, for the top of the plan
+    "ALTER TABLE plannings ADD COLUMN unclear TEXT NOT NULL DEFAULT '[]'",    # what the orchestrator said was unclear
+    "ALTER TABLE plannings ADD COLUMN seconds REAL NOT NULL DEFAULT 0",       # how long Claude was at work on it
+    "ALTER TABLE plannings ADD COLUMN typed INTEGER NOT NULL DEFAULT 1",      # 0: some of the words are a button's, not his own
+    """CREATE TABLE planning_steps (
+        planning TEXT NOT NULL REFERENCES plannings (id),
+        n        INTEGER NOT NULL,
+        who      TEXT NOT NULL,  -- orchestrator or claude
+        kind     TEXT NOT NULL,
+        line     TEXT NOT NULL,  -- plain, for the panel
+        full     TEXT NOT NULL,  -- all of it, one press away
+        at       TEXT NOT NULL,
+        PRIMARY KEY (planning, n)
+    )""",
+    """CREATE TABLE planning_files (
+        planning TEXT NOT NULL REFERENCES plannings (id),
+        kind     TEXT NOT NULL REFERENCES context_kinds (name),
+        target   TEXT NOT NULL,  -- vault:path of a note, or a path in the project
+        reason   TEXT NOT NULL,
+        given    INTEGER NOT NULL,  -- 1: in the briefing; 0: Claude read it itself
+        sha256   TEXT NOT NULL,  -- of what Claude has
+        at       TEXT NOT NULL,
+        PRIMARY KEY (planning, kind, target)
+    )""",
+    """CREATE TABLE planning_questions (
+        id       TEXT PRIMARY KEY,
+        planning TEXT NOT NULL REFERENCES plannings (id),
+        text     TEXT NOT NULL,
+        choice   INTEGER NOT NULL,  -- 1: Claude asked what to choose; 0: a plain fact
+        answer   TEXT,              -- NULL: nothing settles it
+        basis    TEXT,
+        at       TEXT NOT NULL
+    )""",
+)
 SAMPLE_MESSAGE_ROWS_V13 = (
     "INSERT INTO items VALUES ('i1', 'alpha', 'decision', NULL, 't1', NULL, 'Which one?', '[]', 1, 'open', NULL, NULL, NULL, 'x', 'x')",
     "INSERT INTO briefs VALUES ('r1', 'Going well.', 'x')",
@@ -466,7 +511,7 @@ DDL = {3: (V3_PROPOSALS, *CHANGESETS, INDEX), 4: (V4_PROPOSALS, *CHANGESETS, IND
        5: (V4_PROPOSALS, *CHANGESETS, INDEX, *V5_PLAN_RUNS), 6: (V4_PROPOSALS, *CHANGESETS, INDEX, *V6_PLAN_RUNS),
        7: (V4_PROPOSALS, *CHANGESETS, INDEX, *V7_PLAN_RUNS), 8: V8_TABLES, 9: V9_TABLES, 10: V10_TABLES,
        11: V11_TABLES, 12: V12_TABLES, 13: V13_TABLES, 14: V14_TABLES, 15: V15_TABLES,
-       16: V16_TABLES, 17: V17_TABLES, 18: V18_TABLES, 19: V19_TABLES, 20: V20_TABLES}
+       16: V16_TABLES, 17: V17_TABLES, 18: V18_TABLES, 19: V19_TABLES, 20: V20_TABLES, 21: V21_TABLES}
 SAMPLE_ROWS = {5: SAMPLE_PLAN_ROWS, 6: SAMPLE_PLAN_ROWS_V6, 7: SAMPLE_PLAN_ROWS_V7, 8: SAMPLE_PLAN_ROWS_V7,
                9: (*SAMPLE_PLAN_ROWS_V7, *SAMPLE_CONTEXT_ROWS_V9),
                10: (*SAMPLE_PLAN_ROWS_V7, *SAMPLE_CONTEXT_ROWS_V10),

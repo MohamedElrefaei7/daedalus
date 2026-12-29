@@ -17,7 +17,7 @@ from typing import Any, Iterable
 from . import activity, messages, plain, queue
 from .messages import OPEN, PASSED, WAITING, Message, MessageError
 
-DECISION, PRACTICE, MERGE, CHECKIN, LINT, CAP, FAILED, PLANNING, PLANNED = queue.ITEM_KINDS
+DECISION, PRACTICE, MERGE, CHECKIN, LINT, CAP, FAILED, PLANNING, PLANNED, UNANSWERED = queue.ITEM_KINDS
 MAX_SUMMARY = plain.LIMITS["why"]
 MAX_OPTIONS = 4
 MAX_TITLE = 70
@@ -285,6 +285,20 @@ def add(project: str, kind: str, ref: str, plan_run: str | None = None, task: st
         had = _rows("project = ? AND kind = ? AND ref = ?", (project, kind, ref), con)
         return had[0].id if had else _add(con, project, kind, plan_run, task, ref)
     return get(_transaction(go))
+
+
+def unanswered(text: str, said: str) -> str:
+    """The ``ref`` of a message of his that got no whole answer (commit 24.0): his words, and an id, so asking the same again can wait again."""
+    return json.dumps({"id": queue.new_id(), "text": text, "said": said}, ensure_ascii=False)
+
+
+def what_he_asked(item: str) -> tuple[str, str]:
+    """(what was put to the orchestrator, what he typed)"""
+    i = get(item)
+    if i.kind != UNANSWERED or not i.open:
+        raise MessageError(f"{item} isn't a message that waits for an answer")
+    had = json.loads(i.ref or "{}")
+    return had["text"], had["said"]
 
 
 def standing(project: str, kind: str, needed: bool) -> None:

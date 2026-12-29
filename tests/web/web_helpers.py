@@ -12,6 +12,7 @@ import anyio
 from starlette.testclient import TestClient
 
 from daedalus.app.state import App
+from daedalus.app import describe
 from daedalus.core.state import load_session
 from daedalus.terminal.config import Config
 from daedalus.web import protocol as p
@@ -155,6 +156,11 @@ def spy_registry() -> tuple[dict, list[tuple[str, str]]]:
 
 def auth_headers(**extra) -> dict:
     return {"authorization": f"Bearer {TOKEN}", "origin": ORIGIN, **extra}
+
+
+def last_said(body: dict) -> str:
+    """The last message of a request that isn't the plans' standing, which comes after the conversation (commit 24.0)."""
+    return [str(m["content"]) for m in body["messages"] if not str(m["content"]).startswith(describe.STANDING_HEAD)][-1]
 
 
 def entries(c, agent: str = "orchestrator") -> list[dict]:

@@ -621,8 +621,13 @@ const handlers = {
   activity: onActivity,
   agents: onAgents,
   token: onToken,
-  message_done: () => {
+  message_done: (m) => {
     if (!streaming) return;
+    if (m.taken_back) { // ★ cut off, or out of date before it was done: he isn't left reading it
+      streaming = null;
+      log.setTail(null);
+      return;
+    }
     streaming.done = true;
     log.refresh().then(replyLanded);
   },

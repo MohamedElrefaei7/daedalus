@@ -33,7 +33,7 @@ from daedalus.terminal.deepseek import DeepSeek, DeepSeekError
 from daedalus.terminal.ledger import CapExceeded
 from daedalus.terminal.meter import Interrupted
 
-from . import describe, frontend
+from . import describe, frontend, standing
 from .frontend import Cancelled, Frontend, Markdown, Plain, Say, Table
 
 log = logging.getLogger("daedalus.terminal")
@@ -136,7 +136,7 @@ class App:
     def chat_agent(self, meter=None) -> Agent:
         """A fresh chat conversation: the ui profile when there's an actor, else the chat profile."""
         return Agent(self.session, self.ds, self.cfg, self.session_id, meter=meter or self.agent.meter,
-                     profile="ui" if self.actor is not None else "chat", actor=self.actor)
+                     profile="ui" if self.actor is not None else "chat", actor=self.actor, now=standing.reader(lambda: self.session))
 
     def use_actor(self, actor) -> None:
         """Give this front end's chat act (the browser, at startup): a fresh conversation in the ui profile."""
@@ -183,6 +183,7 @@ class App:
         if attach:  # ★ his: what a command asks for him isn't
             self.said.append((text, said is None or said == text))
         said = text if said is None else said
+        asked = text
         sent = self.attached if attach else None
         if sent is not None:
             text = f"{obsidian.attachment(sent)}\n\n{text}"
@@ -203,6 +204,8 @@ class App:
                 turn = self.agent.turn(text, view)
             while turn.question is not None and (got := self._agents_answer(turn.question["id"])) is not None:
                 turn = self.agent.turn(goal_loop.answer_text(got), view)
+            if turn.cut_off and self.coding is None:  # ★ nothing it had written is used, so what he asked waits for him (commit 24.0)
+                items.add(self.session.active, items.UNANSWERED, items.unanswered(asked, said))
             if sent is not None and self.attached is sent:
                 self.attached = None  # delivered; a failed turn keeps it for the retry
             del self.card_results[:len(results)]  # delivered, the same way
@@ -221,6 +224,17 @@ class App:
             self.say("stopped.", "yellow")
         finally:
             view.end()
+
+    def ask_again(self, item: str) -> None:
+        """★ His click: what he asked, put to the orchestrator once more, as a message of his like any other."""
+        text, said = items.what_he_asked(item)
+        items.settle(item)
+        lane = self.orchestrator.lane if self.orchestrator is not None else None
+        if lane is None:
+            return self.ask(text, said=said)
+        lane.expect()
+        with lane.turn(mohamed=True):
+            self.ask(text, said=said)
 
     def _next_try(self, text: str) -> str:
         """In coder mode each of Mohamed's messages starts a try: its own questions, and the last one's late answer."""

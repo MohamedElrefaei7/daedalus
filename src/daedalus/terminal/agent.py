@@ -183,7 +183,6 @@ PROPOSING = ("propose_note", "propose_edit", "propose_lesson", "ask_user")
 DRAFTING = ("propose_note", "propose_edit", "propose_lesson")  # commit 16e: in the browser, each gets its card
 ENDS_TURN = ("ask_user", "report_already_satisfied", "ask", "reply")
 ROOM, MOST_TOKENS = 4, 393_216  # a reply after one that was cut off may be this many times longer; the API's own limit
-SPOKEN = ("chat", "ui")  # Mohamed reads these replies as they come
 
 
 def more_room(cfg: Config) -> int:
@@ -202,6 +201,57 @@ NOT_RUN_HANDED_IN = "Not run: you had already handed in your answer."
 AWAITING = "awaiting_mohamed"
 PROPOSED = "proposed"
 ENDS_TURN_STATUSES = (AWAITING, PROPOSED)  # an actor's result with one of these ends the turn
+
+
+class Now(Protocol):
+    """How every plan stands at one moment (``app.standing.Now``)."""
+
+    @property
+    def stamp(self) -> Any: ...
+    @property
+    def text(self) -> str: ...
+    def beside(self, message: str) -> str: ...
+    def instead(self, message: str) -> str: ...
+
+
+class _Fresh:
+    """★ One call against the records (commit 24.0): how the plans stood just before it, and whether that still held when it ended. What's
+    streamed stops being shown as soon as it's out of date."""
+
+    def __init__(self, read: Callable[[], Now] | None, holds: bool, ev: "Events") -> None:
+        self.read, self.ev = read, ev
+        self.before = read() if read is not None else None
+        self.checks = holds and self.before is not None and self.before.stamp is not None
+        self.after = self.before
+        self.held: bool | None = None  # known at the first word he'd see
+        self.stale = False
+
+    def _moved(self) -> bool:
+        self.after = self.read() if self.checks and self.read is not None else self.after
+        return self.checks and self.after is not None and self.after.stamp != self.before.stamp  # type: ignore[union-attr]
+
+    def messages(self) -> list[dict[str, Any]]:
+        return [{"role": "user", "content": self.before.text}] if self.before is not None and self.before.text else []
+
+    def delta(self, kind: str, text: str) -> None:
+        if kind == "content" and text and self.held is None:
+            self.held = self._moved()
+        self.ev.delta("held" if self.held and kind == "content" else kind, text)
+
+    def rows(self, again: bool) -> Callable[[Reply], list[tuple[str, str]]]:
+        """What the feed keeps of the reply. ★ One that's out of date is never recorded as what it said."""
+        def keep(reply: Reply) -> list[tuple[str, str]]:
+            self.stale = self._moved()
+            if self.stale:
+                return [("tool", describe.WROTE_AGAIN if again else describe.WROTE_AGAIN_TWICE)] + ([] if again else [("records", self.instead(reply))])
+            return [("agent", reply.content), ("records", self.beside(reply))]
+        return keep
+
+    def beside(self, reply: Reply) -> str:
+        return self.after.beside(reply.content) if self.after is not None and reply.content.strip() else ""
+
+    def instead(self, reply: Reply) -> str:
+        return self.after.instead(reply.content) if self.after is not None else ""
 
 
 class Actor(Protocol):
@@ -333,6 +383,8 @@ class Events:
     def stopped(self, message: str) -> None: ...
     def asked(self, result: dict[str, Any]) -> None: ...
     def end(self) -> None: ...  # nothing more is streaming: a front end settles its live view
+    def taken_back(self, why: str) -> None: ...  # what was streamed of this reply doesn't count: it goes (commit 24.0)
+    def records(self, text: str) -> None: ...  # what the records say, beside or instead of a reply
 
 
 @dataclass
@@ -346,6 +398,7 @@ class TurnResult:
     reply: dict[str, Any] | None = None  # reply's result, when an answering call ended its turn
     card: dict[str, Any] | None = None  # act's result, when a card ended the turn
     cut_off: bool = False  # its last reply reached the limit, so it hadn't finished
+    outrun: bool = False  # the plans moved twice while it was written, so ``answer`` is the records' own words
 
 
 class Agent:
@@ -355,7 +408,7 @@ class Agent:
                  meter: Meter | None = None, profile: str = "chat", run_id: str | None = None,
                  run_cap: float | None = None, claims: bool = False, actor: Actor | None = None,
                  role: roles.Role | None = None, place: messages.Place | None = None,
-                 lint: Callable[[], str] | None = None) -> None:
+                 lint: Callable[[], str] | None = None, now: Callable[[], Now] | None = None, holds: bool = True) -> None:
         if profile not in PROFILES:
             raise ValueError(f"unknown agent profile {profile!r}")
         if (profile in ACTOR_PROFILES) != (actor is not None):
@@ -369,6 +422,7 @@ class Agent:
         self.meter = meter or Meter()
         self.profile = profile
         self.run_id, self.run_cap = run_id, run_cap  # a goal run's tag and budget, checked before every call
+        self.now, self.holds = now, holds  # how every plan stands, read before each call; whether a reply it outran is written again
         self.lint = lint  # what the lint tool runs: this work's changes, against its start
         self.claims = claims  # report_already_satisfied works only in a plan task's run
         self.actor = actor
@@ -412,10 +466,10 @@ class Agent:
                 reply, reading = metered_call(self.ds, self.meter, self.cfg, self.session_id,
                                               [{"role": "system", "content": system}, {"role": "user", "content": user}],
                                               None, run_id=self.run_id, run_cap=self.run_cap, room=room)
+                log.info("session %s one-shot call: %s%s", self.session_id, render(reading), " (cut off)" if reply.cut_off else "")
                 if not reply.cut_off:
-                    break
-        log.info("session %s one-shot call: %s", self.session_id, render(reading))
-        return reply.content.strip()
+                    return reply.content.strip()
+        return ""  # ★ cut off twice: nothing half-written is used
 
     def messages(self) -> list[dict[str, Any]]:
         return [{"role": "system", "content": self.system}, *self.history]
@@ -434,21 +488,20 @@ class Agent:
         mark, had = len(self.history), self.held
         self.history.append({"role": "user", "content": text})
         try:
-            rounds, cuts, room = 0, 0, None
+            rounds, cuts, room, outrun = 0, 0, None, 0
             while True:
                 ev.call_start()
                 self._still_given()
+                fresh = _Fresh(self.now, self.holds, ev)
                 reply, reading = metered_call(
-                    self.ds, self.meter, self.cfg, self.session_id, self.messages(), self.tools,
-                    on_reading=ev.reading, on_delta=ev.delta, run_id=self.run_id, run_cap=self.run_cap, room=room,
+                    self.ds, self.meter, self.cfg, self.session_id, [*self.messages(), *fresh.messages()], self.tools, rows=fresh.rows(not outrun),
+                    on_reading=ev.reading, on_delta=fresh.delta, run_id=self.run_id, run_cap=self.run_cap, room=room,
                 )
+                if reply.cut_off or fresh.stale:
+                    ev.taken_back(describe.CUT_OFF if reply.cut_off else describe.WROTE_AGAIN if not outrun else describe.WROTE_AGAIN_TWICE)
                 ev.call_done(reply, reading)
                 log.info("session %s call: %s%s", self.session_id, render(reading), " (cut off)" if reply.cut_off else "")
                 if reply.cut_off:
-                    if self.profile in SPOKEN and reply.content.strip() and not reply.tool_calls:
-                        self.history.append(reply.message())  # Mohamed has read this much of it: it's said, not begun again
-                        ev.stopped(describe.ANSWER_CUT_OFF)
-                        return TurnResult(reply.content, rounds, False, cut_off=True)
                     # ★ Its thinking and a half-written call go: neither is whole, and a call that isn't would be refused.
                     cuts, room = cuts + 1, more_room(self.cfg)
                     self.history.append({"role": "user", "content": CUT_OFF})
@@ -457,7 +510,17 @@ class Agent:
                         return TurnResult("", rounds, False, cut_off=True)
                     continue
                 cuts = 0
+                if fresh.stale:  # ★ a plan moved while it was written: nothing in it is said or run, and it's written again once
+                    outrun += 1
+                    if outrun > 1:
+                        said = fresh.instead(reply)
+                        self.history.append({"role": "assistant", "content": said})
+                        ev.records(said)
+                        return TurnResult(said, rounds, False, outrun=True)
+                    continue
                 self.history.append(reply.message())
+                if beside := fresh.beside(reply):
+                    ev.records(beside)
                 calls = reply.ordered_tool_calls()
                 if not calls:
                     return TurnResult(reply.content, rounds, False)

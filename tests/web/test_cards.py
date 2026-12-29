@@ -12,7 +12,7 @@ from core_conftest import git
 from fakes import reply_chunks
 from test_loop import proj  # noqa: F401  (a fixture)
 from test_planrun import make_plan, plain, task
-from web_helpers import Clock, client, entries, idle_after_job, make_server, say, tab, until
+from web_helpers import Clock, client, entries, idle_after_job, last_said, make_server, say, tab, until
 
 from daedalus import toolset
 from daedalus.app import acts, commands
@@ -330,7 +330,7 @@ def test_the_result_posts_to_the_chat_and_deepseek_gets_it_next_turn(proj, fake)
         done = until(ws, "card_done", timeout=20)
         ask(fake, ws, "what happened?", then="It's applied.")
     assert done["status"] == "done" and "applied" in done["html"]
-    sent = fake.bodies()[-1]["messages"][-1]["content"]
+    sent = last_said(fake.bodies()[-1])
     assert sent.startswith("[Action cards settled since your last turn")
     assert f"card {card['id']} (apply_proposal: Create alpha:inbox/idea.md" in sent and "— done: applied" in sent
     assert sent.endswith("what happened?")
@@ -356,7 +356,7 @@ def test_cards_expire_after_30_minutes_and_on_end_or_idle(proj, fake) -> None:  
     assert expired["status"] == "expired" and "expiring is Cancel" in expired["html"]
     assert idled["id"] == b["id"] and idled["status"] == "expired"
     assert queue.get(world["idea"]).status == "pending", "expiring did nothing"
-    told = fake.bodies()[-1]["messages"][-1]["content"]  # the next message carried it to DeepSeek
+    told = last_said(fake.bodies()[-1])  # the next message carried it to DeepSeek
     assert f"card {a['id']} (apply_proposal" in told and "expired: It expired after 30 minutes unanswered" in told
 
 

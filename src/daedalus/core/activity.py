@@ -58,7 +58,7 @@ KINDS = ("read", "write", "search", "ask", "answer", "run", "lint", "say", "stat
 PHASES = ("start", "end")
 OUTCOMES = ("ok", "refused", "failed")
 TARGET_KINDS = ("note", "file", "folder", "agent", "plan", "command")
-ROLES = ("agent", "tool", "mohamed")
+ROLES = ("agent", "tool", "mohamed", "records")
 
 # Each recorded action by name, and its kind. Its sentence is app.describe.DOING's, under the same name.
 ACTIONS: dict[str, str] = {

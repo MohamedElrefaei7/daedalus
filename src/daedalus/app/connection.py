@@ -120,9 +120,10 @@ def tools(talk: "Talk") -> FastMCP:
         return talk.ask_orchestrator(question, about)
 
     @tool("submit_plan", "Hands in the whole plan, as your instructions describe it. slug names a new plan, and is ignored for a change. questions: for each choice nothing settled, "
-                         "{question: its id, decision: the number of the decision in this plan that puts it to Mohamed}.")
-    def submit_plan(slug: str, frontmatter: dict[str, Any], body: str, questions: list[dict[str, Any]] | None = None) -> Any:
-        return talk.submit_plan(slug, frontmatter, body, questions or [])
+                         "{question: its id, decision: the number of the decision in this plan that puts it to Mohamed}. answers: for each point the orchestrator got wrong, "
+                         "{objection: its id, answer: one plain line, evidence}.")
+    def submit_plan(slug: str, frontmatter: dict[str, Any], body: str, questions: list[dict[str, Any]] | None = None, answers: list[dict[str, Any]] | None = None) -> Any:
+        return talk.submit_plan(slug, frontmatter, body, questions or [], answers or [])
 
     return mcp
 

@@ -152,9 +152,13 @@ def _streamed_usage(meter: Meter, input_tokens: int, reply: Reply) -> Usage:
     return Usage(prompt_cache_hit=0, prompt_cache_miss=input_tokens, completion=reasoning + other, reasoning=reasoning)
 
 
-def metered_call(*args: Any, **kwargs: Any) -> tuple[Reply, Reading]:
+def _as_it_is(reply: Reply) -> list[tuple[str, str]]:
+    return [("agent", reply.content)]
+
+
+def metered_call(*args: Any, rows: Callable[[Reply], list[tuple[str, str]]] = _as_it_is, **kwargs: Any) -> tuple[Reply, Reading]:
     """``_metered_call``, recorded in the activity feed: what Mohamed said to start the turn, then what the agent
-    said, or why there was no answer."""
+    said, or why there was no answer. ``rows``: what of a whole reply is recorded. ★ Nothing of one that was cut off ever is."""
     with activity.action(None, "say") as span:
         said = activity.take_said()
         if said:
@@ -167,9 +171,8 @@ def metered_call(*args: Any, **kwargs: Any) -> tuple[Reply, Reading]:
         except (ledger.CapExceeded, DeepSeekError) as e:
             span.say("tool", str(e))
             raise
-        span.say("agent", reply.content)
-        if reply.cut_off:
-            span.say("tool", describe.CUT_OFF)
+        for role, text in [("tool", describe.CUT_OFF)] if reply.cut_off else rows(reply):
+            span.say(role, text)
         return reply, reading
 
 
@@ -184,8 +187,8 @@ def _metered_call(
 ) -> tuple[Reply, Reading]:
     """One capped, metered, ledgered streaming call. Raises CapExceeded, DeepSeekError, or Interrupted.
 
-    ``room``: a longer reply than usual, after one that was cut off. ★ If what's left of the money can't cover that at worst, the
-    call is made with the usual limit instead: room is never a reason to stop."""
+    ``room``: a longer reply than usual, after one that was cut off. ★ Its whole reservation has to fit under the daily cap, or it isn't
+    sent (commit 24.0). Where only a task's own budget can't cover it, the call is made with the usual limit instead."""
     when, who = now(), activity.who() or activity.UNKNOWN
     peak = is_peak(when)
     chars = request_chars(messages, tools)
@@ -203,8 +206,8 @@ def _metered_call(
     limit = max(room or 0, cfg.max_tokens)
     try:
         row_id = reserve(limit)
-    except ledger.CapExceeded:
-        if limit == cfg.max_tokens:
+    except ledger.CapExceeded as e:
+        if limit == cfg.max_tokens or e.cap != "goal":
             raise
         limit = cfg.max_tokens
         row_id = reserve(limit)

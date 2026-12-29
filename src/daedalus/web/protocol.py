@@ -58,6 +58,7 @@ class MessageDone(Message):
     """A model reply settled: the window's own entry has it now, so the streamed copy goes."""
 
     TYPE: ClassVar[str] = "message_done"
+    taken_back: bool = False  # commit 24.0: what was streamed doesn't count (it was cut off, or a plan moved): it goes
 
 
 @dataclass(frozen=True)
