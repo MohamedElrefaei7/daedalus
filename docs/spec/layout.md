@@ -50,6 +50,7 @@ daedalus/
 │   │   ├── plainplan.py      # commit 23d: a plan in plain words: what it adds, who does it, in which order, and what it costs; read-only
 │   │   ├── planner.py        # commit 23e: a plan the orchestrator and Claude write together: the rounds, the pauses, and what each of Claude's calls does
 │   │   ├── standing.py       # commit 24.0: how every plan stands right now, for the orchestrator's calls and under what it says
+│   │   ├── versioning.py     # commit 25.0: when a version action is carried out and when he's asked first
 │   │   ├── reading.py        # commit 24a: what a planning step says Claude read, from the file's own description
 │   │   ├── briefing.py       # commit 23e: the orchestrator's part in it: the briefing, its answers, its look at the plan, and Claude's instructions
 │   │   ├── connection.py     # commit 23e: the six tools Claude has while it plans, over HTTP for one conversation
@@ -75,11 +76,14 @@ daedalus/
 │   │   ├── asking.py         # commit 19a: the short, read-only call that answers another agent's question
 │   │   ├── loop.py           # the coding loop: /goal, iterations, check-ins, run state, report, lessons
 │   │   ├── planrun.py        # /run: an approved plan's tasks as loop runs, joining one branch; preflight; read_runs
-│   │   ├── closing.py        # commit 20b: a plan's work in the end: merged (tested again if main moved), discarded, its copies cleaned up
+│   │   ├── closing.py        # commit 20b: a plan's work in the end: added (`versions`), discarded, its copies cleaned up
 │   │   ├── linting.py        # commit 21a: what a try's changes add: the project's linter (sandboxed), suppressions, settings, its notes
 │   │   ├── followed.py       # commit 22a: whether a finished task did what was decided: what applied, the orchestrator's verdicts, the quoted lines checked
 │   │   ├── lastlint.py       # commit 23.0: every file a plan changed linted once more after its last task, on the final code
 │   │   ├── fixes.py          # commit 21a: Fix: an idle agent fixes the errors in its own files, on his click
+│   │   ├── versions.py       # commit 25.0: what can be done to the project itself; the one place main moves, and finished work added by his setting
+│   │   ├── sending.py        # commit 25.0: sending the project to GitHub, after a look for keys in everything that would go
+│   │   ├── trying.py         # commit 25.0: running something before it's in, in its own folder and the agents' sandbox
 │   │   ├── uptodate.py       # commit 22c: Bring up to date: an agent settles a finished plan's conflicts with main, in a copy
 │   │   ├── suite.py          # commit 22e: the whole suite, once per version of the code; the only code that runs it
 │   │   ├── checkup.py        # commit 22e: what a plan needs from the project, whether it's there, and what Do it does
@@ -111,6 +115,8 @@ daedalus/
 │       ├── freenotes.py      # commit 19c: the working notes agents write without a click, their mark, and Undo
 │       ├── ingest.py         # /add: local documents into sources/ as markdown (MarkItDown)
 │       ├── samenote.py       # commit 24b: whether a note still says what it said when it was committed
+│       ├── history.py        # commit 25.0: git for the version actions: new commits beside the checkout, and main only ever forward
+│       ├── versions.py       # commit 25.0: the records of those actions, what he was asked, and his settings
 │       ├── worktree.py       # agent worktrees: create, list, diff, commit, merge (yours), drop
 │       ├── goals.py          # goal notes and plan tasks: the launch rule, done_when under rule 7, pytest counts, honest-done guards
 │       ├── plans.py          # plans from Claude: validate_plan (every error at once), submit, revise, status, list, approve_plan

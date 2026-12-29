@@ -1,7 +1,6 @@
-"""What happens to a plan's work in the end (commit 20b): merged into main, discarded, and its copies cleaned up.
+"""What happens to a plan's work in the end (commit 20b): added to main, discarded, and its copies cleaned up.
 
-★ main moves only by Mohamed's click, and only onto something that was tested. If main got code since the plan was tested,
-the two are put together in a temporary copy and the whole suite runs there first.
+★ main moves only by Mohamed's say-so (his press, his words, or his setting), and only onto something that was tested: ``versions``.
 ★ Nothing unmerged is ever removed by itself. Cleaning up removes a copy only when everything in it is already in main;
 any other copy is reported. Only Mohamed's discard, with the plan's name typed, throws work away.
 """
@@ -9,25 +8,22 @@ any other copy is reported. Only Mohamed's discard, with the plan's name typed, 
 from __future__ import annotations
 
 import fcntl
-import re
 import subprocess
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from typing import Any
 
 from daedalus.app import describe
 from daedalus.core import messages, planruns, queue, worktree
 from daedalus.core.planruns import PlanRun, RunError
 from daedalus.core.session import Session
-from daedalus.sandbox.runner import run as sandbox_run
 
-from . import fixes, suite, uptodate
+from . import fixes
 from .linting import LINT_PREFIX
-from .planrun import COUNTERFACTUAL_PREFIX, FINAL_OUTPUT_CHARS
+from .planrun import COUNTERFACTUAL_PREFIX
 
 MERGE_PREFIX = "merge-"
-_FAILED = re.compile(r"^(?:FAILED|ERROR) (\S+)", re.M)
 
 
 @contextmanager
@@ -60,45 +56,22 @@ def fits_main(session: Session, run: "PlanRun | fixes.Fix") -> tuple[tuple[str, 
         return (), describe.sentence(e)
 
 
-def merge(session: Session, run: "PlanRun | fixes.Fix", runner: Any = None, say: Callable[[str], None] = lambda _t: None) -> str:
-    """Merge a plan's branch into main, and return the merge's sha. ★ If main has code the branch doesn't, the full suite
-    passes on the two together first, and main moves only if nobody else changed its code meanwhile. When they don't fit,
-    main stays as it is: a plan whose tests fail with it needs revision, and one that conflicts stays done, and says so."""
-    repo, registry = session.active_repo, session.registry
-    with _one_merge() as only:
-        if not only:
-            raise RunError(describe.MERGE_BUSY)
-        worktree.check_merge(registry, session.active, run.wt_slug)
-        main, mine = worktree.checkout_head(repo), worktree.head_of(repo, run.branch)
-        settled = not isinstance(run, fixes.Fix) and uptodate.landed(run, mine) is not None  # ★ an agent settled its conflicts
-        if worktree.code_commits(repo, mine, main) or settled:
-            say(describe.MERGE_SETTLED if settled else describe.MERGE_TESTING)
-            if not isinstance(run, fixes.Fix) or fixes.has_tests(session):
-                _test_together(session, run, main, mine, runner or sandbox_run, again=settled)
-        return worktree.merge(registry, session.active, run.wt_slug, since=main, head=mine)
+def merge(session: Session, run: "PlanRun | fixes.Fix", runner: Any = None) -> str:
+    """Add a plan's or a fix's work to main, and return the commit main is at then. ★ ``versions.add`` does it, as for everything that
+    goes in: the two are put together beside the project, the whole suite passes on that, and main moves to exactly what passed. A plan
+    whose tests fail with main needs revision; one that clashes stays done, and says so."""
+    from . import versions
+
+    key = f"fix:{run.id}" if isinstance(run, fixes.Fix) else f"plan:{run.id}"
+    return versions.add(session, key, runner=runner, unfinished=True).target or ""
 
 
-def _test_together(session: Session, run: "PlanRun | fixes.Fix", main: str, mine: str, runner: Any, again: bool) -> None:
-    try:
-        with worktree.trial_merge(session.active_repo, run.project, main, mine, run.wt_slug, MERGE_PREFIX) as trial:
-            result = suite.run(replace(session, worktree=trial.path), trial.path, runner, again=again).result
-    except worktree.MergeConflict as e:
-        raise RunError(describe.merge_conflicts(e.files)) from None  # nothing about the plan itself failed
-    if result.timed_out:  # nothing was learned about the plan, so it stays as it is
-        raise RunError(describe.MERGE_TIMED_OUT)
-    if result.exit_code != 0:
-        output = result.stdout_tail + ("\n" + result.stderr_tail if result.stderr_tail.strip() else "")
-        failed = list(dict.fromkeys(_FAILED.findall(result.stdout_tail)))
-        _needs_revision(run, describe.merge_breaks(failed, result.exit_code), output[-FINAL_OUTPUT_CHARS:])
-
-
-def _needs_revision(run: "PlanRun | fixes.Fix", why: str, output: str) -> None:
+def needs_revision(run: "PlanRun | fixes.Fix", why: str, output: str) -> None:
     if isinstance(run, fixes.Fix):  # it stays in his list, saying so
         fixes.record_problem(fixes.of_item(run.id), why)
-        raise RunError(why)
+        return
     if run.status == "done":  # an unfinished one keeps the reason it stopped for
         planruns.set_run(run.id, "failed", reason="needs_revision", text=why, final_output=output or None)
-    raise RunError(why)
 
 
 # What's left --------------------------------------------------------------------------------------------------------

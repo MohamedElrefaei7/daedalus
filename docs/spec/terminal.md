@@ -9,6 +9,7 @@ Part of the build contract ([CLAUDE.md](../../CLAUDE.md)). A section named here 
 - `/open <note>`, `/here`, `/add <file>` (also `/upload <file>`, commit 14a);
 - `/answer <question-id> <option-number | "free text">`, `/promote <inbox-note> [folder]`;
 - `/wt new <slug>`, `/wt list`, `/wt diff <slug>`, `/wt merge <slug>`, `/wt drop <slug> [--force]`, `/code <slug> [agent]`, `/code off`;
+- `/version …`, `/finished add|ask`, `/start <command> [--no-page]` ([versions.md](versions.md));
 - `/agent new "<name>" "<what it's good at>" --owns <folders>… [--run <commands>…]` (commits 18b, 23c); `/correct <id> <answer>` (commit 19b); `/claude <item>`, `/undo <id>` (commit 19c); `/checked <note>` (commit 21); `/takeback <note>` (commit 23.0); `/again <id> [drop]` (commit 24.0); `/gotit <what>…`, `/titles [save]` (commit 24a);
 - `/checkup`, `/setup lock|commands`, `/owns <agent> <files>…` (commit 22e);
 - `/fix <agent>` (commit 21a); `/update <plan>` (commit 22c); `/goal <note> [agent]`, `/goal resume [guidance]`, `/goal list`, `/review lessons`;

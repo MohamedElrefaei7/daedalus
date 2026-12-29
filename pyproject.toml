@@ -43,5 +43,6 @@ addopts = "--durations=10 -m 'not sandbox' -n auto --dist worksteal"  # the ten 
 tmp_path_retention_policy = "failed"  # a passing test's tmp_path is deleted as it ends, in its own worker; failures keep theirs
 markers = [
     "sandbox: live tests that run the real sandbox-exec (run with -m sandbox; they fail, never skip)",
+    "as_shipped: with his standing setting as a new project has it (finished work is added by itself)",
     "new_state: starts with an empty state folder, for tests of how the queue and the ledger are made",
 ]

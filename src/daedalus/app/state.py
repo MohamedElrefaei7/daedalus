@@ -26,14 +26,14 @@ from daedalus.core.errors import ProposalError
 from daedalus.sandbox.errors import SandboxError
 from daedalus.sandbox.exec import spawn, stop_asked
 from daedalus.terminal import loop as goal_loop
-from daedalus.terminal import asking, closing, fixes, linting, obsidian, planrun, prompts, uptodate
+from daedalus.terminal import asking, closing, fixes, linting, obsidian, planrun, prompts, trying, uptodate, versions
 from daedalus.terminal.agent import Agent
 from daedalus.terminal.config import Config
 from daedalus.terminal.deepseek import DeepSeek, DeepSeekError
 from daedalus.terminal.ledger import CapExceeded
 from daedalus.terminal.meter import Interrupted
 
-from . import describe, frontend, standing
+from . import describe, frontend, standing, versioning
 from .frontend import Cancelled, Frontend, Markdown, Plain, Say, Table
 
 log = logging.getLogger("daedalus.terminal")
@@ -335,6 +335,11 @@ class App:
     def reconcile_plan_runs(self) -> None:
         """At startup: close every plan run whose branch is already merged into your checkout."""
         try:
+            for a in versions.recover(self.session):  # ★ before anything else looks at main
+                log.info("startup: the project, %s: %s (%s)", a.kind, a.status, a.detail.get("why", ""))
+        except Exception:  # noqa: BLE001 - it's tried again at the next start
+            log.exception("startup: an action that was cut off couldn't be settled")
+        try:
             closed = planrun.reconcile_merged(self.session)
         except Exception as e:  # never block startup on it; /run and /runs reconcile again
             log.warning("plan run reconciliation failed: %s", e)
@@ -441,6 +446,7 @@ class App:
             self.carried_proposals += runner.proposals
         self.coded.append(f"Plan run {done.id} ({done.slug} v{done.version}, {done.branch}): {done.status}"
                           + (f" ({done.stop_reason})" if done.stop_reason else "") + ".")
+        self.add_finished()
 
     def run_fix(self, who: str) -> None:
         """/fix <agent>: its own lint errors, as they are now."""
@@ -460,6 +466,7 @@ class App:
             self.carried_proposals += lo.proposals
         self.say(describe.fix_said(done["status"], done["done"], done.get("stop_reason"),
                                    fixes.mergeable(self.session, done)), "bold")
+        self.add_finished()
 
     def run_update(self, ref: str) -> None:
         """/update <plan>: an agent settles its conflicts with main (commit 22c)."""
@@ -475,6 +482,7 @@ class App:
         if done.get("landed") and self.orchestrator is not None:
             self.orchestrator.wake(describe.EVENT_UPDATED, done["for_run"])
         self.say(describe.update_said(done["status"], bool(done.get("landed")), "" if done["done"] else uptodate.why_failed(done)), "bold")
+        self.add_finished()
 
     def others_working(self) -> bool:
         """Whether a plan's task is running now, beside any that waits for an answer (commit 18c)."""
@@ -504,15 +512,14 @@ class App:
         if fix is not None:
             if not fixes.mergeable(self.session, fix):
                 raise worktree.WorktreeError(f"{slug} isn't a finished fix; /wt diff {slug} shows what's in it")
-            sha = closing.merge(self.session, fixes.as_merge(fix), self.runner, self.plain)
+            sha = closing.merge(self.session, fixes.as_merge(fix), self.runner)
             self.plain(f"merged agent/{slug} into {self.session.active_repo} as {sha[:7]} (--no-ff)")
             worktree.drop(self.session.registry, project, slug)  # all of it is in main now
             return
         if run is None:
             sha = worktree.merge(self.session.registry, project, slug)
         else:
-            sha = closing.merge(self.session, run, self.runner, self.plain)
-            planruns.close(run.id, sha)
+            sha = closing.merge(self.session, run, self.runner)
             if self.orchestrator is not None:
                 self.orchestrator.wake(describe.event_merged(sha), run.id)
         self.plain(f"merged agent/{slug} into {self.session.active_repo} as {sha[:7]} (--no-ff)")
@@ -521,6 +528,46 @@ class App:
             return
         self.say(f"  {run.slug}-v{run.version} is finished. For further work, ask Claude to revise it.", "dim")
         self.say_tidied(*closing.tidy(self.session, run, self._coding_in()))
+
+    def version(self, kind: str, **what: Any) -> versioning.Outcome:
+        """One action on the project itself (commit 25.0), and what came of it, said. ★ Only his own press or words get here."""
+        got = versioning.do(self.session, kind, runner=self.runner, stop=self.stop_plan, **what)
+        return self._versioned(got)
+
+    def version_answer(self, ask: str, yes: bool) -> versioning.Outcome:
+        return self._versioned(versioning.settle(self.session, ask, yes, runner=self.runner))
+
+    def _versioned(self, got: versioning.Outcome) -> versioning.Outcome:
+        self.plain(got.text)
+        if got.trying is not None and (where := got.trying.link or got.trying.line):
+            self.plain(f"  {where}")
+        if got.asked is not None:
+            self.say(f"  /version yes {got.asked.id}, or /version no {got.asked.id}", "dim")
+        if got.undo is not None:
+            self.say(f"  /version undo {got.undo} takes that back.", "dim")
+        if got.action is not None:
+            self.version_landed([got.action])
+        return got
+
+    def version_landed(self, done: list[Any]) -> None:
+        """The orchestrator hears about a plan that went in, as it did when he merged one."""
+        for a in done:
+            if a.kind == "add" and self.orchestrator is not None:
+                for key in a.keys:
+                    if key.startswith("plan:"):
+                        self.orchestrator.wake(describe.event_merged(a.target), key[5:])
+
+    def add_finished(self) -> list[Any]:
+        """★ His standing setting (commit 25.0): finished work that passed everything goes in, and he's told. Called when a plan or fix ends."""
+        done = versioning.finish(self.session, self.runner)
+        for r in done:
+            self.plain(describe.version_done(r) if hasattr(r, "kind") else describe.version_waits(r.work.title, r.why))
+        self.version_landed([r for r in done if hasattr(r, "kind")])
+        return done
+
+    def stop_plan(self, run: str) -> None:
+        """Setting a running plan aside. This front end runs one thing at a time, so nothing else is running here."""
+        raise versions.VersionError(describe.version_still_built(planruns.get(run).slug))
 
     def drop_worktree(self, project: str, slug: str, force: bool) -> None:
         """/wt drop. ★ For a plan it discards the whole of its work: its branch and every copy its tasks left."""

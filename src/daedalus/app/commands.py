@@ -23,6 +23,7 @@ import yaml
 
 from daedalus.core import accept, activity, context, freenotes, items, messages, notes, planning, plans, queue, roles, titles, worktree
 from daedalus.core.apply import apply, diff, is_plan_proposal, pending, reject
+from daedalus.core import versions
 from daedalus.core.goals import GoalError
 from daedalus.core.ingest import ingest
 from daedalus.core.lifecycle import LifecycleError, new_project
@@ -32,7 +33,8 @@ from daedalus.core.session import Session
 from daedalus.core.state import StateError, drop, pull
 from daedalus.core.tools import RefError
 from daedalus.sandbox.errors import SandboxError
-from daedalus.terminal import ledger, obsidian, planrun
+from daedalus.terminal import ledger, obsidian, planrun, trying
+from daedalus.terminal import versions as acts
 from daedalus.terminal import loop as goal_loop
 from daedalus.terminal.deepseek import DeepSeekError
 from daedalus.toolset import refusal
@@ -64,6 +66,13 @@ HELP = """\
 /wt diff <slug>        what agent/<slug> changes, against its merge base with HEAD
 /wt merge <slug>       merge agent/<slug> into your checkout (--no-ff); refused if your checkout is dirty
 /wt drop <slug> [--force]  remove the worktree and its branch; unmerged work needs --force
+/version               what's in the project, what isn't yet, and what to call each thing
+/version add|out|aside|pickup|try|stop <what>  put it in the project, take it out, set it aside, go on with it, or try it
+/version copy [name]   a separate copy of the project to work in; /version back <commit> <when> goes back to how it was then
+/version send|tidy     put the project on GitHub, or remove finished copies: both ask first
+/version undo <id>     take one of these back; /version yes|no <id> answers what you were asked
+/finished add|ask      finished work that passes its checks is added and you're told, or you're asked first
+/start <command> [--no-page]  how this project is started, to try something before it's in
 /code <slug> [agent]   coder mode: an agent (backend, if you don't say) edits and runs checks in that worktree
 /code off              leave coder mode, offering to commit the worktree's changes
 /goal <note> [agent]   an agent (backend, if you don't say) works on a goal note you wrote, in a fresh worktree
@@ -500,6 +509,55 @@ def wt(app: App, a: Args) -> None:
     else:
         raise ValueError("usage: /wt new <slug> | /wt list | /wt diff <slug> | /wt merge <slug> | "
                          "/wt drop <slug> [--force]")
+
+
+@command("/version")
+def version(app: App, a: Args) -> None:
+    """★ Everything that can be done to the project itself (commit 25.0). The page's buttons and the version control agent end here too."""
+    words, seen = a.words, None
+    if "--seen" in words[:-1]:
+        at = words.index("--seen")
+        seen, words = words[at + 1], words[:at] + words[at + 2:]
+    sub, rest = (words[0], words[1:]) if words else ("", [])
+    if not sub:
+        for w in acts.works(app.session):
+            app.plain(f"{w.key:24} {describe.VERSION_STATE[w.state]:22} {w.title}")
+        return
+    if sub in ("yes", "no") and len(rest) == 1:
+        app.version_answer(rest[0], sub == "yes")
+    elif sub == "undo" and len(rest) == 1:
+        app.version("undo", ref=rest[0])
+    elif sub == "back" and rest:
+        app.version("back", ref=rest[0], title=" ".join(rest[1:]) or describe.THEN, given=seen)
+    elif sub == "copy":
+        app.version("copy", title=" ".join(rest))
+    elif sub in ("send", "tidy") and not rest:
+        app.version(sub)
+    elif sub in ("add", "out", "aside", "pickup", "try", "stop") and rest:
+        app.version(sub, keys=tuple(rest), given=seen)
+    else:
+        raise ValueError("usage: /version [add|out|aside|pickup|try|stop <what> | copy [name] | back <commit> <when> | send | tidy | undo <id> | yes|no <id>]")
+
+
+@command("/finished")
+def finished(app: App, a: Args) -> None:
+    """★ His switch, and only his: whether finished work is added by itself."""
+    if a.rest not in versions.SETTINGS["finished"]:
+        raise ValueError(f"usage: /finished add|ask (now: {versions.setting(app.session.active, 'finished')})")
+    versions.set_setting(app.session.active, "finished", a.rest)
+    app.plain(describe.FINISHED_SET[a.rest])
+    if a.rest == "add":
+        app.add_finished()
+
+
+@command("/start")
+def start(app: App, a: Args) -> None:
+    """★ How the project is started, for trying something. Only he sets it."""
+    line = a.rest.removesuffix("--no-page").strip()
+    trying.check_start(line)
+    versions.set_setting(app.session.active, "start", line)
+    versions.set_setting(app.session.active, "start_kind", "terminal" if a.rest.endswith("--no-page") else "web")
+    app.plain(describe.start_set(line))
 
 
 @command("/code")

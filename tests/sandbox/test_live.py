@@ -481,3 +481,45 @@ def test_overhead_of_the_sandbox(live, capsys) -> None:
         print(f"\n[overhead] pytest -q, median of 5: sandboxed {s * 1000:.0f} ms, unsandboxed {p * 1000:.0f} ms, "
               f"overhead {(s - p) * 1000:+.0f} ms")
     assert s < p + 5, "the sandbox added more than 5 s"
+
+
+# Trying something before it's in the project (commit 25.0) -----------------------------------------------------------------------------
+
+PAGE = """
+import http.server, os, pathlib, sys
+try:
+    pathlib.Path.home().joinpath("daedalus-was-here").write_text("x")
+    print("WROTE")
+except OSError:
+    pass
+s = http.server.HTTPServer(("127.0.0.1", 0), http.server.SimpleHTTPRequestHandler)
+print(f"Serving on http://127.0.0.1:{s.server_port}/", flush=True)
+s.serve_forever()
+"""
+
+
+@pytest.mark.parametrize("allowed", [True, False])
+def test_trying_a_page_runs_in_the_agents_sandbox_and_ends_with_it(live, monkeypatch, allowed) -> None:
+    import urllib.error
+    import urllib.request
+    from contextlib import nullcontext
+
+    from daedalus.core import versions
+    from daedalus.terminal import trying
+    from daedalus.terminal.versions import READY, Work
+
+    (live.worktree / "page.py").write_text(PAGE)
+    monkeypatch.setattr(trying, "find", lambda s, key: Work(key, "The page", "x", "agent/x", "1" * 40, READY))
+    monkeypatch.setattr(trying, "_Folder", lambda s, w: nullcontext(live.worktree))
+    monkeypatch.setattr(trying, "load_config", lambda repo: ProjectConfig(allow=("pytest",), allow_localhost=allowed))
+    monkeypatch.setattr(versions, "setting", lambda project, name: {"start": "python page.py", "start_kind": "web"}[name])
+    got = trying.start(live.session, "plan:x")
+    if not allowed:
+        assert not got.link and "settings don't allow that yet" in got.said, got.said + got.detail
+        return
+    assert got.link, got.said + got.detail
+    assert urllib.request.urlopen(got.link, timeout=5).status == 200
+    assert not (HOME / "daedalus-was-here").exists() and "WROTE" not in got.detail
+    trying.stop_all()
+    with pytest.raises(urllib.error.URLError):
+        urllib.request.urlopen(got.link, timeout=2)

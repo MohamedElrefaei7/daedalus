@@ -12,6 +12,7 @@ a plan runs stops it with ``setup``, which can be resumed. Neither says "needs r
     testpaths  not vault/, and folders that exist
     lint       the linter daedalus.toml names is installed
     roles      agents that can work, and files for them to own
+    start      how he starts it, to try something before it's in (his alone to set)
 
 ★ Looking is free: ``known`` runs nothing but git, and only after something it read has changed. What takes longer (is the
 lock current, do the tests collect) is asked by ``look``, kept for as long as the code, the lock and the settings are the
@@ -32,7 +33,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable
 
 from daedalus.app import describe
-from daedalus.core import goals, lifecycle, plans, roles
+from daedalus.core import goals, lifecycle, plans, roles, versions
 from daedalus.core.errors import CommitFailed, ProposalError
 from daedalus.core.policy import PolicyError
 from daedalus.core.session import Session
@@ -330,12 +331,24 @@ def red_files(tasks: Iterable[Any]) -> list[str]:
 
 # The list -------------------------------------------------------------------------------------------------------------
 
+def _start_item(session: Session) -> Item:
+    """Not kept with the others: it's his own setting, in no file they watch."""
+    say, line = describe.setup, versions.setting(session.active, "start")
+    if not line:
+        return Item("start", NOTE, say("start_none"), say("start_none_how"))
+    try:
+        opens = versions.setting(session.active, "start_kind") == "terminal" or load_config(session.active_repo).allow_localhost
+    except SandboxConfigError:  # the commands' own line says what's wrong with it
+        opens = True
+    return Item("start", OK, say("start_ok", line=line)) if opens else Item("start", NOTE, say("start_no_page", line=line), say("start_no_page_how"))
+
+
 def known(session: Session) -> Found:
     """The list as far as it's known without running anything but git."""
     items, code = _quick(session)
     asked = _asked.get((session.active, str(session.active_repo)))
     slow = asked[1] if asked and asked[0] == code else {}
-    return Found(tuple(slow.get(i.key, i) if i.state == UNKNOWN else i for i in items))
+    return Found((*(slow.get(i.key, i) if i.state == UNKNOWN else i for i in items), _start_item(session)))
 
 
 def look(session: Session, runner: Callable[..., Any] | None = None, say: Callable[[str], None] | None = None) -> Found:

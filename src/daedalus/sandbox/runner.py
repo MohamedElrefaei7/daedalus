@@ -31,9 +31,10 @@ import shutil
 import stat
 import sys
 import tempfile
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Sequence
+from typing import Iterator, Sequence
 
 from ..core import activity
 from ..core.policy import authorize_command, check_argv
@@ -143,12 +144,18 @@ def _profile_failed(done: Completed) -> bool:
     return done.exit_code in (65, 71) and done.stderr_tail.lstrip().startswith("sandbox-exec:")
 
 
-@activity.recorded("run", lambda s, argv, *a, **k: ("command", shlex.join(argv)))
-def run(session: Session, argv: Sequence[str], worktree: str | os.PathLike[str], *,
-        config: ProjectConfig | None = None, executor: Executor | None = None) -> RunResult:
-    """Run ``argv`` sandboxed in ``worktree``, for the session's active project. Front ends never pass ``config``."""
-    executor = executor or spawn
-    config = config if config is not None else load_config(session.active_repo)  # 1
+@dataclass(frozen=True)
+class Prepared:
+    """Everything one sandboxed command is started with."""
+
+    argv: list[str]
+    cwd: Path
+    env: dict[str, str]
+
+
+@contextmanager
+def prepared(session: Session, argv: Sequence[str], worktree: str | os.PathLike[str], config: ProjectConfig, executor: Executor) -> Iterator[Prepared]:
+    """★ The one way a command gets its sandbox: steps 2 to 7, and 9 and 10 once the ``with`` ends, whatever the outcome."""
     check_argv(argv, config)  # 2
     wt = check_worktree(session, worktree)  # 3
     venv = venvs.ensure_venv(session.active, session.active_repo, executor)  # 4
@@ -170,14 +177,23 @@ def run(session: Session, argv: Sequence[str], worktree: str | os.PathLike[str],
                                        config.allow_localhost, mark)
         profile_file = run_dir / "profile.sb"
         profile_file.write_text(profile.render(inputs))
-        done = executor(profile.sandbox_argv(profile_file, inputs, program, list(argv[1:])), cwd=wt,  # 8
-                        env=child_env(venv, run_tmp), timeout_s=config.timeout_s, limits=Limits(config.timeout_s))
+        yield Prepared(profile.sandbox_argv(profile_file, inputs, program, list(argv[1:])), wt, child_env(venv, run_tmp))
     finally:
         try:
             marks.kill(mark)  # 9
             marks.done(mark)
         finally:
             _force_rmtree(run_dir)  # 10
+
+
+@activity.recorded("run", lambda s, argv, *a, **k: ("command", shlex.join(argv)))
+def run(session: Session, argv: Sequence[str], worktree: str | os.PathLike[str], *,
+        config: ProjectConfig | None = None, executor: Executor | None = None) -> RunResult:
+    """Run ``argv`` sandboxed in ``worktree``, for the session's active project. Front ends never pass ``config``."""
+    executor = executor or spawn
+    config = config if config is not None else load_config(session.active_repo)  # 1
+    with prepared(session, argv, worktree, config, executor) as p:
+        done = executor(p.argv, cwd=p.cwd, env=p.env, timeout_s=config.timeout_s, limits=Limits(config.timeout_s))  # 8
     if _profile_failed(done):
         raise SandboxUnavailable(f"{UNAVAILABLE} (the profile didn't load: {done.stderr_tail.strip()[:300]})")
     return RunResult(done.exit_code, done.stdout_tail, done.stderr_tail, round(done.duration_s, 3), done.timed_out)

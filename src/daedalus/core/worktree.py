@@ -108,6 +108,23 @@ def _out(repo: Path | str, *args: str) -> str:
     return _git(repo, *args).stdout
 
 
+def _feed(repo: Path | str, given: str, *args: str) -> str:
+    """As ``_out``, with something to read."""
+    proc = subprocess.run(["git", "-C", str(repo), *args], input=given, capture_output=True, text=True, timeout=GIT_TIMEOUT_S,
+                          env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+    if proc.returncode != 0:
+        raise WorktreeError(f"git {args[0]} failed (exit {proc.returncode}): {proc.stderr.strip()}")
+    return proc.stdout
+
+
+def _bytes(repo: Path | str, *args: str) -> bytes:
+    """As ``_out``, for content that may not be text."""
+    proc = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, timeout=GIT_TIMEOUT_S, env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+    if proc.returncode != 0:
+        raise WorktreeError(f"git {args[0]} failed (exit {proc.returncode}): {proc.stderr.decode('utf-8', 'replace').strip()}")
+    return proc.stdout
+
+
 def _branch_exists(repo: Path, branch: str) -> bool:
     try:
         return gitrefs.branch(repo, branch) is not None
@@ -232,9 +249,9 @@ def check_slug(slug: str) -> str:
     return slug
 
 
-def create(session: Session, slug: str, start: str = "HEAD") -> Created:
+def create(session: Session, slug: str, start: str = "HEAD", folder: Path | None = None) -> Created:
     """A new worktree of the active project on agent/<slug>, starting from your checkout's HEAD, or, for a plan's
-    task (commit 18c), from the plan's branch."""
+    task (commit 18c), from the plan's branch. ``folder``: where a copy of his own goes (commit 25.0)."""
     check_slug(slug)
     project, repo = session.active, session.active_repo
     branch = BRANCH_PREFIX + slug
@@ -248,14 +265,14 @@ def create(session: Session, slug: str, start: str = "HEAD") -> Created:
             raise WorktreeError(f"{repo} has no commits yet, so there's nothing to start a worktree from"
                                 if start == "HEAD" else f"there's no {start} in {repo} to start from")
         root = Path(os.path.realpath(WORKTREE_ROOT)) / project
-        path = root / f"{slug}-{secrets.token_hex(3)}"
+        path = root / f"{slug}-{secrets.token_hex(3)}" if folder is None else Path(os.path.realpath(folder.parent)) / folder.name
         if os.path.lexists(path):
             raise WorktreeError(f"{path} already exists")
         warning = None
         if start == "HEAD" and _dirty(repo):
             warning = (f"{repo} has uncommitted changes. The worktree starts from HEAD ({head[:7]}) and won't see "
                        "them.")
-        root.mkdir(parents=True, exist_ok=True)
+        path.parent.mkdir(parents=True, exist_ok=True)
         _git(repo, "worktree", "add", "-q", "-b", branch, str(path), head)
         rec = Record(project, slug, branch, str(path), head)
         try:
@@ -435,6 +452,20 @@ def trial_merge(repo: Path, project: str, head: str, task: str, slug: str, prefi
         sha = checkout_head(tmp)
         joined, own = _out(repo, "rev-parse", f"{sha}^{{tree}}", f"{task}^{{tree}}").split()
         yield Trial(tmp, sha, joined == own)
+    finally:
+        _remove_temporary(repo, tmp)
+
+
+@contextmanager
+def at_commit(repo: Path, project: str, sha: str, prefix: str) -> Iterator[Path]:
+    """A temporary copy with exactly ``sha`` in it, gone afterwards. No branch moves."""
+    root = Path(os.path.realpath(WORKTREE_ROOT)) / project
+    root.mkdir(parents=True, exist_ok=True)
+    tmp = root / f"{prefix}{secrets.token_hex(4)}"
+    try:
+        with write_lock():
+            _git(repo, "worktree", "add", "-q", "--detach", str(tmp), sha)
+        yield tmp
     finally:
         _remove_temporary(repo, tmp)
 

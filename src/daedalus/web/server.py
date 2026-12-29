@@ -70,7 +70,7 @@ from daedalus.core.registry import SHARED_NAME, RegistryError, load_registry
 from daedalus.core.state import StateError, load_session, set_active
 from daedalus.sandbox import runner as sandbox_runner
 from daedalus.sandbox.exec import stopping
-from daedalus.terminal import checkup, closing, fixes, ledger, obsidian, planrun, uptodate
+from daedalus.terminal import checkup, closing, fixes, ledger, obsidian, planrun, trying, uptodate
 from daedalus.terminal.agent import Events, ToolOutcome
 from daedalus.terminal.config import Config, ConfigError, load_config
 from daedalus.terminal.deepseek import DeepSeek, Reply
@@ -569,6 +569,7 @@ class Server:
                 self.ui.send(p.Error(f"{type(e).__name__}: {e}"))
             finally:
                 try:
+                    self.add_finished()
                     self.ui.send_meter(snapshot(self.app.cfg))
                     self.post(self.hello("live"))
                     self.check_changes()
@@ -583,6 +584,16 @@ class Server:
         self.worker = threading.Thread(target=work, name="daedalus-ui-job", daemon=True)
         self.worker.start()
         return True
+
+    def add_finished(self) -> None:
+        """★ After every job, his answers too: work that was held up by a question goes in once that's settled (commit 25.0)."""
+        if self.closing or self.ui.cancelled.is_set():
+            return
+        try:
+            with stopping(self.ui.cancelled):
+                self.app.add_finished()
+        except Exception:  # noqa: BLE001 - it's tried again after the next one
+            log.exception("finished work couldn't be looked at")
 
     def say(self, text: str, typed: str | None = None) -> bool:
         """Mohamed's message. ``typed``: what he wrote, without what the server put round it for a reference."""
@@ -905,6 +916,7 @@ class Server:
         self.closing = True
         self.ui.cancel()
         self.planner.close(timeout)  # ★ Claude ends with daedalus
+        trying.stop_all()  # and so does whatever he was trying
         self.orchestrator.close()
         for w in (self.worker, *list(self.beside), self.orchestrator.worker):
             if w is not None and w.is_alive():
@@ -1789,4 +1801,5 @@ def _serve(asgi: Any, sock: socket.socket, server: Server) -> None:
                             access_log=False, proxy_headers=False, server_header=False, date_header=False)
     userver = uvicorn.Server(config)
     server.on_exit = lambda: setattr(userver, "should_exit", True)
+    server.run_job(lambda: None)  # finished work that was cut off before it went in (``add_finished``)
     userver.run(sockets=[sock])

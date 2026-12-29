@@ -306,7 +306,7 @@ def test_a_typed_merge_of_an_unfinished_run_asks_with_its_tasks(proj, fake) -> N
     run = _stopped_with_a_commit(proj, fake)
     before = head(proj.alpha_repo)
     reg, calls = spy_registry()
-    srv = server(proj, fake, Runner(), registry=reg)
+    srv = server(proj, fake, Runner(pytest_out(passed=2)), registry=reg)
     with client(srv) as c, tab(c) as (ws, _):
         seen: list[dict] = []
         ws.send_json({"v": 1, "type": "command", "line": f"/wt merge {run.wt_slug}"})

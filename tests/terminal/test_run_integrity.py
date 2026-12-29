@@ -142,7 +142,7 @@ def test_merging_an_unfinished_plan_run_asks_first(proj, fake) -> None:
     assert "final gate (the full suite on the branch): hasn't run" in out
     assert out.count("not merged; agent/plan-mathx-v1 and the run are as they were.") == 2
     assert head(proj.alpha_repo) == before and not planruns.get(run.id).closed
-    repl, buf = repl_for(proj, fake)
+    repl, buf = repl_for(proj, fake, Runner(pytest_out(passed=2)))
     drive(repl, f"/wt merge {run.wt_slug}", "y", "/run mathx")
     merged = head(proj.alpha_repo)
     assert merged != before and planruns.get(run.id).merged_sha == merged
@@ -154,7 +154,7 @@ def test_a_done_plan_run_merges_without_asking(proj, fake) -> None:
     fake.responses += [*turn(("write_code", {"rel_path": "tests/test_x.py", "content": "def test_x():\n    pass\n"}))]
     run = runner_for(proj, fake, UI(), Runner(RED, RED, pytest_out(passed=2), pytest_out(passed=2))).run("mathx")
     assert run.status == "done"
-    repl, buf = repl_for(proj, fake)
+    repl, buf = repl_for(proj, fake, Runner(pytest_out(passed=2)))
     drive(repl, f"/wt merge {run.wt_slug}")  # no answer scripted: a question would end the script
     assert "Merge an unfinished plan run?" not in buf.getvalue() and "merged agent/plan-mathx-v1" in buf.getvalue()
     assert planruns.get(run.id).merged_sha == head(proj.alpha_repo)

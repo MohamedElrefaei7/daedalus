@@ -16,6 +16,15 @@ _failed: set[str] = set()
 _left_out = 0
 
 
+@pytest.fixture(autouse=True)
+def asked_first(request, monkeypatch):
+    """Most tests are about a finished plan that waits for him. The ones about his standing setting are marked ``as_shipped``."""
+    if not request.node.get_closest_marker("as_shipped"):
+        from daedalus.core import versions
+
+        monkeypatch.setitem(versions.SETTINGS, "finished", ("ask", "add"))
+
+
 def pytest_addoption(parser: pytest.Parser) -> None:
     parser.addoption("--quick", action="store_true", help=f"leave out the tests that took {SLOW_S} s or more in the last whole run")
 

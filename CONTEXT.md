@@ -1323,6 +1323,27 @@ Mohamed did it and called it done. What follows is what the records show, so a s
 - **A test that depended on the hour, fixed:** `test_a_tasks_own_budget_only_takes_the_extra_room_away` (24.0) failed during DeepSeek's peak hours, when prices double. It fixes the price now, and runs at both.
 - **Five decisions in scratch2 got the question he answered as their title**, with his yes, as one commit there (`7906093`).
 
+### 2026-12-29 — Commit 25.0: the version actions
+
+A short list of safe things that can be done to the project itself, carried out by the server: add, take out, set aside and pick up, try, go back, a separate copy, send to GitHub, tidy up. No model writes or runs a git command. The contract is in [versions.md](docs/spec/versions.md), and `/version`, `/finished` and `/start` are the commands until the page is there (25b).
+
+- **One path into `main`.** Every plan and fix goes in through `terminal/versions.py`: put together beside the project, the whole suite run on exactly that, and `main` moved forward to exactly that.
+- **Finished work is added by itself**, by his standing instruction, with every condition checked. It's on for every project. ★ What was finished before this commit first ran waits for his word.
+- **Changed for him:**
+  - ★ The whole suite now always has to pass on what goes in, also when `main` hasn't moved, and also for an unfinished plan he says yes to. The same code isn't run twice. A project whose own tests already fail takes in only work that makes them pass, lint fixes included.
+  - An unsaved edit stops a merge only when it's in a file the merge changes, or in `uv.lock` or `daedalus.toml`. Any unsaved edit used to stop it.
+- **Decisions the prompt didn't specify:**
+  - Going back and taking out leave `vault/` as it is: notes and decisions aren't undone with the code. Notes that were changed in a copy of his aren't added, and he's told.
+  - Code the project had before isn't tested again when it goes back to it.
+  - What else would have to come out is found by the files the failing tests and changes share, then tried again, up to 3 times.
+  - His copies are in `~/daedalus/copies/<project>/`, where he can find them.
+  - How the project starts is kept in the state folder, not in `daedalus.toml`, so no plan can change it. Trying a web page needs `allow_localhost`; the checkup says so instead of turning it on.
+  - Fixes are added by the standing setting too.
+  - A key anywhere in the history that would be sent stops it, also one that was taken out later. The refusal can't be overridden from here.
+  - `/wt merge` of a worktree he made himself is still a plain merge.
+- **Tests:** 2,526 by default (2,452 before), 142 JS, 21 live sandbox (19 before). New: `test_versions.py`, `test_versioning.py`, `test_sending.py`, and two live ones that try a page in the real sandbox. Most tests run with the switch on "ask"; the ones about the start setting are marked `as_shipped`.
+- **Breaks:** 27, each red on its own test, in [docs/breaks/commit-25.txt](docs/breaks/commit-25.txt).
+
 ## Key decisions
 
 - ★ **A reply that was cut off isn't an answer, and more room is given only after one was** (after 23). Raising the limit for every call would make each one reserve four times as much, and stop small budgets early.
@@ -1538,14 +1559,18 @@ What he asked for, in his words or close to them. An item stays until it's in an
 7. Plans say exactly what gets added and by which agent. Decisions say what went wrong or what's needed, then a little more. No garble.
 8. The six-agent graph is easy to follow. Don't lose that.
 
-### 2026-12-29, for commit 25 (not started; he's still choosing how decisions should look)
+### 2026-12-28 and 29, for commit 25
 
-1. A separate page for version control: a visual tree with branches, and an agent only for that page. It talks with the orchestrator and with him, handles merges, and works out what to do from what he says. No technical language.
-2. The orchestrator's decisions leave out all lower-level detail.
-3. "For you to skim" items need a "Got it" button. (24a)
-4. Everywhere: less technical detail, and issues and solutions he can see at a glance, like a director.
+1. A separate page for version control instead of merge decisions he knows nothing about. It's a visual tree with branches, and it has a version control agent of its own.
+2. That agent talks with the orchestrator and with him. It handles the merges. When he wants something outside a plan, he tells it, and it works out what to do.
+3. No technical language there, or in decisions.
+4. Decisions leave out the lower-level details. He picked the **Compare** style.
+5. Across the whole project: he should see issues and solutions at a glance, like a director.
+6. "For you to skim" items need a "Got it" button. (24a)
 
-His new prototype is in `docs/design/workspace-prototype.html` (2026-12-29): a Versions page, an overview strip and decisions in a new style. None of that is built yet. ★ He decided on Dec 29, in commit 25's spec, that finished work which passes its checks is added and he's told. Until 25 builds that, `main` still moves only on his Merge.
+★ **His standing instruction from Dec 29:** finished work that passes its checks is added, and he's told. He also decided that the orchestrator may change how work gets done without asking. Both are switches he can turn off, and both start on.
+
+His new prototype is in `docs/design/workspace-prototype.html`: the Versions page, the overview strip and the Compare decisions.
 
 ## Up Next
 
@@ -1553,7 +1578,7 @@ The overhaul (commit 17.0; direction in CLAUDE.md, "Where Daedalus is going"), i
 
 1. **23: plain words, a clear graph, and planning with Claude** is in (23.0 to 23f), and so are the two fixes its live check led to. What that check didn't record is at the end of its log entry.
 2. **24: loose ends from 23's live check** (24.0, 24a, 24b). All three are in, and he did the live check. Still missing: his Claude usage before and after a plan, and the checkup on the real project.
-3. **25: a Versions page** with its own version control agent, decisions written for a director, and an overview strip. What he asked for is under "From Mohamed". Not started: he's still choosing how decisions should look.
+3. **25: Versions, and the director's view**, in five commits: 25.0 the version actions (in), 25a the version control agent, 25b the Versions page, 25c decisions side by side, 25d the overview strip and a sweep for technical words. Then his live check. What he asked for is under "From Mohamed".
 4. **Then the first real project**, start to finish. If it isn't all Python, running its tests and lint comes first. The checkup on that project comes before anything else.
 5. **Later:** a frontend agent, which needs JavaScript support in the sandbox and in the "done" checks.
 

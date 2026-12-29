@@ -89,6 +89,7 @@ def test_fix_comes_back_as_a_merge_item_and_merges(owned) -> None:
         state = last(owned)
         assert state["done"] and (state["limit_iterations"], state["limit_budget"]) == (2, 0.05)
         assert git(owned.alpha_repo, "rev-parse", "HEAD:src").strip() == before, "it reached main without a merge"
+        srv.app.runner.results.append(pytest_out(passed=2))  # the whole suite, on what would be in the project
         assert "src/old.py:1: F401" in fake.bodies()[0]["messages"][-1]["content"]
         (item,) = [i for i in waiting.listed(srv.app.session) if i["kind"] == items.MERGE]
         assert item["heading"] == "Merge Backend's fix of 1 lint error into main" and any("src/old.py:1" in f for f in item["facts"])

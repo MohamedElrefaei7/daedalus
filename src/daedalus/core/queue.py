@@ -44,7 +44,7 @@ from .errors import (  # re-exported: callers import these from daedalus.core.qu
 
 STATE_ROOT = Path("~/.local/state/daedalus").expanduser()
 MAX_CONTENT_BYTES = 256 * 1024
-SCHEMA_VERSION = 23
+SCHEMA_VERSION = 24
 
 KINDS = ("create", "edit")
 STATUSES = ("pending", "applying", "applied", "rejected", "stale", "failed", "superseded")
@@ -77,6 +77,9 @@ ITEM_STATUSES = ("open", "done", "gone")
 # v20 (commit 23d): what Mohamed asked Claude to plan, or to change in a plan (core.planning).
 # v21 (commit 23e): planning is Claude at work on it now, paused is where it stopped, with the reason beside it.
 PLANNING_STATUSES = ("waiting", "done", "dropped", "planning", "paused")
+# v24 (commit 25.0): what was done to the project itself (core.versions).
+VERSION_STATUSES = ("moving", "done", "failed", "undone")
+ASK_STATUSES = ("open", "done", "stale", "dropped")
 
 
 def reference_values() -> dict[str, tuple[str, ...]]:
@@ -100,6 +103,8 @@ def reference_values() -> dict[str, tuple[str, ...]]:
         "item_kinds": ITEM_KINDS,
         "item_statuses": ITEM_STATUSES,
         "planning_statuses": PLANNING_STATUSES,
+        "version_statuses": VERSION_STATUSES,
+        "ask_statuses": ASK_STATUSES,
     }
 
 
@@ -368,6 +373,46 @@ _CLEARED_TABLES = (
         at      TEXT NOT NULL,
         PRIMARY KEY (project, what, ref)
     )""",
+)
+# v24 (commit 25.0): adding, taking out, going back, and the rest. Nothing here is a copy of what git knows.
+_VERSION_TABLES = (
+    """CREATE TABLE version_actions (
+        id         TEXT PRIMARY KEY,
+        project    TEXT NOT NULL,
+        kind       TEXT NOT NULL,
+        keys       TEXT NOT NULL,  -- JSON: what it was about
+        titles     TEXT NOT NULL,  -- JSON: what each was called then
+        who        TEXT NOT NULL,  -- asked: Mohamed pressed it or said it; standing: his setting did it
+        status     TEXT NOT NULL REFERENCES version_statuses (name),
+        before     TEXT,           -- where main was
+        target     TEXT,           -- ★ written before main moves, so a killed one can be told apart from a finished one
+        detail     TEXT NOT NULL,  -- JSON
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    )""",
+    "CREATE INDEX version_actions_by_project ON version_actions (project, id)",
+    """CREATE TABLE version_asks (    -- what he's asked before it happens, tied to what he was shown
+        id         TEXT PRIMARY KEY,
+        project    TEXT NOT NULL,
+        kind       TEXT NOT NULL,
+        args       TEXT NOT NULL,
+        seen       TEXT NOT NULL,
+        text       TEXT NOT NULL,
+        status     TEXT NOT NULL REFERENCES ask_statuses (name),
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    )""",
+    """CREATE TABLE version_aside (project TEXT NOT NULL, key TEXT NOT NULL, at TEXT NOT NULL, PRIMARY KEY (project, key))""",
+    """CREATE TABLE version_copies (project TEXT NOT NULL, slug TEXT NOT NULL, title TEXT NOT NULL, at TEXT NOT NULL, PRIMARY KEY (project, slug))""",
+    """CREATE TABLE version_refused (  -- finished work that wasn't added by itself, and why
+        project TEXT NOT NULL,
+        key     TEXT NOT NULL,
+        seen    TEXT NOT NULL,
+        why     TEXT NOT NULL,  -- JSON
+        at      TEXT NOT NULL,
+        PRIMARY KEY (project, key)
+    )""",
+    """CREATE TABLE version_settings (project TEXT NOT NULL, name TEXT NOT NULL, value TEXT NOT NULL, at TEXT NOT NULL, PRIMARY KEY (project, name))""",
 )
 # v19 (commit 23.0): what lint said of a plan's finished code.
 _LINT_TABLES = (
@@ -638,6 +683,11 @@ def _ensure_schema(con: sqlite3.Connection) -> None:
         if version < 23:  # a table added, nothing rebuilt
             for ddl in _CLEARED_TABLES:
                 con.execute(ddl)
+        if version < 24:  # tables added, nothing rebuilt
+            for ddl in _VERSION_TABLES:
+                con.execute(ddl)
+            # ★ Work that was finished before this was here waits for his word: it's never added by itself.
+            con.execute("INSERT INTO version_settings VALUES ('*', 'since', ?, ?)", (_now(), _now()))
         for ddl in _INDEXES:
             con.execute(ddl)
         bad = con.execute("PRAGMA foreign_key_check").fetchall()

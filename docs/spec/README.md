@@ -8,7 +8,7 @@ Where each section went, in its old order:
 |---|---|---|
 | Where Daedalus is going (commit 17.0) | 2,012 | [CLAUDE.md](../../CLAUDE.md#where-daedalus-is-going-commit-170), whole |
 | ★ Naming contract | 444 | [CLAUDE.md](../../CLAUDE.md#-naming-contract), whole |
-| Repo layout | 17,134 | [layout.md](layout.md#repo-layout) |
+| Repo layout | 17,923 | [layout.md](layout.md#repo-layout) |
 | Templates are the source of truth | 421 | [vaults.md](vaults.md#templates-are-the-source-of-truth) |
 | Path policy | 6,102 | [policy.md](policy.md#path-policy) |
 | Search index | 1,196 | [vaults.md](vaults.md#search-index) |
@@ -16,7 +16,7 @@ Where each section went, in its old order:
 | Rule | 79 | [CLAUDE.md](../../CLAUDE.md#rule), whole |
 | Writes: proposals, the queue, apply | 6,548 | [policy.md](policy.md#writes-proposals-the-queue-apply) |
 | daedalus-mcp | 4,750 | [mcp.md](mcp.md#daedalus-mcp) |
-| The terminal: `daedalus` | 13,831 | [terminal.md](terminal.md#the-terminal-daedalus) |
+| The terminal: `daedalus` | 13,931 | [terminal.md](terminal.md#the-terminal-daedalus) |
 | One command layer (commit 14a) | 3,706 | [browser.md](browser.md#one-command-layer-commit-14a) |
 | The browser: `daedalus ui` (commit 14a) | 8,342 | [browser.md](browser.md#the-browser-daedalus-ui-commit-14a) |
 | Actions through chat (commit 16a) | 6,808 | [chat.md](chat.md#actions-through-chat-commit-16a) |
@@ -49,9 +49,11 @@ Where each section went, in its old order:
 | Only what's true right now (commit 24.0) | 1,925 | [agents.md](agents.md#only-whats-true-right-now-commit-240) |
 | Working notes without a click (commit 19c) | 1,449 | [agents.md](agents.md#working-notes-without-a-click-commit-19c) |
 | Approving a plan | 2,883 | [plans.md](plans.md#approving-a-plan) |
-| Running a plan: `/run` | 17,326 | [plans.md](plans.md#running-a-plan-run) |
+| Running a plan: `/run` | 17,340 | [plans.md](plans.md#running-a-plan-run) |
 | The whole suite, once per version of the code (commit 22e) | 1,143 | [plans.md](plans.md#the-whole-suite-once-per-version-of-the-code-commit-22e) |
-| The checkup (commit 22e) | 1,969 | [plans.md](plans.md#the-checkup-commit-22e) |
+| The checkup (commit 22e) | 2,075 | [plans.md](plans.md#the-checkup-commit-22e) |
+| The version actions (commit 25.0) | 4,263 | [versions.md](versions.md#the-version-actions-commit-250) |
+| Finished work is added, and he's told (commit 25.0) | 992 | [versions.md](versions.md#finished-work-is-added-and-hes-told-commit-250) |
 | Plain words (commit 23d) | 4,371 | [plain.md](plain.md#plain-words-commit-23d) |
 | His picks, and asking for changes (commit 23d) | 1,372 | [plain.md](plain.md#his-picks-and-asking-for-changes-commit-23d) |
 | The conversation (commit 23e) | 3,264 | [planning.md](planning.md#the-conversation-commit-23e) |

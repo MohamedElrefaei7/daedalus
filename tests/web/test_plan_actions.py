@@ -18,6 +18,7 @@ from daedalus.app import commands, describe, planpage, waiting
 from daedalus.core import goals, planruns, plans, queue, worktree
 from daedalus.core.planruns import RunError
 from daedalus.terminal import closing
+from daedalus.terminal.versions import VersionError
 from daedalus.web import server as srv_mod
 
 
@@ -73,7 +74,7 @@ def test_two_plans_that_pass_alone_and_fail_together_never_both_reach_main(pair)
         done = action(ws, "wt_merge", {"slug": "plan-other-v1"}, aid="m2")
         page = c.get("/api/plan_page?plan=other-v1", headers=BEARER).json()
     assert head(w.alpha_repo) == main, "main has two plans that fail together"
-    assert not done["ok"] and "tests/test_sum.py::test_sum" in said(done)
+    assert not done["ok"] and "doesn't work together" in said(done)
     assert page["status"] == "revise" and "tests/test_sum.py::test_sum" in page["problem"] and "FAILED" in page["output"]
     assert not git(w.alpha_repo, "status", "--porcelain", "--untracked-files=no").strip()
     assert planruns.get(other.id).stop_reason == "needs_revision" and [(i["kind"], i["plan"]) for i in waiting.listed(plain(w))] == [("failed", "other-v1")]
@@ -110,7 +111,7 @@ def test_nothing_merges_if_main_or_the_plan_moved_during_the_check(pair, moved) 
         commit("src/later.py", w.alpha_repo if moved == "main" else one.worktree_path)
         heads.append(head(w.alpha_repo))
 
-    with pytest.raises(worktree.WorktreeError, match="changed while this was being tested"):
+    with pytest.raises(worktree.WorktreeError, match="The project changed since you were shown this"):
         closing.merge(plain(w), one, Truth(meanwhile))
     assert [head(w.alpha_repo)] == heads, "it merged onto a main nobody tested it with"
     run = planruns.get(one.id)
@@ -150,8 +151,9 @@ def test_a_plan_that_conflicts_with_main_is_never_ready_and_names_the_files(pair
     assert "Merge" not in item["heading"] and "src/a.py" in item["facts"][0]
     assert [o["name"] for o in item["options"]] == ["Bring it up to date", "Have Claude change the plan"]
     before = head(w.alpha_repo)
-    with pytest.raises(RunError, match="src/a.py"):
+    with pytest.raises(VersionError, match="changes the same places") as e:
         closing.merge(plain(w), one, Truth())
+    assert e.value.files == ("src/a.py",)
     assert head(w.alpha_repo) == before and planruns.get(one.id).status == "done" and not fake.requests, "a model was asked"
     git(w.alpha_repo, "revert", "--no-edit", "HEAD")
     assert planpage.detail(plain(w), "one-v1")["status"] == "ready", "main moved back, and it's still said to conflict"
@@ -176,7 +178,7 @@ def test_a_check_that_runs_out_of_time_says_nothing_about_the_plan(pair) -> None
     git(w.alpha_repo, "add", "src/mine.py")
     git(w.alpha_repo, "commit", "-q", "-m", "mine")
     before = head(w.alpha_repo)
-    with pytest.raises(RunError, match="didn't finish in time"):
+    with pytest.raises(VersionError, match="took too long"):
         closing.merge(plain(w), one, lambda *a, **k: RunResult(-9, "", "", 300.0, True))
     assert head(w.alpha_repo) == before and planruns.get(one.id).status == "done"
 

@@ -30,7 +30,7 @@ from daedalus.core.registry import RegistryError
 from daedalus.core.session import Session
 from daedalus.core.state import StateError, load_session, set_active
 
-from . import obsidian
+from . import obsidian, trying
 from .agent import Events, ToolOutcome, tool_label
 from .config import Config, ConfigError, load_config
 from .deepseek import DeepSeek, Reply
@@ -301,6 +301,10 @@ def main(argv: list[str] | None = None, *, transport=None, read_line: Callable[.
         from daedalus.lint_cli import main as lint_main
 
         return lint_main(argv[1:])
+    if argv[:1] == ["try"]:  # `daedalus try <project> <what>` (commit 25.0): a program in this terminal, before it's in the project
+        from daedalus.terminal.trying import main as try_main
+
+        return try_main(argv[1:])
     if argv[:1] == ["activity"]:  # `daedalus activity [project] [--follow]` (commit 17a): the feed, as sentences
         from daedalus.activity_cli import main as activity_main
 
@@ -336,6 +340,7 @@ def main(argv: list[str] | None = None, *, transport=None, read_line: Callable[.
     try:
         repl = Repl(session, cfg, ds, out, registry_path=args.registry, state_path=args.state)
         repl.reconcile_plan_runs()
+        repl.add_finished()
         for note in cfg.notes:
             repl.say(note, "yellow")
         log.info("session %s started: project %s, model %s", repl.session_id, session.active, cfg.model)
@@ -343,6 +348,7 @@ def main(argv: list[str] | None = None, *, transport=None, read_line: Callable[.
         log.info("session %s ended", repl.session_id)
         return code
     finally:
+        trying.stop_all()
         ds.close()
         undo_logging()
 

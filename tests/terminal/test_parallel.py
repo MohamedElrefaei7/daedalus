@@ -13,7 +13,7 @@ import time
 import pytest
 from core_conftest import git, head, own
 from parallel import ByTask, Several, Truth, small_repo, writes
-from test_loop import goal, plain, proj, project, turn  # noqa: F401  (proj is a fixture)
+from test_loop import Runner, goal, plain, proj, project, pytest_out, turn  # noqa: F401  (proj is a fixture)
 from test_planrun import make_plan, runner_for, statuses, task, with_spec
 
 from daedalus.core import activity, planruns, worktree
@@ -326,7 +326,7 @@ def test_a_tasks_own_copy_never_merges_into_main(two) -> None:
 
     run = _held_t2(two)
     main = head(two.alpha_repo)
-    repl, buf = repl_for(two, FakeDeepSeek())
+    repl, buf = repl_for(two, FakeDeepSeek(), Runner(pytest_out(passed=2)))
     drive(repl, "/wt merge plan-mathx-v1--t2")
     assert head(two.alpha_repo) == main
     assert "is t2's own copy" in buf.getvalue()

@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import re
 import shlex
+from datetime import datetime
 from typing import Any, Iterable, Sequence
 
 from daedalus.core import goals
@@ -349,6 +350,10 @@ SETUP = {
     "no_lint_how": 'To have it linted, add lint = "ruff check" under [sandbox] in daedalus.toml, with ruff in allow and installed.',
     "lint_ok": "Code is linted with {command}", "lint_missing": "{program} is this project's linter, but it isn't installed",
     "lint_missing_how": "Add {program} to the dependencies, or take lint out of daedalus.toml.",
+    "start_ok": "To try something, it's started with {line}", "start_none": "How this project is started isn't known, so nothing can be tried before it's added",
+    "start_no_page": "To try something, it's started with {line}, but daedalus.toml doesn't let it open a page on this computer",
+    "start_no_page_how": "Add allow_localhost = true under [sandbox]. The agents' own commands can then reach pages on this computer too.",
+    "start_none_how": "Say the line you'd type to start it, such as python -m app.",
     "tests_unknown": "Can the tests be collected? Not checked yet", "tests_ok": "pytest finds the tests ({n})",
     "tests_none": "There are no tests yet. A plan's first task can write them.",
     "tests_broken": "pytest can't collect {files}", "tests_failed": "pytest couldn't list the tests: {why}",
@@ -832,10 +837,7 @@ REVISE_HINT = "Ask Claude to read this run and revise the plan."
 RUN_ELSEWHERE = "It's running from another window or a terminal, so stop it there."
 RUN_ONE_AT_A_TIME = "Another plan is running. Only one runs at a time."
 ANSWER_FIRST = "Answer what's waiting for you first."
-MERGE_BUSY = "Another merge is being tested. Wait for it, then merge this one."
-MERGE_TESTING = "main has changed since this was tested, so the full test suite runs on the two together first."
 MERGE_AGAIN = "main has changed since this was tested. It will be tested again before merging."
-MERGE_TIMED_OUT = "The tests didn't finish in time, so nothing was merged. The plan is as it was: merge it again."
 DISCARD_RUNNING = "Agents are working on this plan. Stop it first, then discard it."
 DISCARDED = "Mohamed discarded its work"
 COPIES_KEPT = "These copies belong to no plan that's still open. None of them was deleted:"
@@ -848,7 +850,6 @@ def conflicts_with_main(files: Iterable[str]) -> str:
 # Bring up to date (commit 22c).
 UPDATE = "Bring up to date"
 UPDATE_STOPPED = "Bringing it up to date was stopped partway. Press it again to go on."
-MERGE_SETTLED = "Its conflicts with main were settled by an agent, so the full test suite runs once more first."
 
 
 def update_note(agent: str, tries: int, budget: float) -> str:
@@ -894,10 +895,6 @@ def fit_unknown(why: str) -> str:
     return f"Every task is done, but whether it fits with main couldn't be checked: {why}"
 
 
-def merge_conflicts(files: list[str]) -> str:
-    return f"It wasn't merged, and main is unchanged. This plan and main both changed the same lines in {', '.join(files)}."
-
-
 def merge_breaks(failed: list[str], exit_code: int) -> str:
     """Why a plan that passed alone wasn't merged: what fails once it's together with main."""
     more = f" and {len(failed) - 10} more" if len(failed) > 10 else ""
@@ -929,6 +926,203 @@ def copies_removed(slugs: list[str]) -> str:
 
 def discard_refused(ref: str, lost: list[str], slug: str) -> str:
     return f"{ref} has work that isn't in main: {'; '.join(lost)}. Nothing was discarded. /wt drop {slug} --force throws it away."
+
+
+# What can be done to the project (commit 25.0, terminal.versions). ★ No technical words: what's behind each one is in the records.
+VERSION_NOT_THERE = "I can't find that any more, so nothing changed."
+VERSION_MOVED_ON = "The project changed since you were shown this, so I did nothing. Here's how it is now."
+VERSION_ONE_AT_A_TIME = "Something else is being checked right now. Try again in a minute."
+VERSION_CANT_CHECK = "I couldn't check whether it works, so nothing changed."
+VERSION_CHECK_LATE = "Checking it took too long, so nothing changed."
+VERSION_CHECK_FAILED = "It doesn't work together with what's in the project now, so nothing changed."
+VERSION_CLASH = "It changes the same places as something that's in the project already, so nothing changed."
+VERSION_BUSY = "You're in the middle of something else in the project folder. Finish that first. Nothing changed."
+VERSION_FAILED = "That didn't work. Nothing changed, and nothing was lost."
+VERSION_IS_THERE = "The project is already as it was then."
+VERSION_UNDONE_ALREADY = "That's undone already."
+VERSION_CANT_UNDO = "That can't be undone from here."
+VERSION_CANT = "I can't do that yet."
+VERSION_STATE = {"building": "Being built", "ready": "Ready to add", "stuck": "Stuck", "aside": "Set aside", "in": "In the project", "out": "Taken out but kept",
+                 "yours": "Yours to play with"}
+THEN = "as it was then"
+FINISHED_SET = {"add": "From now on, finished work that passes its checks is added, and I tell you.", "ask": "From now on, I ask you before I add finished work."}
+
+
+def start_set(line: str) -> str:
+    return f"I'll start this project with {line} when you want to try something."
+
+
+WAITS_WHY = {"tests": "it doesn't work together with what's in the project now", "outside": "it changed files the plan didn't allow", "clash": "it changes the same places as something else",
+             "question": "a question about it is still open", "not_followed": "something you decided wasn't followed", "edited": "you changed its plan, and that isn't saved",
+             "edits": "your own unsaved edits are in the way", "late": "its tests took too long to finish", "unread": "I couldn't check all of it", "failed": "I couldn't check all of it"}
+
+
+def version_waits(title: str, why: list[dict[str, Any]]) -> str:
+    """Finished work that wasn't added by itself, and every reason."""
+    return f"{title} is finished, but I didn't add it: {names(dict.fromkeys(WAITS_WHY[w['why']] for w in why))}."
+
+VERSION_ANSWERED = "That question is settled already."
+VERSION_LEFT = "All right, I left everything as it is."
+VERSION_NOTHING_TO_TIDY = "There are no finished copies to remove."
+TRY_STOPPED = "I closed the running copy."
+YOUR_COPY = "Your own copy"
+YOUR_EDITS = "Your edits"
+
+
+def version_ask_needed(why: str) -> str:
+    return f"{why} Do you want me to take them all out? I'd keep all of it."
+
+
+def version_ask_keep(why: str) -> str:
+    return f"{why} Do you want me to keep your edits in a separate copy, and put those files back as the project has them?"
+
+
+def version_ask_many(kind: str, titles: list[str]) -> str:
+    return f"Do you want me to add {names(titles)}, one after the other?" if kind == "add" else f"Do you want me to take out {names(titles)}? I'd keep all of it."
+
+
+def version_ask_back(title: str) -> str:
+    return f"Do you want the project as it was {title}? What came after is kept, and your notes stay as they are now."
+
+
+def version_ask_tidy(titles: list[str]) -> str:
+    n = len(titles)
+    return f"Do you want me to remove {n} finished {'copy' if n == 1 else 'copies'} ({names(titles)})? Everything in {'it' if n == 1 else 'them'} is in the project."
+
+
+def version_ask_send(who: str, theirs: int, there: bool) -> str:
+    """★ Who can see it is said as it was found out, "not known" too."""
+    seen = {"public": "Anyone on the internet can see it there.", "private": "Only people you've let in can see it there."}.get(who, "I couldn't find out who can see it there.")
+    first = " GitHub has work that isn't here yet. I'd bring that in and check it first." if theirs else ""
+    return f"Do you want me to {'send your project to GitHub' if there else 'put your project on GitHub'}? Your notes go with it. {seen}{first} It can't be taken back afterwards."
+
+
+def _checked(d: dict[str, Any]) -> str:
+    return "I checked that it works together with everything already in the project." if d.get("checked") else "There are no tests here, so I couldn't check that it works."
+
+
+def version_done(a: Any) -> str:
+    """★ What the server did, from its own record (``versions.Action``), after it did it. No model is asked."""
+    d, what = a.detail, names(a.titles)
+    many = len(a.titles) > 1
+    if a.kind == "add":
+        if not a.titles:
+            return "The project is as it was before that."
+        said = f"{what} {'are' if many else 'is'} {'back ' if d.get('undoes') else ''}in the project. {_checked(d)}"
+        if d.get("unsure"):
+            said += f" I couldn't check whether it follows {'this choice' if len(d['unsure']) == 1 else 'these choices'} of yours: {'; '.join(one_line(t, 80) for t in d['unsure'][:3])}"
+            said += "" if said.endswith((".", "?", "…")) else "."
+        return said + (" Changes to notes in your copy weren't added." if d.get("left_out") else "")
+    if a.kind == "out":
+        return f"{what} {'are' if many else 'is'} out. I kept all of {'them' if many else 'it'}."
+    if a.kind == "back":
+        return f"The project is as it was {d['to_title']}. What came after is kept."
+    if a.kind == "aside":
+        return f"{what} is set aside. Nothing is lost."
+    if a.kind == "pickup":
+        return f"{what} goes on where it was."
+    if a.kind == "copy":
+        return f"Here's a copy of the project to work in: {d['path']}. Try anything you like there. Your project isn't touched."
+    if a.kind == "keep":
+        return f"Your edits are kept in a separate copy, {d['path']}, and the project has its own version of {'those files' if len(d['files']) > 1 else 'that file'} again."
+    if a.kind == "send":
+        return "Your project is on GitHub. It matches what you have here."
+    if a.kind == "tidy":
+        n = d["removed"]
+        return f"I removed {n} finished {'copy' if n == 1 else 'copies'}."
+    return ""
+
+
+TRY_NO_START = "I don't know how to start this project yet. Tell me the line you'd type, and I'll remember it."
+TRY_BAD_START = "Type it as you would in a terminal, starting with the program's name, such as python -m app."
+TRY_FAILED = "I couldn't start it. Your project wasn't touched."
+FROM_GITHUB = "What GitHub had"
+SEND_NOWHERE = "This project has no place on GitHub yet, so there's nowhere to send it. Nothing changed."
+SEND_NOTHING = "GitHub has everything already, so there was nothing to send."
+SEND_NO_ANSWER = "GitHub didn't take it, so nothing was sent. Nothing was lost here."
+
+
+def try_terminal(title: str) -> str:
+    return f"{title} runs in a terminal. Type this line there to try it. Your project isn't touched."
+
+
+def try_page(title: str) -> str:
+    return f"Here's a running copy of {title}. Your project isn't touched."
+
+
+def try_running(title: str) -> str:
+    return f"{title} is running, but it hasn't said where to look."
+
+
+def try_stopped(title: str, network: bool) -> str:
+    return f"{title} stopped right after it started." + (" It wanted to open a page, and this project's settings don't allow that yet." if network else "")
+
+
+def send_keys(found: list[tuple[str, str]]) -> str:
+    """★ Which file and what kind of thing; never the thing itself."""
+    said = names(f"{path} looks like it holds {what}" if what.startswith(("a p", "an ", "a G", "a S")) else f"{path} is {what}" for path, what in found[:3])
+    return f"I didn't send anything. {said}{f', and {len(found) - 3} more' if len(found) > 3 else ''}. Once it's on GitHub, it can't be taken back."
+
+
+def names(titles: Iterable[str]) -> str:
+    """A, B and C."""
+    said = list(titles)
+    return said[0] if len(said) == 1 else f"{', '.join(said[:-1])} and {said[-1]}" if said else ""
+
+
+def day(at: int | float) -> str:
+    d = datetime.fromtimestamp(at)
+    return f"{d:%B} {d.day}"
+
+
+def own_changes(at: int | float) -> str:
+    return f"Your own changes, {day(at)}"
+
+
+def fix_named(who: str) -> str:
+    return f"Small fixes by {who}"
+
+
+def version_in_the_way(files: tuple[str, ...], said: tuple[str, ...]) -> str:
+    what = names(files[:3]) + (f" and {len(files) - 3} more" if len(files) > 3 else "")
+    return (f"You have unsaved edits in {what}{', and they' if len(files) > 1 else ', and it'}{' are' if len(files) > 1 else ' is'} in the way. I didn't touch them, and nothing changed."
+            + (f" What you changed: {'; '.join(said)}." if said else ""))
+
+
+def version_in_already(title: str) -> str:
+    return f"{title} is in the project already."
+
+
+def version_not_in(title: str) -> str:
+    return f"{title} isn't in the project, so there's nothing to take out."
+
+
+def version_still_built(title: str) -> str:
+    return f"{title} isn't finished yet, so nothing changed."
+
+
+def version_nothing_new(title: str) -> str:
+    return f"There's nothing new in {title} to add."
+
+
+def version_not_back(title: str) -> str:
+    return f"I tried to add {title} again, but part of it was missing. So nothing changed."
+
+
+def version_out_breaks(titles: list[str], more: list[str]) -> str:
+    return f"The project doesn't work without {names(titles)}{f', even with {names(more)} out too' if more else ''}, so nothing changed."
+
+
+def version_needed_by(titles: list[str], more: list[str]) -> str:
+    return f"{names(more)} {'needs' if len(more) == 1 else 'need'} {names(titles)}, so {'it' if len(more) == 1 else 'they'} would have to come out too. Nothing changed."
+
+
+def version_cant_set_aside(title: str) -> str:
+    return f"{title} isn't being built, so there's nothing to set aside."
+
+
+def version_not_aside(title: str) -> str:
+    return f"{title} isn't set aside."
 
 
 def no_copy(slug: str) -> str:
