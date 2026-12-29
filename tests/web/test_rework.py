@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 import time
 
 import pytest
@@ -169,6 +170,36 @@ def test_a_stuck_part_goes_on_in_smaller_pieces_and_he_is_told(calc) -> None:
     page = planpage.detail(plain(calc), "calculator-v2")
     what = [r["what"] for g in page["plain"]["groups"] for r in g["rows"]]
     assert "A window with buttons (piece 1 of 2)" in what and "A window with buttons (piece 2 of 2)" in what
+
+
+def test_he_isnt_asked_between_a_runs_end_and_the_orchestrators_turn(calc, monkeypatch) -> None:
+    """The record says it failed a moment before the orchestrator hears of it."""
+    the_plan(calc)
+    run = failed(calc)
+    monkeypatch.setattr(waiting, "going_on", run.id)
+    assert not waiting.listed(plain(calc)), "he was asked before the orchestrator had its turn"
+    monkeypatch.setattr(waiting, "going_on", None)
+    assert [i["kind"] for i in waiting.listed(plain(calc))] == ["failed"]
+
+
+def test_a_turn_thats_over_leaves_the_next_ones_plan_alone(calc, monkeypatch) -> None:
+    """The run ends while the orchestrator still has its turn about the part that failed: its turn about the run comes after."""
+    the_plan(calc)
+    run = failed(calc)
+    srv, _ = several(calc, {})
+    o, turns, asked = srv.orchestrator, [], []
+    done = threading.Event()
+
+    def turn_(batch) -> None:
+        if not turns:
+            o.wake("the plan ended", run.id)
+        asked.append(waiting.listed(plain(calc)))
+        turns.append(batch)
+        if len(turns) == 2:
+            done.set()
+    monkeypatch.setattr(o, "_turn", turn_)
+    o.wake("t2 failed", run.id)
+    assert done.wait(10) and asked == [[], []], "he was asked between two of its turns"
 
 
 def test_the_third_time_he_is_asked(calc) -> None:

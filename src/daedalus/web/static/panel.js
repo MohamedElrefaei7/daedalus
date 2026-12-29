@@ -32,7 +32,7 @@ export function shape(n, w, h) {
 const number = (x) => (Number.isFinite(Number(x)) && x !== null && x !== "" ? Number(x) : USUAL);
 export const within = (want, room) => Math.round(Math.max(LEAST, Math.min(room - GRAPH, want))); // `room`: for the graph and the panel
 
-export function createPanel({ doc, win, work, cards, handle, getStorage = () => win.localStorage }) {
+export function createPanel({ doc, win, work, cards, handle, over = null, getStorage = () => win.localStorage }) { // `over`: what lies above the graph
   let want = USUAL; // what he asked for: a small window doesn't change it
   try { want = number(getStorage().getItem(KEY)); } catch { /* the usual */ }
   let sheet = null;
@@ -41,7 +41,7 @@ export function createPanel({ doc, win, work, cards, handle, getStorage = () => 
     doc.adoptedStyleSheets = [...doc.adoptedStyleSheets, sheet];
   } catch { /* the usual height, from workspace.css */ }
   let was = "";
-  const room = () => work.clientHeight - handle.offsetHeight;
+  const room = () => work.clientHeight - handle.offsetHeight - (over?.offsetHeight || 0);
   const high = () => within(want, room());
   function fit() {
     if (!work.clientHeight) return; // another page is showing

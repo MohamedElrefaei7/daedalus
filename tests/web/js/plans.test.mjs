@@ -9,7 +9,7 @@ import { all, button, byClass, click, fakeDoc, find, seen } from "./fakedom.mjs"
 const EVIL = '<img src=x onerror="alert(1)">';
 const WORDS = { heading: "Plans", search: "Search plans", stands: "Where it stands", tasks: "Tasks", empty: "No plans yet.", none_found: "No plan matches that.", finished: "" };
 const TALK = { want: "What do you want to build?", hint: "Say it here.", go: "Plan it", watch: "Watch on the graph", read: "Read the plan", how: "How they planned it" };
-const card = (ref, more = {}) => ({ ref, title: `Plan ${ref}`, summary: "adds a thing", status: "ready", label: "Ready to merge", tone: "good",
+const card = (ref, more = {}) => ({ ref, title: `Plan ${ref}`, summary: "adds a thing", status: "ready", label: "Ready to add", tone: "good",
   now: "", groups: [{ name: "First", rows: [{ id: "t1", who: "Backend", what: "A way to add", state: "Done", tone: "good" }] }], finished: false, ...more });
 const PAGE = { back: "All plans", stands: "Where it stands", tasks: "Tasks", waiting: "Waiting for you", decisions: "Decisions", no_decisions: "None.",
   answered: "Answered without you", saved: "Saved for Claude", notes: "Notes", files: "What changed", reads: "What Claude read", versions: "Versions",

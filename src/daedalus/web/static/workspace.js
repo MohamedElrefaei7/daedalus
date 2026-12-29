@@ -11,7 +11,7 @@ import { initDrawer } from "./drawer.js";
 import { createCards, createLint } from "./agentcard.js";
 import { createFeed } from "./feed.js";
 import { createGraph, symbol } from "./graph.js";
-import { createLog } from "./windows.js";
+import { createGlance, createLog } from "./windows.js";
 import { createAsk, createChip, mark, sayMessage } from "./ask.js";
 import { grow } from "./dom.js";
 import { createUploads, postFile } from "./uploads.js";
@@ -21,6 +21,7 @@ import { createVersions } from "./versions.js";
 import { planPath, route } from "./route.js";
 import { createNewAgent } from "./newagent.js";
 import { createPanel } from "./panel.js";
+import { createStrip } from "./strip.js";
 import { initSplit } from "./split.js";
 import { createCheckup } from "./checkup.js";
 import { createCount } from "./phrases.js";
@@ -221,8 +222,17 @@ document.addEventListener("click", closeMenu);
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeMenu(); });
 
 const agentCards = createCards(document, $("cards"), { open: (slug) => openWindow(slug), point: (slug, on) => graph.call(slug, on) });
-const panel = createPanel({ doc: document, win: globalThis, work: $("work"), cards: $("cards"), handle: $("sash") });
-new ResizeObserver(() => panel.fit()).observe($("work"));
+const panel = createPanel({ doc: document, win: globalThis, work: $("work"), cards: $("cards"), handle: $("sash"), over: $("strip") });
+for (const e of [$("work"), $("strip")]) new ResizeObserver(() => panel.fit()).observe(e);
+const strip = createStrip({ doc: document, box: $("strip"), go: ({ to, ref }) => { // ★ by its own name, and nothing else happens
+  if (to === "decision") openWindow(ORCHESTRATOR, "", ref);
+  else if (to === "plan") go(planPath(ref));
+  else if (to === "plans") go("/plans");
+  else if (to === "version") {
+    versions.pick(ref);
+    go("/versions");
+  }
+} });
 const connected = () => role !== null && !ended;
 const lint = createLint(document, { fix: (slug) => can().actions && act("fix", { agent: slug }),
   check: (slug) => fixing.set(act("check_lint", {}), slug),
@@ -264,12 +274,14 @@ function showAgents(m) {
   $("versions-need").hidden = !m.versions;
   $("nav-versions").setAttribute("aria-label", m.versions ? `Versions, ${m.versions} waiting for you` : "Versions");
   showDecisions();
+  strip.set(m.strip, decisions.handled());
   plansMoved();
   log.keepingPlace(() => {
     $("brief-text").textContent = m.brief;
     $("brief").hidden = !m.brief || log.agent() !== ORCHESTRATOR;
   });
   showFrom();
+  sayNow();
   document.title = titleWithBadge(`daedalus · ${project}`, document.hidden && m.waiting > 0);
   graph.setAgents(agents);
 }
@@ -327,7 +339,7 @@ const plans = createPlans({
 const versions = createVersions({ doc: document, box: $("versions"), api, act, still, send: (m) => can().live && send(m),
   open: ({ where, ref }) => {
     go(where === "plan" ? planPath(ref) : "/");
-    if (where === "decisions") openWindow(ORCHESTRATOR);
+    if (where === "decisions") openWindow(ORCHESTRATOR, "", ref);
   } });
 new ResizeObserver(() => versions.fit()).observe($("versions"));
 
@@ -384,8 +396,10 @@ function pickTab(activity) { // on a narrow window the two panels are tabs
 }
 $("tab-decisions").addEventListener("click", () => pickTab(false));
 $("tab-activity").addEventListener("click", () => pickTab(true));
+const glance = createGlance({ doc: document, box: $("glance"), now: $("now"), lately: $("lately"), every: $("every"), steps: $("steps"), log: $("log") });
+const sayNow = () => glance.say(agents.find((a) => a.slug === log.agent())?.now || "");
 const log = createLog({
-  doc: document, log: $("log"),
+  doc: document, log: $("log"), onLoaded: (got) => glance.set(got),
   onUndo: (id) => { if (can().live) send({ type: "action", id: `undo-${id}`, name: "undo", args: { id } }); },
   onNote: (ref) => showNote(ref),
   folded: (slug) => slug === ORCHESTRATOR, // the others' steps are what he opened their window for
@@ -413,7 +427,7 @@ function showFrom() { // what the window's agent is working from; for Claude, wh
   }));
 }
 
-async function openWindow(slug, part = "") {
+async function openWindow(slug, part = "", item = "") { // `item`: the one that's open in Decisions; the first, if none is named
   const a = agents.find((x) => x.slug === slug);
   if (!a) return;
   mark($("activity"), "agent", slug, `${a.name}'s window`);
@@ -425,13 +439,16 @@ async function openWindow(slug, part = "") {
   $("brief").hidden = !two || !$("brief-text").textContent;
   pickTab(false);
   if (!win.open) win.showModal();
+  glance.open(!two, !!part);
   const loading = log.open(slug, part);
+  sayNow();
   $("from").open = false;
   showFrom();
   showLint();
   showDecisions();
   setEnabled();
-  decisions.openFirst();
+  if (item) decisions.only(item);
+  else decisions.openFirst();
   if (two && !decisions.count()) $("input").focus();
   await loading;
 }

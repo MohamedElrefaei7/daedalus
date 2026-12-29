@@ -32,7 +32,7 @@ def measured(team: str) -> list[dict]:
 def test_no_agent_covers_anything_at_any_size(team) -> None:
     """Break 23a/1 target: files, folders, their names, other agents, and what lies over the graph."""
     got = measured(team)
-    assert len(got) == 15
+    assert len(got) == 15 * 3  # each of the fifteen sizes without the strip, with a small one and with a whole one
     assert not [t for s in got for t in s["touches"]], "\n".join(f"{s['size']}: {t}" for s in got for t in s["touches"])
     assert min(s["file"] for s in got) >= 17.9 and min(s["apart"] for s in got) >= 18
     assert not [s["size"] for s in got if s["off"]], "an agent leaves the stage"
@@ -64,4 +64,4 @@ def test_each_agent_sits_near_the_files_its_role_covers(team) -> None:
 
 
 def test_the_measured_project_is_the_prototypes() -> None:
-    assert len(FOLDERS) == 20 and len(SIX) == 6 and len(TEN) == 10 and len(STAGES) == 15 and set(OWNS) == set(TEN)
+    assert len(FOLDERS) == 20 and len(SIX) == 6 and len(TEN) == 10 and len(STAGES) == 15 * 3 and set(OWNS) == set(TEN)

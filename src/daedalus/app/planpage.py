@@ -8,6 +8,7 @@ summary of a plan sits beside them as its words, with when it was written, and n
 from __future__ import annotations
 
 import subprocess
+from collections.abc import Iterator
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -228,29 +229,34 @@ def last_try_at(run: PlanRun) -> datetime | None:
 
 # The page of plans ------------------------------------------------------------------------------------------------
 
+def current(session: Session) -> Iterator[tuple[str, Version, PlanRun | None]]:
+    """Every plan at its latest version; an earlier one is there too only while its own work is, so nothing Mohamed could still add disappears
+    behind a revision."""
+    for slug, chain in plans.every_version(session).items():
+        for v in chain:
+            run = _run_of(session, v)
+            if v is chain[-1] or (run is not None and not run.closed and has_work(session, run)):
+                yield slug, v, run
+
+
 def cards(session: Session, prompts: Any = (), live_run: str | None = None, limits: tuple[int, int] = (0, 0)) -> dict[str, Any]:
-    """Every plan, by status and newest first. A plan is at its latest version; an earlier one is there too only while its
-    own work is, so nothing Mohamed could still merge disappears behind a revision."""
+    """Every plan, by status and newest first."""
     from daedalus.terminal import closing, planrun
 
     planrun.reconcile_merged(session)
     waits, by_status = _waits(session, prompts), {s: [] for s in describe.PLAN_STATUSES}
     names, at_once = {r.slug: r.name for r in roles.load(session)}, max_agents(session.active_repo)
-    for slug, chain in plans.every_version(session).items():
-        for v in chain:
-            run = _run_of(session, v)
-            if v is not chain[-1] and (run is None or run.closed or not has_work(session, run)):
-                continue
-            pv = _view(session, v)
-            status, why = status_of(session, v, run, waits, run is None and _old_format(session, v))
-            label, tone = describe.PLAN_STATUSES.get(status, ("", ""))
-            rows = _tasks(pv, run)
-            asking = _asking(session, run, prompts)
-            made = [g for g in plainplan.groups(rows, names, at_once, run, asking)]
-            by_status.setdefault(status, []).append({
-                "ref": ref_of(slug, v.version), "title": plainplan.title(pv), "summary": plainplan.summary(pv)[0], "status": status, "label": label,
-                "tone": tone, "now": plainplan.now(status, why, rows, names, run, plainplan.went_on(session, pv)), "groups": made, "finished": status in describe.PLAN_FINISHED, "here": run is not None and run.id == live_run,
-                "newest": queue.get(v.id).created_at if v.id else str(plans._fm_of(_text(session, v)).get("created", ""))})
+    for slug, v, run in current(session):
+        pv = _view(session, v)
+        status, why = status_of(session, v, run, waits, run is None and _old_format(session, v))
+        label, tone = describe.PLAN_STATUSES.get(status, ("", ""))
+        rows = _tasks(pv, run)
+        asking = _asking(session, run, prompts)
+        made = [g for g in plainplan.groups(rows, names, at_once, run, asking)]
+        by_status.setdefault(status, []).append({
+            "ref": ref_of(slug, v.version), "title": plainplan.title(pv), "summary": plainplan.summary(pv)[0], "status": status, "label": label,
+            "tone": tone, "now": plainplan.now(status, why, rows, names, run, plainplan.went_on(session, pv)), "groups": made, "finished": status in describe.PLAN_FINISHED, "here": run is not None and run.id == live_run,
+            "newest": queue.get(v.id).created_at if v.id else str(plans._fm_of(_text(session, v)).get("created", ""))})
     out = [c for s in by_status for c in sorted(by_status[s], key=lambda c: (c["newest"], c["ref"]), reverse=True)]
     done = sum(c["finished"] for c in out)
     left = [describe.leftover_line(c) for c in closing.leftovers(session)]  # ★ named here, never deleted for him
@@ -446,7 +452,7 @@ def _run_action(session: Session, ref: str, run: PlanRun | None, waits: set[str]
     if why is None and stuck:
         why = describe.setup("first")
     return {"name": "resume" if resume else "run", "label": describe.PLAN_ACTIONS["resume" if resume else "run"], "args": {"plan": ref},
-            "blocked": describe.sentence(why) if why else "", "note": cost(ref) if cost is not None and not why else ""}
+            "blocked": describe.sentence(describe.on_page(why)) if why else "", "note": cost(ref) if cost is not None and not why else ""}
 
 
 def planning_actions(p: planning.Planning) -> list[dict[str, Any]]:
@@ -486,7 +492,7 @@ def _actions(session: Session, v: Version, ref: str, run: PlanRun | None, status
     elif status == "revise":
         out["note"] = describe.REVISE_HINT
     if status in ("ready", "unchecked"):
-        out["merge"] = {"slug": run.wt_slug, "label": describe.merge_button(run.slug), "note": describe.MERGE_AGAIN if closing.main_moved(session, run) else ""}
+        out["merge"] = {"slug": run.wt_slug, "label": describe.merge_button(plainplan.title(pv)), "note": describe.MERGE_AGAIN if closing.main_moved(session, run) else ""}
     if "approve" in out or "run" in out:  # ★ the same list for both, the project's own
         found, stuck = setup_of(session, v)
         out["setup"] = {**checkup.view(found), "stuck": bool(stuck)}

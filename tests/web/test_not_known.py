@@ -1,5 +1,5 @@
 """Commit 22a: "clean", "ready", "done" and "nothing to do" are said only when they were checked. Otherwise the page says what's
-missing. (Ready to merge is in test_plan_actions.py; decisions are in test_followed.py; Claude's texts in tests/mcp.)"""
+missing. (Ready to add is in test_plan_actions.py; decisions are in test_followed.py; Claude's texts in tests/mcp.)"""
 
 from __future__ import annotations
 
@@ -45,7 +45,7 @@ def test_lint_is_never_clean_when_nothing_was_checked(owned) -> None:  # noqa: F
     unbuilt(owned)
     got = cards(owned)
     for who in ("backend", "tests"):
-        assert got[who]["lint"]["text"] == "Lint: not checked", got[who]["lint"]
+        assert got[who]["lint"]["text"] == "Not checked for small problems", got[who]["lint"]
         assert got[who]["lint"]["check"] == "Check now" and got[who]["lint"]["lines"][0].startswith(describe.sentence(describe.NOT_BUILT))
         assert got[who]["lint"]["fix"] == ""
 
@@ -58,7 +58,7 @@ def test_lint_is_never_clean_when_nothing_was_checked(owned) -> None:  # noqa: F
 def test_every_way_it_cant_look_says_why(owned, break_it, why, check) -> None:  # noqa: F811
     break_it(owned)
     lint = cards(owned)["backend"]["lint"]
-    assert lint["text"] == "Lint: not checked" and why.lower() in lint["lines"][0].lower() and lint["check"] == check
+    assert lint["text"] == "Not checked for small problems" and why.lower() in lint["lines"][0].lower() and lint["check"] == check
 
 
 def test_a_linter_that_breaks_down_is_not_a_clean_answer(owned) -> None:  # noqa: F811
@@ -67,17 +67,17 @@ def test_a_linter_that_breaks_down_is_not_a_clean_answer(owned) -> None:  # noqa
             return RunResult(2, "", "ruff: unknown rule X999", 0.1, False) if argv[0] == "ruff" else super().__call__(session, argv, wt, **kw)
 
     lint = cards(owned, Broken())["backend"]["lint"]
-    assert lint["text"] == "Lint: not checked" and "X999" in lint["lines"][0] and lint["check"] == "Check now"
+    assert lint["text"] == "Not checked for small problems" and "X999" in lint["lines"][0] and lint["check"] == "Check now"
 
 
 def test_a_file_that_wasnt_looked_at_is_named(owned) -> None:  # noqa: F811
     write_raw(owned.alpha_repo, "src/old.py", CLEAN)
     git_commit_all(owned.alpha_repo)
-    assert cards(owned)["backend"]["lint"]["text"] == "Lint: clean", "it was all checked"
+    assert cards(owned)["backend"]["lint"]["text"] == "No small problems", "it was all checked"
     (owned.alpha_repo / "src/old.py").write_text("import os\n")
     got = cards(owned)
-    assert got["backend"]["lint"]["text"] == "Lint: clean, but 1 file not checked"
-    assert "src/old.py" in got["backend"]["lint"]["lines"][0] and got["tests"]["lint"]["text"] == "Lint: clean"
+    assert got["backend"]["lint"]["text"] == "No small problems, but 1 file not checked"
+    assert "src/old.py" in got["backend"]["lint"]["lines"][0] and got["tests"]["lint"]["text"] == "No small problems"
 
 
 def test_check_now_builds_the_environment_and_then_says_what_it_found(owned, monkeypatch) -> None:  # noqa: F811
@@ -94,12 +94,12 @@ def test_check_now_builds_the_environment_and_then_says_what_it_found(owned, mon
     lint = lambda m: m["agents"][1]["lint"]["text"]  # noqa: E731
     with client(srv) as c, tab(c) as (ws, _):
         c.get("/api/graph", headers=BEARER)
-        agents_when(ws, lambda m: lint(m) == "Lint: not checked")
+        agents_when(ws, lambda m: lint(m) == "Not checked for small problems")
         assert built == [], "looking built it by itself"
         done = action(ws, "check_lint", {})
         assert done["ok"], done
         assert "src/old.py" in done["html"], done
-        agents_when(ws, lambda m: lint(m) == "Lint: 1 error")
+        agents_when(ws, lambda m: lint(m) == "1 small problem")
     assert built == ["alpha"] and not fake.requests
 
 
@@ -122,7 +122,7 @@ def test_fix_isnt_offered_while_the_last_one_waits_to_be_merged(owned) -> None: 
     press(srv)
     item = on_versions(srv.app.session)
     card = cards(owned)["backend"]
-    assert card["lint"]["text"] == "Lint: 1 error" and card["lint"]["fix"] == "", "it's offered again"
+    assert card["lint"]["text"] == "1 small problem" and card["lint"]["fix"] == "", "it's offered again"
     assert (card["lint"]["merge"], card["lint"]["item"]) == (describe.FIX_TO_MERGE, item["key"])
     assert card["doing"] == describe.FIX_TO_MERGE
 
@@ -164,8 +164,8 @@ def test_an_agent_held_up_by_its_plan_doesnt_have_nothing_to_do(two) -> None:  #
     srv, _ = several(two, {"t1": turn(*writes(a="A = 1")), "t2": []})
     srv.app.run_plan("mathx")
     got = {a["slug"]: a["doing"] for a in workspace.agents(plain(two))["agents"]}
-    assert got["backend"].startswith("t1 didn't finish") and got["tests"] == "t2 hasn't started: the plan is stopped"
-    assert describe.next_task("t2", ["t1"], True) == "t2 waits for t1"
+    assert "didn't finish: out of tries" in got["backend"] and got["tests"].endswith("hasn't started: the plan is stopped")
+    assert describe.next_task("t2", ["t1"], True) == "“t2” comes after “t1”"
 
 
 def test_nothing_to_do_is_said_when_its_true(owned) -> None:  # noqa: F811

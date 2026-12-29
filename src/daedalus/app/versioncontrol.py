@@ -665,9 +665,9 @@ def need_buttons(session: Any, w: Work, why: list[dict[str, Any]]) -> list[dict[
     return [*out, {"label": describe.VC_BUTTONS["aside"], "do": ASIDE, "args": one}]
 
 
-def count(session: Any, settling: Container[str] = ()) -> int:
-    """The small number beside "Versions": what needs him there."""
-    return len(needs(session, settling, shown=False)) + (versions.open_ask(session.active) is not None)
+def count(session: Any, settling: Container[str] = (), waits: list[dict[str, Any]] | None = None) -> int:
+    """The small number beside "Versions": what needs him there. ``waits``: ``needs``, when it's been asked already."""
+    return len(needs(session, settling, shown=False) if waits is None else waits) + (versions.open_ask(session.active) is not None)
 
 
 def conversation(session: Any, settling: Container[str] = (), waits: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:

@@ -47,7 +47,7 @@ The guard (`web.server.Guard`) is pure ASGI, so the Host and Origin checks cover
 
 ★ **On a plan's page it's "Approve and start"** (commit 23d): `approve` with `{plan, picks}`, then `/run` of exactly that version, only if the approval went through and no pick changes the tasks ([plain.md](plain.md)). `change` is `/change <plan> <words>`, and `plan` is `/plan <words>`, both to the letter; `planning_again`, `planning_stop` and `planning_drop` go on with a request, stop it, or leave it ([planning.md](planning.md)). What follows is the approval card in the chat.
 
-**Approving and rejecting.** ★ **Approve is disabled until Mohamed ticks** "I accept these N new decisions as precedent" ("Approve this plan" with none). The action carries `accept: true` and the N it showed; the server refuses without the tick or with a different N, so a hand-made request can't skip it, then runs `/approve` with that one prompt pre-answered `y`. The preset answers only the exact approval question (`panels.approval_question`, which `/approve` uses too); any other prompt is declined. Reject takes a one-line reason and runs `/reject`.
+**Approving and rejecting.** ★ **Approve is disabled until Mohamed ticks** "I accept these N new decisions, and every agent follows them from now on" ("Approve this plan" with none). The action carries `accept: true` and the N it showed; the server refuses without the tick or with a different N, so a hand-made request can't skip it, then runs `/approve` with that one prompt pre-answered `y`. The preset answers only the exact approval question (`panels.approval_question`, which `/approve` uses too); any other prompt is declined. Reject takes a one-line reason and runs `/reject`.
 
 ★ **Run and Resume are checked on the server with the command layer's own rules** (`terminal.planrun.refusal`, which shares `launchable` with `/run` itself): Run only for an approved plan with no run, Resume only for a run stopped for a resumable reason (`question`, `checkin`, `daily_cap`, `interrupted`), neither for a closed, done or failed run, and neither while a plan run is running in the project in any process. The page hiding a button is never the check. **Stop** is `cancel`: like Ctrl-C, the call is cut at its next chunk, metered as an estimate, and the task stops `interrupted`, resumable.
 
@@ -59,7 +59,7 @@ The guard (`web.server.Guard`) is pure ASGI, so the Host and Origin checks cover
 
 ## The words on the page (commit 16c)
 
-★ **Every human sentence the page shows comes from `app/describe.py`.** The client renders strings; it doesn't build sentences. A run's **guards are a checklist** (`describe.GUARDS`: a sentence for each guard held and failed; ★ the ✓ or ✗ comes from `held` alone, and a test walks every guard name the code can produce, held and failed). Raw data (a plan's YAML) is only behind a button.
+★ **Every human sentence the page shows comes from `app/describe.py`**, in everyday words ([plain.md](plain.md#everyday-words-everywhere-commit-25d)). The client renders strings; it doesn't build sentences. A run's **guards are a checklist** (`describe.GUARDS`: a sentence for each guard held and failed; ★ the ✓ or ✗ comes from `held` alone, and a test walks every guard name the code can produce, held and failed). Raw data (a plan's YAML) is only behind a button.
 
 **Plans from before 16c** get a **derived** title (`plans.derived_title`) and summary (`plans.derived_summary`), marked "derived". Their vault notes are never rewritten.
 

@@ -38,6 +38,14 @@ A decision has `headline` (90), `why` (160), the same options with `work` in pla
 - ★ **Claims are only what was checked** (`describe.tests_check`, `followed_check`). "Every test that passed before still passes" is the plan's final check. A run whose own words say something failed is never called passed.
 - A plan that failed, or finished and can't be merged, is an item of its own, with **Have Claude change the plan**.
 
+## Everyday words everywhere (commit 25d)
+
+Overview, Plans, Versions, Decisions, "Handled for you", the add-an-agent form and every message from a template say add, take out, set aside, copy, clash, your project and send. ★ They never say merge, commit, branch, rebase, conflict, HEAD, `main`, SHA, diff, push, worktree, repository or stash, nor Daedalus's own words for how it works (lint, suite, iteration, precedent, proposal, preflight, an exit code). `plain.not_for_a_page` has the list, and [words-commit-25.md](../words-commit-25.md) what each sentence was before.
+
+- **What stays technical:** "Every step", a plan's "More detail", the logs, what a slash command he typed answers, a note's own text, and the names of files. ★ A sentence in `describe.py` that has such a word is on the list in `tests/web/test_everyday_words.py` (`ON_PURPOSE`), with why no page shows it. That test also opens every page in every state.
+- **What a button answers** is said plainly (`describe.on_page`): commit ids are left out and the words are swapped. A change in a note (`@@`) isn't touched.
+- ★ **The conversation follows the same words** (`plain.spoken`, `Agent.wording`). A reply that has one is asked for again, once. The second time the server swaps the words (`plain.swapped`). The names of his things and of files stay. **When he uses such a word himself, or asks for the technical version, he gets it.** In the terminal nothing is changed.
+
 ## Options side by side (commit 25c)
 
 **A choice of his looks the same everywhere** (`app/compare.py`, `static/compare.js`): in a decision and in a plan. Two or three options beside each other, each with its name, **You get**, **You give up**, **Extra work** and **Choose this**; under each other on a narrow panel. The suggested one is first, marked "I'd pick this", with one line on why and what it rests on: the note opens, and anything else is named. In a plan it's picked already.

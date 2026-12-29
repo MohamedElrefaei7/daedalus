@@ -295,6 +295,10 @@ class Orchestrator:
                 self.worker.start()
             self.lock.notify_all()
 
+    def follow(self, plan_run: str | None) -> None:
+        """The run that's going on here. ★ Until it has said how it ended, nothing about its end is his to decide."""
+        waiting.going_on = plan_run
+
     def settle(self, m: Message, stopped: Callable[[], bool]) -> Message:
         """An agent waits here for its question to be answered or become Mohamed's. ★ Never longer than ``WAIT_S``."""
         if m.plan_run in self.spent:
@@ -333,7 +337,8 @@ class Orchestrator:
                 try:
                     self._turn([e for e in batch if e.project == self.app.session.active])
                 finally:
-                    waiting.being_handled.difference_update({e.plan_run for e in batch})
+                    with self.lock:  # ★ not one that another event, still to come, is about
+                        waiting.being_handled.difference_update({e.plan_run for e in batch} - {e.plan_run for e in self.events})
                     self.app.work_waits()
             for e in batch:  # ★ whatever happened: a question it didn't settle is Mohamed's
                 self._pass_on(e, describe.ORCHESTRATOR_SILENT)

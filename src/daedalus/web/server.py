@@ -35,6 +35,7 @@ import argparse
 import asyncio
 import contextlib
 import contextvars
+import dataclasses
 import fcntl
 import hmac
 import json
@@ -60,7 +61,7 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Resp
 from python_multipart.multipart import MultipartParser, parse_options_header
 
 from daedalus import secrets
-from daedalus.app import acts, commands, describe, errors, frontend, newagent, panels, planpage, refs, startup, versioncontrol, versiontree, versioning, waiting, workspace
+from daedalus.app import acts, commands, describe, errors, frontend, newagent, panels, planpage, refs, startup, strip, versioncontrol, versiontree, versioning, waiting, workspace
 from daedalus.app.orchestrator import Orchestrator
 from daedalus.app.planner import Planner
 from daedalus.app.state import App
@@ -72,6 +73,7 @@ from daedalus.core.state import StateError, load_session, set_active
 from daedalus.sandbox import runner as sandbox_runner
 from daedalus.sandbox.exec import stopping
 from daedalus.terminal import checkup, closing, fixes, ledger, obsidian, planrun, trying, uptodate
+from daedalus.terminal import versions as version_acts
 from daedalus.terminal.agent import Events, ToolOutcome
 from daedalus.terminal.config import Config, ConfigError, load_config
 from daedalus.terminal.deepseek import DeepSeek, Reply
@@ -188,6 +190,7 @@ class Capture:
     """One command's output: its HTML, the same as plain text (for DeepSeek), and whether it was refused."""
 
     def __init__(self, tee: bool) -> None:
+        self.his = False  # it repeats his own words
         self.tee = tee  # still shown in the chat too (a card that runs live: a plan run, /end)
         self.html_parts: list[str] = []
         self.text_parts: list[str] = []
@@ -228,10 +231,12 @@ class WebUI:
         self.preset: tuple[str, str] | None = None  # (the exact prompt, the answer): the approval tick, once
 
     @contextlib.contextmanager
-    def capturing(self, preset: tuple[str, str] | None = None, tee: bool = False, beside: bool = False):
+    def capturing(self, preset: tuple[str, str] | None = None, tee: bool = False, beside: bool = False, his: bool = False):
         """What a command shows, for its panel or card. ``beside``: a command that runs while a plan does, so only
-        this thread's output is its own; otherwise everything the job shows, its agents' threads included."""
+        this thread's output is its own; otherwise everything the job shows, its agents' threads included. ``his``: what it says repeats his own
+        words, so it's shown to the letter."""
         cap = Capture(tee)
+        cap.his = his
         if beside:
             with activity._set(_capture_here, cap):
                 yield cap
@@ -287,7 +292,10 @@ class WebUI:
         with self._lock:
             cap = _capture_here.get() or self.capture
             if cap is not None:
-                cap.html_parts.append(rendered)
+                if isinstance(event, (frontend.Say, frontend.Plain)) and not cap.his:  # ★ everyday words where he pressed (commit 25d)
+                    cap.html_parts.append(html_render.event(dataclasses.replace(event, text=describe.on_page(event.text))))
+                else:
+                    cap.html_parts.append(rendered)
                 cap.text_parts.append(frontend.plain_text(event))
                 if isinstance(event, frontend.Say) and "red" in event.style.split():
                     cap.failed = True  # dispatch shows every refusal in red
@@ -706,7 +714,7 @@ class Server:
             return self._and_then_run(aid, name, line, preset, then)
 
         def fn() -> tuple[str, bool]:
-            with self.ui.capturing(preset, beside=beside) as cap:
+            with self.ui.capturing(preset, beside=beside, his=name in HIS_WORDS) as cap:
                 commands.dispatch(self.app, line, self.registry)
             return cap.html, cap.failed
 
@@ -721,7 +729,7 @@ class Server:
         """★ His answer (commit 22b) or his approval (23d) first, with how it went where he pressed; then the plan runs, shown live like any
         run. If the first didn't go through, nothing runs."""
         def fn() -> None:
-            with self.ui.capturing(preset) as cap:
+            with self.ui.capturing(preset, his=name in HIS_WORDS) as cap:
                 commands.dispatch(self.app, line, self.registry)
             self.ui.send(p.ActionDone(aid, name, not cap.failed, cap.html))
             if not cap.failed:
@@ -877,12 +885,16 @@ class Server:
                                  lint=found_here, spent=self.orchestrator.out_of_budget(), about=self.ui.about(),
                                  first=next((c.heading for c in self.desk.open_cards()), "") or
                                  next((i["heading"] for i in shown["items"]), ""), fixing=self.app.fixing)
+        works, settling = version_acts.works(self.app.session), self.version_control.settling
+        needs = versioncontrol.needs(self.app.session, settling, works, shown=False)
+        asked = (*(f"q-{r.id}" for r in self.ui.open_requests() if not r.item), *(f"c-{c.id}" for c in self.desk.open_cards()), *(f"c-{wid}" for wid in list(self.desk.waiting)))
         return p.Agents(found["project"], found["agents"], found["count"], found["waiting"], found["waiting_text"],
                         describe.BEHIND if activity.behind() is not None else "", shown["items"], shown["without_you"],
                         shown["brief"], sum(p.status == "pending" and plans._parse_rel(p.rel_path) is not None
                                             for p in queue.select(vault=self.app.session.active)),
-                        found["count_said"], self.setup_badge(), shown["kept"], versioncontrol.count(self.app.session, self.version_control.settling), shown["added"],
-                        describe.PLANNING_BADGE if planning.current(self.app.session.active) else "").to_json()
+                        found["count_said"], self.setup_badge(), shown["kept"], versioncontrol.count(self.app.session, settling, needs), shown["added"],
+                        describe.PLANNING_BADGE if planning.current(self.app.session.active) else "",
+                        html_render.clean_data(strip.read(self.app.session, shown["items"], asked=asked, settling=settling, works=works, needs=needs))).to_json()
 
     def setup_badge(self) -> str:
         try:
@@ -1278,9 +1290,10 @@ async def _handle(server: Server, ws: WebSocket, msg: p.Message) -> None:
             line, preset = action_line(server, msg.name, msg.args)
             then = f"/run {_resume_after(server, msg.args['id'])}" if msg.name == "answer_resume" else _start_after(server, msg, preset)
         except ActionRefused as e:
-            await ws.send_json(p.Error(str(e)).to_json())
+            why = describe.on_page(str(e))
+            await ws.send_json(p.Error(why).to_json())
             await ws.send_json(p.ActionDone(msg.id[:64], msg.name[:64], False,
-                                            html_render.text(str(e), "red")).to_json())
+                                            html_render.text(why, "red")).to_json())
             return
         if not server.run_action(msg.id[:64], msg.name, line, preset, capture=msg.name not in LIVE_ACTIONS, then=then):
             await ws.send_json(p.Error("Busy: wait for the current reply or command, or press stop.").to_json())
@@ -1343,6 +1356,7 @@ ACTIONS = ("change", "approve", "reject", "run", "resume", "wt_merge", "discard"
            "ask_claude", "undo", "promote", "checked", "fix", "check_lint", "answer_resume", "update", "checkup", "setup", "owns", "takeback", "plan", "planning_again", "planning_stop", "planning_drop", "again", "got_it", "finished", "take_out", "about", "settle", "rework", "ways")
 BESIDE = ("plan", "planning_again", "planning_stop", "planning_drop", "agent_new", "change", "answer", "correct", "ask_claude", "undo", "promote", "takeback", "reject", "checked", "checkup", "got_it", "finished", "take_out", "about", "settle", "rework", "ways")  # these run while a plan does: an agent may be waiting for one
 BESIDE_CARDS = ("answer_question",)
+HIS_WORDS = ("plan", "change", "answer", "answer_resume", "correct", "about", "settle", "reject", "again")  # what these say repeats what he wrote
 LIVE_ACTIONS = ("run", "resume", "fix", "update", "again")  # their output goes to the chat and the live view, as a typed /run's does
 _HANDLED = re.compile(r"^(?:(?:answer|added|way):[0-9a-z]{4,40}|kept:shared:(?:lessons|practices)/[^\0\r\n/]{1,200})\Z")
 _REF = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,90}$")
@@ -1436,7 +1450,7 @@ def action_line(server: Server, name: str, args: dict) -> tuple[str, tuple[str, 
         _keys(args, {"plan", "picks"})
         plan, picks = args["plan"], args["picks"]
         if not isinstance(plan, str) or not _ID.match(plan):
-            raise ActionRefused("plan: a proposal id")
+            raise ActionRefused("plan: its id")
         if not isinstance(picks, list) or not all(isinstance(p, int) and not isinstance(p, bool) and 0 < p < 10 for p in picks):
             raise ActionRefused("Pick an answer to each choice first.")  # ★ the page's button waits for it too
         try:
@@ -1467,7 +1481,7 @@ def action_line(server: Server, name: str, args: dict) -> tuple[str, tuple[str, 
         _keys(args, {"plan", "accept", "new_decisions"})
         plan = args["plan"]
         if not isinstance(plan, str) or not _ID.match(plan):
-            raise ActionRefused("plan: a proposal id")
+            raise ActionRefused("plan: its id")
         if args["accept"] is not True:  # ★ the tick: a hand-crafted request can't skip it
             raise ActionRefused("Approve needs the acceptance tick: nothing was approved.")
         try:
@@ -1482,7 +1496,7 @@ def action_line(server: Server, name: str, args: dict) -> tuple[str, tuple[str, 
         _keys(args, {"plan", "reason"})
         plan, reason = args["plan"], args["reason"]
         if not isinstance(plan, str) or not _ID.match(plan):
-            raise ActionRefused("plan: a proposal id")
+            raise ActionRefused("plan: its id")
         if not isinstance(reason, str) or not reason.strip() or any(c in reason for c in "\0\r\n"):
             raise ActionRefused("A rejection needs a reason, on one line.")
         return f"/reject {plan} {reason.strip()}", None
@@ -1502,25 +1516,25 @@ def action_line(server: Server, name: str, args: dict) -> tuple[str, tuple[str, 
         _keys(args, {"slug"}, {"typed"} if name == "wt_drop" else set())
         slug = args["slug"]
         if not isinstance(slug, str) or not _REF.match(slug):
-            raise ActionRefused("slug: a worktree slug")
+            raise ActionRefused("slug: which copy")
         if name == "wt_merge":  # ★ the page and the list merge only a finished plan
             run = planruns.for_worktree(server.app.session.active, slug)
             if run is None and fixes.mergeable(server.app.session, fixes.state_of(server.app.session.active, slug)):
                 return f"/wt merge {slug}", None
             if run is None or run.closed or run.status != "done":
-                raise ActionRefused("That plan isn't finished and waiting to be merged. Nothing was merged.")
+                raise ActionRefused("That plan isn't finished and waiting to be added. Nothing was added.")
             return f"/wt merge {slug}", None
         rows = {w["slug"]: w for w in panels.worktrees_view(server.app.session)["worktrees"] if w["slug"]}
         w = rows.get(slug)
         if w is None:
-            raise ActionRefused(f"no worktree {slug!r} in {server.app.session.active}")
+            raise ActionRefused(f"There's no copy called {slug} in {server.app.session.active}.")
         if not w["needs_force"]:
             return f"/wt drop {slug}", None
         # ★ unmerged work is thrown away only when the exact branch name was typed; checked here, not only in the page
         typed = args.get("typed")
         if not isinstance(typed, str) or typed.strip() != w["branch"]:
-            raise ActionRefused(f"{w['branch']} has work that isn't merged: type the branch name exactly to drop it. "
-                                "Nothing was dropped.")
+            raise ActionRefused(f"{w['branch']} has work that isn't in your project: type that name exactly to throw it away. "
+                                "Nothing was thrown away.")
         return f"/wt drop {slug} --force", None
     if name == "discard":  # commit 20b: a plan's work, thrown away
         _keys(args, {"plan"}, {"typed"})
@@ -1533,7 +1547,7 @@ def action_line(server: Server, name: str, args: dict) -> tuple[str, tuple[str, 
         # ★ work that isn't in main goes only when the plan's name was typed; checked here, not only on the page
         unsaved = any(c.unsaved for c in closing.copies(server.app.session, run))
         if unsaved and str(args.get("typed", "")).strip() != args["plan"]:
-            raise ActionRefused(f"{args['plan']} has work that isn't in main: type its name exactly to discard it. "
+            raise ActionRefused(f"{args['plan']} has work that isn't in your project: type its name exactly to discard it. "
                                 "Nothing was discarded.")
         return f"/wt drop {run.wt_slug}" + (" --force" if unsaved else ""), None
     if name == "fix":  # commit 21a: his click, on an idle agent's card

@@ -157,10 +157,10 @@ def test_a_finished_one_with_an_open_question_is_stuck_and_leads_to_it(w, suite)
     s, run = plain(w), finished(w, "fares", {"src/fares.py": "PRICE = 1\n"})
     where = lambda: {x["key"]: x["state"] for x in versiontree.tree(s)["works"]}[key(run)]  # noqa: E731
     assert where() == "checks", "with his setting on, a finished one is on its way in"
-    items.add("alpha", items.DECISION, run.id, plan_run=run.id)
+    asks = items.add("alpha", items.DECISION, run.id, plan_run=run.id)
     assert where() == "stuck"
     shown = versiontree.item(s, key(run))
-    assert shown["notes"] == [describe.STUCK_WHY["question"]] and shown["buttons"][0] == {"label": "See the question", "do": "open", "args": {"where": "decisions"}}
+    assert shown["notes"] == [describe.STUCK_WHY["question"]] and shown["buttons"][0] == {"label": "See the question", "do": "open", "args": {"where": "decisions", "ref": asks.id}}
 
 
 # "It works together with everything" ----------------------------------------------------------------------------------------------------------------------
@@ -236,3 +236,12 @@ def test_what_someone_else_adds_shows_within_two_seconds(w, suite) -> None:  # n
         got = c.get("/api/version_item", params={"key": page["tree"]["points"][-1]["key"]}, headers=auth_headers()).json()["item"]
         assert got["title"].startswith("Your own changes")
     assert history.steps(w.alpha_repo)[0].sha == sha and head(w.alpha_repo) == sha and worktree.records("alpha") == {}
+
+
+def test_the_panel_under_the_tree_is_never_squeezed() -> None:
+    """It once kept only the height that was left, and the list below it was drawn over its last lines."""
+    import daedalus
+
+    css = (Path(daedalus.__file__).parent / "web/static/workspace.css").read_text("utf-8")
+    rule = {name: css.partition(f"\n.{name} {{")[2].partition("}")[0] for name in ("v-tree", "v-panel", "v-list")}
+    assert "flex: none;" in rule["v-tree"] and "flex: 1 0 auto;" in rule["v-panel"] and "flex: none;" in rule["v-list"]

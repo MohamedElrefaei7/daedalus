@@ -328,7 +328,7 @@ def test_a_request_is_never_mixed_with_another(two) -> None:  # noqa: F811
         [("saved-trips-v1", "Fewer parts."), (None, "A map of every stop"), (None, "with their names")]
 
 
-# What "Ready to merge" may claim ----------------------------------------------------------------------------------------------------
+# What "Ready to add" may claim ----------------------------------------------------------------------------------------------------
 
 def test_a_check_that_wasnt_made_isnt_claimed(two) -> None:  # noqa: F811
     run = a_run(two, trips(two), "done", *DONE, text=SUITE)

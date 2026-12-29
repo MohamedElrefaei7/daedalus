@@ -100,13 +100,13 @@ def _pause_all(w):
     (_write(".gitignore", "vault/\n"), "vault", "git ignores vault/", ""),
     (_gone("pyproject.toml"), "lock", "no pyproject.toml", ""),
     (_gone("uv.lock"), "lock", "no uv.lock", "lock"),
-    (_write("uv.lock", "version = 9\n", commit=False), "lock", "isn't committed", "lock"),
+    (_write("uv.lock", "version = 9\n", commit=False), "lock", "isn't saved in git", "lock"),
     (_write(".gitignore", "uv.lock\n"), "lock", "git ignores uv.lock", ""),
     (_gone("daedalus.toml"), "commands", "no daedalus.toml", "commands"),
     (_write("daedalus.toml", '[sandbox]\nallow = ["ruff"]\n'), "commands", "doesn't let agents run pytest", ""),
     (_write("daedalus.toml", "[sandbox\n"), "commands", "not valid TOML", ""),
     (_no_pytest, "commands", "pytest isn't installed", ""),
-    (_write("daedalus.toml", '[sandbox]\nallow = ["pytest", "ruff"]\nlint = "ruff check"\n'), "lint", "ruff is this project's linter", ""),
+    (_write("daedalus.toml", '[sandbox]\nallow = ["pytest", "ruff"]\nlint = "ruff check"\n'), "lint", "ruff should look for small problems in the code, but it isn't installed", ""),
     (_write("pytest.ini", "[pytest]\ntestpaths = tests vault\n"), "testpaths", "takes in vault/", ""),
     (_pause_all, "roles", "No agent can take work", ""),
 ], ids=["vault ignored", "no pyproject", "no lock", "lock uncommitted", "lock ignored", "no toml", "no pytest allowed", "bad toml",
@@ -221,7 +221,7 @@ def test_do_it_commits_one_file_and_nothing_else(ready, fake, name, what) -> Non
         c.get("/api/graph", headers=BEARER)
         agents_when(ws, lambda m: m["setup"] == "Setup (1)")
         done = action(ws, "setup", {"what": what})
-        assert done["ok"] and f"{name} is there and committed" in text_of([{"type": "notice", "html": done["html"]}])
+        assert done["ok"] and f"{name} is there and saved" in text_of([{"type": "notice", "html": done["html"]}])
         assert not action(ws, "setup", {"what": "rm -rf"}, aid="a2")["ok"]
     assert git(ready.alpha_repo, "show", "--name-only", "--format=", "HEAD").split() == [name]
     assert all(r.active for r in roles.load(plain(ready))), "an agent's note says it runs something the new file doesn't allow"

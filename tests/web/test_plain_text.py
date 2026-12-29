@@ -267,8 +267,8 @@ What it adds, and how far it is
 
 def test_a_plan_thats_ready_to_merge(two) -> None:
     a_run(two, trips(two), "done", *DONE, text=SUITE)
-    same(page(two), "READY TO MERGE" + HEAD + "Everything is done. It only needs your merge.\n" + ALL_ADDED + FOLLOWS + LEAVES + """
-[Merge saved-trips]
+    same(page(two), "READY TO ADD" + HEAD + "Everything is done. It only has to be added.\n" + ALL_ADDED + FOLLOWS + LEAVES + """
+[Add Saved trips to your project]
 ▸ More detail
 [Ask for changes] Less than a minute and $0.00
 """)
@@ -282,7 +282,7 @@ def main_moved(w) -> None:
 def test_a_finished_plan_that_conflicts_with_main(two) -> None:
     a_run(two, trips(two), "done", *DONE, text=SUITE)
     main_moved(two)
-    same(page(two), "CONFLICTS WITH MAIN" + HEAD + "Everything is done. But main changed in the same places since, so it can't be merged yet.\n"
+    same(page(two), "CLASHES WITH YOUR PROJECT" + HEAD + "Everything is done. But your project changed in the same places since, so it can't be added yet.\n"
          + ALL_ADDED + FOLLOWS + LEAVES + """
 [Bring up to date]
 ▸ More detail
@@ -300,7 +300,7 @@ def test_a_plan_thats_merged(two) -> None:
     run = a_run(two, trips(two), "done", *DONE, text=SUITE)
     planruns.close(run.id, "abc1234")
     day = dt.date.today()
-    same(page(two), "MERGED" + HEAD + f"It's in main since {day:%B} {day.day}.\n" + ALL_ADDED + FOLLOWS + LEAVES + """
+    same(page(two), "IN YOUR PROJECT" + HEAD + f"It's in your project since {day:%B} {day.day}.\n" + ALL_ADDED + FOLLOWS + LEAVES + """
 ▸ More detail
 Less than a minute and $0.00
 """)

@@ -72,8 +72,8 @@ def test_a_conflict_is_settled_in_a_copy_and_waits_for_his_merge(clash) -> None:
         item = on_versions(plain(w))
         assert item["buttons"][0]["label"] == "Add it"
         facts = "\n".join(item["facts"])
-        assert item["facts"][0].startswith("Backend brought it up to date with main in 1 try")
-        for part in ("src/a.py, what main changed:\n@@", "+M = 5", "src/a.py, what the plan changed:\n@@", "+A = 2",
+        assert item["facts"][0].startswith("Backend brought it up to date with your project in 1 try")
+        for part in ("src/a.py, what your project changed:\n@@", "+M = 5", "src/a.py, what the plan changed:\n@@", "+A = 2",
                      "tests/test_one.py, both together now:\n@@"):
             assert part in facts, part
         srv_calls = srv_runner.calls
@@ -177,5 +177,5 @@ def test_a_card_can_ask_for_it_and_only_his_click_starts_it(clash) -> None:
     w, _run = clash
     srv, _ = several(w, {})
     act = acts.ACTS["bring_up_to_date"]
-    assert act.tier == "card" and "Backend settles the conflict in src/a.py, tests/test_one.py" in act.describe({"plan": "one-v1"}, srv.app)
+    assert act.tier == "card" and "Backend settles the clash in src/a.py, tests/test_one.py" in act.describe({"plan": "one-v1"}, srv.app)
     assert not uptodate.states(_run)

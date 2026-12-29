@@ -6,6 +6,7 @@ Everything a person sees goes through ``self.ui`` (``frontend.Frontend``): nothi
 
 from __future__ import annotations
 
+import contextlib
 import contextvars
 import dataclasses
 import logging
@@ -15,7 +16,7 @@ from collections import deque
 from pathlib import Path
 from typing import Any, Callable, Container
 
-from daedalus.core import activity, items, messages, planruns, plans, queue, rework, roles, worktree
+from daedalus.core import activity, items, messages, plain, planruns, plans, queue, rework, roles, worktree
 from daedalus.core.apply import apply, diff, is_plan_proposal, reject
 from daedalus.core.policy import PolicyError
 from daedalus.core.session import Session
@@ -200,6 +201,7 @@ class App:
             text = ("[Action cards settled since your last turn, by Mohamed's click or by expiring]\n"
                     + "\n".join(f"- {r}" for r in results) + f"\n\n{text}")
         view = self.ui.stream()
+        self.agent.wording = self._wording(said) if self.agent.profile == "ui" else None
         try:
             if self.agent.place is not None:  # coder mode: the agent may ask the others (commit 19a)
                 text = self._next_try(text)
@@ -227,6 +229,14 @@ class App:
             self.say("stopped.", "yellow")
         finally:
             view.end()
+
+    def _wording(self, said: str):
+        """★ In their conversation the orchestrator uses the same words as in his decisions (commit 25d), unless he uses a technical one himself or
+        asks for the technical version."""
+        with contextlib.suppress(OSError, ValueError):
+            names = [w.title for w in versions.works(self.session)]
+            return None if plain.wants_technical(said, names) else (lambda text: plain.spoken(text, names), lambda text: plain.swapped(text, names))
+        return None
 
     def ask_again(self, item: str) -> None:
         """★ His click: what he asked, put to the orchestrator once more, as a message of his like any other."""

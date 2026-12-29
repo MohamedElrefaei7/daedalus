@@ -75,6 +75,21 @@ progress::-moz-progress-bar { background: var(--ring); }
 }
 
 #work { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; }
+/* The strip (commit 25d): its height never depends on what it says, so the graph under it doesn't jump. */
+#strip { flex: none; display: flex; gap: 8px; padding: 8px 16px; border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: thin; }
+#strip[hidden] { display: none; }
+.strip-one { flex: 1 0 auto; min-width: 150px; max-width: 420px; position: relative; padding: 4px 12px 9px; border-radius: 10px; text-align: start; line-height: 1.35; white-space: nowrap; }
+.strip-one:hover { background: var(--panel); }
+.strip-one b, .strip-one span { display: block; font-size: 14px; }
+.strip-one b { max-width: 230px; overflow: hidden; text-overflow: ellipsis; }
+.strip-one span { color: var(--dim); }
+.strip-one span.warn { color: var(--warn); }
+.strip-one span.good { color: var(--good); }
+.strip-one progress { position: absolute; left: 12px; right: 12px; bottom: 3px; width: calc(100% - 24px); height: 3px; }
+#strip.quiet { align-items: center; padding: 4px 16px; }
+.strip-quiet { margin: 0; flex: none; padding-right: 8px; font-size: 14px; color: var(--dim); white-space: nowrap; }
+.quiet .strip-one { flex: none; min-width: 0; padding: 3px 10px; display: flex; gap: 8px; }
+.quiet .strip-one progress { display: none; }
 #stage { flex: 1; min-height: 340px; position: relative; background: var(--stage); }
 #graph { position: absolute; inset: 0; width: 100%; height: 100%; color: var(--ink); }
 #behind { position: absolute; left: 16px; bottom: 10px; padding: 4px 12px; border: 1px solid var(--warn); border-radius: 8px; color: var(--warn); background: var(--stage); font-size: 14px; }
@@ -164,6 +179,7 @@ progress::-moz-progress-bar { background: var(--ring); }
   #cards { height: auto; grid-template-columns: 1fr 1fr; padding-top: 12px; }
   .agent { min-height: 104px; }
 }
+#lint { flex: none; padding: 0 18px; }
 .lint { display: flex; align-items: center; gap: 10px; margin-top: 4px; }
 .lint-count { min-height: 38px; text-align: left; }
 .lint-count:enabled:hover { text-decoration: underline; }
@@ -297,6 +313,12 @@ div.adds-row .state { font-size: 14px; }
 #brief { flex: none; max-height: 40%; overflow: auto; margin: 0 24px 10px; color: var(--dim); }
 #brief p { margin: 6px 0 0; max-width: 68ch; white-space: pre-wrap; font-size: 16px; line-height: 1.6; color: var(--ink); }
 summary { cursor: pointer; }
+#glance { flex: none; padding: 16px 24px 12px; }
+#glance[hidden], #steps[hidden] { display: none; }
+#now { margin: 0 0 10px; font-size: 19px; line-height: 1.4; max-width: 60ch; }
+#lately { margin: 0 0 14px; padding: 0; list-style: none; color: var(--dim); }
+#lately li { padding: 7px 0; border-top: 1px solid var(--line); }
+#steps { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 #log { flex: 1; min-height: 0; overflow: auto; overflow-anchor: none; padding: 4px 24px 20px; font-size: 16px; line-height: 1.6; }
 dialog:not(.duo) #log { padding-top: 18px; }
 #log > * { max-width: 68ch; margin: 0 0 16px; overflow-wrap: anywhere; }
@@ -487,11 +509,11 @@ input[type="search"] { font-family: inherit; font-size: 16px; line-height: 1.4; 
 .v-path.v-grow { stroke-dasharray: 1; animation: v-grow .9s ease-out both; }
 @keyframes v-grow { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
 @keyframes v-blink { 50% { opacity: .35; } }
-.v-panel { flex: 1; padding: 18px 28px 20px; border-top: 1px solid var(--line); min-height: 210px; }
+.v-panel { flex: 1 0 auto; padding: 18px 28px 20px; border-top: 1px solid var(--line); min-height: 210px; }
 .v-panel h2 { margin: 0; font-size: 20px; }
 .v-panel h3 { margin: 14px 0 4px; font-size: 15px; }
 .v-panel p { margin: 0 0 8px; max-width: 62ch; }
-.v-list { padding: 0 28px 24px; }
+.v-list { flex: none; padding: 0 28px 24px; }
 .v-list summary { color: var(--dim); min-height: 32px; cursor: pointer; }
 .v-rows { list-style: none; margin: 6px 0 12px; padding: 0; }
 .v-rows .linkish { text-align: start; min-height: 36px; }

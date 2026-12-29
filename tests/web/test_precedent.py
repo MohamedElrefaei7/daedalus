@@ -9,6 +9,7 @@ from test_cards import ask, of
 from test_loop import proj  # noqa: F401  (a fixture)
 from web_helpers import client, make_server, tab, until
 
+from daedalus.app import describe
 from daedalus.core import queue
 
 BODY = ("# CLI parses each operand as int when it is a valid int, else float\n\n## Context\n\nTwo operands.\n\n"
@@ -32,7 +33,7 @@ def test_an_edit_to_a_decision_has_the_precedent_badge(proj, fake) -> None:  # n
     srv = make_server(proj, fake)
     with client(srv) as c, tab(c) as (ws, _):
         (card,) = of(ask(fake, ws, "Write the Consequences section", edit(filled)), "card")
-        assert card["badge"] == "precedent", "an edit to a decision carries the precedent badge"
+        assert card["badge"] == describe.PRECEDENT_BADGE == "agents follow this", "an edit to a decision carries the precedent badge"
         assert card["heading"] == ("Edit the accepted decision “CLI parses each operand as int when it…”: "
                                    "fill in Consequences"), "the server's heading, from the diff"
         assert card["control"] is None, "no acceptance tick: nothing new is accepted"

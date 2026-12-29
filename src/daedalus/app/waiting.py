@@ -188,6 +188,7 @@ def plan_title(session: Session, run: planruns.PlanRun) -> str:
         return f"{run.slug}-v{run.version}"  # its note is gone; the run isn't
 
 
+going_on: str | None = None  # the run at work in this process: between its record's end and the orchestrator's turn he isn't asked either
 being_handled: set[str] = set()  # ★ the runs that got stuck and that the orchestrator is looking at this moment: he's asked once it's done, whatever it did
 found_lint: dict[str, Any] = {}  # app.errors.Sorted by project: the last look, which the workspace keeps fresh
 
@@ -462,6 +463,11 @@ def _talk(i: Item) -> dict[str, Any]:
     return {"said": [{"who": describe.TALK_NAMES[t.who], "his": t.who == "him", "text": t.text} for t in said], "mine": bool(said and said[-1].his)}
 
 
+def not_yet(plan_run: str) -> bool:
+    """★ It got stuck, and the orchestrator hasn't had its turn about it: it isn't his yet."""
+    return plan_run in being_handled or plan_run == going_on
+
+
 def _names(session: Session) -> dict[str, str]:
     return {r.slug: r.name for r in roles.load(session)}
 
@@ -471,7 +477,7 @@ def listed(session: Session, prompts: dict[str, Any] | None = None, cfg: Any = N
     sync(session)
     names, prompts = _names(session), prompts or {}
     return [view(session, i, names, prompts, cfg) for i in items.waiting(session.active)
-            if not sent_back(session, i) and i.ref not in being_handled and (i.kind != items.CHECKIN or i.ref in prompts) and (i.kind != items.LINT or session.active in found_lint)]
+            if not sent_back(session, i) and not (i.kind == items.FAILED and not_yet(i.ref)) and (i.kind != items.CHECKIN or i.ref in prompts) and (i.kind != items.LINT or session.active in found_lint)]
 
 
 def _basis_ref(session: Session, basis: str, kind: str | None) -> str | None:

@@ -342,10 +342,11 @@ export function createHandled(doc, { act, openNote }) {
   const added = createAdded(doc, { act });
   const ways = createWays(doc, { act });
   const body = el(doc, "div", "handled");
-  let all = null, enabled = false;
+  let all = null, enabled = false, rows = 0;
   return {
+    count: () => rows, // the strip's number is this one, so the two always say the same
     update(without, his) {
-      const now = kept.update(his), n = added.update(his.added || [], his) + ways.update(his.ways || [], his) + answered.update(without, his) + now.rest;
+      const now = kept.update(his), n = rows = added.update(his.added || [], his) + ways.update(his.ways || [], his) + answered.update(without, his) + now.rest;
       if (!all) {
         all = carefulButton(doc, his.got_all, "btn", () => act("got_it", { what: [...added.shown(), ...ways.shown(), ...answered.shown(), ...kept.shown()] }));
         body.append(all, added.body, ways.body, answered.body, kept.body);

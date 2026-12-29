@@ -54,23 +54,75 @@ _CHECKS: tuple[tuple[str, re.Pattern[str], str], ...] = (  # (what it is, how it
 _TECHNICAL = re.compile(r"\b(?:merg(?:e[sd]?|ing)|commit(?:s|ted|ting)?|branch(?:es|ed|ing)?|rebas(?:e[sd]?|ing)|conflict(?:s|ed|ing)?|main|sha|diffs?"
                         r"|push(?:e[sd]|ing)?|worktrees?|repositor(?:y|ies)|repos?|stash(?:e[sd])?)\b", re.I)
 _HEAD = re.compile(r"\bHEAD\b")
+# ★ What the pages never say besides (commit 25d): the tools' names for things, and "unmerged" or "uncommitted" too.
+_INSIDE = re.compile(r"\b(?:un(?:merged|committed|pushed)|lint(?:er|ed|ing)?|(?:test )?suites?|iterations?|precedents?|proposals?|preflight|xfail(?:ed)?|exit (?:code )?\d+)\b", re.I)
 
 
 # ★ What a choice of his never says (commit 25c), with what stands in for it. ``main`` only as the name of a branch: "the main screen" is fine.
-_BUILDING: tuple[tuple[str, str], ...] = (
+_HOW: tuple[tuple[str, str], ...] = (
     (r"error codes?", "message"), (r"(?:test )?suites?", "all the checks"), (r"tests?", "check"), (r"tested", "checked"), (r"testing", "checking"),
-    (r"steps?", "part"), (r"tasks?", "part"), (r"files", "documents"), (r"file", "document"), (r"functions?", "feature"),
+    (r"steps?", "part"), (r"tasks?", "part"), (r"files", "documents"), (r"file", "document"), (r"functions?", "feature"))
+_GIT: tuple[tuple[str, str], ...] = (
     (r"merges?", "add"), (r"merged", "added"), (r"merging", "adding"), (r"commits?", "save"), (r"committed", "saved"), (r"committing", "saving"),
     (r"branch(?:es|ed|ing)?", "version"), (r"rebas(?:e[sd]?|ing)", "bring up to date"), (r"conflict(?:s|ed|ing)?", "clash"),
     (r"(?:(?<=into )|(?<=onto )|(?<=to ))main|main(?!\s+[a-z])", "your project"), (r"sha", "one of the records"), (r"diffs?", "change"),
     (r"push(?:es)?", "send"), (r"pushed", "sent"), (r"pushing", "sending"), (r"worktrees?", "separate copy"), (r"repositor(?:y|ies)|repos?", "project"),
     (r"stash(?:e[sd])?", "set aside"))
-_BUILT = tuple((re.compile(rf"\b(?:{p})\b", re.I), instead) for p, instead in _BUILDING) + ((_HEAD, "your project"),)
+_SWAPS = tuple((re.compile(rf"\b(?:{p})\b", re.I), instead) for p, instead in _GIT) + ((_HEAD, "your project"),)
+_BUILT = tuple((re.compile(rf"\b(?:{p})\b", re.I), instead) for p, instead in _HOW) + _SWAPS
 
 
 def building(text: str) -> list[str]:
     """The words in ``text`` that are about how it's built."""
     return list(dict.fromkeys(m.group(0) for p, _ in _BUILT for m in p.finditer(text)))
+
+
+# ★ What the orchestrator says to him in their conversation (commit 25d). It may be about anything, so what only looks like one of those words
+# is fine there: "the main reason", "push notifications", and the name of a file or of something of his.
+_ASKS_TECHNICAL = re.compile(r"\b(?:technical(?:ly)?|git|in the code|which (?:files?|lines?|functions?))\b", re.I)
+_PUSH = re.compile(r"\bpush(?= notification)", re.I)
+
+
+def _beside_names(text: str, names: Iterable[str]) -> str:
+    for n in sorted(filter(None, names), key=len, reverse=True):
+        text = re.sub(re.escape(n), " ", text, flags=re.I)
+    for what, pattern, _ in _CHECKS:
+        if what in ("a file path", "a file name"):
+            text = pattern.sub(" ", text)
+    return _PUSH.sub(" ", _URL.sub(" ", text))
+
+
+def wants_technical(text: str, names: Iterable[str] = ()) -> bool:
+    """Whether he used a technical word himself, or asked for the technical version."""
+    return bool(_ASKS_TECHNICAL.search(text) or spoken(text, names))
+
+
+def spoken(text: str, names: Iterable[str] = ()) -> list[str]:
+    """The technical words in something said to him in a conversation."""
+    text = _beside_names(text, names)
+    return list(dict.fromkeys(m.group(0) for p, _ in _SWAPS for m in p.finditer(text)))
+
+
+def swapped(text: str, names: Iterable[str] = ()) -> str:
+    """``text`` with everyday words where the technical ones are. The names of his things and of files stay as they are."""
+    if not spoken(text, names):
+        return text
+    keep: list[str] = []
+
+    def hold(m: re.Match[str]) -> str:
+        keep.append(m.group(0))
+        return f"\x00{len(keep) - 1}\x00"
+    for n in sorted(filter(None, names), key=len, reverse=True):
+        text = re.sub(re.escape(n), hold, text, flags=re.I)
+    for pattern in (_URL, _PUSH, *(p for what, p, _ in _CHECKS if what in ("a file path", "a file name"))):
+        text = pattern.sub(hold, text)
+    text = re.sub(r"\b(?:the )?(?:main branch|branch main)\b", "your project", text, flags=re.I)
+    for pattern, instead in _SWAPS:
+        text = pattern.sub(lambda m, i=instead: _many(i, m.group(0)), text)
+    text = re.sub(r"\b(?:the|your) your project\b", "your project", text)
+    while "\x00" in text:
+        text = re.sub(r"\x00(\d+)\x00", lambda m: keep[int(m.group(1))], text)
+    return text
 
 
 _NOTHING = re.compile(r"^\W*(?:it (?:has|costs) )?(?:nothing|none|no (?:downsides?|costs?)|n/?a)(?: (?:at all|really|much))?\W*$", re.I)
@@ -89,6 +141,11 @@ def technical(text: str, names: Iterable[str] = ()) -> list[str]:
     for n in sorted(filter(None, names), key=len, reverse=True):
         text = re.sub(re.escape(n), " ", text, flags=re.I)
     return list(dict.fromkeys(m.group(0) for m in (*_TECHNICAL.finditer(text), *_HEAD.finditer(text))))
+
+
+def not_for_a_page(text: str, names: Iterable[str] = ()) -> list[str]:
+    """★ The words in ``text`` that no page shows outside "Every step", "More detail" and the logs (commit 25d)."""
+    return technical(text, names) + [m.group(0) for m in _INSIDE.finditer(text)]
 
 
 def _own(text: str) -> re.Match[str] | None:
@@ -150,8 +207,8 @@ def made(text: Any, kind: str, otherwise: str = "It has no plain words yet") -> 
 
 def _many(instead: str, was: str) -> str:
     """The word that stands in, in the number and the case of the one it stands for."""
-    if was[-1] in "sS" and instead in ("message", "check", "part", "feature", "version", "change", "separate copy", "project"):
-        instead = instead[:-1] + "ies" if instead.endswith("y") else instead + "s"
+    if was[-1] in "sS" and instead in ("message", "check", "part", "feature", "version", "change", "separate copy", "project", "save", "clash"):
+        instead = instead[:-1] + "ies" if instead.endswith("y") else instead + ("es" if instead.endswith("sh") else "s")
     return instead[:1].upper() + instead[1:] if was[:1].isupper() and was[1:].islower() else instead
 
 

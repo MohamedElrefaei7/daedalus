@@ -37,7 +37,7 @@ def one_line(text: Any, limit: int = MAX_LINE) -> str:
 
 
 # Commit 16f: an edit to a decision changes the record that future plans cite. Its card says so with this badge.
-PRECEDENT_BADGE = "precedent"
+PRECEDENT_BADGE = "agents follow this"
 TITLE_MAX = 40
 
 
@@ -168,7 +168,7 @@ def approval_tick(new: int) -> str:
     """The approval tick's label: what Mohamed accepts by approving."""
     if not new:
         return "Approve this plan"
-    return f"I accept {'this' if new == 1 else 'these'} {plural(new, 'new decision')} as precedent"
+    return f"I accept {'this' if new == 1 else 'these'} {plural(new, 'new decision')}, and every agent follows {'it' if new == 1 else 'them'} from now on"
 
 
 def rejected_line(reason: str | None) -> str:
@@ -297,14 +297,14 @@ def guard_checklist(guards: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
 
 STOP_PHRASES = {"checkin": "stopped at a check-in", "question": "waiting on a question",
                 "daily_cap": "stopped at the daily cap", "setup": "stopped: the project's setup needs something", "interrupted": "interrupted", "preflight": "stopped before it began",
-                "max_iterations": "out of iterations", "budget": "out of budget",
+                "max_iterations": "out of tries", "budget": "out of its budget",
                 "honest_done_refused": "stopped: a guard failed", "needs_revision": "stopped: needs a revised plan",
-                "integration": "stopped: its work conflicts with the plan's branch", "final_suite": "stopped: the whole suite failed"}
+                "integration": "stopped: its work clashes with the rest of the plan", "final_suite": "stopped: some tests fail once it's all put together"}
 
 
 def run_status_phrase(run: dict[str, Any]) -> str:
     if run.get("closed") or run.get("merged_sha"):
-        return "merged"
+        return "in the project"
     status, reason = run.get("status"), run.get("stop_reason")
     if status == "running":
         return "running"
@@ -325,31 +325,31 @@ SETUP = {
     "owns_label": "The files it may write, with a space between them",
     "claude": "Plans are written by Claude Code on this computer, on your own Claude plan. That counts toward your normal Claude usage, never toward today's cap.",
     "do_lock": "Do it", "do_commands": "Do it",
-    "git_ok": "git has a commit to start from", "git_none": "This git repository has no commit yet",
-    "git_none_how": "Commit something first: each plan works on a copy of the last commit.",
+    "git_ok": "The project has a saved state to start from", "git_none": "Nothing in this project is saved in git yet",
+    "git_none_how": "Save something in git first: each plan works on a copy of what was saved last.",
     "vault_ok": "git keeps vault/", "vault_ignored": "git ignores vault/, so plans, decisions and logs can't be saved",
     "vault_ignored_how": "Take the line that names vault out of .gitignore.",
     "no_pyproject": "There's no pyproject.toml, so nothing says what the project depends on",
     "no_pyproject_how": "Add one: `uv init --bare` makes it, and `uv add --dev pytest` adds the tests' own needs.",
-    "no_lock": "There's no uv.lock, so its environment can't be built", "no_lock_how": "It's made from pyproject.toml, then committed.",
-    "lock_ignored": "git ignores uv.lock, so its environment can't be told from the last commit",
+    "no_lock": "There's no uv.lock, so its environment can't be built", "no_lock_how": "It's made from pyproject.toml, then saved in git.",
+    "lock_ignored": "git ignores uv.lock, so its environment can't be told from what was saved last",
     "lock_ignored_how": "Take the line that names it out of .gitignore.",
-    "lock_uncommitted": "uv.lock isn't committed as it is now", "lock_uncommitted_how": "It's brought up to date, then committed.",
-    "lock_unknown": "Is uv.lock current? Not checked yet", "lock_ok": "uv.lock is committed and current",
-    "lock_old": "uv.lock is older than pyproject.toml", "lock_old_how": "It's brought up to date, then committed.",
+    "lock_uncommitted": "uv.lock isn't saved in git as it is now", "lock_uncommitted_how": "It's brought up to date, then saved in git.",
+    "lock_unknown": "Is uv.lock current? Not checked yet", "lock_ok": "uv.lock is saved and current",
+    "lock_old": "uv.lock is older than pyproject.toml", "lock_old_how": "It's brought up to date, then saved in git.",
     "lock_failed": "Whether uv.lock is current couldn't be checked: {why}", "lock_failed_do": "uv couldn't make it, so nothing changed: {why}",
-    "commit_pyproject": "pyproject.toml has changes that aren't committed. Commit them first, so the lock matches what's saved.",
+    "commit_pyproject": "pyproject.toml has changes that aren't saved in git. Save them there first, so uv.lock matches.",
     "no_uv": "uv couldn't be started: {why}", "no_uv_how": "Install uv: it builds the project's environment.",
     "no_toml": "There's no daedalus.toml, so agents can't run anything, tests included",
-    "no_toml_how": "It's made with pytest and what the agents' notes say they may run, then committed.",
+    "no_toml_how": "It's made with pytest and what the agents' notes say they may run, then saved in git.",
     "toml_bad_how": "Correct daedalus.toml.",
     "no_pytest": "daedalus.toml doesn't let agents run pytest", "no_pytest_how": 'Add "pytest" to allow under [sandbox].',
-    "pytest_missing": "pytest isn't installed in this project", "pytest_missing_how": "Add it to the dependencies with `uv add --dev pytest`, then commit.",
+    "pytest_missing": "pytest isn't installed in this project", "pytest_missing_how": "Add it to the dependencies with `uv add --dev pytest`, then save it in git.",
     "commands_ok": "Agents can run {programs}",
-    "no_lint": "No linter is named, so agents' code isn't linted",
-    "no_lint_how": 'To have it linted, add lint = "ruff check" under [sandbox] in daedalus.toml, with ruff in allow and installed.',
-    "lint_ok": "Code is linted with {command}", "lint_missing": "{program} is this project's linter, but it isn't installed",
-    "lint_missing_how": "Add {program} to the dependencies, or take lint out of daedalus.toml.",
+    "no_lint": "No program is named that looks for small problems in the code, so agents' code isn't looked at that way",
+    "no_lint_how": 'To have one, add lint = "ruff check" under [sandbox] in daedalus.toml, with ruff in allow and installed.',
+    "lint_ok": "{command} looks for small problems in the code", "lint_missing": "{program} should look for small problems in the code, but it isn't installed",
+    "lint_missing_how": "Add {program} to the dependencies, or take the line that names it out of daedalus.toml.",
     "start_ok": "To try something, it's started with {line}", "start_none": "How this project is started isn't known, so nothing can be tried before it's added",
     "start_no_page": "To try something, it's started with {line}, but daedalus.toml doesn't let it open a page on this computer",
     "start_no_page_how": "Add allow_localhost = true under [sandbox]. The agents' own commands can then reach pages on this computer too.",
@@ -357,13 +357,13 @@ SETUP = {
     "tests_unknown": "Can the tests be collected? Not checked yet", "tests_ok": "pytest finds the tests ({n})",
     "tests_none": "There are no tests yet. A plan's first task can write them.",
     "tests_broken": "pytest can't collect {files}", "tests_failed": "pytest couldn't list the tests: {why}",
-    "tests_failed_how": "Correct pytest's settings, then commit.",
+    "tests_failed_how": "Correct pytest's settings, then save them in git.",
     "tests_slow": "Listing the tests took longer than daedalus.toml's timeout_s", "tests_slow_how": "Raise timeout_s under [sandbox].",
     "tests_cant_run": "The tests can't be run: {why}", "tests_cant_run_how": "No plan can run here until this is put right.",
-    "no_env": "Its environment couldn't be built: {why}", "no_env_how": "Correct the dependencies, then commit pyproject.toml and uv.lock.",
+    "no_env": "Its environment couldn't be built: {why}", "no_env_how": "Correct the dependencies, then save pyproject.toml and uv.lock in git.",
     "building": "Installing {project}'s dependencies from uv.lock, once …",
     "testpaths_unset": "testpaths isn't set, so pytest looks everywhere but vault/", "testpaths_ok": "testpaths: {paths}",
-    "testpaths_vault": "testpaths takes in vault/, which holds notes and no tests", "testpaths_vault_how": "Name only the folders with tests in them, then commit.",
+    "testpaths_vault": "testpaths takes in vault/, which holds notes and no tests", "testpaths_vault_how": "Name only the folders with tests in them, then save that in git.",
     "testpaths_gone": "testpaths names {paths}, which isn't there, so pytest looks everywhere instead", "testpaths_gone_how": "Name the folders that hold the tests.",
     "no_agents": "No agent can take work", "no_agents_how": "Add one from this menu, or correct a note in agents/.",
     "role_ok": "{name} may write {owns}", "role_broken": "{name} can't work: {why}", "role_broken_how": "Correct its note.",
@@ -371,7 +371,7 @@ SETUP = {
     "role_better": "This is where such files are now. Change it as you like, then save it.",
     "role_later": "That's right if its first task makes them. If they go somewhere else, open its note and say where.",
     "role_missing": "{name} may run {programs}, which isn't installed here", "role_missing_how": "Agents work without it, or add it to the dependencies.",
-    "already": "{file} was already as it should be.", "did": "{file} is there and committed.",
+    "already": "{file} was already as it should be.", "did": "{file} is there and saved.",
     "first": "Put right what's marked ✗ above first.",
     "refused": "The project's setup needs something before {ref} can run. The plan is fine, and nothing was started.",
     "owns_typed": "Such files are in {owns} now. `/owns {agent} {owns}` lets it write there.",
@@ -379,9 +379,9 @@ SETUP = {
 }
 
 
-SETUP_HEADINGS = {"lock": "Make or update {project}'s uv.lock and commit it", "commands": "Add daedalus.toml to {project} and commit it"}
-SETUP_FACTS = {"lock": "uv works the lock out from pyproject.toml. Only uv.lock is committed.",
-               "commands": "Agents may then run pytest and what their notes say they may run, sandboxed. Only daedalus.toml is committed."}
+SETUP_HEADINGS = {"lock": "Make or update {project}'s uv.lock and save it in git", "commands": "Add daedalus.toml to {project} and save it in git"}
+SETUP_FACTS = {"lock": "uv works the lock out from pyproject.toml. Only uv.lock is saved.",
+               "commands": "Agents may then run pytest and what their notes say they may run, sandboxed. Only daedalus.toml is saved."}
 
 
 def setup(key: str, **words: Any) -> str:
@@ -396,22 +396,22 @@ def setup_line(state: str, text: str, how: str = "") -> str:
 def collect_why(output: str) -> str:
     """Why pytest couldn't collect a file: its own first E line."""
     said = next((ln[1:].strip() for ln in output.splitlines() if ln.startswith("E ")), "")
-    return (f"pytest says: {one_line(said, 240)}. " if said else "") + "Correct it, then commit."
+    return (f"pytest says: {one_line(said, 240)}. " if said else "") + "Correct it, then save it in git."
 
 
 # The Plans page (commit 20a) ------------------------------------------------------------------------------------
 
 # ★ Every status a plan can have, in the page's order: what it's called, and its tone.
-PLAN_STATUSES = {"needs_you": ("Needs you", "warn"), "setup": ("Setup needed", "warn"), "progress": ("In progress", "good"), "ready": ("Ready to merge", "good"),
-                 "unchecked": ("Not checked against main", "warn"), "conflict": ("Conflicts with main", "warn"),
-                 "revise": ("Something went wrong", "warn"), "pending": ("Waiting for your approval", "warn"), "changing": ("Going back to Claude", "dim"), "merged": ("Merged", "dim"),
+PLAN_STATUSES = {"needs_you": ("Needs you", "warn"), "setup": ("Setup needed", "warn"), "progress": ("In progress", "good"), "ready": ("Ready to add", "good"),
+                 "unchecked": ("Not checked against your project", "warn"), "conflict": ("Clashes with your project", "warn"),
+                 "revise": ("Something went wrong", "warn"), "pending": ("Waiting for your approval", "warn"), "changing": ("Going back to Claude", "dim"), "merged": ("In your project", "dim"),
                  "rejected": ("Rejected", "dim"), "discarded": ("Discarded", "dim")}
 PLAN_FINISHED = ("merged", "rejected", "discarded")
 PLAN_REPLACED = "Replaced by a newer version"
 PLAN_WHY = {"pending": "Read it and approve it, or say why not", "broken": "It couldn't be approved as it is",
             "old_format": "It's from before agents had roles, so it can't run as it is", "not_run": "Approved, and not run yet",
             "question": "Something waits for your answer", "answered": "Your answer is in. Resume it to go on.", "discarded": "Its work was thrown away",
-            "ready": "Every task is done and the full test suite passed"}
+            "ready": "Every part is done and all the tests passed"}
 PLANS_WORDS = {"heading": "Plans", "search": "Search plans", "stands": "Where it stands", "tasks": "Tasks",
                "empty": "No plans yet. Say what you want to build, and the first one shows up here.", "none_found": "No plan matches that."}
 CHECKED_HEADING = "What was checked"
@@ -439,6 +439,7 @@ STANDING_HEAD = ("[From Daedalus' records, not Mohamed: how every plan stands at
 STANDING_UNKNOWN = "The plans couldn't be read just now, so say nothing about how any plan stands."
 STANDING_UNKNOWN_HIM = "The plans changed while the orchestrator was answering, and they can't be read right now. The Plans page has them."
 WROTE_AGAIN = "A plan changed while it was writing this, so it wrote its answer again"
+SAYS_SIMPLER = "It used technical words, so it said it again in everyday ones"
 WROTE_AGAIN_TWICE = "The plans changed again while it was writing, so the records are shown instead"
 
 
@@ -483,7 +484,7 @@ NOTES_ABOUT = {"decisions": "past decisions", "plans": "earlier plans", "logs": 
 
 def _where_code(folder: str, test: bool, n: int) -> str:
     what = plural(n, "test file" if test else "file") if n > 1 else "a test" if test else "a file"
-    return f"{what} in the {folder.replace('_', ' ')} folder" if folder and plain_folder(folder) else f"{what} in the project's main folder" if not folder else what
+    return f"{what} in the {folder.replace('_', ' ')} folder" if folder and plain_folder(folder) else f"{what} in the project's top folder" if not folder else what
 
 
 def plain_folder(name: str) -> bool:
@@ -653,16 +654,16 @@ def plan_now(status: str, done: int, total: int, busy: list[tuple[str, str]], wh
     """★ Where a plan is, from the records: never more than they hold."""
     parts = "Everything is done." if done == total else f"{done} of {plural(total, 'part')} {'is' if done == 1 else 'are'} done."
     if status == "merged":
-        return f"It's in main since {_day(run.updated_at)}."
+        return f"It's in your project since {_day(run.updated_at)}."
     if status == "ready":
-        return f"{parts} It only needs your merge."
+        return f"{parts} It only has to be added."
     if status == "progress":
         at = "; ".join(f"{who} is on “{what}”" for who, what in busy[:3])
         return parts + (f" {at}." if at else "")
     if status == "conflict":
-        return f"{parts} But main changed in the same places since, so it can't be merged yet."
+        return f"{parts} But your project changed in the same places since, so it can't be added yet."
     if status == "unchecked":
-        return f"{parts} But nobody could check whether it fits what's in main now."
+        return f"{parts} But nobody could check whether it fits your project as it is now."
     if status == "discarded":
         return "Its work was thrown away."
     if status == "changing":
@@ -704,7 +705,7 @@ DIFF_CUT = "The rest of this file's changes are too long to show here."
 
 
 def merged_line(sha: str | None) -> str:
-    return f"Merged into main as {str(sha or '')[:7]}"
+    return "It's in your project" + (f", as {str(sha)[:7]}" if sha else "")
 
 
 def brief_note(at: str, old: str = "") -> str:
@@ -715,9 +716,9 @@ def brief_note(at: str, old: str = "") -> str:
 
 
 OLD_TRY = "the latest try finished"
-OLD_MERGED = "the plan was merged"
+OLD_MERGED = "the plan was added"
 OLD_UPDATED = "the plan was brought up to date"
-OLD_MAIN = "main's code changed"
+OLD_MAIN = "your project's code changed"
 
 
 # Lessons and practices he kept (commit 23.0)
@@ -727,6 +728,29 @@ KEPT_NOW = "You kept this"
 # What was done without him, or that he settled already: nothing here needs him (commit 24a). ``one`` and ``many`` are the card's title.
 HANDLED = {"small": "Handled for you", "one": "1 thing, and it needs nothing from you", "many": "{n} things, and they need nothing from you",
            "got_it": "Got it", "got_all": "Got it, all of them"}
+# The strip above the graph (commit 25d).
+STRIP = {"started": "Just started", "going": "Being built", "nearly": "Nearly done", "checks": "Final checks", "finished": "Finished", "stuck": "Stuck. Needs your choice",
+         "in": "Finished and in the project", "read": "Plan ready for you to read", "ready": "Finished. Ready to add", "final": "Finished. Final checks",
+         "finished_stuck": "Finished. Needs your choice", "being_handled": "Stuck. Looking for another way", "another_way": "Going on another way",
+         "not_started": "Approved. Not started yet", "setup": "Needs something set up first", "stopped_setup": "Needs something set up first", "old": "Can't start as it is",
+         "cap": "Paused. Today's money is spent", "paused": "Paused. It can go on", "stopped_question": "Your answer is in. It can go on", "stopped_checkin": "Your answer is in. It can go on",
+         "changing": "Claude is changing the plan", "to_claude": "Goes back to Claude next", "change_paused": "Planning is paused. Needs you",
+         "new_plan": "A new plan", "writing": "Claude is writing it", "others": "Something else", "nothing": "Nothing needs you"}
+STRIP_WORDS = {"label": "How each plan is going", "handled": HANDLED["small"], "one": "1 thing", "many": "{n} things", "bar": "{done} of {parts} parts finished"}
+
+
+def strip_questions(n: int) -> str:
+    return "One question for you" if n == 1 else f"{n} questions for you"
+
+
+def strip_waits(n: int) -> str:
+    return "One thing needs you" if n == 1 else f"{n} things need you"
+
+
+def strip_more(n: int) -> str:
+    return f"{n} more"
+
+
 NOT_HANDLED = "Got it only clears what's under “Handled for you”. This needs you, or it isn't there any more."
 
 
@@ -735,7 +759,7 @@ def got_it(n: int) -> str:
 
 
 def taken_back(ref: str, sha: str) -> str:
-    return f"took back {ref} in commit {sha[:7]}: agents aren't given it from their next call on. The note stays, and says when"
+    return f"took back {ref} ({sha[:7]}): agents aren't given it from their next call on. The note stays, and says when"
 
 
 def event_merged(sha: str) -> str:
@@ -824,6 +848,15 @@ def open_window(name: str) -> str:
     return f"See it in the {name} window"
 
 
+_COMMIT = re.compile(r"\s*(?:\(commit [0-9a-f]{7,40}\)|(?:,| in| \() ?commit [0-9a-f]{7,40}\)?|\(source: human\)|\(--no-ff\))")
+
+
+def on_page(text: str) -> str:
+    """What a command says when he pressed a button for it (commit 25d): in everyday words, without the ids. Typed, it says it in full. A note's
+    own lines are never changed."""
+    return text if "@@" in text else plain.swapped(_COMMIT.sub("", text))
+
+
 def your_answer(who: list[str], question: str, answer: str) -> str:
     return f"You answered {' and '.join(who)}. {one_line(question, 300)} {one_line(answer, 400)}"
 
@@ -847,14 +880,14 @@ REVISE_HINT = "Ask Claude to read this run and revise the plan."
 RUN_ELSEWHERE = "It's running from another window or a terminal, so stop it there."
 RUN_ONE_AT_A_TIME = "Another plan is running. Only one runs at a time."
 ANSWER_FIRST = "Answer what's waiting for you first."
-MERGE_AGAIN = "main has changed since this was tested. It will be tested again before merging."
+MERGE_AGAIN = "Your project has changed since this was tested. It will be tested again before it's added."
 DISCARD_RUNNING = "Agents are working on this plan. Stop it first, then discard it."
 DISCARDED = "Mohamed discarded its work"
 COPIES_KEPT = "These copies belong to no plan that's still open. None of them was deleted:"
 
 
 def conflicts_with_main(files: Iterable[str]) -> str:
-    return f"This plan and main both changed the same lines in {', '.join(files)}, so it can't be merged as it is."
+    return f"This plan and your project both changed the same lines in {', '.join(files)}, so it can't be added as it is."
 
 
 # Bring up to date (commit 22c).
@@ -863,11 +896,11 @@ UPDATE_STOPPED = "Bringing it up to date was stopped partway. Press it again to 
 
 
 def update_note(agent: str, tries: int, budget: float) -> str:
-    return f"{agent} settles the conflict in a copy, in at most {tries} tries and ${budget:.2f}. main doesn't change until you merge."
+    return f"{agent} settles the clash in a copy, in at most {tries} tries and ${budget:.2f}. Your project doesn't change until it's added."
 
 
 def update_heading(ref: str, agent: str, files: Iterable[str]) -> str:
-    return f"Bring {ref} up to date with main: {agent} settles the conflict in {', '.join(files)}, in a copy, spending real money"
+    return f"Bring {ref} up to date with your project: {agent} settles the clash in {', '.join(files)}, in a copy, spending real money"
 
 
 def update_task(title: str, files: list[tuple[str, str, str]]) -> str:
@@ -877,9 +910,9 @@ def update_task(title: str, files: list[tuple[str, str, str]]) -> str:
 
 
 def update_failed(guards: list[str], why: str | None) -> str:
-    said = {"max_iterations": "it used its tries", "budget_usd": "it used its budget", "plan_moved": "the plan's branch changed meanwhile"}
+    said = {"max_iterations": "it used its tries", "budget_usd": "it used its budget", "plan_moved": "the plan's work changed meanwhile"}
     return (f"Bringing it up to date didn't work: {'; '.join(guards) or said.get(why or '', why or 'the reason was not recorded')}. "
-            "The plan and main are as they were.")
+            "The plan and your project are as they were.")
 
 
 def update_said(status: str, landed: bool, why: str) -> str:
@@ -893,36 +926,36 @@ def update_suite(n: int) -> str:
 
 
 def updated(agent: str, files: Iterable[str], tries: int) -> str:
-    return f"{agent} brought it up to date with main in {plural(tries, 'try', 'tries')}, changing {', '.join(files)}. It's tested again when you merge"
+    return f"{agent} brought it up to date with your project in {plural(tries, 'try', 'tries')}, changing {', '.join(files)}. It's tested again before it's added"
 
 
 def update_sides(path: str, theirs: str, mine: str, now: str) -> list[str]:
-    return [f"{path}, what main changed:\n{theirs or '(nothing)'}", f"{path}, what the plan changed:\n{mine or '(nothing)'}",
+    return [f"{path}, what your project changed:\n{theirs or '(nothing)'}", f"{path}, what the plan changed:\n{mine or '(nothing)'}",
             f"{path}, both together now:\n{now or '(as it was before either)'}"]
 
 
 def fit_unknown(why: str) -> str:
-    return f"Every task is done, but whether it fits with main couldn't be checked: {why}"
+    return f"Every task is done, but whether it fits your project couldn't be checked: {why}"
 
 
 def merge_breaks(failed: list[str], exit_code: int) -> str:
     """Why a plan that passed alone wasn't merged: what fails once it's together with main."""
     more = f" and {len(failed) - 10} more" if len(failed) > 10 else ""
-    what = (f"{plural(len(failed), 'test fails', 'tests fail')} with main as it is now: {', '.join(failed[:10])}{more}" if failed
-            else f"the full test suite fails with main as it is now (exit {exit_code})")
-    return f"It wasn't merged, and main is unchanged: {what}."
+    what = (f"{plural(len(failed), 'test fails', 'tests fail')} with your project as it is now: {', '.join(failed[:10])}{more}" if failed
+            else f"the tests fail with your project as it is now (exit {exit_code})")
+    return f"It wasn't added, and your project is unchanged: {what}."
 
 
 def copy_line(c: Any) -> str:
-    what = [plural(c.commits, "commit")] if c.commits else []
-    what += [plural(c.files, "file") + " changed and not committed"] if c.files else []
-    return f"{c.slug}: {' and '.join(what) + ', not in main' if what else 'nothing in it that main lacks'}"
+    what = [plural(c.commits, "saved change")] if c.commits else []
+    what += [plural(c.files, "file") + " with unsaved changes"] if c.files else []
+    return f"{c.slug}: {' and '.join(what) + ', not in your project' if what else 'nothing in it that your project lacks'}"
 
 
 def discard_note(lost: list[str], ref: str) -> str:
     """What discarding would throw away, and what to type."""
     return (f"This throws away {'; '.join(lost)}. Type {ref} to discard it." if lost else
-            "Everything in it is already in main, so nothing is lost.")
+            "Everything in it is already in your project, so nothing is lost.")
 
 
 def leftover_line(c: Any) -> str:
@@ -931,11 +964,11 @@ def leftover_line(c: Any) -> str:
 
 
 def copies_removed(slugs: list[str]) -> str:
-    return f"Cleaned up {plural(len(slugs), 'leftover copy', 'leftover copies')}, with nothing in them that main lacks: {', '.join(slugs)}"
+    return f"Cleaned up {plural(len(slugs), 'leftover copy', 'leftover copies')}, with nothing in them that your project lacks: {', '.join(slugs)}"
 
 
 def discard_refused(ref: str, lost: list[str], slug: str) -> str:
-    return f"{ref} has work that isn't in main: {'; '.join(lost)}. Nothing was discarded. /wt drop {slug} --force throws it away."
+    return f"{ref} has work that isn't in your project: {'; '.join(lost)}. Nothing was discarded. /wt drop {slug} --force throws it away."
 
 
 # What can be done to the project (commit 25.0, terminal.versions). ★ No technical words: what's behind each one is in the records.
@@ -1566,17 +1599,17 @@ def waiting_about(who: str | None, what: str) -> str:
 
 
 def held_task(task: str, reason: str | None) -> str:
-    return HELD_TASK.get(str(reason), "{0} didn't finish: " + STOPPED_AT.get(str(reason), "stopped")).format(task)
+    return HELD_TASK.get(str(reason), "“{0}” didn't finish: " + STOPPED_AT.get(str(reason), "stopped")).format(task)
 
 
 def starting(task: str) -> str:
-    return f"Between steps of {task}"
+    return f"About to go on with “{task}”"
 
 
 def next_task(task: str, after: list[str], going: bool) -> str:
     if not going:
-        return f"{task} hasn't started: the plan is stopped"
-    return f"{task} waits for {' and '.join(after)}" if after else f"{task} waits for its turn"
+        return f"“{task}” hasn't started: the plan is stopped"
+    return f"“{task}” comes after {' and '.join(f'“{a}”' for a in after)}" if after else f"“{task}” is next"
 
 
 def waiting_for(who: str | None) -> str:
@@ -1631,9 +1664,10 @@ NOTHING = "Nothing to do right now"  # ★ only when nothing holds it up (worksp
 CLAUDE_QUIET = "Not reading anything right now"  # what it does in its own app isn't known here
 FIX_TO_MERGE = "Its last fix is finished, and is on the Versions page"
 FIX_STOPPED = "Its fix was stopped partway. Fix goes on with it"
-HELD_TASK = {"question": "{0} has its answer. Resume the plan to go on", "checkin": "Waiting for you: {0} is at a check-in. Resume the plan to see it",
-             "daily_cap": "{0} is paused by today's cap", "interrupted": "{0} was stopped partway. Resume the plan to go on",
-             "setup": "{0} waits for the project's setup"}
+A_PART = "One part of the plan"
+HELD_TASK = {"question": "Your answer to “{0}” is in. Resume the plan to go on", "checkin": "Waiting for you: “{0}” stopped to ask how to go on. Resume the plan to see it",
+             "daily_cap": "“{0}” is paused: today's money is spent", "interrupted": "“{0}” was stopped partway. Resume the plan to go on",
+             "setup": "“{0}” waits for something to be set up in the project"}
 CLAUDE_IN_APP = "View only: talk to it in the Claude app"
 CLAUDE_PLANS = "Working with the orchestrator."
 VIEW_ONLY = "View only: talk to it through the orchestrator"
@@ -1731,7 +1765,7 @@ def lint_problem(errors: int, fixing: bool, nobodys: bool = False) -> str:
     """The card's line about lint: ★ only when there's an error."""
     if not errors:
         return ""
-    return f"Fixing {plural(errors, 'lint error')}" if fixing else plural(errors, "lint error") + (" no agent owns" if nobodys else "")
+    return f"Fixing {plural(errors, 'small problem')}" if fixing else plural(errors, "small problem") + (" in files no agent owns" if nobodys else "")
 
 
 # The orchestrator's event turns (commit 19b).
@@ -1740,7 +1774,7 @@ ORCHESTRATOR_LATE = "The orchestrator took too long, so this comes straight to y
 ORCHESTRATOR_SILENT = "The orchestrator didn't settle it, so this comes straight to you."
 ORCHESTRATOR_OUT = "Out of its budget for this plan: questions come straight to you"
 # What waits for him, in plain words (commit 23d). ★ What kind it is comes from the records.
-YOUR_CALL, WENT_WRONG, READY, KEEP = "Your call", "Something is stuck", "Ready to merge", "Worth remembering?"
+YOUR_CALL, WENT_WRONG, READY, KEEP = "Your call", "Something is stuck", "Ready to add", "Worth remembering?"
 FROM_RECORDS, FROM_TASKS = "Written from the records", "Written from the task list"
 MORE = {"title": "More detail", "asked_for": "What you asked for", "asked": "Who asked, in their words", "touches": "What it touches", "alone": "Why nobody else could answer",
         "records": "From the records", "also": "Answers it suggested that couldn't be shown", "saved": "What your answer becomes", "claude": "What Claude suggests",
@@ -1951,7 +1985,7 @@ def retitled(rel: str, was: str, now: str) -> str:
 
 
 def titles_saved(n: int, sha: str) -> str:
-    return f"{plural(n, 'decision')} got a clearer title, in commit {sha[:7]}"
+    return f"{plural(n, 'decision')} got a clearer title ({sha[:7]})"
 
 
 def also_answer(n: int, title: str) -> str:
@@ -1963,8 +1997,8 @@ CHECKIN_COMES_BACK = "Once you choose, the work goes on, and then you're asked a
 
 
 def merge_button(what: str) -> str:
-    """★ A merge names what it merges, on the button itself: the next card's is never taken for this one's."""
-    return f"Merge {what}"
+    """★ It names what it adds, on the button itself: the next card's is never taken for this one's."""
+    return f"Add {what} to your project"
 
 
 def merge_facts(tasks: list[Any], suite: str | None, stat: str, notes: list[str], answered: int,
@@ -2166,7 +2200,7 @@ def turn_line(happened: list[str], did: list[str], why: str) -> str:
 
 def event_task(task: str, agent: str, status: str, reason: str | None, text: str | None = None) -> str:
     if status in ("done", "satisfied_at_base"):
-        return f"{task} ({agent}) is done, and its work joined the plan's branch"
+        return f"{task} ({agent}) is done, and its work joined the rest of the plan"
     return f"{task} ({agent}) {STOPPED_AT.get(str(reason), status)}" + (f": {one_line(text, 300)}" if text else "")
 
 
@@ -2179,7 +2213,7 @@ def event_checkin(heading: str, task: str) -> str:
 
 def event_plan(status: str, reason: str | None, text: str | None) -> str:
     if status == "done":
-        return "The plan is done: every task finished and the full test suite passes"
+        return "The plan is done: every task finished and all the tests pass"
     return f"The plan {STOPPED_AT.get(str(reason), status)}" + (f": {one_line(text, 300)}" if text else "")
 
 
@@ -2191,8 +2225,8 @@ def event_record(happened: list[str], did: list[str], why: str) -> str:
 STOPPED_AT = {"question": "it has a question for you", "checkin": "stopped at a check-in",
               "daily_cap": "out of today's money", "interrupted": "interrupted", "max_iterations": "out of tries",
               "budget": "out of its budget", "honest_done_refused": "a check didn't hold",
-              "integration": "it conflicts with the others' work", "needs_revision": "its plan needs a revision",
-              "preflight": "it couldn't start", "setup": "the project's setup needs something", "final_suite": "the full test suite fails"}
+              "integration": "it clashes with the others' work", "needs_revision": "its plan needs a revision",
+              "preflight": "it couldn't start", "setup": "the project's setup needs something", "final_suite": "some tests fail once it's all put together"}
 
 
 def stopped_run(title: str, reason: str | None) -> str:
@@ -2204,16 +2238,16 @@ def ago(seconds: float) -> str:
     return "Active just now" if m < 1 else f"Active {plural(m, 'minute')} ago"
 
 
-LINT_LOOKING, FIX, CHECK_NOW = "Lint: checking", "Fix", "Check now"
+LINT_LOOKING, FIX, CHECK_NOW = "Looking for small problems", "Fix", "Check now"
 # ★ Why the code wasn't checked (commit 22a): said instead of "clean", never beside it.
-NO_LINTER = "This project's daedalus.toml names no linter, so only its notes are checked"
+NO_LINTER = "This project's daedalus.toml names no program that looks for small problems, so only its notes are checked"
 NOT_BUILT = "This project's environment isn't built for its uv.lock as it is now, so its code can't be checked yet"
 LOOK_FAILED = "The last look failed. The server's log says why"
 ON_SECRETS_LIST = "A file on the secrets list is never checked"
 
 
 def not_committed(path: str) -> str:
-    return f"{path} has changes that aren't committed, so it wasn't checked"
+    return f"{path} has changes that aren't saved in the project yet, so it wasn't checked"
 
 
 def more_errors(n: int) -> str:
@@ -2227,7 +2261,7 @@ def error_line(vault: str, path: str, line: int | None, message: str, fix: str) 
 
 
 def fix_heading(agent: str, n: int) -> str:
-    return f"Have {agent} fix {plural(n, 'lint error')} in its own files"
+    return f"Have {agent} fix {plural(n, 'small problem')} in its own files"
 
 
 def fix_task(errors: list[str]) -> str:
@@ -2243,18 +2277,18 @@ def fix_said(status: str, done: bool, why: str | None, to_merge: bool) -> str:
 
 
 def fix_unfinished(slug: str) -> str:
-    return f"What it changed is kept in {slug}, and nothing was merged."
+    return f"What it changed is kept in {slug}, and nothing was added to your project."
 
 
 def fix_conflicts(files: Iterable[str]) -> str:
-    return (f"This fix and main both changed the same lines in {', '.join(files)}, so it can't be merged. Ask the orchestrator to "
+    return (f"This fix and your project both changed the same lines in {', '.join(files)}, so it can't be added. Ask the orchestrator to "
             "throw it away, then press Fix again")
 
 
 def fix_facts(given: list[dict[str, Any]], stat: str, tests: list[str], notes: list[str], tries: int, cost: float,
               guards: list[str], problem: str | None) -> list[str]:
     """What a finished fix holds, from its records alone."""
-    out = [f"The last merge didn't go through: {problem}"] if problem else []
+    out = [f"It couldn't be added last time: {problem}"] if problem else []
     out += [f"{plural(len(given), 'error')} fixed in {plural(tries, 'try', 'tries')}, for ${cost:.4f}"]
     if tests:
         out.append(f"It changed existing tests: {', '.join(tests)}")
@@ -2276,7 +2310,7 @@ def cap_paused_plan(title: str, tasks: list[str]) -> str:
 def cap_paused_run(slug: str, agent: str, kind: str) -> str:
     if kind == "update":
         return f"{agent}'s work on bringing a plan up to date: press {UPDATE} to start it again"
-    return f"{agent}'s fix of its lint errors: press Fix to go on" if kind == "fix" else f"the goal {slug}"
+    return f"{agent}'s fix of its small problems: press Fix to go on" if kind == "fix" else f"the goal {slug}"
 
 
 def cap_facts(spent: float, cap: float, paused: list[str], where: tuple[Any, bool]) -> list[str]:
@@ -2296,15 +2330,18 @@ def not_installed(programs: tuple[str, ...], project: str) -> str:
     return f"May run {', '.join(programs)}, but {'it isn' if len(programs) == 1 else 'they aren'}'t installed in {project}"
 
 
+CLEAN = "No small problems"  # ★ what "clean" is on the page: only when everything was checked
+
+
 def lint_state(errors: int, unchecked: bool, skipped: int, nobodys: bool = False) -> str:
     """★ "Clean" only when everything was checked. ``nobodys``: the errors no agent owns, which the orchestrator shows; it says
     nothing when there are none."""
-    what = f"{plural(errors, 'lint error')} no agent owns" if nobodys and errors else f"Lint: {plural(errors, 'error')}" if errors else ""
+    what = (plural(errors, "small problem") + (" in files no agent owns" if nobodys else "")) if errors else ""
     if unchecked:
-        return f"{what}, and the code wasn't checked" if what else "Lint: not checked"
+        return f"{what}, and the code wasn't checked" if what else "Not checked for small problems"
     if skipped:
-        return f"{what or 'Lint: clean'}, but {plural(skipped, 'file')} not checked"
-    return what or ("" if nobodys else "Lint: clean")
+        return f"{what or CLEAN}, but {plural(skipped, 'file')} not checked"
+    return what or ("" if nobodys else CLEAN)
 
 
 # What each agent is working from (commit 21b) ------------------------------------------------------------------
@@ -2366,6 +2403,57 @@ def checkin_facts(panel: str, d: dict[str, Any]) -> list[str]:
 
 
 # A window's steps (commit 20.0): each label's first word once it's done. A label keeps its own word while it goes on.
+# What an agent is doing and did, in plain words (commit 25d): its card, the top of its window, and the orchestrator's closed lines. The files,
+# the commands and what came back are under "Every step".
+_PLAIN_NOW = {("read", "file"): "Reading the code", ("read", "note"): "Reading a note", ("read", "folder"): "Looking around", ("read", "plan"): "Reading a plan", ("read", None): "Reading",
+              ("search", None): "Looking something up", ("write", "file"): "Changing the code", ("write", "note"): "Writing a note", ("write", "plan"): "Writing a plan", ("write", None): "Writing",
+              ("lint", None): "Looking for small problems"}
+SOMETHING = "Working"
+EVERY_STEP = "Every step"
+NOT_YET = "It hasn't done anything in this project yet."
+
+
+def plain_now(e: dict[str, Any]) -> str:
+    """One action that's going on, without files, commands or Daedalus's own words."""
+    if e["kind"] == "run":
+        return "Running the checks" if "pytest" in str(e["target"]) else "Trying something out"
+    said = _PLAIN_NOW.get((e["kind"], e["target_kind"])) or _PLAIN_NOW.get((e["kind"], None))
+    return said or (e["label"] if plain.ok(e["label"], "line") and not plain.technical(e["label"]) else SOMETHING)
+
+
+def plain_did(e: dict[str, Any], outcome: str | None, back: str, n: int) -> str:
+    """``n`` of the same thing in a row, once they're over. "" for what isn't worth a line. ``back``: how the last one ended, from the records."""
+    kind, what = e["kind"], e["target_kind"]
+    if kind == "say":
+        return ""
+    if kind == "run":
+        said = "Ran the checks" if "pytest" in str(e["target"]) else "Tried something out"
+        said += ". They passed" if back.startswith(MARK_RAN) and "pytest" in str(e["target"]) else ". It worked" if back.startswith(MARK_RAN) else ". Something isn't right yet" if back.startswith(MARK_BAD_NEWS) else ""
+    elif kind in ("read", "write") and what in ("file", "note", "plan"):
+        noun = {"file": "file", "note": "note", "plan": "plan"}[what]
+        said = f"{'Read' if kind == 'read' else 'Changed' if what == 'file' else 'Wrote'} {'a' if n == 1 else n} {noun}{'' if n == 1 else 's'}"
+    elif kind == "read":
+        said = "Looked around"
+    elif kind == "write":
+        said = "Wrote something down"
+    elif kind == "search":
+        said = "Looked something up" if n == 1 else f"Looked {n} things up"
+    elif kind == "lint":
+        said = "Looked for small problems"
+    else:
+        now = plain_now(e)
+        if now == SOMETHING or now.startswith("Waiting"):
+            return ""
+        step = _step(now, True)
+        said = f"{step['verb']} {step['rest']}".strip()
+    return said + (", and it didn't go through" if outcome in ("refused", "failed") else "")
+
+
+def at_work(doing: str, part: str) -> str:
+    """The first line of an agent's window: what it does now, and for which part."""
+    return sentence(f"{doing}, for “{part}”" if part else doing)
+
+
 PAST = {"Reading": "Read", "Checking": "Checked", "Looking": "Looked", "Listing": "Listed", "Searching": "Searched",
         "Finding": "Looked for", "Drafting": "Drafted", "Choosing": "Chose", "Submitting": "Submitted", "Revising": "Revised",
         "Writing": "Wrote", "Editing": "Edited", "Deleting": "Deleted", "Asking": "Messaged", "Showing": "Showed", "Telling": "Messaged",
@@ -2445,11 +2533,12 @@ def answer_entry(item: str, at: str, who: list[str], text: str) -> dict[str, Any
 
 
 def transcript_entry(start: dict[str, Any], end: dict[str, Any] | None, said: list[tuple[str, str]],
-                     turn: str = "") -> dict[str, Any]:
+                     turn: str = "", simple: bool = False) -> dict[str, Any]:
     """One action in an agent's window: what it did, its result, and the lines it changed. Plain text.
 
     ``show``: ``say`` (what somebody said), ``step`` (what the agent did), ``line`` (an event turn, in one line), or
-    ``none`` (a call to the model that said nothing: its steps are what it did). ``turn``: the event turn it's part of."""
+    ``none`` (a call to the model that said nothing: its steps are what it did). ``turn``: the event turn it's part of. ``simple``: the line of a
+    closed group is in plain words, in the orchestrator's conversation; the steps inside it are as they are."""
     lines: list[dict[str, str]] = []
     outcome = end["outcome"] if end else None
     kind, bad = start["kind"], outcome in ("refused", "failed")
@@ -2479,5 +2568,5 @@ def transcript_entry(start: dict[str, Any], end: dict[str, Any] | None, said: li
     label = "" if spoke else start["label"]  # a model call with something to show needs no "Thinking" over it
     part = f"{start['plan_run']}:{start['task']}:{start['iteration']}" if start.get("task") and start.get("iteration") else ""
     return {"span": start["span"], "id": start["id"], "at": start["at"], "kind": kind, "label": label,
-            **_step("Saying" if spoke else start["label"], end is not None), "show": show, "turn": turn, "part": part,
+            **_step("Saying" if spoke else start["label"], end is not None), **({"doing": _lower(plain_now(start))} if simple else {}), "show": show, "turn": turn, "part": part,
             "open": end is None, "outcome": outcome or "", "lines": lines}

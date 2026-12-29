@@ -49,10 +49,20 @@ Part of the build contract ([CLAUDE.md](../../CLAUDE.md)). A section named here 
 - ★ **Two names never overlap** (commit 22d, `static/names.js`). They're placed in order: active, then folders, and none beneath the page's own panels. One that doesn't fit waits until its file is pointed at or focused. ★ What shows on hover (a whole name, an agent's label) sits on its own background, above everything, wrapped and kept on the stage.
 - **The label font** is Michroma (SIL OFL), vendored with its license.
 
+## The strip above the graph (commit 25d)
+
+`app/strip.py` says what's in it, read-only, from the same records as Plans, Versions and Decisions. ★ No model has a part in it. It comes in the `agents` message (`strip`), and `static/strip.js` shows it.
+
+- **One block for each plan that isn't finished**, and for a day after it's added: its name, one short sentence, and a thin bar (its finished parts out of all). What waits and belongs to no plan gets a block of its own, "Something else", and so do a finished fix or copy, a plan that's being written, and a question from version control. Plans that were set aside, taken out or turned down aren't on it.
+- **What needs him is first**, in the order of his decisions, then what's at work, then what was added. At most five, then "2 more", which leads to Plans. "Handled for you" is the last, with the same count as the card in Decisions.
+- ★ **"Nothing needs you" is said only when nothing waits and nothing runs.** Whatever waits for him and is on no block yet makes "Something else", a question or a card that's open on his page included. It's then one small line.
+- ★ **"Nearly done" is at least three quarters of the parts** (`strip.NEARLY`). With all of them done and the run still going, it's doing the last checks.
+- ★ **A block leads to exactly what it's about**: the question, the plan's page, or the line on Versions (`go`: where, and which one). It carries the item's id, never its place. When that one was settled a moment ago, nothing opens, and never another in its place (`only` in `decisions.js`).
+
 ## A clear graph (commit 23a)
 
 - **Folders and their files go round the edge:** a row along the top, a row along the bottom, and columns between them, in the order of their names. The agents share the clear middle, the orchestrator in its centre.
-- ★ **No agent's circle (its ring, with its arrows at full size) touches a file, a folder, a folder's name, another agent's circle, or what always lies over the graph** ("Add an agent", the legend). When it's tight, agents get smaller, never closer: at least 18 px to a file's dot and 58 px between two circles, so a line fits. The orchestrator stays 1.4 times the others. `tests/web/test_seats.py` measures it as it's drawn, with 6 and 10 agents at 15 sizes. A folder's name that has no room shows when it's pointed at.
+- ★ **No agent's circle (its ring, with its arrows at full size) touches a file, a folder, a folder's name, another agent's circle, or what always lies over the graph** ("Add an agent", the legend). When it's tight, agents get smaller, never closer: at least 18 px to a file's dot and 58 px between two circles, so a line fits. The orchestrator stays 1.4 times the others. `tests/web/test_seats.py` measures it as it's drawn, with 6 and 10 agents at 15 sizes, each without the strip, with the small one and with the whole one (commit 25d; `STRIPS` in `tests/web/graphs.py` has the strip's heights as Chrome draws them). A folder's name that has no room shows when it's pointed at.
 - ★ **Each agent sits near the files its role covers.** Two agents change seats for as long as that brings them, together, nearer to those.
 - ★ **The same input always gives the same places**, and they're worked out again only when the stage, the folders, the roster or what lies over the graph changes. A task that starts moves nobody. A folder's room grows in steps, so one more file in it moves nothing else.
 - ★ **Agents and folders have separate ids.** An agent called `docs` isn't the folder `docs`.
@@ -64,11 +74,19 @@ Part of the build contract ([CLAUDE.md](../../CLAUDE.md)). A section named here 
 
 - **A card** (`static/agentcard.js`) is one button that opens the agent's window: its name, what it's doing, a line when there's something to say (what waits for Mohamed, the task and try, a problem), and a dot.
 - ★ **The dot** is `--on` while a call, a tool or a command is running for that agent right now, and `--off` otherwise, waiting for an answer included; the card's text says what it waits for. It blinks slowly, not at all with reduced motion, and says "Working" or "Idle" on hover and to a screen reader. ★ With no connection there's no dot, because the page doesn't know. It follows `working`, as the count at the top does.
-- ★ **Lint is on a card only when there's an error**: "1 lint error", or "Fixing 1 lint error" while that agent's Fix runs. That a check couldn't run, the errors themselves, Fix and Check now are in the agent's window.
+- ★ **Lint is on a card only when there's an error**: "1 small problem", or "Fixing 1 small problem" while that agent's Fix runs. That a check couldn't run, the errors themselves, Fix and Check now are in the agent's window.
 - ★ **Three rows at most** (`static/panel.js`, `shape`): of one, two and three rows, the one whose cards come nearest to 2.9 times as wide as high, with none under 72 px while fewer rows would do.
 - **The handle** on the panel's top edge takes the mouse, touch and the up and down arrows; a double click gives back the usual 200 px. The height he chose is remembered in the browser. ★ The graph keeps at least 340 px: a small window shrinks the panel, and a bigger one gives his height back.
 - ★ **A card keeps its element** through every update, also when another agent joins or leaves, so hover and focus stay where they are.
 - ★ **Pointing at a card, or focusing it, does what pointing at the agent does**: its nametag shows on the graph and the others go quiet.
+
+## An agent's window (commit 25d)
+
+- **It starts with what the agent is doing now, in one plain sentence, then the last five things it did**, the newest first (`workspace.lately`, `describe.plain_did`). The same thing several times in a row is one: "Changed 3 files". ★ They're made from the feed's records: a check that failed says so, and an agent that did nothing yet says that.
+- **"Every step" is closed below it**, with all there was: each step, the files, the changes and the results, in their technical words. It opens by itself when he comes from a plan's page for one try.
+- The orchestrator's window has no such list, because it's the conversation. A turn's closed line is plain there too.
+- ★ **A part of a plan is called by its name**, never "t1", on a card and in these lines.
+- What an agent asked is on its card without names from the code (`workspace._asked`). Its own words are under "Every step".
 
 ## Adding an agent (commit 23c)
 
@@ -82,7 +100,7 @@ Part of the build contract ([CLAUDE.md](../../CLAUDE.md)). A section named here 
 ## The Plans page (commit 20a)
 
 `/plans` is every plan in the active project, and `/plans/<slug>-v<N>` is one of them. It's the workspace's own page (`/`, `/plans` and a plan's address all serve `index.html`), so the top bar, the session and the agents' windows stay. `app/planpage.py` says what's shown, read-only; `static/plans.js` shows it.
-- ★ **Status, tasks, tries and costs come from the records, never from the orchestrator's summary.** `planpage.status_of` is the one place a plan's status is decided. In the page's order: Needs you, Setup needed, In progress, Ready to merge, Needs revision, Waiting for approval, then Merged, Rejected and Discarded under "Finished", closed.
+- ★ **Status, tasks, tries and costs come from the records, never from the orchestrator's summary.** `planpage.status_of` is the one place a plan's status is decided. In the page's order: Needs you, Setup needed, In progress, Ready to add, Needs revision, Waiting for approval, then In your project, Rejected and Discarded under "Finished", closed.
 - **Where it stands** is the orchestrator's `brief` with when it was written. ★ One older than the last finished try says so. Without one, a summary is made from the records and labelled as made from them.
 - A plan is one card, at its latest version. An earlier version has its own card only while its unmerged work is still there.
 - **No card moves, comes or goes while the pointer is over the grid.** Its words still change.

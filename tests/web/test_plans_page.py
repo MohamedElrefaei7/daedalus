@@ -112,7 +112,7 @@ def test_a_merged_plans_summary_is_old_until_its_written_again(two) -> None:  # 
     srv.app.orchestrator.wake = lambda text, plan_run, *_a: told.append((text, plan_run))
     srv.app.merge_worktree("alpha", run.wt_slug)
     stands = planpage.detail(srv.app.session, "mathx-v1")["stands"]
-    assert "Waiting" not in stands["text"] and "before the plan was merged" in stands["note"]
+    assert "Waiting" not in stands["text"] and "before the plan was added" in stands["note"]
     assert [(p, "Write your summary" in t) for t, p in told] == [(run.id, True)], "nobody asked for a new one"
     items.set_brief(run.id, "Merged.")
     assert planpage.detail(srv.app.session, "mathx-v1")["stands"]["text"] == "Merged."

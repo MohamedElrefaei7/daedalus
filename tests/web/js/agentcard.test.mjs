@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { createAgentCard, createCards, createLint } from "../../../src/daedalus/web/static/agentcard.js";
 import { button, byClass, click, fakeDoc, seen } from "./fakedom.mjs";
 
-const LINT = { text: "Lint: 1 error", lines: ["src/a.py, line 1: F401 <b>x</b>"], fix: "Fix", check: "", merge: "", item: "" };
+const LINT = { text: "1 small problem", lines: ["src/a.py, line 1: F401 <b>x</b>"], fix: "Fix", check: "", merge: "", item: "" };
 const AGENT = { slug: "backend", name: "Backend", doing: "Nothing to do right now", state: "", tone: "dim", working: false, dot: "Idle" };
 
 function errors(lint = LINT) {
@@ -89,7 +89,7 @@ test("Fix is his click, and never a script's or a tab's without the session", ()
 });
 
 test("Check now is his click too, and one press is enough until the look is over", () => {
-  const { c, pressed } = errors({ text: "Lint: not checked", lines: ["Its environment isn't built."], fix: "", check: "Check now", merge: "", item: "" });
+  const { c, pressed } = errors({ text: "Not checked for small problems", lines: ["Its environment isn't built."], fix: "", check: "Check now", merge: "", item: "" });
   const b = button(c.box, "Check now");
   click(b, false);
   assert.deepEqual(pressed, [], "a script pressed it");
@@ -110,7 +110,7 @@ test("a fix that waits to be merged is a link to its item, never a merge", () =>
 
 test("its errors open behind the count, as text, and a new look leaves them as he had them", () => {
   const { c } = errors();
-  const list = c.box.children[2], count = button(c.box, "Lint: 1 error");
+  const list = c.box.children[2], count = button(c.box, "1 small problem");
   assert.equal(list.hidden, true);
   click(count);
   assert.equal(list.hidden, false);

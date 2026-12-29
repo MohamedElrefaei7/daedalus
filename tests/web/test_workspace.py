@@ -104,13 +104,13 @@ def test_who_is_here_and_what_each_is_doing(gworld) -> None:
     assert [a["slug"] for a in idle["agents"]] == ["orchestrator", "backend", "tests"]
     assert idle["count"] == "0 of 3 agents"
     assert {a["doing"] for a in idle["agents"]} == {"Nothing to do right now"}
-    assert [a["lint"]["text"] for a in idle["agents"]] == ["", "Lint: clean", "Lint: clean"]
+    assert [a["lint"]["text"] for a in idle["agents"]] == ["", "No small problems", "No small problems"]
     act("claude", "read_code", "file", "src/a.py")
     who, doing = did("backend", "edit_code", "file", "src/a.py")
     with who, doing:
         now = workspace.agents(gworld.session)
     assert [(a["slug"], a["working"], a["doing"]) for a in now["agents"]] == [
-        ("orchestrator", False, "Nothing to do right now"), ("backend", True, "Editing src/a.py"),
+        ("orchestrator", False, "Nothing to do right now"), ("backend", True, "Changing the code"),
         ("tests", False, "Nothing to do right now"),
         ("claude", False, "Not reading anything right now")]
     assert now["count"] == "1 of 3 agents", "the roster; Claude isn't in it"
@@ -134,8 +134,8 @@ def test_the_dot_is_for_what_runs_now_and_lint_is_said_only_when_theres_an_error
     assert card(lint=errors.Sorted("alpha"))["state"] == card(lint=errors.Sorted("alpha", problem="It couldn't run"))["state"] == "", \
         "lint with no error"
     found = errors.Sorted("alpha", agents={"backend": [err]})
-    assert (card(lint=found)["state"], card(lint=found)["tone"]) == ("1 lint error", "warn")
-    assert card(lint=found, fixing="backend")["state"] == "Fixing 1 lint error"
+    assert (card(lint=found)["state"], card(lint=found)["tone"]) == ("1 small problem", "warn")
+    assert card(lint=found, fixing="backend")["state"] == "Fixing 1 small problem"
     assert card(lint=found, questions=("backend",))["state"] == "Waiting for you", "that comes first"
 
 
@@ -204,7 +204,7 @@ def test_a_real_run_and_its_check_in_reach_the_workspace(proj, fake) -> None:
         got = c.get("/api/transcript?agent=backend", headers=BEARER).json()
         ws.send_json({"v": 1, "type": "confirm_response", "id": asked["id"], "answer": "s"})
         until(ws, "action_done", timeout=30)
-        after = agents_when(ws, lambda m: m["agents"][1]["state"] == "t1: stopped at a check-in")
+        after = agents_when(ws, lambda m: m["agents"][1]["state"].endswith(": stopped at a check-in"))
     assert after["waiting"] == 0
     wrote = [e for e in got["entries"] if e["kind"] == "write" and e["label"].endswith("conftest.py")]
     assert len(wrote) == 1 and "add" in {ln["cls"] for ln in wrote[0]["lines"]}
@@ -219,7 +219,7 @@ def test_the_try_count_comes_from_the_plan(proj) -> None:
     with planruns.claim("alpha", run.id):
         planruns.set_run(run.id, "running")
         planruns.set_task(run.id, "t1", status="running", iterations=1)
-        assert workspace.agents(proj.session)["agents"][1]["state"] == "t1, try 2 of 4"
+        assert workspace.agents(proj.session)["agents"][1]["state"] == "Task another part, try 2 of 4"
 
 
 def test_the_cards_come_over_the_socket_with_lint_and_the_meter_in_pieces(gworld, fake) -> None:
@@ -227,9 +227,9 @@ def test_the_cards_come_over_the_socket_with_lint_and_the_meter_in_pieces(gworld
     srv = make_server(gworld, fake)
     with client(srv) as c, tab(c) as (ws, hello):
         c.get("/api/graph", headers=BEARER)
-        m = agents_when(ws, lambda m: "error" in m["agents"][0]["lint"]["text"])
+        m = agents_when(ws, lambda m: "problem" in m["agents"][0]["lint"]["text"] and m["agents"][0]["lint"]["lines"])
     lint = m["agents"][0]["lint"]
-    assert lint["text"] == "1 lint error no agent owns, and the code wasn't checked" and "concepts/bad.md" in lint["lines"][1]
+    assert lint["text"] == "1 small problem in files no agent owns, and the code wasn't checked" and "concepts/bad.md" in lint["lines"][1]
     assert (m["count"], m["count_said"], m["behind"]) == ("0 of 3 agents", "0 of 3 agents working", "")
     bar = hello["meter"]["bar"]
     assert bar["today"] == "$0.0000 of $1" and bar["share"] == 0 and bar["up"] == "↑ 0"

@@ -142,10 +142,10 @@ def test_a_plan_that_conflicts_with_main_is_never_ready_and_names_the_files(pair
     git(w.alpha_repo, "commit", "-qam", "mine")
     assert srv.check_changes() == ["runs_changed"] and srv.lint_due, "a page that's open wouldn't hear of it"
     page = planpage.detail(plain(w), "one-v1")
-    assert (page["status"], page["label"]) == ("conflict", "Conflicts with main") and "src/a.py" in page["why"]
+    assert (page["status"], page["label"]) == ("conflict", "Clashes with your project") and "src/a.py" in page["why"]
     assert "merge" not in page["actions"]
     (card,) = [c for c in planpage.cards(plain(w))["cards"] if c["ref"] == "one-v1"]
-    assert card["status"] == "conflict" and "main changed in the same places since" in card["now"]
+    assert card["status"] == "conflict" and "your project changed in the same places since" in card["now"]
     item = next(n for n in versioncontrol.needs(plain(w)) if "one plan" in n["title"])
     assert "ready to add" not in item["text"] and "changes the same places" in item["text"]
     assert [b["label"] for b in item["buttons"]] == ["Let me try it first", "Have them settle it", "Have it changed", "Set it aside"]
@@ -226,7 +226,7 @@ def test_unmerged_work_goes_only_when_the_plans_name_is_typed(pair) -> None:
     reg, calls = spy_registry()
     srv = make_server(w, ByTask({}), registry=reg)
     what = act_of(w, "one-v1")["discard"]
-    assert what["type"] == "one-v1" and "commit" in what["note"]
+    assert what["type"] == "one-v1" and "saved change" in what["note"]
     with client(srv) as c, tab(c) as (ws, _):
         for n, typed in enumerate([None, "", "one", one.wt_slug, "other-v1", "ONE-V1"]):
             refused = action(ws, "discard", {"plan": "one-v1", **({} if typed is None else {"typed": typed})}, aid=f"d{n}")
@@ -242,7 +242,7 @@ def test_unmerged_work_goes_only_when_the_plans_name_is_typed(pair) -> None:
 
 def test_the_command_refuses_too_and_a_running_plan_is_never_discarded(pair) -> None:
     w, one, _other = pair
-    with pytest.raises(RunError, match="isn't in main"):
+    with pytest.raises(RunError, match="isn't in your project"):
         closing.discard(plain(w), one)
     with planruns.claim("alpha", one.id), pytest.raises(RunError, match="Stop it first"):
         closing.discard(plain(w), planruns.get(one.id), force=True)
@@ -283,7 +283,7 @@ def test_startup_tells_him_what_was_kept(pair) -> None:
     srv.app.reconcile_plan_runs()
     with client(srv) as c, tab(c) as (ws, _):
         m = until(ws, lambda m: m["type"] == "notice" and "plan-dirty-v1" in m["html"], timeout=5)
-    assert "1 file changed and not committed" in text_of([m])
+    assert "1 file with unsaved changes" in text_of([m])
 
 
 def test_a_copy_he_is_coding_in_stays(pair) -> None:

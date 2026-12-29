@@ -329,7 +329,7 @@ def test_the_repl_force_path_is_unchanged(proj, fake) -> None:
     run = _stopped_with_a_commit(proj, fake)
     repl, buf = repl_for(proj, fake)
     drive(repl, f"/wt drop {run.wt_slug}")
-    assert "has work that isn't in main" in buf.getvalue() and f"/wt drop {run.wt_slug} --force" in buf.getvalue()
+    assert "has work that isn't in your project" in buf.getvalue() and f"/wt drop {run.wt_slug} --force" in buf.getvalue()
     assert run.wt_slug in worktree.records("alpha")
     repl, buf = repl_for(proj, fake)
     drive(repl, f"/wt drop {run.wt_slug} --force")

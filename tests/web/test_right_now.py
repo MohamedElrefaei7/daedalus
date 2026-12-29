@@ -55,16 +55,16 @@ def test_a_discarded_plan_is_discarded_in_the_next_reply(built, fake) -> None:
     """Break 1 target. The conversation says it's ready to merge; the records say he threw it away since."""
     two, run = built
     srv = make_server(two, fake)
-    fake.responses += [reply_chunks("one-v1 is ready to merge."), reply_chunks("It's gone.")]
+    fake.responses += [reply_chunks("one-v1 is finished and can go in."), reply_chunks("It's gone.")]
     with client(srv) as c, tab(c) as (ws, _):
         ask(ws, "How is it going?")
-        assert "Ready to merge" in standing_of(fake.bodies()[-1])
+        assert "Ready to add" in standing_of(fake.bodies()[-1])
         assert action(ws, "discard", {"plan": "one-v1", "typed": "one-v1"})["ok"]
         ask(ws, "What's going on?")
     body = fake.bodies()[-1]
     now = standing_of(body)
-    assert "Discarded" in now and "Ready to merge" not in now, "it was given the state from before he discarded it"
-    assert "ready to merge" in str(body["messages"][:-1]) and last_said(body).endswith("What's going on?")
+    assert "Discarded" in now and "Ready to add" not in now, "it was given the state from before he discarded it"
+    assert "can go in" in str(body["messages"][:-1]) and last_said(body).endswith("What's going on?")
     assert not planpage.has_work(plain(two), planruns.get(run.id))
 
 
@@ -76,7 +76,7 @@ def test_an_event_turn_knows_every_version(built, fake) -> None:
     srv.orchestrator.wake("something happened", None)
     srv.orchestrator.worker.join(20)
     (told,) = fake.events
-    assert "one-v1: one plan, version 1: Ready to merge" in told and "other-v1: other plan, version 1: Waiting for your approval" in told
+    assert "one-v1: one plan, version 1: Ready to add" in told and "other-v1: other plan, version 1: Waiting for your approval" in told
 
 
 def test_a_project_with_no_plans_is_told_nothing(two, fake) -> None:  # noqa: F811
@@ -187,7 +187,7 @@ def test_a_message_about_a_plan_has_the_records_line_under_it(built, fake) -> No
         ask(ws, "Thanks.")
         shown = said(c)
     assert [t for cls, t in shown if cls == "records"] == [
-        "From the records: one plan, version 1: Ready to merge. 1 of 1 part done. Every task is done and the full test suite passed."]
+        "From the records: one plan, version 1: Ready to add. 1 of 1 part done. Every part is done and all the tests passed."]
 
 
 @pytest.mark.parametrize("message, found", [

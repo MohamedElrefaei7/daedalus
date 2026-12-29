@@ -289,9 +289,13 @@ class PlanRunner:
     # The run --------------------------------------------------------------------------
 
     def run(self, plan_ref: str) -> PlanRun:
-        done = self._run(plan_ref)
-        self._wake(done, describe.event_plan(done.status, done.stop_reason, done.stop_text))
-        return done
+        try:
+            done = self._run(plan_ref)
+            self._wake(done, describe.event_plan(done.status, done.stop_reason, done.stop_text))
+            return done
+        finally:
+            if self.orchestrator is not None:
+                self.orchestrator.follow(None)  # ★ only now: it has heard how the run ended
 
     def _wake(self, run: PlanRun, text: str) -> None:
         if self.orchestrator is not None:
@@ -329,6 +333,7 @@ class PlanRunner:
                 started(run.id)
             if self.orchestrator is not None:
                 self.orchestrator.spent.discard(run.id)
+                self.orchestrator.follow(run.id)
             self._wake(run, describe.PLAN_STARTED if fresh else describe.PLAN_RESUMED)
             self.schedule = schedule.Schedule(jobs, limit, lambda job: self._work(run, job), threads=self.parallel,
                                               stop_asked=stop_asked, refusals=(RunError,))

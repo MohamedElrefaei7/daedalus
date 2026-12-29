@@ -192,6 +192,8 @@ def more_room(cfg: Config) -> int:
 CUT_OFF = ("[From Daedalus, not Mohamed] Your last reply was cut off: it reached the limit on one reply, which counts your thinking. "
            "Nothing in it was kept and nothing ran. Think briefly, and act now. If you're writing files, write a small part "
            "first with one tool call, then add to it in the next ones.")
+SIMPLER = ("[From Daedalus, not Mohamed] Mohamed doesn't write code, and your last reply used words he doesn't use: {words}. He hasn't seen it. "
+           "Say the same thing again in everyday words, without those.")
 NOT_RUN = "Not run: ask_user ended this turn. Wait for Mohamed's answer."
 NOT_RUN_CLAIM = "Not run: report_already_satisfied ended this turn. The loop verifies the claim now."
 NOT_RUN_ASK = "Not run: ask ended this turn. Go on when the answer comes."
@@ -225,6 +227,10 @@ class _Fresh:
         self.after = self.before
         self.held: bool | None = None  # known at the first word he'd see
         self.stale = False
+        self.words: Callable[[str], list[str]] | None = None  # the technical words in a reply to him (commit 25d)
+        self.simpler: Callable[[str], str] = lambda text: text
+        self.technical: list[str] = []
+        self.last = False  # it was asked to say it more simply already
 
     def _moved(self) -> bool:
         self.after = self.read() if self.checks and self.read is not None else self.after
@@ -244,6 +250,12 @@ class _Fresh:
             self.stale = self._moved()
             if self.stale:
                 return [("tool", describe.WROTE_AGAIN if again else describe.WROTE_AGAIN_TWICE)] + ([] if again else [("records", self.instead(reply))])
+            found = self.words(reply.content) if self.words is not None else []
+            if found and not self.last and not reply.ordered_tool_calls():
+                self.technical = found
+                return [("tool", describe.SAYS_SIMPLER)]
+            if found:
+                reply.content = self.simpler(reply.content)
             return [("agent", reply.content), ("records", self.beside(reply))]
         return keep
 
@@ -430,6 +442,7 @@ class Agent:
         self.place = place  # whose try this is, for ask and tell; for reply, whose question it is
         self.role = role  # which agent this is, when it works in code (commit 18b): its note goes into the prompt
         self.feed_name = role.slug if role is not None else FEED_NAMES[profile]
+        self.wording: tuple[Callable[[str], list[str]], Callable[[str], str]] | None = None  # (the technical words in a reply, the reply without), for one turn
         self.system, self._given = system_prompt(session, profile, role), given_stamp(session)
         self.history: list[dict[str, Any]] = []
         self.tool_calls = 0  # tools run this conversation
@@ -488,11 +501,13 @@ class Agent:
         mark, had = len(self.history), self.held
         self.history.append({"role": "user", "content": text})
         try:
-            rounds, cuts, room, outrun = 0, 0, None, 0
+            rounds, cuts, room, outrun, simpler = 0, 0, None, 0, False
             while True:
                 ev.call_start()
                 self._still_given()
                 fresh = _Fresh(self.now, self.holds, ev)
+                if self.wording is not None:
+                    fresh.words, fresh.simpler, fresh.last = *self.wording, simpler
                 reply, reading = metered_call(
                     self.ds, self.meter, self.cfg, self.session_id, [*self.messages(), *fresh.messages()], self.tools, rows=fresh.rows(not outrun),
                     on_reading=ev.reading, on_delta=fresh.delta, run_id=self.run_id, run_cap=self.run_cap, room=room,
@@ -517,6 +532,11 @@ class Agent:
                         self.history.append({"role": "assistant", "content": said})
                         ev.records(said)
                         return TurnResult(said, rounds, False, outrun=True)
+                    continue
+                if fresh.technical:  # ★ he didn't ask for the technical version: it's said once more, and after that the words are changed here
+                    simpler = True
+                    ev.taken_back(describe.SAYS_SIMPLER)
+                    self.history.append({"role": "user", "content": SIMPLER.format(words=", ".join(fresh.technical))})
                     continue
                 self.history.append(reply.message())
                 if beside := fresh.beside(reply):

@@ -253,7 +253,7 @@ def test_saving_titles_is_his(two) -> None:  # noqa: F811
     ("src/bare.py", "import os\n", "Read a file in the src folder"),
     ("tests/test_bare.py", "import os\n", "Read a test in the tests folder"),
     ("src/tech.py", '"""Wraps src/core/x.py::run() for the CLI."""\n', "Read a file in the src folder"),
-    ("notes.txt", "x\n", "Read a file in the project's main folder")])
+    ("notes.txt", "x\n", "Read a file in the project's top folder")])
 def test_a_step_says_what_the_file_says_it_is_or_names_its_folder(two, name, text, said) -> None:  # noqa: F811
     p = two.alpha_repo / name
     p.parent.mkdir(exist_ok=True)

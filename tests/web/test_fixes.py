@@ -98,7 +98,7 @@ def test_fix_comes_back_as_a_merge_item_and_merges(owned) -> None:
     srv.lint_now()  # as the page's cards had it
     assert press(srv, then=then)[0]["ok"]
     srv.lint_now()
-    assert says and set(says) == {"Fixing 1 lint error"} and not srv.agents_now()["agents"][1]["state"], says
+    assert says and set(says) == {"Fixing 1 small problem"} and not srv.agents_now()["agents"][1]["state"], says
     assert git(owned.alpha_repo, "show", "HEAD:src/old.py") == CLEAN
     assert not worktree.records("alpha") and not waiting.listed(srv.app.session)
     assert not errors.look(srv.app.session, srv.app.runner).agents

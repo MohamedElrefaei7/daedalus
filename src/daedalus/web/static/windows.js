@@ -76,7 +76,34 @@ function sayNode(doc, e, about) { // what he said and its answer are one entry, 
 // Scroll only when already at the bottom: Mohamed reading back is never moved.
 export const atBottom = (log) => log.scrollHeight - log.scrollTop - log.clientHeight < 60;
 
-export function createLog({ doc, log, fetchEntries, onUndo, onNote, folded = () => false }) {
+// The top of an agent's window (commit 25d): what it's doing now, the last things it did, and "Every step", closed until he opens it. The
+// orchestrator's window has none of it: there everything is the conversation. ★ Closed is only out of sight: the steps are all there.
+export function createGlance({ doc, box, now, lately, every, steps, log }) {
+  const show = (open) => {
+    steps.hidden = !open;
+    every.setAttribute("aria-expanded", String(open));
+    if (open) log.scrollTop = log.scrollHeight; // the newest are at the end
+  };
+  every.addEventListener("click", () => show(steps.hidden));
+  return {
+    open(on, whole = false) { // `on`: this window has one. `whole`: he came for one of its steps
+      box.hidden = !on;
+      now.textContent = "";
+      lately.replaceChildren();
+      show(!on || whole);
+    },
+    say(text) { if (now.textContent !== text) now.textContent = text; },
+    set(got) { // what the server says it did, newest first
+      if (box.hidden) return;
+      every.textContent = got.every;
+      const lines = got.lately.length ? got.lately : [got.nothing_yet];
+      if (lines.join("\n") === [...lately.children].map((li) => li.textContent).join("\n")) return;
+      lately.replaceChildren(...lines.map((t) => el(doc, "li", "", t)));
+    },
+  };
+}
+
+export function createLog({ doc, log, fetchEntries, onUndo, onNote, folded = () => false, onLoaded = () => {} }) {
   let agent = null;
   let entries = []; // in order, whole
   let words = null;
@@ -174,6 +201,7 @@ export function createLog({ doc, log, fetchEntries, onUndo, onNote, folded = () 
     for (const e of got.entries) place(e, false);
     for (const m of got.messages || []) place(m, true); // it's where it was sent
     keepingPlace(render);
+    onLoaded(got);
   }
 
   function refresh() {

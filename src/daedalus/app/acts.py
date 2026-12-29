@@ -290,7 +290,7 @@ def _run_facts(a: dict[str, Any], app: "App") -> list[str]:
         left = 0.0 if finished else max(0.0, budget - spent)
         worst += left
         state = "finished" if finished else (f"{t.status}, ${spent:.4f} spent" if t is not None else "not started")
-        lines.append(f"Task {tid}: {f.get('summary', '')} — at most {f.get('max_iterations')} iterations and "
+        lines.append(f"Task {tid}: {f.get('summary', '')} — at most {f.get('max_iterations')} tries and "
                      f"${budget:.2f}; {state}.")
     head = [worst_case_line(worst, app, "every unfinished task spends its whole budget")]
     if run is not None:
@@ -316,8 +316,7 @@ def _d_apply(a: dict[str, Any], app: "App") -> str:
         return describe.precedent_edit_heading(status, scope.title(base) or p.rel_path,
                                                scope.section_changes(base, p.content))
     what = "Create" if p.kind == "create" else "Replace"
-    return (f"{what} {p.vault}:{p.rel_path} with {p.source}'s proposal {p.id} (\"{p.summary}\") and commit it to "
-            f"{p.vault}'s git repo.")
+    return f"{what} {p.vault}:{p.rel_path}, as {p.source} suggests (\"{p.summary}\"), and save it in {p.vault}."
 
 
 def _f_apply(a: dict[str, Any], app: "App") -> list[str]:
@@ -328,13 +327,13 @@ def _f_apply(a: dict[str, Any], app: "App") -> list[str]:
     out = [f"Proposed by {p.source} on {p.created_at[:16].replace('T', ' ')} UTC; status {p.status}."]
     out += shown
     if len(lines) > len(shown):
-        out.append(f"… {len(lines) - len(shown)} more diff lines (show_proposal shows them all).")
+        out.append(f"… {len(lines) - len(shown)} more lines that change.")
     return out
 
 
 def _d_reject(a: dict[str, Any], app: "App") -> str:
     p = _proposal(a["id"])
-    kind = "plan" if is_plan_proposal(p) else "proposal"
+    kind = "plan" if is_plan_proposal(p) else "suggested change"
     return f"Reject the {kind} {p.id} ({p.vault}:{p.rel_path}) with the reason: \"{a['reason']}\". Nothing is written."
 
 
@@ -342,10 +341,9 @@ def _d_approve_plan(a: dict[str, Any], app: "App") -> str:
     p = _proposal(a["id"])
     pv = _plan_view(p)
     new = sum(d.is_new for d in pv.decisions)
-    tail = (f" and make {new} new decision{'s' if new != 1 else ''} binding precedent" if new else "")
+    tail = (f" and make {new} new decision{'s' if new != 1 else ''} that every agent follows" if new else "")
     # commit 16c: the plan's title (derived, for a plan from before 16c), from the plan itself, never DeepSeek
-    return (f"Approve plan “{pv.title}” ({pv.slug} v{pv.version}): write it to {p.vault}:{p.rel_path}{tail}, "
-            "in one commit.")
+    return (f"Approve plan “{pv.title}” ({pv.slug} v{pv.version}): save it as {p.vault}:{p.rel_path}{tail}.")
 
 
 def _f_approve_plan(a: dict[str, Any], app: "App") -> list[str]:
@@ -363,26 +361,24 @@ def _f_approve_plan(a: dict[str, Any], app: "App") -> list[str]:
 def _c_approve_plan(a: dict[str, Any], app: "App") -> dict[str, Any]:
     p = _proposal(a["id"])
     new = sum(d.is_new for d in _plan_view(p).decisions)
-    label = (f"I accept this 1 new decision as precedent" if new == 1 else
-             f"I accept these {new} new decisions as precedent" if new else "Approve this plan")
+    label = describe.approval_tick(new)
     return {"kind": "tick", "label": label, "n": new}
 
 
 def _d_merge(a: dict[str, Any], app: "App") -> str:
     w = _worktree(app, a["slug"])
-    return (f"Merge {w['branch']} into your checkout of {app.session.active} ({app.session.active_repo}) with a "
-            "merge commit (--no-ff). Your checkout's files change.")
+    return f"Add the work in {a['slug']} to your project {app.session.active} ({app.session.active_repo}). Your project's files change."
 
 
 def _f_merge(a: dict[str, Any], app: "App") -> list[str]:
     w = _worktree(app, a["slug"])
     run = w.get("run")
-    out = [f"Branch: {w['branch']}", f"Commits ahead of your checkout: {w['ahead']}",
-           "Uncommitted changes in the worktree: " + ("yes (not merged)" if w["dirty"] else "none")]
+    out = [f"The copy it's in: {w['branch']}", f"Saved changes your project doesn't have: {w['ahead']}",
+           "Unsaved changes in the copy: " + ("yes, and they aren't added" if w["dirty"] else "none")]
     if run:
         out.append(f"Its plan run ({run['plan']}): {run['status']}"
                    + (f", stopped for {run['stop_reason']}" if run["stop_reason"] else "")
-                   + (". It isn't finished: you'll be asked again before it merges." if run["status"] != "done"
+                   + (". It isn't finished: you'll be asked again before it's added." if run["status"] != "done"
                       else "."))
     else:
         out.append("No plan run belongs to it.")
@@ -399,23 +395,23 @@ def _f_merge(a: dict[str, Any], app: "App") -> list[str]:
             out.append(describe.MERGE_AGAIN)
         out += describe.decision_facts(followed.of_plan(app.session, mine))
     if not w["ahead"]:
-        raise ActRefused(f"{w['branch']} has nothing to merge: it's no commits ahead of your checkout")
+        raise ActRefused(f"{a['slug']} has nothing to add: everything saved in it is in your project")
     return out
 
 
 def _d_drop(a: dict[str, Any], app: "App") -> str:
     w = _worktree(app, a["slug"])
-    lost = " Its unmerged work is thrown away." if w["needs_force"] else ""
+    lost = " Its work isn't in your project, and it's thrown away." if w["needs_force"] else ""
     if w["run"] and not w["task"]:
-        return f"Discard the work of plan {w['run']['plan']}: its branch {w['branch']} and every copy its tasks left.{lost}"
-    return f"Remove the worktree {w['slug']} ({w['path']}) and delete its branch {w['branch']}.{lost}"
+        return f"Discard the work of plan {w['run']['plan']}: {w['branch']} and every copy its parts left.{lost}"
+    return f"Remove the copy {w['slug']} ({w['path']}, {w['branch']}).{lost}"
 
 
 def _f_drop(a: dict[str, Any], app: "App") -> list[str]:
     w = _worktree(app, a["slug"])
-    return [f"Branch: {w['branch']}", f"Commits not merged into your checkout: {w['ahead']}",
-            "Uncommitted changes: " + ("yes" if w["dirty"] else "none"),
-            "Merged: " + ("yes, safe to remove" if not w["needs_force"] else "no"),
+    return [f"The copy: {w['branch']}", f"Saved changes your project doesn't have: {w['ahead']}",
+            "Unsaved changes: " + ("yes" if w["dirty"] else "none"),
+            "In your project: " + ("yes, so it's safe to remove" if not w["needs_force"] else "no"),
             *([describe.copy_line(c) for c in _copies(app, planruns.for_worktree(app.session.active, a["slug"])) if c.slug != w["slug"]]
               if w["run"] and not w["task"] else [])]
 
@@ -425,7 +421,7 @@ def _c_drop(a: dict[str, Any], app: "App") -> dict[str, Any] | None:
     if not w["needs_force"]:
         return None
     return {"kind": "typed", "branch": w["branch"],
-            "label": f"{w['branch']} has work that isn't merged: type the branch name to drop it"}
+            "label": f"{w['branch']} has work that isn't in your project: type that name to throw it away"}
 
 
 def _d_run(a: dict[str, Any], app: "App") -> str:
@@ -462,16 +458,16 @@ def _d_answer(a: dict[str, Any], app: "App") -> str:
         return (f"Answer what the agents asked with \"{a['answer']}\": this writes an accepted decision (source: you), and it "
                 "goes to every agent that asked.")
     return (f"Answer the question {a['id']} with \"{a['answer']}\": this writes an accepted decision (source: you) "
-            "and marks the question answered, in one commit.")
+            "and marks the question answered.")
 
 
 def _d_promote(a: dict[str, Any], app: "App") -> str:
     where = f" into {a['folder']}/" if a.get("folder") else " into the folder its type maps to"
-    return f"Accept the inbox draft {a['note']}{where} as status: accepted, in one commit."
+    return f"Accept the inbox draft {a['note']}{where} as status: accepted."
 
 
 def _d_add(a: dict[str, Any], app: "App") -> str:
-    return (f"Convert {a['path']} to markdown and commit it to {app.session.active}'s sources/ as a source note. "
+    return (f"Convert {a['path']} to markdown and save it in {app.session.active}'s sources/ as a source note. "
             "Agents can read it, and anything they read is sent to DeepSeek.")
 
 
@@ -483,13 +479,12 @@ def _f_add(a: dict[str, Any], app: "App") -> list[str]:
 
 
 def _d_new(a: dict[str, Any], app: "App") -> str:
-    return (f"Create a new project {a['name']}: copy the vault template into {a['repo']}/vault/, commit it there, "
+    return (f"Create a new project {a['name']}: copy the vault template into {a['repo']}/vault/, save it there, "
             "and register the project.")
 
 
 def _d_wt_new(a: dict[str, Any], app: "App") -> str:
-    return (f"Create a git worktree for agents on a new branch agent/{a['slug']}, from {app.session.active}'s "
-            "HEAD.")
+    return f"Make a separate copy of {app.session.active} for agents, agent/{a['slug']}, from what was saved last."
 
 
 def _goal_budget(app: "App", note: str) -> float | None:
@@ -504,7 +499,7 @@ def _goal_budget(app: "App", note: str) -> float | None:
 
 
 def _d_goal(a: dict[str, Any], app: "App") -> str:
-    return (f"Run the coding loop on the goal {a['note']} in a fresh worktree: DeepSeek edits code there until its "
+    return (f"Work on the goal {a['note']} in a new separate copy: DeepSeek edits code there until its "
             "check passes honestly or a cap stops it, spending real money.")
 
 
@@ -746,26 +741,26 @@ _act(Act("attach_open_note", ("/here",), "free",
 _act(Act("end_session", ("/end",), "card",
          "End the session: propose its CONTEXT.md log entry, walk Mohamed through the proposals, then stop.",
          _obj(), lambda a: "/end",
-         _plain("End this session: propose {project}'s log entry and any lessons, walk you through each proposal "
+         _plain("End this session: propose {project}'s log entry and any lessons, walk you through each suggestion "
                 "(approve, reject, or skip), then stop the server."),
-         lambda a, app: ["You answer every proposal yourself, one at a time; nothing is approved without you."],
+         lambda a, app: ["You answer every suggestion yourself, one at a time; nothing is approved without you."],
          lambda a, app: {"proposals": list(app.agent.proposals), "carried": list(app.carried_proposals)},
          live=True))
 _act(Act("quit", ("/quit", "/exit"), "card", "Stop the session without a log entry or a review.", _obj(),
-         lambda a: "/quit", _plain("Stop the session now, without a log entry or a review of its proposals."),
-         lambda a, app: [f"Proposals left pending: {len(app.agent.proposals) + len(app.carried_proposals)}."],
+         lambda a: "/quit", _plain("Stop the session now, without a log entry or a look at its suggestions."),
+         lambda a, app: [f"Suggestions left waiting: {len(app.agent.proposals) + len(app.carried_proposals)}."],
          lambda a, app: {"proposals": list(app.agent.proposals)}))
 _act(Act("code_start", ("/code",), "card", "Enter coder mode in a worktree, with an agent (backend, if you "
          "don't say): a fresh coding conversation.",
          _obj({"slug": _SLUG, "agent": _SLUG}, ("slug",)),
          lambda a: f"/code {a['slug']}" + (f" {a['agent']}" if a.get("agent") else ""),
-         _plain("Enter coder mode in the worktree {slug}: this conversation ends, and a coding agent that edits "
+         _plain("Start coding in the separate copy {slug}: this conversation ends, and a coding agent that edits "
                 "files on agent/{slug} takes Mohamed's next messages."),
          bind=lambda a, app: {"coding": None if app.coding is None else app.coding.slug,
                               "worktrees": sorted(worktree.records(app.session.active))}, live=True))
 _act(Act("code_off", ("/code",), "card", "Leave coder mode (Mohamed is offered a commit of the changes).", _obj(),
          lambda a: "/code off",
-         _plain("Leave coder mode: you're offered a commit of the worktree's changes, then a fresh chat."),
+         _plain("Stop coding: you're asked whether to save the copy's changes, then a fresh chat starts."),
          bind=lambda a, app: {"coding": None if app.coding is None else app.coding.slug}, live=True))
 _act(Act("review_lessons", ("/review",), "card", "Walk Mohamed through the lessons waiting in the shared inbox.",
          _obj(), lambda a: "/review lessons",

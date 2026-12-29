@@ -132,6 +132,13 @@ export function createStack({ doc, box, empty, scroller = box, mover = scroller,
       show(order[0] || null);
       if (scroller) scroller.scrollTop = 0;
     },
+    only(id) { // ★ this one or none: never another in its place, when it was settled a moment ago
+      shut = !cards.has(id);
+      box.classList.toggle("room", false);
+      show(shut ? null : id);
+      if (scroller) scroller.scrollTop = shut ? 0 : cards.get(id).node.offsetTop;
+      return !shut;
+    },
     open(id) { // false: it isn't here
       if (!cards.has(id)) return false;
       show(id);
@@ -151,12 +158,15 @@ export function createDecisions({ doc, box, empty, scroller, mover, act, confirm
   const answered = createAnswered(doc, { act, openNote });
   const handled = createHandled(doc, { act, openNote });
   const stack = createStack({ doc, box, empty, scroller, mover });
+  let rows = 0; // under "Handled for you"
   const his = createSwitch(doc, act); // under everything else, on his own window only
   return {
     switch: his.box,
     set({ first = [], items: waits, without_you: without, kept }) {
       const settle = steady(box); // ★ a button this moves takes no press for a second
-      stack.set([...first, ...items.update(waits), ...(kept ? handled.update(without || [], kept) : [])]);
+      const done = kept ? handled.update(without || [], kept) : [];
+      rows = kept ? handled.count() : 0;
+      stack.set([...first, ...items.update(waits), ...done]);
       his.update(kept?.switch);
       settle();
     },
@@ -172,7 +182,9 @@ export function createDecisions({ doc, box, empty, scroller, mover, act, confirm
     done: items.done,
     openFirst: stack.openFirst,
     open: stack.open,
+    only: stack.only,
     count: stack.count,
+    handled: () => rows,
   };
 }
 

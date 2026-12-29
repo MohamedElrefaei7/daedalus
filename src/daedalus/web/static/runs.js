@@ -5,7 +5,7 @@
 export const LABELS = {
   checkin: { c: "Continue", r: "Redirect", s: "Stop" },
   satisfied: { a: "Accept as satisfied", r: "Redirect", s: "Stop" },
-  merge: { y: "Merge anyway", n: "Don't merge" },
+  merge: { y: "Add it anyway", n: "Don't add it" },
   question: { own: "Answer in my own words" },
 };
 

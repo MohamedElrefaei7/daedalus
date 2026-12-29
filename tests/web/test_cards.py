@@ -167,11 +167,10 @@ def test_the_card_says_what_the_command_does(proj, fake) -> None:  # noqa: F811
     with client(srv) as c, tab(c) as (ws, _):
         seen = ask(fake, ws, "tidy up", act_call("wt_merge", {"slug": "tidy"}, note="tidy up a branch"))
     (card,) = of(seen, "card")
-    assert card["heading"] == (f"Merge {world['wt'].branch} into your checkout of alpha ({proj.alpha_repo}) with a "
-                               "merge commit (--no-ff). Your checkout's files change.")
+    assert card["heading"] == f"Add the work in {world['wt'].slug} to your project alpha ({proj.alpha_repo}). Your project's files change."
     assert "tidy up" not in card["heading"] and card["note"] == "tidy up a branch"
-    assert card["facts"][:3] == [f"Branch: {world['wt'].branch}", "Commits ahead of your checkout: 1",
-                                 "Uncommitted changes in the worktree: none"]
+    assert card["facts"][:3] == [f"The copy it's in: {world['wt'].branch}", "Saved changes your project doesn't have: 1",
+                                 "Unsaved changes in the copy: none"]
     assert card["control"] is None and card["expires_in_s"] == acts.CARD_TTL_S
 
 
@@ -228,7 +227,7 @@ def test_a_card_refuses_if_its_target_changed(proj, fake) -> None:  # noqa: F811
     srv = make_server(proj, fake)
     with client(srv) as c, tab(c) as (ws, _):
         (card,) = of(ask(fake, ws, "approve it", act_call("approve_plan", {"id": plan.id})), "card")
-        assert card["control"] == {"kind": "tick", "label": "I accept this 1 new decision as precedent", "n": 1}
+        assert card["control"] == {"kind": "tick", "label": "I accept this 1 new decision, and every agent follows it from now on", "n": 1}
         assert card["facts"][:2] == ["What changes for you: The other CLI.", "New decision (interface): other CLI"]
         fm = {"title": "other plan", "summary": "A smaller other CLI.", "spec": "[[spec]]",
               "decisions": [{"category": "interface", "choice": "other CLI, smaller",
@@ -264,7 +263,7 @@ def test_the_cards_controls_are_checked_on_the_server(proj, fake) -> None:  # no
         assert drop["control"]["kind"] == "typed" and drop["control"]["branch"] == world["wt"].branch
         for typed in ("", "tidy", "agent/tid"):
             ws.send_json({"v": 1, "type": "card_response", "id": drop["id"], "choice": "do", "typed": typed})
-            assert "type the branch name exactly" in until(ws, "error")["message"]
+            assert "type that name exactly" in until(ws, "error")["message"]
         assert "tidy" in worktree.records("alpha")
         ws.send_json({"v": 1, "type": "card_response", "id": drop["id"], "choice": "do", "typed": world["wt"].branch})
         assert until(ws, "card_done", timeout=20)["status"] == "done"
@@ -371,8 +370,8 @@ def test_a_run_card_shows_the_worst_case_cost(proj, fake) -> None:  # noqa: F811
     assert card["facts"][0] == (f"Worst case: $0.65 (every unfinished task spends its whole budget). Left today: "
                                 f"${left:.2f} of the $1.00 daily cap.")
     assert cap == 1.0
-    assert card["facts"][1:] == ["Task t1: task t1 — at most 2 iterations and $0.40; not started.",
-                                 "Task t2: task t2 — at most 3 iterations and $0.25; not started."]
+    assert card["facts"][1:] == ["Task t1: task t1 — at most 2 tries and $0.40; not started.",
+                                 "Task t2: task t2 — at most 3 tries and $0.25; not started."]
 
 
 # The playbook ----------------------------------------------------------------------------------------------

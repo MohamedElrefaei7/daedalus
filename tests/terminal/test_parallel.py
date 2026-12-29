@@ -333,7 +333,7 @@ def test_a_tasks_own_copy_never_merges_into_main(two) -> None:
     drive(repl, f"/wt merge {run.wt_slug}", "y")
     assert head(two.alpha_repo) != main and planruns.get(run.id).closed
     assert set(worktree.records("alpha")) == {"plan-mathx-v1--t2"}, "t2's work isn't in main, so its copy is kept and named"
-    assert "plan-mathx-v1--t2: 1 commit, not in main" in buf.getvalue()
+    assert "plan-mathx-v1--t2: 1 saved change, not in your project" in buf.getvalue()
 
 
 def test_a_plan_merged_by_hand_names_the_merge_not_a_join(two) -> None:

@@ -31,6 +31,7 @@
   <span id="count"><span id="count-seen" aria-hidden="true"></span><span id="count-said" class="heard" role="status"></span></span>
 </header>
 <main id="work">
+  <nav id="strip" hidden></nav>
   <div id="stage">
     <svg id="graph" role="group" aria-label="Live graph: agents and the files they are using"></svg>
     <div id="behind" role="status" hidden></div>
@@ -59,9 +60,12 @@
     <section id="activity" class="pane" aria-labelledby="activity-title">
       <h2 id="activity-title">Activity</h2>
       <details id="brief" hidden><summary>Where the plan stands</summary><p id="brief-text"></p></details>
-      <details id="from" hidden><summary></summary><ul></ul></details>
+      <div id="glance" hidden><p id="now"></p><ul id="lately"></ul><button id="every" type="button" class="btn" aria-expanded="false" aria-controls="steps"></button></div>
       <div id="lint"></div>
+      <div id="steps">
+      <details id="from" hidden><summary></summary><ul></ul></details>
       <div id="log" tabindex="0"></div>
+      </div>
       <details id="chip" hidden><summary><span id="chip-text"></span><button id="chip-remove" type="button" aria-label="Take the quote out">×</button></summary><div id="chip-whole"></div></details>
       <form id="composer" autocomplete="off">
         <button id="attach" type="button" class="btn" title="Add a file to the project's sources">Add a file</button>

@@ -757,6 +757,20 @@ def transcript(project: str, agent: str, event: int = 0, row: int = 0, limit: in
     return out
 
 
+def recent(project: str, agent: str, limit: int = 120) -> list[tuple[dict[str, Any], dict[str, Any] | None, str]]:
+    """``agent``'s newest actions, newest first, as ``(start, end or None, the first line of what came back)``."""
+    with _reading() as con:
+        if con is None:
+            return []
+        cols = _COLS.split(", ")
+        rows = con.execute(f"SELECT {', '.join('s.' + c for c in cols)}, {', '.join('e.' + c for c in cols)}, "
+                           "(SELECT substr(t.body, 1, 200) FROM transcript t WHERE t.role = 'tool' AND t.event_id IN (s.id, e.id) ORDER BY t.id LIMIT 1) "
+                           "FROM events s LEFT JOIN events e ON e.span = s.span AND e.phase = 'end' "
+                           "WHERE s.project = ? AND s.agent = ? AND s.phase = 'start' ORDER BY s.id DESC LIMIT ?", (project, agent, limit)).fetchall()
+    n = len(cols)
+    return [(dict(zip(cols, r[:n])), dict(zip(cols, r[n:2 * n])) if r[n] is not None else None, (r[-1] or "").partition("\n")[0]) for r in rows]
+
+
 def spans_labelled(project: str, agent: str, label: str, limit: int = 200) -> list[dict[str, Any]]:
     """The newest actions of ``agent`` with this label, as ``{span, start, end}``: where each begins and ends in the feed."""
     with _reading() as con:

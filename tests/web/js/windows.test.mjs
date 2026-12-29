@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { atBottom, blocks, createLog, stepNode } from "../../../src/daedalus/web/static/windows.js";
+import { atBottom, blocks, createGlance, createLog, stepNode } from "../../../src/daedalus/web/static/windows.js";
 import { all, byClass, click, fakeDoc, seen } from "./fakedom.mjs";
 
 const EVIL = "<img src=x onerror=alert(1)>";
@@ -115,4 +115,29 @@ test("the window scrolls itself only when it's already at the bottom, and the re
   l.setTail(null);
   await l.open("tests");
   assert.equal(seen(box), WORDS.empty);
+});
+
+test("★ a window starts with what it does now and what it did, and every step is closed below, all there", () => {
+  const doc = fakeDoc(), make = (tag) => doc.createElement(tag);
+  const [box, now, lately, every, steps, log_] = ["div", "p", "ul", "button", "div", "div"].map(make);
+  const g = createGlance({ doc, box, now, lately, every, steps, log: Object.assign(log_, { scrollHeight: 900 }) });
+  const got = { every: "Every step", nothing_yet: "Nothing yet", lately: ["Ran the checks. They passed", EVIL] };
+  g.open(true);
+  g.say("Changing the code, for “A list”.");
+  g.set(got);
+  assert.deepEqual([box.hidden, steps.hidden, every.textContent, every.getAttribute("aria-expanded")], [false, true, "Every step", "false"]);
+  assert.deepEqual([now.textContent, lately.children.map((x) => x.textContent)], ["Changing the code, for “A list”.", got.lately]);
+  const first = lately.children[0];
+  g.set({ ...got });
+  assert.equal(lately.children[0], first, "nothing changed, and it was made again");
+  every.listeners.click({ isTrusted: true });
+  assert.deepEqual([steps.hidden, every.getAttribute("aria-expanded"), log_.scrollTop], [false, "true", 900]);
+  g.set({ ...got, lately: [] });
+  assert.equal(steps.hidden, false, "what he opened was closed");
+  assert.equal(seen(lately), "Nothing yet");
+  g.open(true, true);
+  assert.equal(steps.hidden, false, "he came for one of its steps");
+  g.open(false);
+  g.set(got);
+  assert.deepEqual([box.hidden, steps.hidden, lately.children.length], [true, false, 0], "the orchestrator's window is its conversation");
 });

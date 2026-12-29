@@ -99,6 +99,7 @@ class Agents(Message):
     versions: int = 0  # commit 25a: what needs him on the Versions page
     added: dict = field(default_factory=dict)  # commit 25a: what went into the project on his standing instruction (waiting.added)
     planning: str = ""  # commit 23f: what the link to the conversation says while something is planned, or empty
+    strip: dict = field(default_factory=dict)  # commit 25d: how each plan is going, and what needs him (app.strip)
 
 
 @dataclass(frozen=True)

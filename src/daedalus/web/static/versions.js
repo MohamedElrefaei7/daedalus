@@ -26,6 +26,7 @@ export function createVersions({ doc, box, api, act, send, open = () => {}, stil
   panel.setAttribute("aria-live", "polite");
   main.append(title, wants, stage, panel, list);
   const tree = createTree({ doc, box: stage, list, still, onPick: (key) => look(key) });
+  let wanted = ""; // what the strip led to: it's picked once the tree with it is here
   let data = null, on = false, enabled = false, asked = 0, waiting = null, ready = false;
   const said = new Map(); // id -> { node, text }: one that didn't change isn't drawn again
 
@@ -148,6 +149,8 @@ export function createVersions({ doc, box, api, act, send, open = () => {}, stil
     }))] : []);
     tree.update(data.tree, w);
     if (!data.tree.points.length) arrange(panel, [el(doc, "p", "dim", w.none)]);
+    if (wanted && tree.has(wanted)) tree.pick(wanted);
+    wanted = "";
     if (!tree.has(tree.picked())) { // it opens on what needs him, else on the newest thing
       const newest = data.tree.points[data.tree.points.length - 1];
       tree.pick(data.needs[0]?.key || data.tree.works.find((x) => x.to === data.tree.points.length - 1)?.key || newest?.key || "");
@@ -195,6 +198,7 @@ export function createVersions({ doc, box, api, act, send, open = () => {}, stil
       on = now;
       if (on) refresh();
     },
+    pick(key) { wanted = key; }, // before show()
     moved() { // at most a few times a second
       if (!on || waiting) return;
       waiting = setTimeout(() => {

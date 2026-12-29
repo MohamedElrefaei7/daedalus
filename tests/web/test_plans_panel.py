@@ -89,7 +89,7 @@ def test_approval_needs_the_acceptance_tick(gworld, fake) -> None:
     assert done["ok"], done["html"]
     p = queue.get(v1.id)
     out = html_text(done["html"])
-    assert p.status == "applied" and f"in commit {p.commit_sha[:7]}" in out
+    assert p.status == "applied" and "approved plan" in out and "commit" not in out
     assert "alpha:decisions/interface-python-m-scratch2-mathx-add-2-3.md" in out, out
 
 

@@ -1405,6 +1405,28 @@ What he has to choose is two or three options beside each other, with what he ge
 - **Tests:** 2,696 by default, 152 JS, 21 live sandbox. New: `test_compare.py`, `test_rework.py`.
 - **Breaks:** 20 more in [docs/breaks/commit-25.txt](docs/breaks/commit-25.txt).
 
+### 2026-12-29 — Commit 25d: the strip, plain windows, and everyday words
+
+Above the graph there's a strip that says what needs him. An agent's window starts with what it's doing now, and no page he reads has a technical word. The contract is in [workspace.md](docs/spec/workspace.md) and [plain.md](docs/spec/plain.md). Every sentence before and after is in [docs/words-commit-25.md](docs/words-commit-25.md): 114 of them.
+
+- **The strip** is made from the records, without a model: at most five blocks, then how many more, then "Handled for you". Pressing one opens exactly what it's about.
+- **An agent's window:** one sentence, the last five things, and "Every step" closed below with everything as before.
+- **The orchestrator's conversation** uses the same words. A reply with a technical one is asked for again, once; then the server changes the word. He gets the technical version when he uses such a word or asks for it.
+- **Fixed on the way:** between the end of a run that got stuck and the orchestrator's turn he could be asked for a moment, though it was about to be handled. And on Versions, the list was drawn over the last lines of the panel (from 25b, seen in Chrome).
+- **Decisions the prompt didn't specify:**
+  - With nothing running and nothing waiting, plans added in the last day stay as blocks. Without any, it's one small line.
+  - Plans set aside, taken out or turned down aren't on the strip.
+  - What waits and belongs to no plan is "Something else". "2 more" leads to Plans. Blocks scroll sideways when they don't fit.
+  - A block whose item was settled a moment ago opens nothing, and never another one.
+  - The same thing several times in a row is one of the five. "Every step" opens by itself only when he comes from a plan's page for one try. The orchestrator's window has no list of five.
+  - More than his list is kept off the pages: lint, suite, iteration, precedent, proposal, preflight and exit codes too. "Tests" stays.
+  - A slash command he types answers in its exact technical words. The same action from a button answers plainly.
+  - The checkup keeps file names, and the one line he'd have to type (`lint = "ruff check"`).
+- **Not tried yet:** the real model on the new instruction to use everyday words. The tests use a scripted one.
+- **Looked at in Chrome** on a throwaway project: the strip with blocks (68 px, 73 with a scrollbar) and quiet (30 px), both kinds of window, the plan's page, Plans and Versions. No errors in the console.
+- **Tests:** 2,794 by default, 157 JS, 21 live sandbox. New: `test_strip.py`, `test_agent_windows.py`, `test_everyday_words.py`. The graph is measured at 45 sizes: the 15 from commit 23, each without the strip, with the small one and with the whole one.
+- **Breaks:** 21 more in [docs/breaks/commit-25.txt](docs/breaks/commit-25.txt).
+
 ## Key decisions
 
 - ★ **A reply that was cut off isn't an answer, and more room is given only after one was** (after 23). Raising the limit for every call would make each one reserve four times as much, and stop small budgets early.
@@ -1639,7 +1661,7 @@ The overhaul (commit 17.0; direction in CLAUDE.md, "Where Daedalus is going"), i
 
 1. **23: plain words, a clear graph, and planning with Claude** is in (23.0 to 23f), and so are the two fixes its live check led to. What that check didn't record is at the end of its log entry.
 2. **24: loose ends from 23's live check** (24.0, 24a, 24b). All three are in, and he did the live check. Still missing: his Claude usage before and after a plan, and the checkup on the real project.
-3. **25: Versions, and the director's view**, in five commits: 25.0 the version actions (in), 25a the version control agent (in), 25b the Versions page (in), 25c decisions side by side (in), 25d the overview strip and a sweep for technical words. Then his live check. What he asked for is under "From Mohamed".
+3. **25: Versions, and the director's view**, in five commits: 25.0 the version actions (in), 25a the version control agent (in), 25b the Versions page (in), 25c decisions side by side (in), 25d the overview strip, plain windows and everyday words (in). His live check is next. What he asked for is under "From Mohamed".
 4. **Then the first real project**, start to finish. If it isn't all Python, running its tests and lint comes first. The checkup on that project comes before anything else.
 5. **Later:** a frontend agent, which needs JavaScript support in the sandbox and in the "done" checks.
 

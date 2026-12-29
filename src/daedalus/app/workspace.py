@@ -10,7 +10,7 @@ from collections import Counter
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from daedalus.core import activity, freenotes, index, lint as linting, messages, planning, planruns, policy, queue, roles
+from daedalus.core import activity, freenotes, index, lint as linting, messages, plain, planning, planruns, policy, queue, roles
 from daedalus.core.policy import secret_match
 from daedalus.core.registry import SHARED_NAME
 from daedalus.core.session import Session
@@ -120,7 +120,8 @@ def _near(session: Session, folders: dict[str, list[str]]) -> dict[str, dict[str
 
 # The agents -----------------------------------------------------------------------------------------
 
-Mine = tuple[planruns.PlanTask, "int | None", "tuple[str, ...]"]  # a task, its tries, its files
+Mine = tuple[planruns.PlanTask, "int | None", "tuple[str, ...]", str]  # a task, its tries, its files, and what it adds in plain words
+LATELY = 5  # things an agent did, at the top of its window
 
 
 def _working_on(session: Session) -> tuple[planruns.PlanRun | None, dict[str, Mine], dict[str, tuple[str, list[str]]]]:
@@ -139,12 +140,13 @@ def _working_on(session: Session) -> tuple[planruns.PlanRun | None, dict[str, Mi
     then: dict[str, tuple[str, list[str]]] = {}
     rows = planruns.tasks(run.id)
     done = {t.task_id for t in rows if t.finished}
+    called = {k: plain.said(f.get("adds"), "adds", f.get("summary"), describe.A_PART)[0] for k, f in fields.items()}
     for t in rows:
         f = fields.get(t.task_id, {})
         if t.status == "pending":
-            then.setdefault(str(f.get("agent")), (t.task_id, [a for a in f.get("after") or () if a not in done]))
+            then.setdefault(str(f.get("agent")), (called.get(t.task_id, describe.A_PART), [called.get(a, describe.A_PART) for a in f.get("after") or () if a not in done]))
         if t.status == "running" or (t.status in ("stopped", "failed") and str(f.get("agent")) not in out):
-            out[str(f.get("agent"))] = (t, f.get("max_iterations"), tuple(f.get("files") or ()))
+            out[str(f.get("agent"))] = (t, f.get("max_iterations"), tuple(f.get("files") or ()), called.get(t.task_id, describe.A_PART))
     return run, out, then
 
 
@@ -154,11 +156,11 @@ def _worker_state(run: planruns.PlanRun | None, mine: Mine | None, waiting: str 
     if waiting:
         return describe.waiting_for(waiting), "warn"
     if run is not None and mine is not None:
-        t, of, _files = mine
+        t, of, _files, part = mine
         if t.status == "running":
-            return describe.try_count(t.task_id, min(t.iterations + 1, of or t.iterations + 1), of), "good"
+            return describe.try_count(part, min(t.iterations + 1, of or t.iterations + 1), of), "good"
         if not working:
-            return describe.stopped_run(t.task_id, t.stop_reason), "warn"
+            return describe.stopped_run(part, t.stop_reason), "warn"
     return "", "dim"  # its dot says it
 
 
@@ -167,9 +169,9 @@ def _not_working(run: planruns.PlanRun | None, mine: Mine | None, then: tuple[st
     ``fix``: how its last fix stands."""
     going = run is not None and run.status == "running"
     if mine is not None and not (mine[0].status == "running" and going):
-        return describe.held_task(mine[0].task_id, mine[0].stop_reason if mine[0].status in ("stopped", "failed") else "interrupted")
+        return describe.held_task(mine[3], mine[0].stop_reason if mine[0].status in ("stopped", "failed") else "interrupted")
     if mine is not None:
-        return describe.starting(mine[0].task_id)
+        return describe.starting(mine[3])
     if then is not None:
         return describe.next_task(*then, going)
     return fix or describe.NOTHING
@@ -230,9 +232,9 @@ def agents(session: Session, *, cards: int = 0, questions: tuple[str | None, ...
         whom = MOHAMED if asking else next((names.get(e["target"], e["target"]) for e in spans if e["agent"] == r.slug
                                             and e["kind"] == "ask" and e["target_kind"] == "agent"), None)
         if acts:
-            now = acts[-1]["label"]
+            now = describe.plain_now(acts[-1])
         elif whom is not None or r.slug in asked:
-            what = about.get(r.slug) or (asked[r.slug].text if r.slug in asked else "")
+            what = _asked(about.get(r.slug) or (asked[r.slug].text if r.slug in asked else ""))
             now = describe.waiting_about(whom or names.get(asked[r.slug].holder, asked[r.slug].holder), what)
         elif r.slug == ORCHESTRATOR:
             now = describe.waiting_about(MOHAMED, first) if waiting else describe.NOTHING
@@ -257,7 +259,8 @@ def agents(session: Session, *, cards: int = 0, questions: tuple[str | None, ...
         wrong = len(lint.of(r.slug)) if lint is not None else 0
         if tone != "warn" and (problem := describe.lint_problem(wrong, fixing == r.slug, r.slug == ORCHESTRATOR)):
             state, tone = problem, "warn"
-        out.append({"slug": r.slug, "name": r.name, "specialty": r.specialty, "working": busy, "asking": asking,
+        part = tasks[r.slug][3] if acts and r.slug in tasks and tasks[r.slug][0].status == "running" else ""
+        out.append({"slug": r.slug, "name": r.name, "specialty": r.specialty, "working": busy, "asking": asking, "now": describe.at_work(now, part),
                     "dot": describe.WORKING if busy else describe.IDLE,
                     "doing": now, "state": state, "tone": tone, "lint": errors.card(lint, r.slug, free and not acts and r.active and not r.problems, to_merge.get(r.slug, "")),
                     "about": describe.about(r.slug, r.specialty), "from": _listed(held.get(r.slug, []))})
@@ -273,16 +276,16 @@ def _claude_card(session: Session, here: planning.Planning | timedelta, spans: l
     out = {"slug": "claude", "name": name, "specialty": specialty, "asking": False, "lint": {"text": "", "lines": [], "fix": "", "check": "", "merge": "", "item": ""}}
     acts = [e for e in spans if e["kind"] != "say"] or spans
     if isinstance(here, timedelta):
-        busy, doing, state, note, given = bool(acts), acts[-1]["label"] if acts else describe.CLAUDE_QUIET, describe.ago(here.total_seconds()), describe.CLAUDE_IN_APP, _claudes(session)
+        busy, doing, state, note, given = bool(acts), describe.plain_now(acts[-1]) if acts else describe.CLAUDE_QUIET, describe.ago(here.total_seconds()), describe.CLAUDE_IN_APP, _claudes(session)
     else:
         began = [s.kind for s in planning.steps(here.id) if s.kind in ("started", "paused")]
         waits = began[-1:] != ["started"] or any(e["kind"] == "ask" for e in acts)  # its turn comes: it isn't at work
         busy, state, note = not waits, "", describe.CLAUDE_PLANS
-        doing = describe.CLAUDE_AWAITS if waits else acts[-1]["label"] if acts else describe.CLAUDE_WORKS
+        doing = describe.CLAUDE_AWAITS if waits else describe.plain_now(acts[-1]) if acts else describe.CLAUDE_WORKS
         held = planning.held(here.id)
         given = {"line": describe.working_from(len(held)), "files": [h.target for h in held],
                  "rows": [{"text": describe.read_sentence(h.target, h.reason), "ref": h.target if h.kind == "note" else ""} for h in held]}
-    return {**out, "working": busy, "dot": describe.WORKING if busy else describe.IDLE, "doing": doing, "state": state, "tone": "good" if busy else "dim",
+    return {**out, "working": busy, "dot": describe.WORKING if busy else describe.IDLE, "doing": doing, "now": describe.at_work(doing, ""), "state": state, "tone": "good" if busy else "dim",
             "about": describe.about("claude", specialty, note), "from": given}
 
 
@@ -341,6 +344,32 @@ def about_entry(session: Session, ref: str) -> str | None:
     return describe.about_entry(e, names[agent], agent == ORCHESTRATOR, line)
 
 
+def _asked(text: str) -> str:
+    """What an agent asked, for its card: the names from the code are taken out, and its own words are in the steps."""
+    return plain.swapped(plain.said(text, "line", otherwise="")[0]) if text else ""
+
+
+def lately(session: Session, agent: str) -> list[str]:
+    """★ The last five things it did, newest first, in plain words: from the feed, and what's the same in a row counted together."""
+    out: list[str] = []
+    runs: list[list[tuple[dict[str, Any], dict[str, Any], str]]] = []
+    for e, end, back in activity.recent(session.active, agent):
+        if end is None or e["kind"] == "say":
+            continue
+        last = runs[-1][0] if runs else None
+        if last and (last[0]["kind"], last[0]["target_kind"], last[1]["outcome"]) == (e["kind"], e["target_kind"], end["outcome"]) and e["kind"] not in ("run", "ask", "answer", "state"):
+            runs[-1].append((e, end, back))
+        else:
+            runs.append([(e, end, back)])
+    for same in runs:
+        e, end, back = same[0]
+        if (said := describe.plain_did(e, end["outcome"], back, len({x["target"] for x, _, _ in same}))) and said not in out[-1:]:
+            out.append(said)
+        if len(out) == LATELY:
+            break
+    return out
+
+
 def transcript(session: Session, agent: str, event: int = 0, row: int = 0,
                back_to: tuple[str, str, int] | None = None, limit: int = 500) -> dict[str, Any]:
     """An agent's actions in their real order, whole: the latest ones, or those with anything new since a cursor.
@@ -362,7 +391,7 @@ def transcript(session: Session, agent: str, event: int = 0, row: int = 0,
     answers = [describe.answer_entry(item, at, [names.get(a, a) for a in who], text)
                for item, at, who, text in messages.answers_by_mohamed(session.active)] if agent == ORCHESTRATOR else []
     return {"project": session.active, "agent": agent, "event": got["event"], "row": got["row"],
-            "earlier": describe.earlier(got["earlier"]), "words": describe.STEP_WORDS,
-            "entries": [describe.transcript_entry(*t, turn_of(t[0])) for t in ours],
+            "earlier": describe.earlier(got["earlier"]), "words": describe.STEP_WORDS, "lately": lately(session, agent) if agent != ORCHESTRATOR else [], "every": describe.EVERY_STEP, "nothing_yet": describe.NOT_YET,
+            "entries": [describe.transcript_entry(*t, turn_of(t[0]), simple=agent == ORCHESTRATOR) for t in ours],
             "messages": [describe.message_entry(m, agent, names) for m in messages.of_agent(session.active, agent)]
             + [describe.note_entry(w, w.change_id > freenotes.checked_upto(w.project, w.rel_path)) for w in wrote] + answers}

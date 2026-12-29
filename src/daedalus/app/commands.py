@@ -983,7 +983,7 @@ def approve_plan(app: App, change_id: str, picks: list[int] | None = None) -> No
     for ref in (done.plan_ref, *done.decision_refs):
         app.say_path("  ", ref)
     if done.decision_refs:
-        app.say(f"{len(done.decision_refs)} new decision(s) are now precedent. /run {done.slug} runs its tasks.",
+        app.say(f"{len(done.decision_refs)} new decision(s), and every agent follows them from now on. /run {done.slug} starts it.",
                 "green")
 
 

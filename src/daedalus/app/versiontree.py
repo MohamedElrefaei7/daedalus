@@ -55,8 +55,12 @@ def state(now: _Now, w: Work) -> str:
 
 def _asks(session: Any, w: Work) -> bool:
     """Whether a question about it is open, which he answers in Decisions."""
-    return w.run is not None and (any(i.plan_run == w.run.id and i.kind in acts.ASKS for i in items.waiting(session.active))
-                                  or any(m.plan_run == w.run.id for m in messages.unsettled(session.active)))
+    return w.run is not None and (bool(_question(session, w)) or any(m.plan_run == w.run.id for m in messages.unsettled(session.active)))
+
+
+def _question(session: Any, w: Work) -> str:
+    """The first of his decisions about it, by its id, or ""."""
+    return next((i.id for i in items.waiting(session.active) if w.run is not None and i.plan_run == w.run.id and i.kind in acts.ASKS), "")
 
 
 def _from(now: _Now, w: Work, to: int | None) -> int:
@@ -153,7 +157,7 @@ def _line(now: _Now, w: Work) -> dict[str, Any]:
             asks = _asks(now.session, w)
             notes = [describe.STUCK_WHY["failed" if w.run.status == "failed" else "question" if asks else w.run.stop_reason if w.run.stop_reason in describe.STUCK_WHY else "failed"]]
             if asks:
-                buttons.append(_button(words["see_question"], "open", where="decisions"))
+                buttons.append(_button(words["see_question"], "open", where="decisions", ref=_question(now.session, w)))
         elif s == BUILDING and w.run is not None and w.run.status == "stopped":
             notes = [describe.STUCK_WHY.get(w.run.stop_reason or "", describe.STUCK_WHY["interrupted"])]
         if w.tip:

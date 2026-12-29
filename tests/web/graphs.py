@@ -45,7 +45,14 @@ SASH = 13
 LEAST = 340  # px: the graph never gets less, whatever the panel asks for
 WINDOWS = ((1920, 1080), (1440, 900), (1280, 720), (1024, 768), (880, 700))
 PANELS = (110, 200, 320)
-STAGES = [(w, max(LEAST, h - BAR * (1 if w > 1100 else 2) - SASH - panel)) for w, h in WINDOWS for panel in PANELS]
+STRIPS = {"none": 0, "quiet": 30, "whole": 73}  # px: the strip above the graph (commit 25d), as Chrome draws it; the last with a scrollbar
+
+
+def stages(strip: int) -> list[tuple[int, int]]:
+    return [(w, max(LEAST, h - BAR * (1 if w > 1100 else 2) - strip - SASH - panel)) for w, h in WINDOWS for panel in PANELS]
+
+
+STAGES = [s for strip in STRIPS.values() for s in stages(strip)]
 
 
 def _file(stem: str) -> str:
