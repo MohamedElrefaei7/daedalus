@@ -270,8 +270,8 @@ export function createPlans({ doc, box, api, act, stop, go, openNote, openPlan, 
 
   function follows(d) {
     const w = d.plain_words;
-    const { follows: his, leaves, not } = d.plain;
-    return [...(his.length ? [el(doc, "h2", "", w.follows), lines(his.map((x) => {
+    const { follows: his, leaves, not, brings = [] } = d.plain;
+    return [...(brings.length ? [el(doc, "h2", "", w.brings), lines(brings.map((b) => b.text))] : []), ...(his.length ? [el(doc, "h2", "", w.follows), lines(his.map((x) => {
       const li = el(doc, "li", "", x.text);
       if (x.ref) li.append(" ", button(doc, w.open, "linkish", () => openNote(x.ref)));
       return li;
@@ -325,12 +325,13 @@ export function createPlans({ doc, box, api, act, stop, go, openNote, openPlan, 
     ["adds", (d) => [d.plain.adds, d.plain.groups], adds],
     ["choose", (d) => d.plain.choices, choices],
     ["waiting"],
-    ["follows", (d) => [d.plain.follows, d.plain.leaves, d.plain.not], follows],
+    ["follows", (d) => [d.plain.follows, d.plain.leaves, d.plain.not, d.plain.brings], follows],
     ["actions", (d) => d.actions, actions],
     ["bar", (d) => [d.actions.approve, d.actions.change, d.plain.choices, asking || [d.plain.cost, ...picks]], bar],
   ];
   // What's under "More detail": the tasks, the files, the tests, the tries, and what Claude was given.
   const MORE = [
+    ["brings", (d) => d.plain.brings, (d) => (d.plain.brings?.length ? [el(doc, "h2", "", d.plain_words.brings), lines(d.plain.brings.map((b) => `${b.text}: ${b.name}`))] : [])],
     ["asked_for", (d) => [d.asked_for, d.by], (d) => [...(d.asked_for ? [el(doc, "h2", "", d.asked_for.heading), ...d.asked_for.words.map((w) => el(doc, "div", "code his", w))] : []),
       ...(d.by ? [el(doc, "p", "dim", d.by)] : [])]],
     ["checked", (d) => d.checked, (d) => (d.checked ? [el(doc, "h2", "", d.checked.heading), lines(d.checked.lines)] : [])],

@@ -655,7 +655,7 @@ def test_v14_to_v15_adds_the_lint_item_and_changes_no_table(v14) -> None:
     with queue.connect() as con:
         assert con.execute("PRAGMA foreign_key_check").fetchall() == []
         assert con.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
-    assert _but_titles(all_table_sql(v14)) == ddl and _kinds(v14) == (kinds | {"lint", "cap", "failed", "planning", "planned", "unanswered"}, checks)
+    assert _but_titles(all_table_sql(v14)) == ddl and _kinds(v14) == (kinds | {"lint", "cap", "failed", "planning", "planned", "unanswered", "script"}, checks)
     assert (_plan_rows(v14), _context_rows(v14), _picks(v14), _messages(v14)) == rows
     assert dump(v14) == {**before, "user_version": queue.SCHEMA_VERSION}
 
@@ -690,7 +690,7 @@ def test_v15_to_v16_adds_the_cap_item_and_changes_no_table(state_root, monkeypat
     with queue.connect() as con:
         assert con.execute("PRAGMA foreign_key_check").fetchall() == []
         assert con.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
-    assert _but_titles(all_table_sql(v15)) == ddl and _kinds(v15)[0] == kinds | {"cap", "failed", "planning", "planned", "unanswered"}
+    assert _but_titles(all_table_sql(v15)) == ddl and _kinds(v15)[0] == kinds | {"cap", "failed", "planning", "planned", "unanswered", "script"}
     assert (_plan_rows(v15), _context_rows(v15), _picks(v15), _messages(v15)) == rows
     assert dump(v15) == {**before, "user_version": queue.SCHEMA_VERSION}
 
@@ -1006,4 +1006,18 @@ def test_v25_to_v26_adds_the_talk_and_the_other_ways_and_keeps_every_row(v22) ->
     assert [t.text for t in items.talk(i.id)] == ["What does that mean?"] and rework.all_of("alpha") == []
     after = all_table_sql(v22)
     assert {k: v for k, v in after.items() if k in before} == before and set(after) - set(before) == V26_OBJECTS
-    assert dump(v22)["user_version"] == queue.SCHEMA_VERSION == 26 and rows["user_version"] == 25
+    assert dump(v22)["user_version"] == queue.SCHEMA_VERSION > 25 and rows["user_version"] == 25
+
+
+def test_v26_to_v27_adds_the_script_item_and_changes_no_table(v22) -> None:
+    """Commit 26a: a package that wants to run its own program waits for him."""
+    queue.connect().close()
+    with closing(sqlite3.connect(v22)) as con:
+        con.execute("DELETE FROM item_kinds WHERE name = 'script'")
+        con.execute("PRAGMA user_version = 26")
+        con.commit()
+    before, rows, kinds = all_table_sql(v22), dump(v22), _kinds(v22)[0]
+    assert "script" not in kinds
+    queue.connect().close()
+    assert all_table_sql(v22) == before and _kinds(v22)[0] == kinds | {"script"}
+    assert dump(v22) == {**rows, "user_version": queue.SCHEMA_VERSION}

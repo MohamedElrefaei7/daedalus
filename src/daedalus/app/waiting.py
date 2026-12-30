@@ -389,7 +389,42 @@ def _planned(session: Session, i: Item, names: dict[str, str]) -> dict[str, Any]
             "why": describe.PLANNED_OPEN if open_ else describe.PLANNED_WHY, "open_plan": i.ref}
 
 
-VIEWS = {items.PLANNED: _planned, items.DECISION: _decision, items.PRACTICE: _practice, items.LINT: _lint, items.FAILED: _failed, items.UNANSWERED: _unanswered}
+def scripts_wait(session: Session, run: planruns.PlanRun | None) -> list[str]:
+    """★ The packages whose own program waits for his yes (commit 26a): in this plan's copy, or in his project."""
+    from daedalus.sandbox import packages
+    from daedalus.sandbox.errors import SandboxError
+
+    copy = Path(run.worktree_path) if run is not None and Path(run.worktree_path).is_dir() else None
+    try:
+        return packages.unanswered(session.active, session.active_repo, copy)
+    except (SandboxError, OSError):
+        return []
+
+
+def _script(session: Session, i: Item, names: dict[str, str]) -> dict[str, Any]:
+    name = i.ref.rsplit("@", 1)[0]
+    return {"label": describe.YOUR_CALL, "heading": plain.made(describe.SCRIPT_HEADING.format(name=name), "headline", describe.SCRIPT_HEADING.format(name="something your project needs")),
+            "why": describe.SCRIPT_WHY, "more": _more("records", [i.ref]),
+            "buttons": [_button(describe.SCRIPT_YES, "script", id=i.id, say="yes"), _button(describe.SCRIPT_NO, "script", id=i.id, say="no")]}
+
+
+def script_goes_on(session: Session, item: str) -> str:
+    """The plan that goes on with this answer, when it's the last thing it was stopped for; else ""."""
+    from daedalus.terminal import planrun
+
+    if not items.exists(item):
+        return ""
+    i = items.get(item)
+    if i.project != session.active or not i.open or i.kind != items.SCRIPT or i.plan_run is None:
+        return ""
+    run = planruns.get(i.plan_run)
+    if run.status != "stopped" or run.stop_reason != "setup" or set(scripts_wait(session, run)) - {i.ref}:
+        return ""
+    ref = _plan_ref(run.id)
+    return "" if planrun.refusal(session, ref, resume=True) else ref
+
+
+VIEWS = {items.SCRIPT: _script, items.PLANNED: _planned, items.DECISION: _decision, items.PRACTICE: _practice, items.LINT: _lint, items.FAILED: _failed, items.UNANSWERED: _unanswered}
 
 
 def _checkin(session: Session, i: Item, names: dict[str, str], prompts: dict[str, Any]) -> dict[str, Any]:
@@ -410,6 +445,12 @@ def sync(session: Session) -> None:
     for r in planruns.runs(session.active):
         if unfinished(session, r):
             items.add(session.active, items.FAILED, r.id, r.id, again=True)
+    asks: dict[str, str | None] = {s: None for s in scripts_wait(session, None)}
+    for r in planruns.runs(session.active):
+        if r.status in ("running", "stopped") and not r.closed:
+            asks |= {s: r.id for s in scripts_wait(session, r)}
+    for ref, run_id in asks.items():
+        items.add(session.active, items.SCRIPT, ref, run_id, again=True)
     asked = planning.waiting(session.active)
     stuck = {f"{p.id}:{p.pauses}" for p in asked if p.status == planning.PAUSED and not out_of_day(p)}
     for ref in stuck:  # each pause is an item of its own: one that was settled never comes back
@@ -423,6 +464,9 @@ def sync(session: Session) -> None:
                 items.settle(i.id)
         elif i.kind == items.MERGE:  # ★ from before commit 25a: finished work is version control's now, and is on the Versions page
             items.settle(i.id, "gone")
+        elif i.kind == items.SCRIPT:
+            if i.ref not in asks:
+                items.settle(i.id)
         elif i.kind == items.FAILED:
             if not unfinished(session, planruns.get(i.ref)):
                 items.settle(i.id)
@@ -521,7 +565,7 @@ def added(session: Session) -> dict[str, Any]:
     from daedalus.core import versions
 
     seen = items.cleared(session.active, "added")
-    rows = [{"id": a.id, "title": describe.added_row(a.titles), "note": describe.version_done(a), "button": describe.VC_BUTTONS["out"]}
+    rows = [{"id": a.id, "title": describe.added_row(a.titles), "note": describe.version_done(a), "button": describe.VC_BUTTONS["out"], "see": {"label": describe.VC_BUTTONS["see"], "args": {"keys": list(a.keys)}} if a.detail.get("page") else None}
             for a in reversed(versions.actions(session.active)) if a.kind == versions.ADD and a.who == versions.STANDING and a.status == "done" and a.id not in seen]
     return {"rows": rows, **describe.HANDLED}
 

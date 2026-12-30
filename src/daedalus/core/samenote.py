@@ -23,7 +23,7 @@ SHOWN = 60  # characters of a value that's quoted back to him
 _KEYS = {"status": "its status", "spec": "the note it was written from", "decisions": "what it decides", "choices": "the choices it gave you",
          "asked": "what you asked for", "related": "the notes it links", "shared_refs": "the shared notes it links", "project_refs": "the other projects' notes it links",
          "supersedes": "which version it replaces", "context_used": "what Claude read for it", "not_included": "what it leaves out",
-         "leaves_alone": "what it leaves alone", "created": "its date", "source": "who wrote it", "category": "what kind of decision it is"}
+         "leaves_alone": "what it leaves alone", "packages": "what it installs", "checks": "how it's tested", "created": "its date", "source": "who wrote it", "category": "what kind of decision it is"}
 _TASK = {"agent": "who does it", "summary": "what it does", "adds": "what it adds", "after": "what it waits for", "red_test": "its tests",
          "red_test_note": "the note on its tests", "done_when": "how it's checked", "max_iterations": "how many tries it has",
          "budget_usd": "what it may spend", "protected": "the files it must leave alone", "goal": "its kind"}

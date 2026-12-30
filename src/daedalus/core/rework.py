@@ -74,7 +74,7 @@ def _words(command: Any) -> tuple[tuple[str, ...], frozenset[str]]:
         words = shlex.split(str(command or ""))
     except ValueError:
         return (str(command),), frozenset()
-    at = frozenset(posixpath.normpath(w) for w in words[1:] if not w.startswith("-") and re.search(r"/|\.py\b|::", w))
+    at = frozenset(posixpath.normpath(w) for w in words[1:] if not w.startswith("-") and re.search(r"/|\.py\b|::|\.(?:test|spec)\.", w))
     return tuple(w for w in words if posixpath.normpath(w) not in at), at
 
 
@@ -99,7 +99,7 @@ def differences(old: dict[str, Any], new: dict[str, Any], step: str, spent: floa
     if any(now.get(k) != t for k, t in others.items()):
         out.append(("steps", "another task changes too"))
     for key, called in (("title", "its title"), ("summary", "its summary"), ("spec", "what it was written from"), ("leaves_alone", "what it leaves alone"),
-                        ("not_included", "what it doesn't include")):
+                        ("not_included", "what it doesn't include"), ("packages", "what it installs"), ("checks", "how it's tested")):
         if (old.get(key) or None) != (new.get(key) or None):
             out.append(("words", f"{called} changes"))
     decided = lambda fm: [(d.get("category"), d.get("choice")) for d in fm.get("decisions") or []]  # noqa: E731

@@ -20,10 +20,10 @@ from daedalus.terminal.versions import Refused, VersionError
 
 from . import describe
 
-TRY, STOP, UNDO = "try", "stop", "undo"
+TRY, STOP, UNDO, START = "try", "stop", "undo", "start"
 SAFE_ADD, PAGES = "safe_add", "pages"  # questions of its own: whether what looks like a key may go in, and whether a copy he tries may open a page
 MANY = (ADD, OUT, ASIDE, PICKUP)  # ★ about more than one thing, each of these is asked first (commit 25e)
-KINDS = (*versions.KINDS, TRY, STOP, UNDO)
+KINDS = (*versions.KINDS, TRY, STOP, UNDO, START)
 
 
 @dataclass(frozen=True)
@@ -36,6 +36,7 @@ class Outcome:
     asked: Asked | None = None
     trying: trying.Trying | None = None
     detail: str = ""  # the technical side, for the records
+    choices: tuple[dict[str, Any], ...] = ()  # buttons that would do it
 
     @property
     def undo(self) -> str | None:
@@ -72,7 +73,7 @@ def _do(session: Session, kind: str, keys: tuple[str, ...], title: str, ref: str
     if kind not in KINDS:
         raise VersionError(describe.VERSION_CANT)
     acts._still(session, given, *keys)
-    if kind in (*MANY, TRY, STOP, DROP) and not keys:
+    if kind in (*MANY, TRY, STOP, DROP, START) and not keys:
         raise VersionError(describe.VERSION_NOT_THERE)
     if kind == DROP:
         found = [acts.find(session, k) for k in keys]
@@ -92,7 +93,14 @@ def _do(session: Session, kind: str, keys: tuple[str, ...], title: str, ref: str
         return _did(acts.pick_up(session, keys[0], given=given))
     if kind == COPY:
         return _did(acts.separate_copy(session, describe.copy_named(title or describe.YOUR_COPY, versions.copies(session.active).values())))
-    if kind == TRY:
+    if kind == START:  # ★ his press, on one of the ways the project itself has now, and never another line
+        if title not in trying.offers(session, keys[0]):
+            raise VersionError(describe.VERSION_MOVED_ON)
+        versions.set_setting(session.active, "start", title)
+        versions.set_setting(session.active, "start_kind", "web")
+    if kind == TRY and not versions.setting(session.active, "start") and (ways := trying.offers(session, keys[0])):
+        return Outcome("no", describe.try_how(ways), choices=tuple({"label": describe.start_with(w), "do": START, "args": {"keys": [keys[0]], "title": w}} for w in ways))
+    if kind in (TRY, START):
         got = trying.start(session, keys[0])
         if got.wants_page:
             return _ask(session, PAGES, {"keys": keys[:1]}, acts.seen(session, keys[0]), describe.try_ask_pages(got.title))

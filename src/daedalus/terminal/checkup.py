@@ -33,12 +33,12 @@ from pathlib import Path
 from typing import Any, Callable, Iterable
 
 from daedalus.app import describe
-from daedalus.core import goals, lifecycle, plans, roles, versions
+from daedalus.core import checks, goals, lifecycle, plans, roles, versions
 from daedalus.core.errors import CommitFailed, ProposalError
 from daedalus.core.policy import PolicyError
 from daedalus.core.session import Session
 from daedalus.core.vaultio import commit_path, git, has_changes, head_or_none, is_tracked, write_lock
-from daedalus.sandbox import exec as sandbox_exec, runner as sandbox_runner, venv as venvs
+from daedalus.sandbox import exec as sandbox_exec, packages, runner as sandbox_runner, venv as venvs
 from daedalus.sandbox.config import FILENAME, load_config
 from daedalus.sandbox.errors import SandboxConfigError, SandboxError
 
@@ -47,6 +47,7 @@ from . import linting
 OK, NOTE, PROBLEM, UNKNOWN = "ok", "note", "problem", "unknown"
 LOCK, TOML = "lock", "commands"  # what /setup can do
 CHECK_S = 120
+BROUGHT = ("lock", "commands", "lint", "tests", "testpaths")  # what a plan that brings its own packages and checks puts right itself (commit 26a)
 # Files that aren't a program's: a folder with only these isn't one an agent writes code in.
 _NOT_CODE = (".md", ".rst", ".txt", ".toml", ".yaml", ".yml", ".json", ".lock", ".cfg", ".ini", ".csv", ".png", ".jpg", ".svg", ".pdf",
              ".html", ".css")
@@ -95,7 +96,7 @@ def _stamp(session: Session) -> tuple:
     if dot.is_file():  # a linked worktree
         dot = (repo / dot.read_text("utf-8").removeprefix("gitdir:").strip()).resolve()
     paths = [dot / "HEAD", dot / "index", dot / "logs/HEAD", dot / "info/exclude",
-             *(repo / f for f in (".gitignore", "uv.lock", "pyproject.toml", FILENAME, *_PYTEST_FILES)),
+             *(repo / f for f in (".gitignore", "uv.lock", "pyproject.toml", FILENAME, "package.json", packages.LOCK, *_PYTEST_FILES)),
              *sorted((session.active_vault / roles.FOLDER).glob("*.md"))]
     try:
         paths.append(venvs.venv_path(session.active, repo) / venvs.READY)
@@ -116,7 +117,7 @@ def _code_key(session: Session) -> str:
     repo, h = session.active_repo, hashlib.sha256()
     if head_or_none(repo):
         h.update("".join(ln for ln in git(repo, "ls-tree", "HEAD").splitlines(True) if not ln.rstrip().endswith("\tvault")).encode())
-    for name in ("uv.lock", "pyproject.toml", FILENAME):
+    for name in ("uv.lock", "pyproject.toml", FILENAME, "package.json", packages.LOCK):
         path = repo / name
         h.update(b"\0" + (path.read_bytes() if path.is_file() else b"-"))
     return h.hexdigest()
@@ -141,6 +142,10 @@ def _git_items(repo: Path) -> list[Item]:
 
 def _lock_item(repo: Path) -> Item:
     say = describe.setup
+    if not sandbox_runner.has_python(repo):  # ★ nothing in Python yet, so nothing of it is missing
+        loose = [p.parent for p in (repo / "package.json", *sorted(repo.glob("*/package.json"))) if p.is_file() and p.parent.name not in ("vault", "node_modules")
+                 and not (p.parent / packages.LOCK).is_file()]
+        return Item("lock", PROBLEM, say("page_unlocked"), say("page_unlocked_how")) if loose else Item("lock", OK, say("page_locked" if packages.folders("", repo, None) else "lock_later"))
     if not (repo / "pyproject.toml").is_file():
         return Item("lock", PROBLEM, say("no_pyproject"), say("no_pyproject_how"))
     if _ignored(repo, ["uv.lock"]):
@@ -155,23 +160,28 @@ def _lock_item(repo: Path) -> Item:
 def _command_items(session: Session) -> list[Item]:
     say, repo = describe.setup, session.active_repo
     try:
-        config = load_config(repo)
+        config = sandbox_runner.settings(session)
     except SandboxConfigError as e:
         if (repo / FILENAME).exists():
             return [Item("commands", PROBLEM, describe.one_line(str(e).replace(f"{repo}/", ""), 300), say("toml_bad_how"))]
         return [Item("commands", PROBLEM, say("no_toml"), say("no_toml_how"), TOML)]
-    if "pytest" not in config.allow:
+    web = [c for c in config.tests if c.reads == checks.JUNIT]
+    if not config.has_python and not web:
+        return [Item("commands", OK, say("commands_later"))]
+    if config.has_python and not web and "pytest" not in config.allow:
         return [Item("commands", PROBLEM, say("no_pytest"), say("no_pytest_how"))]
-    gone = venvs.not_installed(session.active, repo, config.allow)
-    if "pytest" in gone:
+    if (web or any(c.argv[0] == "eslint" for c in config.linters)) and packages.find("node") is None:
+        return [Item("commands", PROBLEM, say("no_node"), say("no_node_how"))]
+    gone = sandbox_runner.not_installed(session, config.allow)
+    if config.has_python and "pytest" in gone:
         return [Item("commands", PROBLEM, say("pytest_missing"), say("pytest_missing_how"))]
     out = [Item("commands", OK, say("commands_ok", programs=", ".join(p for p in config.allow if p not in gone)))]
-    if not config.lint:
+    if not config.linters:
         out.append(Item("lint", NOTE, say("no_lint"), say("no_lint_how")))
-    elif config.lint[0] in gone:
-        out.append(Item("lint", PROBLEM, say("lint_missing", program=config.lint[0]), say("lint_missing_how", program=config.lint[0])))
+    elif bad := next((c.argv[0] for c in config.linters if c.argv[0] in gone), None):
+        out.append(Item("lint", PROBLEM, say("lint_missing", program=bad), say("lint_missing_how", program=bad)))
     else:
-        out.append(Item("lint", OK, say("lint_ok", command=" ".join(config.lint))))
+        out.append(Item("lint", OK, say("lint_ok", command=" and ".join(" ".join(c.argv) for c in config.linters))))
     return out
 
 
@@ -307,10 +317,14 @@ def _tests_now(session: Session, runner: Callable[..., Any]) -> Item:
     try:
         with linting.at_commit(session, "HEAD") as copy:
             at = replace(session, worktree=copy, can_run=None)
-            done = runner(at, goals.collect_argv(["pytest"]), copy)
+            found = [runner(at, goals.collect_argv(["pytest"] if argv[0] == "pytest" else argv), copy) for argv in goals.suites(at)]
     except (SandboxError, PolicyError) as e:
         return Item("tests", PROBLEM, say("tests_cant_run", why=describe.one_line(str(e), 400)), say("tests_cant_run_how"))
-    got = goals.parse_collect(done.stdout_tail)
+    if not found:
+        return Item("tests", OK, say("tests_later"))
+    there = [r for r in found if r.exit_code != 5] or found[:1]
+    done = next((r for r in there if r.exit_code or r.timed_out), there[0])
+    got = goals.parse_collect("\n".join(r.stdout_tail for r in there) if done.exit_code == 0 else done.stdout_tail)
     if done.timed_out:
         return Item("tests", PROBLEM, say("tests_slow"), say("tests_slow_how"))
     if done.exit_code == 5 or done.exit_code == 0 and not got.node_ids:
@@ -362,10 +376,12 @@ def look(session: Session, runner: Callable[..., Any] | None = None, say: Callab
         slow[LOCK] = _lock_now(repo)
     locked = slow.get(LOCK) or next(i for i in now.items if i.key == LOCK)
     if locked.state != PROBLEM and "tests" in waiting:
+        python = sandbox_runner.has_python(repo)
         try:
-            if not (venvs.venv_path(session.active, repo) / venvs.READY).is_file() and say is not None:
+            if python and not (venvs.venv_path(session.active, repo) / venvs.READY).is_file() and say is not None:
                 say(describe.setup("building", project=session.active))
-            venvs.ensure_venv(session.active, repo, sandbox_exec.spawn)
+            if python:
+                venvs.ensure_venv(session.active, repo, sandbox_exec.spawn)
         except SandboxError as e:
             slow["tests"] = Item("tests", PROBLEM, describe.setup("no_env", why=describe.one_line(str(e), 400)), describe.setup("no_env_how"))
         else:

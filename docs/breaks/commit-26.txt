@@ -21,3 +21,23 @@ RED  26.0/8a Take over does nothing after a restart | ★ Take over on a page fr
 RED  26.0/8b and the page keeps a button that does nothing | ★ what it says when the connection ended has a button only where pressing it can do something | the case above is "not ok"
 RED  26.0/9 Ask floats up after a double-click | a double-click marks a word, and no Ask floats up; a selection he drags or makes longer has one (commit 26.0) | the case above is "not ok"
 RED  26.0/10 the conversation isn't at its end after a resize | a conversation at its end is at its end after a resize, and one he reads back in stays where it is (commit 26.0) | the case above is "not ok"
+
+Commit 26a. Each line: the break, its red test, and the assertion that failed. Every break was restored.
+
+RED  26a/1 a web test that passes at once counts as failing first | tests/terminal/test_web_work.py::test_a_web_test_that_didnt_fail_isnt_a_failing_test[it passes already] | AssertionError: it was taken for a test that fails first assert 'done' != 'done'
+RED  26a/2 a web test file that can't be loaded counts as failing first | tests/terminal/test_web_work.py::test_a_web_test_that_didnt_fail_isnt_a_failing_test[it can't be loaded] | AssertionError: it was taken for a test that fails first assert 'done' != 'done'
+RED  26a/2b the same, as the report alone says it | tests/core/test_checks.py::test_a_file_that_cant_be_loaded_is_never_a_failing_test[node] | AssertionError: assert ('red' == 'error'
+RED  26a/3 only the Python tests run before it's added | tests/terminal/test_web_work.py::test_the_pages_tests_keep_work_out_too | AssertionError: it's in, and the page's tests fail assert (not True)
+RED  26a/4 a stylesheet nothing checks isn't said | tests/terminal/test_web_work.py::test_a_file_nothing_checks_is_said_and_so_is_how_it_looks | AssertionError: the stylesheet counts as checked assert None == ['web/page.css']
+RED  26a/5 an agent's command reaches the network | tests/sandbox/test_live_web.py::test_no_network_and_nothing_outside | AssertionError: {'address': 'worked', 'name': 'worked', 'listen': 'worked', 'fetch': 'worked', ...} assert {'address', '...'name', 'tmp'} == {'cache', 'tmp'}
+RED  26a/5b it writes into the shared packages | tests/sandbox/test_live_web.py::test_no_network_and_nothing_outside | AssertionError: {'address': 'EPERM', 'name': 'ENOTFOUND', 'listen': 'EPERM', 'fetch': 'TypeError: fetch failed', ...} assert {'cache', 'co...hared', 'tmp'} == {'cache', 'tmp'}
+RED  26a/6 a package's own program runs without his yes | tests/sandbox/test_packages.py::test_no_packages_own_program_runs_without_his_yes | AssertionError: a package's own program ran, and he never said yes assert [['rebuild', ...ripts=false']] == []
+RED  26a/6b from a plan he approved | tests/terminal/test_web_work.py::test_a_packages_own_program_waits_for_his_yes | AssertionError: assert ('done' == 'stopped'
+RED  26a/7 only the last of two started programs is ended | tests/terminal/test_versioning.py::test_a_server_and_a_page_start_and_end_together[stop] | AssertionError: one of the two is still running assert [55351] == []
+RED  26a/8 a Python project's command gets the page's settings too | tests/terminal/test_web_work.py::test_a_python_projects_commands_are_exactly_what_they_were | AssertionError: assert ({'CI', 'HOME'...ADDOPTS', ...} == {'HOME', 'LAN...DE', 'TMPDIR'}
+RED  26a/9 an agent's own daedalus.toml is kept as approved | tests/terminal/test_web_work.py::test_an_agents_own_settings_are_never_kept_as_approved | Failed: DID NOT RAISE PackagesError
+RED  26a/10 what an approved plan brought counts as work outside it | tests/terminal/test_web_work.py::test_what_the_plan_brought_goes_in_with_it | AssertionError: assert [Refused(work...age.json']}])] == ['done']
+RED  26a/11 a passing test beside a failing one counts as failing | tests/core/test_checks.py::test_a_file_that_cant_be_loaded_is_never_a_failing_test[node] | AssertionError: assert ('red' == 'red'
+RED  26a/12 a page's link is shown before anything answers there | tests/terminal/test_versioning.py::test_a_server_and_a_page_start_and_end_together[stop] | AssertionError: the link isn't the page's assert 'http://127.0.0.1:51407' == 'http://127.0.0.1:51408'
+RED  26a/13 any line can be made the way it starts | tests/terminal/test_web_work.py::test_the_projects_own_way_to_start_is_offered_and_only_his_press_takes_it | AssertionError: assert ('try' == 'no'
+RED  26a/14 a web test can be left out quietly | tests/terminal/test_web_work.py::test_a_web_test_that_checks_less_is_noticed[test("a", () => { expect(x).toBe(1); expect(y).toBe(2); });-test("a", () => { expect(x).toBe(1); });-checks less] | AssertionError:  assert False

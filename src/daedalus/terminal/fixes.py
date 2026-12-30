@@ -17,10 +17,10 @@ from typing import Any
 
 from daedalus.app import describe
 from daedalus.app.errors import Err
-from daedalus.core import freenotes, goals, planruns, roles, worktree
+from daedalus.core import checks, freenotes, goals, planruns, roles, worktree
 from daedalus.core.goals import Goal, GoalError
 from daedalus.core.session import Session
-from daedalus.sandbox.config import load_config
+from daedalus.sandbox.runner import settings
 
 from . import ledger, linting
 from . import loop as goal_loop
@@ -167,7 +167,7 @@ def empty(**more: Any) -> dict[str, Any]:
 
 
 def has_tests(session: Session) -> bool:
-    return "pytest" in load_config(session.active_repo).allow
+    return bool(settings(session).tests)
 
 
 def measure(lo: goal_loop.Loop, state: dict[str, Any]) -> dict[str, Any]:
@@ -241,8 +241,23 @@ def _tests(text: str) -> dict[str, Counter[str]]:
     return out
 
 
+_WEB_CHECKS = re.compile(r"\b(?:expect|assert)\b\s*(?:\.\s*\w+\s*)*\(|\bthrow\s+new\b")
+_WEB_OFF = re.compile(r"\.\s*(?:skip|skipIf|runIf|todo|fails|only)\b|\b(?:xit|xtest|xdescribe|fit|fdescribe)\s*\(|\b(?:skip|todo|only)\s*:\s*(?:true|[\"'])")
+_WEB_COMMENT = re.compile(r"/\*.*?\*/|(?<![:\"'`])//[^\n]*", re.S)
+
+
+def _web_weakened(before: str, now: str, path: str) -> list[str]:
+    """The same for a web test file, counted over the file: nothing here reads JavaScript, so a check that moved between tests isn't seen."""
+    was, after = (_WEB_COMMENT.sub(" ", t) for t in (before, now))
+    return [f"{path} {said}" for less, said in (
+        (len(_WEB_CHECKS.findall(after)) < len(_WEB_CHECKS.findall(was)), "checks less than it did"),
+        (len(_WEB_OFF.findall(after)) > len(_WEB_OFF.findall(was)), "has a test that's now left out")) if less]
+
+
 def weakened(before: str, now: str, path: str) -> list[str]:
     """★ What a test file checks less of than before. One that didn't parse before can't be compared, and must parse now."""
+    if checks.is_web_test(path):
+        return _web_weakened(before, now, path)
     try:
         after = _tests(now)
     except SyntaxError:

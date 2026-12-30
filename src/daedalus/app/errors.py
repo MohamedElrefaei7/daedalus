@@ -17,8 +17,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from daedalus.core import activity, freenotes, lint, policy, roles
-from daedalus.core.codelint import Found, lintable
+from daedalus.core import activity, codelint, freenotes, lint, policy, roles
+from daedalus.core.codelint import Found
 from daedalus.core.roles import ORCHESTRATOR, Role
 from daedalus.core.session import Session
 from daedalus.sandbox.config import FILENAME, SandboxConfigError, load_config
@@ -85,9 +85,9 @@ def _state(session: Session) -> tuple[str, list[str], tuple[tuple[str, str], ...
     listing = git("ls-files", "-s", "-z", "--", ":!vault")
     names = [x.partition("\t")[2] for x in listing.split("\0") if x]
     key = hashlib.sha256(repr((listing, git("diff", "HEAD", "--", ":!vault"), linting.configured(session))).encode()).hexdigest()
-    left = {f: describe.ON_SECRETS_LIST if policy.secret_match(f) else describe.not_committed(f) for f in lintable(names)
+    left = {f: describe.ON_SECRETS_LIST if policy.secret_match(f) else describe.not_committed(f) for f in linting.covered(session, names)
             if policy.secret_match(f) or f in dirty}
-    return key, [f for f in lintable(names) if f not in left], tuple(left.items())
+    return key, [f for f in linting.covered(session, names) if f not in left], tuple(left.items())
 
 
 def code(session: Session, runner: Callable[..., Any]) -> Code:
@@ -96,11 +96,15 @@ def code(session: Session, runner: Callable[..., Any]) -> Code:
     if not (session.active_repo / FILENAME).is_file():
         return Code([], describe.NO_LINTER)
     try:
-        argv = load_config(session.active_repo).lint
+        load_config(session.active_repo)
     except SandboxConfigError as e:
         return Code([], describe.one_line(str(e), 300))
-    if not argv:
+    looks = linting.linters(session)
+    if not looks:
         return Code([], describe.NO_LINTER)
+    argv = next((c.argv for c in looks if not linting.of_the_page(c)), ())
+    if not argv:
+        return Code([], describe.PAGE_LINT_LATER)
     if why := linting.missing(session):
         return Code([], why)
     key, files, skipped = _state(session)
@@ -113,14 +117,14 @@ def code(session: Session, runner: Callable[..., Any]) -> Code:
         was = _code[at] = (key, [Err(None, f) for f in found if f.error], problem or "")
     if was[2]:
         return Code([], f"{argv[0]} couldn't run: {was[2]}", can_check=True)
-    return Code(was[1], skipped=skipped)
+    return Code(was[1], skipped=(*skipped, *((f, describe.PAGE_LINT_LATER) for f in files if not f.endswith(codelint.suffixes(argv[0])))))
 
 
 def check_now(session: Session, runner: Callable[..., Any], spawn: Callable[..., Any]) -> Sorted:
     """His "Check now": the environment is built if it's missing, and what an earlier look said is forgotten."""
     from daedalus.sandbox import venv as venvs
 
-    if linting.configured(session):
+    if any(not linting.of_the_page(c) for c in linting.linters(session)):
         venvs.ensure_venv(session.active, session.active_repo, spawn)
     _code.pop((session.active, str(session.active_repo)), None)
     return look(session, runner)

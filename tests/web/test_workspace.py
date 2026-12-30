@@ -440,7 +440,7 @@ def test_what_the_page_does_goes_through_the_command_layer(gworld, fake) -> None
     sent = set(re.findall(r'send\(\{ type: "(\w+)"', "".join(
         (srv_mod.STATIC / name).read_text() for name in ("workspace.js", "questions.js"))))
     assert (srv_mod.STATIC / "workspace.js").read_text().count("send({ ...sayMessage(text, composer.ref, composer.quote), to: log.agent() })") == 1
-    assert sent == {"command", "cancel", "confirm_response", "show_drafts", "action"}, "a new way to act needs a test here"
+    assert sent == {"command", "cancel", "confirm_response", "show_drafts", "action", "versions_press"}, "a new way to act needs a test here"
 
 
 def test_a_reply_reads_as_text() -> None:
@@ -482,3 +482,15 @@ def test_every_card_reads_as_plain_words() -> None:
 
 
 __all__ = ["say"]
+
+
+def test_the_graph_links_a_page_to_what_it_uses(gworld) -> None:
+    """Commit 26a: a page, its style and its scripts, as the files themselves say."""
+    for name, text in {"web/index.html": '<link rel="stylesheet" href="site.css"><script type="module" src="main.js"></script>', "web/site.css": "", "web/main.js": 'import "./clock.js";\n',
+                       "web/clock.js": "", ".env.js": "", "web/other.js": 'import "../.env.js"; import "vitest";\n'}.items():
+        (gworld.alpha_repo / name).parent.mkdir(exist_ok=True)
+        (gworld.alpha_repo / name).write_text(text)
+    git_commit_all(gworld.alpha_repo)
+    links = {tuple(p) for p in workspace.graph(gworld.session)["links"]}
+    assert {("web/index.html", "web/site.css"), ("web/index.html", "web/main.js"), ("web/clock.js", "web/main.js")} <= links
+    assert ".env.js" not in repr(links)

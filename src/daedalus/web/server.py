@@ -1407,8 +1407,8 @@ class ActionRefused(ValueError):
 
 _ID = re.compile(r"^[0-9a-z]{4,40}$")
 ACTIONS = ("change", "approve", "reject", "run", "resume", "wt_merge", "discard", "agent_new", "answer", "correct",
-           "ask_claude", "undo", "promote", "checked", "fix", "check_lint", "answer_resume", "update", "checkup", "setup", "owns", "takeback", "plan", "planning_again", "planning_stop", "planning_drop", "again", "got_it", "finished", "take_out", "about", "settle", "rework", "ways", "leave")
-BESIDE = ("plan", "planning_again", "planning_stop", "planning_drop", "agent_new", "change", "answer", "correct", "ask_claude", "undo", "promote", "takeback", "reject", "checked", "checkup", "got_it", "finished", "take_out", "about", "settle", "rework", "ways", "leave")  # these run while a plan does: an agent may be waiting for one
+           "ask_claude", "undo", "promote", "checked", "fix", "check_lint", "answer_resume", "update", "checkup", "setup", "owns", "takeback", "plan", "planning_again", "planning_stop", "planning_drop", "again", "got_it", "finished", "take_out", "about", "settle", "rework", "ways", "leave", "script")
+BESIDE = ("plan", "planning_again", "planning_stop", "planning_drop", "agent_new", "change", "answer", "correct", "ask_claude", "undo", "promote", "takeback", "reject", "checked", "checkup", "got_it", "finished", "take_out", "about", "settle", "rework", "ways", "leave", "script")  # these run while a plan does: an agent may be waiting for one
 BESIDE_CARDS = ("answer_question",)
 HIS_WORDS = ("plan", "change", "answer", "answer_resume", "correct", "about", "settle", "reject", "again")  # what these say repeats what he wrote
 LIVE_ACTIONS = ("run", "resume", "fix", "update", "again")  # their output goes to the chat and the live view, as a typed /run's does
@@ -1449,13 +1449,16 @@ def _resume_after(server: Server, item: str) -> str:
 
 def _start_after(server: Server, msg: p.Action, preset: tuple[str, str] | None) -> str:
     """★ "Approve and start" (commit 23d) runs exactly the plan it approves, and only when it approves it as it is (``preset``)."""
+    if msg.name == "script":  # commit 26a: the last answer it waited for, so it goes on
+        ref = waiting.script_goes_on(server.app.session, msg.args["id"])
+        return f"/run {ref}" if ref else ""
     if msg.name != "approve" or "picks" not in msg.args or preset is None:
         return ""
     slug, n = plans._parse_rel(queue.get(msg.args["plan"]).rel_path) or ("", 0)
     return f"/run {slug}-v{n}"
 
 
-PRESSES = {versions.ADD: {"keys"}, versions.OUT: {"keys"}, versions.ASIDE: {"keys"}, versions.PICKUP: {"keys"}, versioning.TRY: {"keys"}, versioning.STOP: {"keys"},
+PRESSES = {versions.ADD: {"keys"}, versions.OUT: {"keys"}, versions.ASIDE: {"keys"}, versions.PICKUP: {"keys"}, versioning.TRY: {"keys"}, versioning.START: {"keys", "title"}, versioning.STOP: {"keys"},
            versioning.UNDO: {"ref"}, versions.BACK: {"ref"}, versions.COPY: set(), versions.SEND: set(), versions.TIDY: set(), versions.DROP: {"keys"}, "yes": {"id"}, "no": {"id"}}
 _KEY = re.compile(r"^(?:(?:plan|fix):[0-9A-Za-z_-]{1,80}|copy:[A-Za-z0-9][A-Za-z0-9_-]{0,90}|step:[0-9a-f]{40}(?:\.\.[0-9a-f]{40})?|github:[0-9a-f]{40})\Z")
 
@@ -1471,6 +1474,8 @@ def press(server: Server, do: str, args: dict) -> None:
         raise ActionRefused("id: the question")
     if "ref" in args and not (isinstance(args["ref"], str) and re.fullmatch(r"[0-9a-z]{4,40}", args["ref"])):
         raise ActionRefused("ref: which one")
+    if not isinstance(args.get("title", ""), str) or len(args.get("title", "")) > 60:
+        raise ActionRefused("title: how it starts")
     if not isinstance(args.get("given", ""), str) or len(args.get("given", "")) > 40:
         raise ActionRefused("given: how he was shown it")
     if do in ("yes", "no"):
@@ -1639,6 +1644,11 @@ def action_line(server: Server, name: str, args: dict) -> tuple[str, tuple[str, 
         if not isinstance(args["id"], str) or not _ID.match(args["id"]) or not isinstance(args.get("drop", False), bool):
             raise ActionRefused("id: the message that waits")
         return f"/again {args['id']}{' drop' if args.get('drop') else ''}", None
+    if name == "script":  # commit 26a: whether a package may run its own program
+        _keys(args, {"id", "say"})
+        if not isinstance(args["id"], str) or not _ID.match(args["id"]) or args["say"] not in ("yes", "no"):
+            raise ActionRefused("id: the package; say: yes or no")
+        return f"/script {args['id']} {args['say']}", None
     if name in ("ask_claude", "undo", "promote"):  # commit 19c: on an item, or on a note an agent wrote
         _keys(args, {"id"})
         if not isinstance(args["id"], str) or not _ID.match(args["id"]):

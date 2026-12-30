@@ -45,3 +45,9 @@ Part of the build contract ([CLAUDE.md](../../CLAUDE.md)). A section named here 
 - What an agent can't fix within its task goes to the orchestrator through `ask`.
 
 **Lessons.** If something failed in the run and a later check fixed it, one more DeepSeek call, with no tools and no history, reads the run's logs and returns at most 3 lessons, which the loop proposes into the shared `inbox/` with `propose_lesson`: what broke, why, and the fix, with `applies_to` tags and a link to the run's last log. `/review lessons` walks pending lessons: approve (it lands in `shared:inbox/` as a draft, and the REPL prints the `/promote` that would accept it; approval never promotes), reject with a reason, or skip.
+
+## Tests of a web page (commit 26a)
+
+Every rule above holds for them: they fail first, for the right reason, and aren't weakened. A task's red tests are all Python or all web, since one check has to run them. ★ Whether a web test checks less is counted over the text of its file (checks, and tests left out with `skip`, `todo`, `only` and the like): nothing here reads JavaScript, so a check that moved from one test to another isn't seen. A project with both kinds runs both whole suites wherever "the whole suite" is asked for.
+
+**A package that turns up later:** `need_package` ends the agent's turn and is Mohamed's question at once, in the server's words. After his yes Daedalus adds it to that copy and the same try goes on.

@@ -25,7 +25,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, NamedTuple
 
-from . import activity, index, notes, queue, scope
+from . import activity, index, needs, notes, queue, scope
 from .apply import repo_for, vault_root
 from .vaultio import (
     atomic_write_at, check_still_authorized, commit_path, git, open_dir_nofollow, read_at, restore_at, unstage,
@@ -766,9 +766,16 @@ def edit_code(session: Session, rel_path: str, old: str, new: str, log: EditLog 
                if count == 0 else "matches more than once; include more surrounding lines so it matches once")
         raise CodeEditError(f"old matches {count} times in {auth.rel}: it {how}")
     after = text.replace(old, new, 1).encode("utf-8")
+    _theirs(auth.rel, data, after)
     _write(auth, after, mode)
     edit = Edit("edit", auth.rel, _sha(data), _sha(after), len(data), len(after), _now())
     return log.add(edit) if log is not None else edit
+
+
+def _theirs(rel: str, before: bytes | None, after: bytes | None) -> None:
+    """★ The page's lock, its installed packages and what it depends on are Mohamed's yes, not an agent's edit (commit 26a)."""
+    if why := needs.not_theirs(rel, *(b.decode("utf-8", errors="replace") if b is not None else None for b in (before, after))):
+        raise CodeEditError(f"{rel}: {why}. Nothing was changed")
 
 
 @activity.recorded("write_code", lambda s, rel_path, *a, **k: ("file", rel_path))
@@ -783,6 +790,7 @@ def write_code(session: Session, rel_path: str, content: str, log: EditLog | Non
     if found is not None and len(found[0]) > MAX_WRITE_BYTES:
         raise CodeEditError(f"{auth.rel} is {len(found[0]):,} bytes, too large to replace whole; change it with "
                             "edit_code")
+    _theirs(auth.rel, found[0] if found is not None else None, data)
     _write(auth, data, found[1] if found is not None else NEW_FILE_MODE)
     edit = Edit("write" if found is not None else "create", auth.rel, _sha(found[0]) if found else None, _sha(data),
                 len(found[0]) if found else 0, len(data), _now())
@@ -796,6 +804,7 @@ def delete_code(session: Session, rel_path: str, log: EditLog | None = None) -> 
     found = _existing(auth)
     if found is None:
         raise CodeEditError(f"{auth.rel} doesn't exist")
+    _theirs(auth.rel, found[0], None)
     dirfd = open_dir_nofollow(auth.path.parent)
     try:
         os.unlink(auth.path.name, dir_fd=dirfd)

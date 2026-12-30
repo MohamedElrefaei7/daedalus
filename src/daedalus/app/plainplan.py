@@ -160,6 +160,7 @@ def view(session: Session, pv: plans.PlanView, rows: Rows, run: PlanRun | None, 
              **({"extra": describe.CHANGES_TASKS} if o.changes_tasks else {})}
             for n, o in enumerate(c.options, 1)])} for c in choices],
         "follows": [{"text": plain.made(f["text"], "line", "One of your decisions"), "ref": f["ref"]} for f in follows],
+        "brings": [{"text": plain.made(p.what, "line", "Something the work needs"), "name": p.name} for p in pv.needs.packages],
         "leaves": left, "not": out, "cost": cost(session, rows, run)}
 
 

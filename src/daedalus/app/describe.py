@@ -16,7 +16,7 @@ import shlex
 from datetime import datetime
 from typing import Any, Iterable, Sequence
 
-from daedalus.core import goals, plain
+from daedalus.core import checks, goals, plain
 
 MAX_LINE = 160  # a collapsed card's summary line
 
@@ -121,6 +121,10 @@ def done_when_phrase(cmd: str) -> str:
             t = targets[0]
             return f"`{t.split('::')[-1]}` passes" if "::" in t else f"the tests in `{t}` pass"
         return "the tests in " + ", ".join(f"`{t}`" for t in targets) + " pass"
+    if named := [a for a in argv if checks.is_web_test(a.split("::", 1)[0])]:  # commit 26a
+        return "the tests in " + ", ".join(f"`{a}`" for a in named) + " pass"
+    if " ".join(argv) in ("vitest run", "node --test"):
+        return "the page's whole test suite passes"
     return f"`{one_line(cmd, 120)}` succeeds"
 
 
@@ -354,6 +358,11 @@ SETUP = {
     "start_no_page": "To try something, it's started with {line}, but it may not open a page on this computer yet",
     "start_no_page_how": "The first time you try something, you're asked whether it may.",
     "start_none_how": "Say the line you'd type to start it, such as python -m app.",
+    "page_unlocked": "What the page needs isn't written down exactly yet", "page_unlocked_how": "Run `npm install --package-lock-only` beside package.json, then save package-lock.json in git.",
+    "page_locked": "What the page needs is written down exactly", "lock_later": "It doesn't need anything made by others yet",
+    "commands_later": "There's nothing to test yet. The first plan says what it's tested with",
+    "tests_later": "There's nothing to test yet",
+    "no_node": "Node isn't installed on this computer, and the page's tests need it", "no_node_how": "Install it from nodejs.org, then start Daedalus again.",
     "tests_unknown": "Can the tests be collected? Not checked yet", "tests_ok": "pytest finds the tests ({n})",
     "tests_none": "There are no tests yet. A plan's first task can write them.",
     "tests_broken": "pytest can't collect {files}", "tests_failed": "pytest couldn't list the tests: {why}",
@@ -464,7 +473,7 @@ def standing_instead(lines: list[str]) -> str:
 
 # Options side by side (commit 25c), the same in a decision and in a plan.
 COMPARE = {"get": "You get", "give_up": "You give up", "extra": "Extra work", "choose": "Choose this", "suggested": "I'd pick this", "open": "Open it"}
-PLAIN_WORDS = {"one_choice": "One choice for you", "choices": "{n} choices for you", "follows": "Your decisions it follows", "leaves": "What it leaves alone",
+PLAIN_WORDS = {"brings": "What it installs for you", "one_choice": "One choice for you", "choices": "{n} choices for you", "follows": "Your decisions it follows", "leaves": "What it leaves alone",
                "not": "Not part of this plan:", "more": "More detail", "start": "Approve and start", "back": "Send it back to Claude", "change": "Ask for changes",
                "change_hint": "What should be different?", "send": "Send to Claude", "never_mind": "Never mind", "pick": "Pick an answer to each choice first.",
                **COMPARE}
@@ -841,6 +850,23 @@ ORCHESTRATOR_CUT_OFF = "The orchestrator's reply was cut off twice, so nothing i
 UNANSWERED_HEADING = "The orchestrator couldn't finish its answer to you"
 UNANSWERED_WHY = "Its reply was cut off twice at the limit on one reply, the second time with four times the room. Nothing it had written was kept or done."
 UNANSWERED_ASKED = "What you asked"
+PACKAGE_YES, PACKAGE_NO = "Add it", "Do without it"
+
+
+def package_question(who: str, use: str) -> tuple[str, str, list[dict[str, str]]]:
+    """An agent can't go on without something nobody has approved (commit 26a): the question, why, and the two answers."""
+    use = use.rstrip(".")
+    return (one_line(f"May I add {use[:1].lower() + use[1:]}?", 90), f"{who} needs it to go on, and it isn't in the plan you approved.", [
+        {"name": PACKAGE_YES, "good": "The work goes on as planned", "but": "Your project depends on something made by others"},
+        {"name": PACKAGE_NO, "good": "Your project stays as it is", "but": "That part may be done less well, or not at all"}])
+
+
+SCRIPT_HEADING = "May {name} run its own program?"
+SCRIPT_WHY = ("It's one of the things your project needs, made by others. It wants to run a program of its own once, while it's put in place. That program could do "
+              "anything on this computer that Daedalus lets it. Daedalus gives it no internet and only its own folder.")
+SCRIPT_YES, SCRIPT_NO = "Let it run", "Leave its program out"
+SCRIPT_SAID = {"yes": "{name} may run its own program, for this version only.", "no": "{name} is used without its own program. If something doesn't work because of that, you'll hear it."}
+SCRIPT_WAITS = "something your project needs wants to run its own program first, and that's yours to allow"
 ASK_AGAIN, LEAVE_IT = "Ask it again", "Leave it"
 LEFT_IT = "It won't be asked again."
 
@@ -1020,6 +1046,14 @@ THEN = "as it was then"
 FINISHED_SET = {"add": "From now on, finished work that passes its checks is added, and I tell you.", "ask": "From now on, I ask you before I add finished work."}
 
 
+def try_how(ways: Sequence[str]) -> str:
+    return "I don't know how to start this project yet. " + ("It names a way itself. Shall I use that, and remember it?" if len(ways) == 1 else "It names more than one way itself. Which one should I use, and remember?")
+
+
+def start_with(line: str) -> str:
+    return f"Start it with {line}"
+
+
 def start_set(line: str) -> str:
     return f"I'll start this project with {line} when you want to try something."
 
@@ -1092,6 +1126,26 @@ def _checked(d: dict[str, Any]) -> str:
     return "I checked that it works together with everything already in the project." if d.get("checked") else "There are no tests here, so I couldn't check that it works."
 
 
+_KIND = {**dict.fromkeys(("css", "scss", "sass", "less"), "the page's styles"), **dict.fromkeys(("html", "htm", "vue", "svelte", "astro"), "the page itself"),
+         **dict.fromkeys(("js", "mjs", "cjs", "jsx", "ts", "mts", "cts", "tsx"), "the page's scripts"), **dict.fromkeys(("svg", "png", "jpg", "jpeg", "gif", "webp", "avif", "ico"), "the pictures"),
+         **dict.fromkeys(("woff", "woff2", "ttf", "otf"), "the fonts"), **dict.fromkeys(("md", "txt", "rst"), "the written texts"),
+         **dict.fromkeys(("json", "toml", "yaml", "yml", "ini", "cfg"), "the settings"), "py": "the Python files", "sql": "the database's own files", "sh": "the scripts for a terminal", "csv": "the tables of data"}
+
+
+def none_looks_at(files: Iterable[str]) -> str:
+    """★ What no check looks at, by what it is to him. Its names are in the activity history."""
+    kinds = list(dict.fromkeys(_KIND.get(f.rpartition("/")[2].rpartition(".")[2].lower(), "") for f in files))
+    said = [k for k in kinds if k] + (["some other files"] if "" in kinds and len(kinds) > 1 else ["one kind of file it changes"] if kinds == [""] else [])
+    return f"I couldn't check {listed(said)}."
+
+
+CANT_JUDGE = "I can't judge how it looks."
+
+
+def _beside(d: dict[str, Any]) -> str:
+    return (f" {none_looks_at(d['unchecked'])}" if d.get("unchecked") else "") + (f" {CANT_JUDGE}" if d.get("page") else "")
+
+
 def version_done(a: Any) -> str:
     """★ What the server did, from its own record (``versions.Action``), after it did it. No model is asked."""
     d, what = a.detail, names(a.titles)
@@ -1099,7 +1153,7 @@ def version_done(a: Any) -> str:
     if a.kind == "add":
         if not a.titles:
             return "The project is as it was before that."
-        said = f"{what} {'are' if many else 'is'} {'back ' if d.get('undoes') else ''}in the project. {_checked(d)}"
+        said = f"{what} {'are' if many else 'is'} {'back ' if d.get('undoes') else ''}in the project. {_checked(d)}{_beside(d)}"
         if d.get("unsure"):
             said += f" I couldn't check whether it follows {'this choice' if len(d['unsure']) == 1 else 'these choices'} of yours: {'; '.join(one_line(t, 80) for t in d['unsure'][:3])}"
             said += "" if said.endswith((".", "?", "…")) else "."
@@ -1156,7 +1210,7 @@ VC_JUST = {"add": "Something was added to the project.", "out": "Something was t
            "keep": "His own edits were kept in a separate copy.", "send": "The project was sent to GitHub.", "tidy": "Finished copies were removed.", "drop": "A separate copy of his was removed."}
 VC_BUTTONS = {"add": "Add it", "add_anyway": "Add it anyway", "try": "Let me try it first", "aside": "Set it aside", "change": "Have it changed", "settle": "Have them settle it",
               "out": "Take it out", "undo": "Undo that", "stop": "Close it", "try_so_far": "Try what's there", "try_in": "Open it",
-              "add_back": "Put it back in", "pickup": "Pick it up again", "see_question": "See the question", "plan": "Open the plan",
+              "add_back": "Put it back in", "pickup": "Pick it up again", "see_question": "See the question", "plan": "Open the plan", "see": "See it",
               "as_it_was": "Open it as it was", "go_back": "Go back to here", "remove": "Remove it"}
 # The tree (commit 25b): where a line stands, always written beside it.
 TREE_STATE = {**VERSION_STATE, "checks": "Final checks"}
@@ -1335,8 +1389,10 @@ def version_technical(a: Any, detail: str) -> str:
 
 
 TRY_NO_START = "I don't know how to start this project yet. Tell me the line you'd type, and I'll remember it."
-TRY_BAD_START = "Type it as you would in a terminal, starting with the program's name, such as python -m app."
+TRY_BAD_START = "Type it as you would in a terminal, starting with the program's name, such as python -m app or npm start. If a server and a page start apart, put each on its own line."
 TRY_ONE_PROGRAM = "I can only start one program, with nothing before or after it. Start with the program's name, such as python -m app."
+TRY_TOO_MANY = "I can start at most three parts of a project together. Give me those, one on each line."
+TRY_ONE_IN_TERMINAL = "Only a project that opens a page can have more than one part. In a terminal I can start one program."
 TRY_NO_PLACE = "I couldn't get this project's own environment ready, so I didn't start it. The checkup on the Plans page says what's missing. Your project wasn't touched."
 TRY_FAILED = "I couldn't start it. Your project wasn't touched."
 FROM_GITHUB = "What GitHub had"
@@ -1364,7 +1420,7 @@ def try_running(title: str) -> str:
 
 
 def try_no_program(name: str) -> str:
-    return (f"I couldn't start it: {name} isn't one of the programs installed in this project's own Python environment, and I can only start those. "
+    return (f"I couldn't start it: {name} isn't one of the programs this project has installed, and I can only start those. "
             "Your project wasn't touched.")
 
 
@@ -1643,6 +1699,7 @@ def _done_line(name: str, args: dict[str, Any], result: dict[str, Any] | None) -
         "ask": lambda: f"Asked {args.get('to')}: {_quoted(args.get('question'), 100)}",
         "write_note": lambda: f"Wrote {_name(args.get('rel_path'))}",
         "edit_note": lambda: f"Edited {_name(args.get('rel_path'))}",
+        "need_package": lambda: f"Asked you for a package: {_quoted(args.get('use'), 100)}",
         "tell": lambda: f"Told {args.get('to') or args.get('role')}: {_quoted(args.get('text'), 100)}",
         "answer": lambda: f"Answered a question, from {args.get('basis')}",
         "escalate": lambda: f"Put {plural(len(args.get('questions') or []), 'question')} to you: "
@@ -1740,6 +1797,7 @@ DOING = {
     "ask_user": lambda t, d: f"Asking you: {_quoted(d, 100)}",
     "ask": lambda t, d: f"Asking {t}",
     "show_plan": lambda t, d: f"Showing {t} the plan",
+    "need_package": lambda t, d: "Asking you for a package",
     "tell": lambda t, d: f"Telling {t}",
     "waiting": lambda t, d: waiting_for(t),
     "reply": lambda t, d: f"Answering {t}",
@@ -2443,6 +2501,7 @@ def ago(seconds: float) -> str:
 LINT_LOOKING, FIX, CHECK_NOW = "Looking for small problems", "Fix", "Check now"
 # ★ Why the code wasn't checked (commit 22a): said instead of "clean", never beside it.
 NO_LINTER = "This project's daedalus.toml names no program that looks for small problems, so only its notes are checked"
+PAGE_LINT_LATER = "it's checked when work on it is done, and not in between"
 NOT_BUILT = "This project's environment isn't built for its uv.lock as it is now, so its code can't be checked yet"
 LOOK_FAILED = "The last look failed. The server's log says why"
 ON_SECRETS_LIST = "A file on the secrets list is never checked"

@@ -16,7 +16,7 @@ const PAGE = { back: "All plans", stands: "Where it stands", tasks: "Tasks", wai
   whole: "Read the whole plan", spec: "Read what it was asked for", no_tries: "No tries yet.", open_note: "Open the note", asked: "What it was given",
   log: "Read its log", diff: "Line by line", source: "The plan's raw text", output: "What the tests said" };
 const ACTIONS = { drop: "Don't build this plan", reject: "Turn it down", why_not: "Why not?", run: "Run", resume: "Resume", stop: "Stop all", discard: "Discard this plan's work", working: "Working on it…" };
-const PLAIN_WORDS = { one_choice: "One choice for you", choices: "{n} choices for you", follows: "Your decisions it follows", leaves: "What it leaves alone", not: "Not part of this plan:",
+const PLAIN_WORDS = { brings: "What it installs for you", one_choice: "One choice for you", choices: "{n} choices for you", follows: "Your decisions it follows", leaves: "What it leaves alone", not: "Not part of this plan:",
   more: "More detail", start: "Approve and start", back: "Send it back to Claude", change: "Ask for changes", change_hint: "What should be different?", send: "Send to Claude",
   never_mind: "Never mind", pick: "Pick an answer to each choice first.", open: "Open it", suggested: "I'd pick this", get: "You get", give_up: "You give up", extra: "Extra work", choose: "Choose this" };
 const plain = (more = {}) => ({ title: "X", one: "People can add numbers.", now: "", made: "", adds: "What it adds, and who does it", cost: "Up to $0.30", choices: [], follows: [], leaves: "", not: [],
@@ -101,10 +101,10 @@ test("everything from a plan is text: markup stays characters", async () => { //
 });
 
 test("a plan's page says what it adds first, and the rest is one press away", async () => {
-  const w = await page({ "/api/plan_page": detail({ plain: plain({ follows: [{ text: "Errors go to the reader", ref: "[[errors]]" }], leaves: "Saving stays as it is.", not: ["Taking away"] }) }) });
+  const w = await page({ "/api/plan_page": detail({ plain: plain({ follows: [{ text: "Errors go to the reader", ref: "[[errors]]" }], leaves: "Saving stays as it is.", not: ["Taking away"], brings: [{ text: "A tool for testing the page", name: "vitest" }] }) }) });
   await w.plans.show({ view: "plan", ref: "x-v1" });
   assert.equal(seen(w.box), "All plans|In progress|X|People can add numbers.|What it adds, and who does it|First|Backend|A way to add|Last|Tests|Checks for it|Waiting for you|Nothing.|"
-    + "Your decisions it follows|Errors go to the reader |Open it|What it leaves alone|Saving stays as it is.|Not part of this plan:|Taking away|More detail");
+    + "What it installs for you|A tool for testing the page|Your decisions it follows|Errors go to the reader |Open it|What it leaves alone|Saving stays as it is.|Not part of this plan:|Taking away|More detail");
   const more = byClass(w.box, "more");
   more.open = true;
   await w.plans.refresh();

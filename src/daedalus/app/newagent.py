@@ -68,7 +68,7 @@ def commands(session: Session) -> tuple[tuple[str, ...], tuple[str, ...]]:
         cfg = load_config(session.active_repo)
     except SandboxConfigError:
         return (), ()
-    return cfg.allow, tuple(c for c in cfg.allow if c in (goals.SUITE_ARGV[0], *cfg.lint[:1]))
+    return cfg.allow, tuple(c for c in cfg.allow if c in (goals.SUITE_ARGV[0], *(k.argv[0] for k in cfg.checks)))
 
 
 def form(session: Session) -> dict[str, Any]:

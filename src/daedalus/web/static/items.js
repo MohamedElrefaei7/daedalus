@@ -249,7 +249,7 @@ export function createKept(doc, { act, openNote }) {
 }
 
 // What went into the project on his standing instruction (commit 25a), each with Take it out. ★ It says so until he has seen it.
-export function createAdded(doc, { act }) {
+export function createAdded(doc, { act, see = () => {} }) {
   const body = el(doc, "div", "answered-list");
   const rows = new Map();
   let enabled = false;
@@ -260,9 +260,12 @@ export function createAdded(doc, { act }) {
       act("take_out", { id: a.id });
     });
     const got = gotIt(doc, words, act, `added:${a.id}`);
-    for (const c of [out, got]) c.disabled = !enabled;
-    node.append(el(doc, "h4", "", a.title), el(doc, "div", "dim", a.note), out, " ", got);
-    return { node, controls: [out, got], shown: JSON.stringify(a) };
+    // ★ What people see changed, and no agent can judge that (commit 26a): a running copy, on the Versions page where it can be closed too.
+    const look = a.see ? carefulButton(doc, a.see.label, "btn", () => see(a.see.args)) : null;
+    const controls = [look, out, got].filter(Boolean);
+    for (const c of controls) c.disabled = !enabled;
+    node.append(el(doc, "h4", "", a.title), el(doc, "div", "dim", a.note), ...(look ? [look, " "] : []), out, " ", got);
+    return { node, controls, shown: JSON.stringify(a) };
   }
   return {
     update(list, words) {
@@ -336,10 +339,10 @@ export function createSwitch(doc, act) {
 
 // "Handled for you" (commit 24a): the answers given without him and what he kept, as one card, each row with "Got it" and one button
 // for all of them. ★ That one sends the rows that are on the page as he presses it, never "all": what arrives a moment later stays.
-export function createHandled(doc, { act, openNote }) {
+export function createHandled(doc, { act, openNote, see }) {
   const answered = createAnswered(doc, { act, openNote });
   const kept = createKept(doc, { act, openNote });
-  const added = createAdded(doc, { act });
+  const added = createAdded(doc, { act, see });
   const ways = createWays(doc, { act });
   const body = el(doc, "div", "handled");
   let all = null, enabled = false, rows = 0;

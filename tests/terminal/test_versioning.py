@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import sys
 import time
 
@@ -99,7 +100,19 @@ def bare(w, monkeypatch):
     trying.stop_all()
 
 
-PAGE = {"src/page.py": "import time\nprint('Running on http://localhost:8123/ (Ctrl-C ends it)', flush=True)\ntime.sleep(60)\n"}
+SERVES = """import http.server, sys
+class Answers(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.send_header('Content-Type', KIND)
+        self.end_headers()
+    def log_message(self, *a): pass
+server = http.server.HTTPServer(('127.0.0.1', 0), Answers)
+print(f'Running on http://localhost:{server.server_port}/ (Ctrl-C ends it)', flush=True)
+open(sys.argv[1], 'w').write(f'{__import__("os").getpid()} {server.server_port}') if len(sys.argv) > 1 else None
+server.serve_forever()
+"""
+PAGE = {"src/page.py": "KIND = 'text/html'\n" + SERVES, "src/data.py": "KIND = 'application/json'\n" + SERVES}
 
 
 def test_a_page_is_tried_in_a_folder_of_its_own(w, suite, bare) -> None:
@@ -108,7 +121,7 @@ def test_a_page_is_tried_in_a_folder_of_its_own(w, suite, bare) -> None:
     versions.set_setting("alpha", "start", "python src/page.py")
     before = head(w.alpha_repo), sorted(p.name for p in w.alpha_repo.iterdir())
     got = versioning.do(s, "try", keys=(key(run),))
-    assert got.what == "try" and got.trying.link == "http://127.0.0.1:8123", got.text + got.detail
+    assert got.what == "try" and got.trying.link.startswith("http://127.0.0.1:"), got.text + got.detail
     argv, folder, config = bare[0]
     assert argv == ["python", "src/page.py"] and folder != w.alpha_repo and (folder / "src/page.py").is_file() and "python" in config.allow
     assert (head(w.alpha_repo), sorted(p.name for p in w.alpha_repo.iterdir())) == before, "the project was touched"
@@ -141,6 +154,40 @@ def test_everything_he_was_trying_ends_with_daedalus(w, bare) -> None:
     while trying.live("alpha") and time.monotonic() < deadline:
         time.sleep(0.02)
     assert not trying.live("alpha") and not bare[0][1].exists()
+
+
+def _alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        return False
+    return True
+
+
+@pytest.mark.parametrize("how", ["stop", "close"])
+def test_a_server_and_a_page_start_and_end_together(w, bare, tmp_path, how) -> None:
+    """Break 26a/7 target: closing Daedalus leaves neither of the two running."""
+    s, run = plain(w), finished(w, "page", PAGE)
+    one, two = tmp_path / "one", tmp_path / "two"
+    versions.set_setting("alpha", "start", f"python src/data.py {one}\npython src/page.py {two}")
+    got = versioning.do(s, "try", keys=(key(run),))
+    pids = [int(p.read_text().split()[0]) for p in (one, two)]
+    assert got.trying.link == f"http://127.0.0.1:{two.read_text().split()[1]}", "the link isn't the page's"
+    assert all(map(_alive, pids))
+    trying.stop_all() if how == "close" else trying.stop("alpha", key(run))
+    left = [p for p in pids if _alive(p)]
+    for p in left:
+        os.kill(p, 9)
+    assert left == [], "one of the two is still running"
+
+
+def test_one_part_that_ends_takes_the_other_with_it(w, bare, tmp_path) -> None:
+    s, run = plain(w), finished(w, "page", {**PAGE, "src/bad.py": "raise SystemExit('no database')\n"})
+    versions.set_setting("alpha", "start", f"python src/page.py {tmp_path / 'one'} + python src/bad.py")
+    got = versioning.do(s, "try", keys=(key(run),))
+    assert "stopped right after it started" in got.text and "no database" in got.detail, got.text
+    trying.stop_all()
+    assert not (tmp_path / "one").exists() or not _alive(int((tmp_path / "one").read_text().split()[0]))
 
 
 @pytest.mark.parametrize("line", ["", "/usr/bin/python app.py", "'unfinished"])

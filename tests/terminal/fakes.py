@@ -197,13 +197,13 @@ def scripted_suites(monkeypatch):
     that really looks at the files, like parallel.Truth, can show that one is."""
     real = suite.run
 
-    def run(session, wt, runner, *, again=False):
+    def run(session, wt, runner, argv=None, *, again=False):
         base = inspect.unwrap(runner)
         if not getattr(base, "scripted", False):
-            return real(session, wt, runner, again=again)
-        base.listing = sys._getframe(1).f_code.co_name == "passing"
+            return real(session, wt, runner, argv, again=again)
+        base.listing = "passing" in {sys._getframe(n).f_code.co_name for n in (1, 2)}  # through suite.whole
         try:
-            return real(session, wt, runner, again=True)
+            return real(session, wt, runner, argv, again=True)
         finally:
             base.listing = False
 

@@ -6,6 +6,11 @@
     allow_localhost = false      # true only if tests need to bind local sockets
     lint = "ruff check"          # optional (commit 21): the project's linter; daedalus says which files
 
+    [[check]]                    # optional (commit 26a): tests or lint that aren't Python's; see core.checks
+    name = "The page's tests"
+    kind = "test"
+    run = "vitest run"
+
     [context]                    # optional (commit 13): what Claude reads in its own app
     exploration_budget = 40000   # outside reads past this many characters in a window start with a warning
 
@@ -28,7 +33,7 @@ import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
-from daedalus.core import codelint
+from daedalus.core import checks, codelint
 
 from .errors import SandboxConfigError
 
@@ -42,7 +47,22 @@ class ProjectConfig:
     allow: tuple[str, ...]
     timeout_s: int = 300
     allow_localhost: bool = False
-    lint: tuple[str, ...] = ()  # the project's code linter; (): only notes are checked
+    lint: tuple[str, ...] = ()  # the project's Python linter; (): only notes are checked, unless ``checks`` has another
+    more: tuple[checks.Check, ...] = ()  # commit 26a: every [[check]]
+    has_python: bool = True  # ★ False only for a project with nothing in Python yet: then pytest has nothing to look at, and nothing is wrong
+
+    @property
+    def checks(self) -> tuple[checks.Check, ...]:
+        """Python's two first, then the project's own."""
+        return (*(checks.python(self.allow, self.lint) if self.has_python else ()), *self.more)
+
+    @property
+    def tests(self) -> tuple[checks.Check, ...]:
+        return tuple(c for c in self.checks if c.kind == checks.TEST)
+
+    @property
+    def linters(self) -> tuple[checks.Check, ...]:
+        return tuple(c for c in self.checks if c.kind == checks.LINT)
 
 
 def load_config(repo: str | os.PathLike[str]) -> ProjectConfig:
@@ -164,12 +184,12 @@ def version_control_budget(repo: str | os.PathLike[str]) -> float:
 
 
 def parse(data: dict, where: object = FILENAME) -> ProjectConfig:
-    extra = sorted(set(data) - {"sandbox", "context", "agents"})
+    extra = sorted(set(data) - {"sandbox", "context", "agents", "check"})
     if extra == ["daily_cap"]:
         raise SandboxConfigError(f"{where}: daily_cap goes under [agents]")
     if extra:
-        raise SandboxConfigError(f"{where}: unknown table or key {', '.join(extra)}; only [sandbox], [context] "
-                                 "and [agents] are allowed")
+        raise SandboxConfigError(f"{where}: unknown table or key {', '.join(extra)}; only [sandbox], [context], "
+                                 "[agents] and [[check]] are allowed")
     parse_context(data, where)
     parse_agents(data, where)
     sb = data.get("sandbox")
@@ -192,7 +212,12 @@ def parse(data: dict, where: object = FILENAME) -> ProjectConfig:
     localhost = sb.get("allow_localhost", False)
     if not isinstance(localhost, bool):
         raise SandboxConfigError(f"{where}: sandbox.allow_localhost must be true or false")
-    return ProjectConfig(tuple(dict.fromkeys(allow)), timeout, localhost, _lint(sb.get("lint"), allow, where))
+    lint = _lint(sb.get("lint"), allow, where)
+    try:
+        more = checks.parse(data.get("check", []), allow, where)
+    except checks.CheckError as e:
+        raise SandboxConfigError(str(e)) from None
+    return ProjectConfig(tuple(dict.fromkeys(allow)), timeout, localhost, lint, more)
 
 
 def _lint(value: object, allow: list[str], where: object) -> tuple[str, ...]:
@@ -202,7 +227,7 @@ def _lint(value: object, allow: list[str], where: object) -> tuple[str, ...]:
         argv = shlex.split(value) if isinstance(value, str) else []
     except ValueError:
         argv = []
-    if (why := codelint.check_command(argv)) is not None:
+    if (why := codelint.check_command(argv, codelint.PYTHON)) is not None:
         raise SandboxConfigError(f"{where}: sandbox.lint {why}, e.g. lint = \"ruff check\"")
     if argv[0] not in allow:
         raise SandboxConfigError(f"{where}: sandbox.lint runs {argv[0]}, which sandbox.allow doesn't list")

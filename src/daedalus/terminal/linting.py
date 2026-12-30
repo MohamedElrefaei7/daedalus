@@ -15,14 +15,14 @@ from collections import Counter
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any, Callable, Iterator
+from typing import Any, Callable, Iterable, Iterator
 
-from daedalus.core import activity, codelint, freenotes, goals, lint, worktree
+from daedalus.core import activity, checks, codelint, freenotes, goals, lint, worktree
 from daedalus.core.codelint import Found
 from daedalus.core.policy import PolicyError
 from daedalus.core.session import Session
 from daedalus.sandbox import venv as venvs
-from daedalus.sandbox.config import load_config
+from daedalus.sandbox.runner import not_installed, settings
 from daedalus.sandbox.errors import SandboxConfigError, SandboxError
 
 LINT_PREFIX = "lint-"  # a temporary copy of the task's start
@@ -144,12 +144,28 @@ def at_commit(session: Session, sha: str) -> Iterator[Path]:
 
 # The project's linter --------------------------------------------------------------------------------------
 
-def configured(session: Session) -> tuple[str, ...]:
-    """The project's linter, from your checkout's daedalus.toml, or ()."""
+def linters(session: Session) -> tuple[checks.Check, ...]:
+    """The project's linters, each with the files it covers, from the daedalus.toml that counts; or ()."""
     try:
-        return load_config(session.active_repo).lint
+        return settings(session).linters
     except SandboxConfigError:
         return ()
+
+
+def configured(session: Session) -> tuple[str, ...]:
+    """The project's lint, in words: its command, or its commands with "and" between them; or ()."""
+    return tuple(" and ".join(" ".join(c.argv) for c in linters(session)).split())
+
+
+def covered(session: Session, files: Iterable[str]) -> list[str]:
+    """The files one of the project's linters looks at."""
+    found = linters(session)
+    return [f for f in codelint.lintable(files) if any(f.endswith(codelint.suffixes(c.argv[0])) and c.covers_file(f) for c in found)]
+
+
+def of_the_page(check: checks.Check) -> bool:
+    """★ A linter of the page's packages runs only in a copy: his own checkout never gets their links (commit 26a)."""
+    return check.argv[0] not in codelint.PYTHON
 
 
 def built(session: Session) -> bool:
@@ -162,20 +178,32 @@ def built(session: Session) -> bool:
 
 def missing(session: Session) -> str | None:
     """★ Why the project's linter can't run in its environment, or None: a check that can't run would never pass."""
-    argv = configured(session)
-    if argv and argv[0] in venvs.not_installed(session.active, session.active_repo, (argv[0],)):
-        return f"`{' '.join(argv)}` is this project's lint, but {argv[0]} isn't installed in {session.active}"
+    for c in linters(session):
+        if not_installed(session, (c.argv[0],)):
+            return f"`{' '.join(c.argv)}` is this project's lint, but {c.argv[0]} isn't installed in {session.active}"
     return None
 
 
 def run_linter(session: Session, runner: Callable[..., Any], wt: Path, files: list[str]) -> tuple[list[Found], str | None]:
-    """(what the linter says about ``files``, why it couldn't run). ★ Sandboxed, like every command."""
-    argv = configured(session)
-    if not argv or not files:
+    """(what the linters say about ``files``, each about the ones it covers; why one couldn't run). ★ Sandboxed, like every command."""
+    at_ = None if wt == session.active_repo else wt  # your own checkout is never a session's worktree
+    s = replace(session, worktree=at_)
+    out: list[Found] = []
+    for c in linters(s):
+        if at_ is None and of_the_page(c):
+            continue
+        found, problem = _run_one(s, runner, wt, c.argv, [f for f in files if f.endswith(codelint.suffixes(c.argv[0])) and c.covers_file(f)])
+        if problem is not None:
+            return [], problem
+        out += found
+    return out, None
+
+
+def _run_one(session: Session, runner: Callable[..., Any], wt: Path, argv: tuple[str, ...], files: list[str]) -> tuple[list[Found], str | None]:
+    if not files:
         return [], None
     try:
-        at_ = None if wt == session.active_repo else wt  # your own checkout is never a session's worktree
-        r = runner(replace(session, worktree=at_), codelint.command(argv, files), wt)
+        r = runner(session, codelint.command(argv, files), wt)
     except (PolicyError, SandboxError) as e:
         return [], str(e)
     found = codelint.parse(argv[0], r.stdout_tail, os.path.realpath(wt))
@@ -197,22 +225,22 @@ def check(session: Session, wt: Path, base: str, runner: Callable[..., Any], *, 
     """★ What this work adds, against ``base``: the linter's findings, suppressions and settings, and errors in the notes this
     run wrote (``notes_before``: the vault's at its start). ``asks``: the task's own words, the only thing that allows a
     suppression. ``files``: what the task lists, or None."""
-    argv = configured(session)
+    here = session if wt == session.active_repo else replace(session, worktree=wt)
+    argv = configured(here)
     with activity.action(session, "lint"):
         result = Result(" ".join(argv) or None)
         if argv:
             changed = changes(wt, base)
-            now = codelint.lintable(c.path for c in changed if not c.gone)
+            now = covered(here, (c.path for c in changed if not c.gone))
             found, result.problem = run_linter(session, runner, wt, now)
             new: list[Found] = []
             if found or result.problem:
                 renamed = {c.path: c.old for c in changed if c.old and c.old != c.path}
-                old = codelint.lintable(c.old for c in changed if c.old and not c.gone)
+                old = covered(here, (c.old for c in changed if c.old and not c.gone))
                 before: list[Found] = []
                 with at_commit(session, base) as tmp:
                     if not old and result.problem:  # was it as broken at the start? any file will tell
-                        old = codelint.lintable(subprocess.run(["git", "-C", str(tmp), "ls-files"], capture_output=True,
-                                                               text=True).stdout.splitlines())[:1]
+                        old = covered(here, subprocess.run(["git", "-C", str(tmp), "ls-files"], capture_output=True, text=True).stdout.splitlines())[:1]
                     before, broke = run_linter(session, runner, tmp, old)
                 result.broken_before = result.problem is not None and broke is not None
                 touched = {c.path: {n for h in c.hunks for n, _ in h.added} for c in changed}

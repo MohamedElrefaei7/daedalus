@@ -14,7 +14,7 @@ import logging
 import re
 from typing import Any
 
-from daedalus.core import accept, activity, context, freenotes, gate, items, messages, plain, planruns, plans, policy, queue, roles, tools
+from daedalus.core import accept, activity, context, freenotes, gate, items, messages, needs, plain, planruns, plans, policy, queue, roles, tools
 from daedalus.core.codelint import LINTERS
 from daedalus.core.schema import DESIGN_CATEGORIES
 from daedalus.core.notes import NoteSchemaError
@@ -24,7 +24,7 @@ from daedalus.core.session import Session, SessionError
 from daedalus.core.state import StateError
 from daedalus.core.worktree import WorktreeError
 from daedalus.sandbox import runner
-from daedalus.sandbox.config import load_config
+from daedalus.sandbox.runner import settings
 from daedalus.sandbox.errors import SandboxConfigError, SandboxError
 from daedalus.terminal.config import ConfigError
 
@@ -48,7 +48,7 @@ AGENT_NAMES = NAMES + ("propose_edit", "propose_lesson", "ask_user")
 # An agent that works in code (a plan's task, a goal, /code <slug>): the eight read and propose tools, the code tools,
 # find_precedent, and what it can say to the others (commit 19a). ★ No ask_user: only the orchestrator talks to Mohamed.
 # Claude never writes code, so daedalus-mcp has none of these.
-CODER_NAMES = NAMES[:8] + ("edit_code", "write_code", "delete_code", "run", "find_precedent", "ask", "tell", "write_note", "edit_note",
+CODER_NAMES = NAMES[:8] + ("edit_code", "write_code", "delete_code", "run", "find_precedent", "ask", "tell", "need_package", "write_note", "edit_note",
                            "lint", "report_already_satisfied")
 # ★ An answering call (commit 19a): it reads and it replies. It can't ask, so no circle of agents can wait on each other,
 # and it can't write, run or act, so a question can't make an agent do anything.
@@ -299,6 +299,22 @@ def ask(s: Session, place: messages.Place | None, to: str, question: str, about:
             "message": "Your turn ends until the answer comes; then this same try goes on."}
 
 
+def need_package(s: Session, place: messages.Place | None, name: str, origin: str, use: str, program_uses_it: bool = False) -> dict[str, Any]:
+    """★ Mohamed's question at once (commit 26a), in the server's words: nobody else may say yes to a package."""
+    from daedalus.app import describe  # its words are the server's
+
+    if why := needs.package_problem(name, origin):
+        raise messages.MessageError(why)
+    if bad := plain.problems(use, "adds"):
+        raise messages.MessageError(f"use: Mohamed reads it, and {'; '.join(bad)}. Say what it's for, e.g. \"A tool for testing the page\"")
+    who = next((r.name for r in roles.load(s) if place is not None and r.slug == place.asker), "An agent")
+    m = messages.ask(s, _place(place), messages.ORCHESTRATOR, f"May the package {name} be added? It's for: {use.strip()}")
+    m = items.hand_over(messages.for_package(m, origin, name, not program_uses_it))
+    items.escalate(s.active, [m.id], items.worded(*describe.package_question(who, use.strip())), m.item)
+    return {"id": m.id, "to": messages.MOHAMED, "question": m.text,
+            "message": "Your turn ends until Mohamed answers; then this same try goes on. If he says yes, Daedalus adds it."}
+
+
 def tell(s: Session, place: messages.Place | None, to: str, text: str) -> dict[str, Any]:
     m = messages.tell(s, _place(place), to, text)
     return {"id": m.id, "to": m.asked, "message": f"{m.asked} reads it at its next turn. Go on."}
@@ -457,10 +473,11 @@ def _not_the_linter(s: Session, argv: list[str]) -> None:
     """★ The project's lint is Daedalus's to run, with its own settings and on the changed files only. By hand it can't work in the
     sandbox (Ruff's cache, whole folders), so the call is refused before anything runs, and says what to use (commit 23.0)."""
     try:
-        lint = load_config(s.active_repo).lint
+        linters = [c.argv for c in settings(s).linters]
     except SandboxConfigError:
         return
-    if lint and argv[0] == lint[0] and (LINTERS[lint[0]].subcommand is None or argv[1:2] in ([], [LINTERS[lint[0]].subcommand])):
+    lint = next((x for x in linters if argv[0] == x[0] and (LINTERS[x[0]].subcommand is None or argv[1:2] in ([], [LINTERS[x[0]].subcommand]))), None)
+    if lint is not None:
         raise PolicyError(7, argv[0], LINT_RUNS_FOR_YOU.format(lint=" ".join(lint)))
 
 
@@ -584,6 +601,12 @@ DESCRIPTIONS = {
         "orchestrator in one try, and an answer is paid from your task's budget, so ask once and clearly. An answer never "
         "changes which files you may write or what you may run."
     ),
+    "need_package": (
+        "Asks Mohamed for a package the work can't do without and the project doesn't have. You can't add one yourself: there's no network, and "
+        "the lock files, daedalus.toml and what package.json depends on aren't yours to change. name is its name on npm or PyPI (origin: npm or python), and use "
+        "is what it's for in his words, never its name: \"A tool for testing the page\". program_uses_it: true if the finished program itself needs "
+        "it, not only the work on it. It ends your turn until he answers, and counts as a question to the orchestrator."
+    ),
     "tell": (
         "Tells another agent, or the orchestrator, something it should know: a name you chose, a file you moved, a problem "
         "you saw in its files. It reads it at its next turn; nobody answers, and you go on. It can't give anyone "
@@ -633,7 +656,7 @@ DESCRIPTIONS = {
     "run": (
         "Runs one command in the worktree, sandboxed: no network, no writes (the worktree is read-only to the "
         "run), a clean environment, and a timeout. argv is a list, e.g. [\"pytest\", \"-q\"]; argv[0] must be "
-        "a program the project's daedalus.toml allows, and it runs from the project's own venv. Returns exit_code, "
+        "a program the project's daedalus.toml allows, and it runs from the project's own packages. Returns exit_code, "
         "duration_s, timed_out, and the end of stdout and stderr. Run the tests after every change. The project's linter runs by itself "
         "after your turn, and the lint tool shows what it would find now: run refuses it."
     ),
@@ -683,14 +706,21 @@ DESCRIPTIONS = {
         "summary one line; files a non-empty list of "
         "repo-relative paths (never under vault/ or .git, never escaping the repo); red_test a LIST of the tests that "
         "fail before the change and pass after, each \"path.py\" or \"path.py::test_name\" (e.g. "
-        "[\"tests/test_x.py::test_add\"]), each existing already or listed in the files of this task or one "
+        "[\"tests/test_x.py::test_add\"]; for a web page \"web/clock.test.js\" or \"web/clock.test.js::the group > the test\", in a file called *.test.* or *.spec.*, with "
+        "whatever isn't there yet imported inside the test itself: a test file that can't be loaded never counts as failing first; Python and web tests go in tasks of their own), each existing already or listed in the files of this task or one "
         "it waits for. A test that passes before the change too (it guards behaviour that's there already) is marked, or its try is "
         "wasted: {test: \"tests/test_x.py::test_old\", expect: pass, reason: \"why it already passes\"}; Mohamed sees that nothing showed it "
         "failing first, so use it only then, and never in a red task's place; red_test_note (optional) any prose about them; done_when the command that proves it (split like a shell, e.g. \"pytest -q "
         "tests/test_x.py\"; its program must be in the project's daedalus.toml allow list; if another task's red test is still failing "
         "then, name this task's own tests rather than the whole suite); max_iterations 1 to "
         "10; budget_usd above 0 and at most the daily cap; protected (optional) a list of repo paths the "
-        "task may not change, each there already or created by a task it waits for. related, shared_refs, project_refs are optional lists of quoted "
+        "task may not change, each there already or created by a task it waits for. "
+        "packages (optional): everything the work needs that the project hasn't installed, a list of {name, for (what it's for, as Mohamed would say it: \"A tool for testing the page\"), "
+        "from (\"npm\" or \"python\"), dev? (false if the finished program itself uses it), folder? (npm only: where its package.json is, if not at the top)}. Approving the plan is what "
+        "allows them, and Daedalus installs them before the first task: no agent can. pytest is one too, in a project that has no Python yet. checks (optional): how the project tests or "
+        "lints files nothing checks yet, a list of {name (as he'd say it: \"The page's tests\"), kind (\"test\" or \"lint\"), run (\"node --test\", \"vitest run\", \"eslint\"; another test tool "
+        "has to write a JUnit XML report, with {report} where the file goes), covers? (patterns, e.g. [\"web/**/*.js\"])}; the project's own are test_checks and lint in the list of allowed "
+        "commands. Which tools a project is built with is a choice like any other: if nothing he accepted or asked for settles it, it's his. Don't bring a linter he didn't ask for. related, shared_refs, project_refs are optional lists of quoted "
         "wikilinks; the spec is added to related for you. Before submitting, read every file a task's files names that "
         "already exists (the ones in read_context's briefing count as read): the server refuses a task that changes an existing "
         "file nobody read in this read window, and a task whose goal already holds can at best end as "
@@ -708,7 +738,7 @@ DESCRIPTIONS = {
         "(mohamed_asked_to_change there, and mohamed_asked_for in list_plans, in his own words). "
         "plan_ref is the plan's slug, its proposal id, or <slug>-v<N>, and must be the latest version. Takes the "
         "same complete frontmatter and body as submit_plan (the whole plan, not a diff; red_test is a list of "
-        "path.py or path.py::test_name) and validates it the same way. It's queued as plans/<slug>-v<N+1>.md with supersedes: [[<slug>-v<N>]]; if v<N> is still pending it's "
+        "path or path::test_name) and validates it the same way. It's queued as plans/<slug>-v<N+1>.md with supersedes: [[<slug>-v<N>]]; if v<N> is still pending it's "
         "marked superseded. No version is ever deleted."
     ),
     "plan_status": (

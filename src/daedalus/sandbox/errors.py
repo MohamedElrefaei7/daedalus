@@ -17,5 +17,13 @@ class VenvError(SandboxError):
     """The project venv couldn't be built from its frozen uv.lock."""
 
 
+class NodeMissing(SandboxError):
+    """Node isn't installed on this computer. ★ Daedalus says so and never installs it."""
+
+
+class PackagesError(SandboxError):
+    """The page's packages couldn't be installed from their lock."""
+
+
 class RunnerError(SandboxError):
     """The run's own machinery failed (for example, a process outlived the kill)."""

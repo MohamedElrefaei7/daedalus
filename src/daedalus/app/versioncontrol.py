@@ -284,6 +284,8 @@ class VersionControl:
         detail: dict[str, Any] = {"undid": True} if undid else {}
         if got.trying is not None:
             detail |= {"link": got.trying.link, "line": got.trying.line, "trying": got.trying.key}
+        if got.choices:
+            detail["choices"] = list(got.choices)
         if technical:
             detail["technical"] = describe.version_technical(got.action, got.detail)
         text = got.text
@@ -574,7 +576,7 @@ class VersionControl:
         """★ Only a line that's in his own message, letter for letter."""
         line = str(got.get("line") or "").strip()
         try:
-            if not line or line not in text:
+            if not line or any(part.strip() not in text for part in line.splitlines()):
                 raise ValueError(describe.VC_START_HOW)
             trying.check_start(line)
         except ValueError as e:
@@ -848,6 +850,8 @@ def conversation(session: Any, settling: Container[str] = (), waits: list[dict[s
         d, buttons, careful = s.detail, [], False
         if s.action and acts.can_undo(a := versions.action(s.action)):
             buttons.append({"label": describe.VC_BUTTONS["out" if a.kind == ADD and len(a.titles) else "undo"], "do": UNDO, "args": {"ref": a.id}})
+            if a.kind == ADD and a.detail.get("page") and len(a.keys) == 1 and not set(a.keys) & set(live):
+                buttons.insert(0, {"label": describe.VC_BUTTONS["see"], "do": TRY, "args": {"keys": list(a.keys)}})
         if s.ask and versions.asked(s.ask).status == "open":
             kind = versions.asked(s.ask).kind
             yes, no = describe.VC_YES_NO[kind]

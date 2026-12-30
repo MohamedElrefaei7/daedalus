@@ -44,7 +44,7 @@ from .errors import (  # re-exported: callers import these from daedalus.core.qu
 
 STATE_ROOT = Path("~/.local/state/daedalus").expanduser()
 MAX_CONTENT_BYTES = 256 * 1024
-SCHEMA_VERSION = 26
+SCHEMA_VERSION = 27
 
 KINDS = ("create", "edit")
 STATUSES = ("pending", "applying", "applied", "rejected", "stale", "failed", "superseded")
@@ -72,7 +72,7 @@ PICK_STATUSES = ("proposed", "over_cap", "applied", "undone")
 MESSAGE_KINDS = ("ask", "tell")
 MESSAGE_STATUSES = ("open", "passed", "waiting", "answered", "closed", "sent")
 BASIS_KINDS = ("plan", "decision", "practice", "fact")
-ITEM_KINDS = ("decision", "practice", "merge", "checkin", "lint", "cap", "failed", "planning", "planned", "unanswered")  # what waits for Mohamed (core.items)
+ITEM_KINDS = ("decision", "practice", "merge", "checkin", "lint", "cap", "failed", "planning", "planned", "unanswered", "script")  # what waits for Mohamed (core.items)
 ITEM_STATUSES = ("open", "done", "gone")
 # v20 (commit 23d): what Mohamed asked Claude to plan, or to change in a plan (core.planning).
 # v21 (commit 23e): planning is Claude at work on it now, paused is where it stopped, with the reason beside it.

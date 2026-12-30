@@ -511,7 +511,7 @@ def test_trying_a_page_runs_in_the_agents_sandbox_and_ends_with_it(live, monkeyp
     (live.worktree / "page.py").write_text(PAGE)
     monkeypatch.setattr(trying, "find", lambda s, key: Work(key, "The page", "x", "agent/x", "1" * 40, READY))
     monkeypatch.setattr(trying, "_Folder", lambda s, w: nullcontext(live.worktree))
-    monkeypatch.setattr(trying, "load_config", lambda repo: ProjectConfig(allow=("pytest",), allow_localhost=allowed == "by the project"))
+    monkeypatch.setattr(runner, "load_config", lambda repo: ProjectConfig(allow=("pytest",), allow_localhost=allowed == "by the project"))
     monkeypatch.setattr(versions, "setting", lambda project, name: {"start": "python page.py", "start_kind": "web", "pages": "yes" if allowed == "by him" else "no"}[name])
     got = trying.start(live.session, "plan:x")
     if not allowed:

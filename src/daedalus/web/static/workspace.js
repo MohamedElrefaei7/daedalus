@@ -64,7 +64,7 @@ function act(name, args, item) {
 const confirm = (id, answer) => { if (can().live) send({ type: "confirm_response", id, answer }); };
 const places = createPlaces(act);
 const decisions = createDecisions({ doc: document, box: $("stack"), empty: "Nothing is waiting for you.", act: places.act, confirm,
-  openNote: (ref) => showNote(ref), openPlan: (ref) => go(planPath(ref)) });
+  openNote: (ref) => showNote(ref), openPlan: (ref) => go(planPath(ref)), see: (args) => seeIt(args) });
 places.add(decisions);
 $("ways").append(decisions.switch);
 let planRef = ""; // the plan whose page is open
@@ -321,7 +321,7 @@ const plans = createPlans({
   waiting() {
     const box = el("div", "stack");
     const onPlan = createDecisions({ doc: document, box, empty: "Nothing about this plan is waiting for you.", scroller: null, mover: $("plans"), act: places.act, confirm, openNote: (ref) => showNote(ref),
-      elsewhere: (id) => openWindow(ORCHESTRATOR).then(() => decisions.open(id)) });
+      see: (args) => seeIt(args), elsewhere: (id) => openWindow(ORCHESTRATOR).then(() => decisions.open(id)) });
     places.add(onPlan, () => planRef);
     return { box, answered: onPlan.answered, setAnswered: onPlan.setAnswered, openFirst: onPlan.openFirst,
       set(ref) {
@@ -338,6 +338,9 @@ const versions = createVersions({ doc: document, box: $("versions"), api, act, s
     if (where === "decisions") openWindow(ORCHESTRATOR, "", ref);
   } });
 new ResizeObserver(() => versions.fit()).observe($("versions"));
+function seeIt(args) { // commit 26a: a running copy, where its link and its Close are
+  if (can().live && send({ type: "versions_press", do: "try", args })) go("/versions");
+}
 
 function go(path) { // ★ to a view, and nothing else
   if (win.open) win.close();

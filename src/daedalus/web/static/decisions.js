@@ -153,10 +153,10 @@ export function createStack({ doc, box, empty, scroller = box, mover = scroller,
 
 // What waits for him, whole: the cards, their contents and "Handled for you". ★ The orchestrator's window and a
 // plan's page each have one of these, fed the same list from the server, so answering on either settles both.
-export function createDecisions({ doc, box, empty, scroller, mover, act, confirm, openNote, openPlan, elsewhere = () => {} }) {
+export function createDecisions({ doc, box, empty, scroller, mover, act, confirm, openNote, openPlan, elsewhere = () => {}, see }) {
   const items = createItems(doc, act, confirm, openPlan, (id) => stack.open(id) || elsewhere(id), openNote); // elsewhere: an item this place doesn't show
   const answered = createAnswered(doc, { act, openNote });
-  const handled = createHandled(doc, { act, openNote });
+  const handled = createHandled(doc, { act, openNote, see });
   const stack = createStack({ doc, box, empty, scroller, mover });
   let rows = 0; // under "Handled for you"
   const his = createSwitch(doc, act); // under everything else, on his own window only

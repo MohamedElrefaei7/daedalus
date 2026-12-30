@@ -23,7 +23,7 @@ from contextlib import closing
 from dataclasses import dataclass, replace
 from typing import Any, Collection
 
-from . import activity, index, notes, planning, queue, roles, schema, tools
+from . import activity, checks, index, notes, planning, queue, roles, schema, tools
 from .links import link_scope, resolve
 from .policy import Op, PolicyError, authorize, hidden, secret_match
 from .registry import SHARED_NAME
@@ -407,15 +407,18 @@ def allowed_commands(session: Session) -> dict[str, Any]:
 
     try:
         config = load_config(session.active_repo)
-        allow, lint, why = list(config.allow), " ".join(config.lint), None
+        allow, lint, why = list(config.allow), " and ".join(" ".join(c.argv) for c in config.linters), None
+        tests = [{"name": c.name, "run": " ".join(c.argv), "covers": list(c.covers)} for c in config.more if c.kind == checks.TEST]
     except SandboxConfigError as e:
-        allow, lint, why = [], "", str(e).splitlines()[0]
+        allow, lint, why, tests = [], "", str(e).splitlines()[0], []
     out: dict[str, Any] = {"programs": allow,
                            "note": ("Only these programs run, from the project's own venv, sandboxed. A command in a "
                                     "plan (done_when, a red_test_note, the body's verification steps) must start with "
                                     "one of them, or the sandbox refuses it.")}
     if lint:
         out["lint"] = lint
+    if tests:
+        out["test_checks"] = tests
     if why:
         out["problem"] = why
     return out

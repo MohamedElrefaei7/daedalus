@@ -33,18 +33,20 @@ import subprocess
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
+from typing import Iterable
 
-from . import roles, tools
+from . import checks, roles, tools
 from .notes import Note
-from .policy import PolicyError, authorize_command, check_argv
+from .policy import PolicyError, check_argv
 from .registry import PROJECT_NAME
 from .session import Session, SessionError, normalize_protected
 
 # Files whose change alters how tests are found or run, or what gets installed: allowed, but each change makes
 # the loop check in at once.
 CONFIG_NAMES = ("pyproject.toml", "setup.cfg", "tox.ini", "pytest.ini", ".pytest.ini", "conftest.py",
-                "daedalus.toml", "uv.lock")
-READ_FROM_CHECKOUT = ("daedalus.toml", "uv.lock")  # 10a reads these from your checkout, never the worktree
+                "daedalus.toml", "uv.lock", "package.json", "package-lock.json", "tsconfig.json")
+_WEB_CONFIG = re.compile(r"^(?:vite|vitest|jest|playwright)\.config\.\w+$")  # commit 26a
+READ_FROM_CHECKOUT = ("daedalus.toml", "uv.lock", "package.json", "package-lock.json")  # 10a reads these from your checkout, never the worktree
 
 
 class GoalError(Exception):
@@ -67,10 +69,53 @@ class Goal:
     files: tuple[str, ...] | None = None  # the only files it may write; None: whatever its role owns
     after: tuple[str, ...] = ()  # the tasks it waits for
     asks: str = ""  # a plan task's own words, the only place it can ask for a lint suppression by name
+    by_name: bool = False  # commit 26a: a web check, whose report the sandbox puts as pytest would (core.checks)
 
     @property
-    def is_pytest(self) -> bool:
-        return self.argv[0] == "pytest"
+    def names_tests(self) -> bool:
+        """Its check says which tests ran, so every rule about tests applies."""
+        return self.argv[0] == "pytest" or self.by_name
+
+
+def test_check(session: Session, argv: Iterable[str]) -> checks.Check | None:
+    """The project's test check that ``argv`` is, or a part of."""
+    from daedalus.sandbox.errors import SandboxConfigError
+    from daedalus.sandbox.runner import settings
+
+    try:
+        return checks.of(argv, settings(session).tests)
+    except SandboxConfigError:
+        return None
+
+
+def by_name(session: Session, argv: Iterable[str]) -> bool:
+    check = test_check(session, argv)
+    return check is not None and check.reads == checks.JUNIT
+
+
+def argv_of(session: Session, refs: Iterable[str]) -> list[str]:
+    """The command that runs exactly these tests: pytest's, or the web check's that covers them."""
+    from daedalus.sandbox.errors import SandboxConfigError
+    from daedalus.sandbox.runner import settings
+
+    refs = list(refs)
+    try:
+        found = checks.running(refs, settings(session).tests)
+    except SandboxConfigError:
+        found = None
+    return found or ["pytest", "-q", *refs]
+
+
+def suites(session: Session) -> list[tuple[str, ...]]:
+    """★ One command for each of the project's test checks: all of them together are its whole suite."""
+    from daedalus.sandbox.errors import SandboxConfigError
+    from daedalus.sandbox.runner import settings
+
+    try:
+        found = settings(session).tests
+    except SandboxConfigError:
+        found = ()
+    return [SUITE_ARGV if c.reads == checks.PYTEST else c.argv for c in found]
 
 
 # Loading and the launch rule ---------------------------------------------------------------
@@ -139,7 +184,7 @@ def load(session: Session, ref: str, agent: str | None = None) -> Goal:
                         "without brackets or quotes.")
     text = tools.authorize(session.active_vault / match.rel_path, tools.Op.READ, session).path.read_text("utf-8")
     return Goal(full, slug, note, text, argv, _positive_int(fm, "max_iterations"), float(budget),
-                _positive_int(fm, "checkin_every"), protected, roles.get(session, agent or roles.DEFAULT).slug)
+                _positive_int(fm, "checkin_every"), protected, roles.get(session, agent or roles.DEFAULT).slug, by_name=by_name(session, argv))
 
 
 def check_argv_only(goal: Goal, config) -> None:
@@ -150,11 +195,12 @@ def check_argv_only(goal: Goal, config) -> None:
         raise GoalError(f"done_when {' '.join(goal.argv)!r} can't run sandboxed: rule {e.rule}: {e.reason}") from None
 
 
-def authorize_check(goal: Goal, config, venv: Path) -> Path:
-    """Rule 7 on done_when, as the sandbox will run it. Returns the pinned program."""
+def authorize_check(goal: Goal, session: Session) -> Path:
+    """Rule 7 on done_when, as the sandbox will run it in the session's copy, with what it needs installed. Returns the pinned program."""
+    from daedalus.sandbox.runner import ready
+
     try:
-        check_argv(list(goal.argv), config)
-        return authorize_command(list(goal.argv), config, venv)
+        return ready(session, list(goal.argv), session.worktree or session.active_repo)
     except PolicyError as e:
         raise GoalError(f"done_when {' '.join(goal.argv)!r} can't run sandboxed: rule {e.rule}: {e.reason}") from None
 
@@ -260,6 +306,8 @@ VALUE_OPTIONS = {"-k", "-m", "-p", "-c", "-o", "-W", "--rootdir", "--confcutdir"
 def named_paths(argv: tuple[str, ...] | list[str]) -> list[int]:
     """Indexes of the arguments in a pytest argv that name files or folders to collect."""
     out = []
+    if argv[0] != "pytest":
+        return [i for i, a in enumerate(argv) if checks.is_web_test(a.split("::", 1)[0])]
     for i, a in enumerate(argv[1:], 1):
         if a.startswith("-") or argv[i - 1] in VALUE_OPTIONS:
             continue
@@ -313,7 +361,8 @@ def parse_collect(output: str) -> Collected:
 @lru_cache(maxsize=64)
 def base_test_files(wt: Path | str, base: str) -> tuple[str, ...]:
     """``base`` is a commit, so what's in it never changes."""
-    return tuple(p for p in _git(wt, "ls-tree", "-r", "--name-only", base).splitlines() if TEST_FILE.search(p))
+    return tuple(p for p in _git(wt, "ls-tree", "-r", "--name-only", base).splitlines()
+                 if TEST_FILE.search(p) or checks.is_web_test(p))
 
 
 def _listed(items: list[str], limit: int = 5) -> str:
@@ -354,7 +403,7 @@ def judge(goal: Goal, exit_code: int, output: str, baseline: Baseline, protected
           suite_now: tuple[str, ...] | None = None, suite_errors_now: tuple[str, ...] = ()) -> Verdict:
     guards = [Guard("exit", exit_code == 0, "the check exited 0" if exit_code == 0 else
                     f"the check failed (exit {exit_code})")]
-    if goal.is_pytest:
+    if goal.names_tests:
         now, then = parse_pytest(output), baseline.counts
         if baseline.empty:  # nothing was measured at the start: compare against zero, and say so
             then = Counts()
@@ -507,7 +556,8 @@ def tests_modified(wt: Path | str, base: str, test_files: tuple[str, ...] | list
 
 
 def is_config(rel: str) -> bool:
-    return posixpath.basename(rel) in CONFIG_NAMES
+    name = posixpath.basename(rel)
+    return name in CONFIG_NAMES or _WEB_CONFIG.match(name) is not None
 
 
 def config_paths(paths: list[str]) -> list[str]:
@@ -565,7 +615,7 @@ def load_plan_task(session: Session, change_id: str, task_id: str) -> Goal:
     red = t["goal"] == "red"
     try:
         # A red task is judged by its red test alone: done_when passing would mean the opposite of done.
-        argv = ("pytest", "-q", *plans.must_fail(t)) if red else tuple(shlex.split(str(t["done_when"])))
+        argv = tuple(argv_of(session, plans.must_fail(t))) if red else tuple(shlex.split(str(t["done_when"])))
         protected = normalize_protected(list(t.get("protected") or []))
     except (ValueError, KeyError, SessionError) as e:
         raise GoalError(f"{ref}: the task can't run: {e}") from None
@@ -574,7 +624,7 @@ def load_plan_task(session: Session, change_id: str, task_id: str) -> Goal:
     return Goal(ref, f"plan-{slug}-v{n}-{task_id}", note, task_text(slug, n, fm, t, note.body), argv,
                 int(t["max_iterations"]), float(t["budget_usd"]), PLAN_CHECKIN_EVERY, protected,
                 t["agent"], red, tuple(t["files"]), tuple(t["after"]),
-                "\n".join(str(t[k]) for k in ("summary", "red_test_note") if t.get(k)))
+                "\n".join(str(t[k]) for k in ("summary", "red_test_note") if t.get(k)), by_name(session, argv))
 
 
 def task_text(slug: str, n: int, fm: dict, t: dict, body: str) -> str:
@@ -606,8 +656,8 @@ def task_text(slug: str, n: int, fm: dict, t: dict, body: str) -> str:
     if t["goal"] == "red":
         lines += ["", "You write the test and nothing else: another agent makes it pass afterwards, and can't change it. "
                   "It counts only if it fails when it runs (an assertion, or an import of something that isn't there "
-                  "yet), not if it's skipped or marked xfail. If it passes, the behaviour already exists, and Mohamed "
-                  "is asked."]
+                  "yet), not if it's skipped or marked xfail." + (f" {checks.LOADING}" if any(checks.is_web_test(f.split("::", 1)[0]) for f in fails) else "")
+                  + " If it passes, the behaviour already exists, and Mohamed is asked."]
     elif fails:
         lines += ["", "If you find this goal already holds at the commit the task started from (the red test passes "
                   "there with no change), call report_already_satisfied with your evidence instead of changing code. "

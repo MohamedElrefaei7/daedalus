@@ -54,6 +54,9 @@ class ProfileInputs:
     python_dirs: tuple[str, ...]  # uv's Python folder, and the venv's base Python if it's under home
     allow_localhost: bool = False
     mark: str = "daedalus.run.none"
+    packages: tuple[str, ...] = ()  # commit 26a: the page's packages, read only
+    cache: str = ""  # the one folder of this copy's that tools may write their caches in
+    reads: tuple[str, ...] = ()  # Node's own folder, when it's under home
 
 
 def ancestors_under_home(home: str, worktree: str) -> list[str]:
@@ -76,6 +79,14 @@ def params(inputs: ProfileInputs) -> dict[str, str]:
            "MARK": inputs.mark}
     for i, d in enumerate(dict.fromkeys(real(p) for p in inputs.python_dirs)):
         out[f"PYTHON_{i}"] = d
+    for i, d in enumerate(dict.fromkeys(real(p) for p in (*inputs.packages, *inputs.reads))):
+        out[f"MORE_{i}"] = d
+    if inputs.cache:
+        out["CACHE"] = real(inputs.cache)
+    # Node asks what each folder above a package is, link by link; the names only, as above the worktree.
+    above = dict.fromkeys(a for p in (*inputs.packages, *([inputs.cache] if inputs.cache else [])) for a in ancestors_under_home(home, real(p)))
+    for i, folder in enumerate(a for a in above if a not in ancestors_under_home(home, wt)):
+        out[f"ABOVE_{i}"] = folder
     for i, folder in enumerate(ancestors_under_home(home, wt)):
         out[f"UP_{i}"] = folder
         for name in PYTEST_CONFIG_FILES:
@@ -90,8 +101,9 @@ def _services(names: tuple[str, ...]) -> str:
 def render(inputs: ProfileInputs) -> str:
     """The profile text. It names parameters only, never paths."""
     keys = params(inputs)
-    pythons = " ".join(f'(subpath (param "{k}"))' for k in keys if k.startswith("PYTHON_"))
-    upward = " ".join(f'(literal (param "{k}"))' for k in keys if k.startswith("UP_"))
+    pythons = " ".join(f'(subpath (param "{k}"))' for k in keys if k.startswith(("PYTHON_", "MORE_", "CACHE")))
+    upward = " ".join(f'(literal (param "{k}"))' for k in keys if k.startswith(("UP_", "ABOVE_")))
+    cache = ' (subpath (param "CACHE"))' if inputs.cache else ""
     upward_rule = f"(allow file-read-metadata {upward})\n" if upward else ""
     localhost = ('(allow network-bind (local ip "localhost:*"))\n'
                  '(allow network-inbound (local ip "localhost:*"))\n'
@@ -105,7 +117,7 @@ def render(inputs: ProfileInputs) -> str:
 
 ; Writes: only the run's temp folder and a few devices. The worktree is read-only.
 (deny file-write*)
-(allow file-write* (subpath (param "RUN_TMP")) {" ".join(WRITABLE_DEVICES)})
+(allow file-write* (subpath (param "RUN_TMP")){cache} {" ".join(WRITABLE_DEVICES)})
 
 ; Reads under home: only what the run needs. Metadata (stat) only on the worktree's ancestors up to
 ; home and on pytest's config filenames in them, so pytest's upward search gets ENOENT, not EPERM.

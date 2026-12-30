@@ -13,6 +13,7 @@ import contextvars
 import hashlib
 import json
 import logging
+import posixpath
 import re
 import subprocess
 import time
@@ -24,14 +25,15 @@ from pathlib import Path
 from typing import Any
 
 from daedalus.app import describe
-from daedalus.core import history, items, messages, planruns, rework, versions, worktree
+from daedalus.core import checks, history, items, messages, planruns, rework, versions, weblinks, worktree
 from daedalus.core.planruns import PlanRun
 from daedalus.core.session import Session
 from daedalus.core.vaultio import write_lock
 from daedalus.core.versions import ADD, ASIDE, ASKED, BACK, COPY, DROP, KEEP, OUT, PICKUP, SAFE, STANDING, TIDY, Action
 from daedalus.core.worktree import WorktreeError
+from daedalus.sandbox import adding
 from daedalus.sandbox.exec import stop_asked
-from daedalus.sandbox.runner import run as sandbox_run
+from daedalus.sandbox.runner import run as sandbox_run, settings
 
 from . import closing, fixes, followed, suite, uptodate
 from .planrun import FINAL_OUTPUT_CHARS
@@ -300,15 +302,19 @@ def _still(session: Session, given: str | None, *keys: str, exact: bool = False)
 class Checked:
     tests: bool  # whether the whole suite was run on this very code (or had been)
     said: str  # for the record
+    checks: tuple[Any, ...] = ()  # the project's own, as they were there
+    seen: frozenset[str] = frozenset()  # the files a person sees something of
 
 
 def _check(session: Session, commit: str, runner: Any, again: bool = False) -> Checked:
     """The whole suite on ``commit``, in a copy that's gone afterwards. Raises VersionError with the files whose tests fail."""
-    if not fixes.has_tests(session):
-        return Checked(False, "the project has no tests it may run")
     try:
         with worktree.at_commit(session.active_repo, session.active, commit, closing.MERGE_PREFIX) as path:
-            full = suite.run(replace(session, worktree=path), path, runner or sandbox_run, again=again)
+            seen = frozenset(weblinks.of_a_page(path, history.files_of(session.active_repo, commit)))
+            if not fixes.has_tests(replace(session, worktree=path)):
+                return Checked(False, "the project has no tests it may run", seen=seen)
+            own = settings(session, path).checks
+            full = suite.whole(replace(session, worktree=path), path, runner or sandbox_run, again=again)
     except WorktreeError:
         raise
     except (OSError, RuntimeError, ValueError) as e:  # no sandbox, no environment: nothing was learned
@@ -317,11 +323,11 @@ def _check(session: Session, commit: str, runner: Any, again: bool = False) -> C
     if r.timed_out:
         raise VersionError(describe.VERSION_CHECK_LATE, "the whole suite ran out of time", why="late")
     if r.exit_code == NO_TESTS:
-        return Checked(False, "there are no tests")
+        return Checked(False, "there are no tests", seen=seen)
     if r.exit_code:
         output = r.stdout_tail + (f"\n{r.stderr_tail}" if r.stderr_tail.strip() else "")
         raise VersionError(describe.VERSION_CHECK_FAILED, output[-4_000:], tuple(dict.fromkeys(_FAILED.findall(r.stdout_tail))), why="tests")
-    return Checked(True, "the whole suite passed" + (f" ({describe.SAME_CODE})" if full.same_as else ""))
+    return Checked(True, "the whole suite passed" + (f" ({describe.SAME_CODE})" if full.same_as else ""), own, seen)
 
 
 def _been_here(session: Session, commit: str, steps: Iterable[str]) -> bool:
@@ -478,7 +484,19 @@ def _add(session: Session, w: Work, runner: Any, who: str, detail: dict[str, Any
         if e.why == "tests" and not back:
             _broken(session, w, e)
         raise
-    return _land(session, ADD, (w.key,), (w.title,), who, make, target, main, checked, tip=w.tip, branch=w.branch, **detail)
+    return _land(session, ADD, (w.key,), (w.title,), who, make, target, main, checked, tip=w.tip, branch=w.branch, **_beside(repo, main, target, checked), **detail)
+
+
+def _beside(repo: Path, main: str, target: str, checked: Checked) -> dict[str, Any]:
+    """★ What passing the checks doesn't say (commit 26a): which changed files none of them looks at, and whether what people see changed."""
+    now = history.files_of(repo, target)
+    files = [f for f, how in history.files_between(repo, main, target).items() if f in now and how != "D" and not worktree._under_vault(f)]
+    out: dict[str, Any] = {}
+    if checked.tests and (left := checks.unchecked((f for f in files if posixpath.basename(f) not in adding.OURS), checked.checks)):
+        out["unchecked"] = left
+    if checked.seen & set(files):
+        out["page"] = True
+    return out
 
 
 def _broken(session: Session, w: Work, e: VersionError) -> None:
@@ -882,7 +900,7 @@ def judged(session: Session, w: Work) -> tuple[list[dict[str, Any]], list[str]]:
             return [{"why": "unread"}], []
         main = worktree.checkout_head(repo)
         changed = set(history.files_between(repo, worktree.merge_base(repo, main, w.tip), w.tip))
-        if outside := sorted(changed - allowed):
+        if outside := sorted(f for f in changed - allowed if not adding.brought(session, f, w.tip, main)):
             why.append({"why": "outside", "files": outside})
         found = followed.of_plan(session, w.run)
         if against := [r["text"] for r in found["rows"] if r["verdict"] == followed.NOT_FOLLOWED]:

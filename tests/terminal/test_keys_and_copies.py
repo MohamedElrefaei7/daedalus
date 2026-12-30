@@ -13,6 +13,7 @@ from versions_help import code, commit, finished, key, proj, spy_git, suite, w, 
 
 from daedalus.app import describe, versioning
 from daedalus.core import versions
+from daedalus.sandbox import runner
 from daedalus.terminal import sending, trying
 from daedalus.terminal import versions as acts
 
@@ -119,7 +120,7 @@ def test_a_start_line_that_needs_a_shell_is_refused_with_why(line) -> None:
     with pytest.raises(ValueError) as e:
         trying.check_start(line)
     assert str(e.value) == describe.TRY_ONE_PROGRAM
-    assert trying.check_start("python -m app --port 80") == ["python", "-m", "app", "--port", "80"]
+    assert trying.check_start("python -m app --port 80") == [["python", "-m", "app", "--port", "80"]]
 
 
 def test_a_program_that_isnt_there_is_named(w, monkeypatch) -> None:  # noqa: F811
@@ -133,7 +134,7 @@ def test_a_program_that_isnt_there_is_named(w, monkeypatch) -> None:  # noqa: F8
         raise PolicyError(7, "npm", "not in the venv")
     monkeypatch.setattr(runner, "prepared", prepared)
     got = versioning.do(s, "try", keys=(key(run),))
-    assert got.what == "no" and "npm isn't one of the programs installed" in got.text
+    assert got.what == "no" and "npm isn't one of the programs this project has installed" in got.text
 
 
 def test_a_page_is_let_through_only_by_his_yes(w, monkeypatch) -> None:  # noqa: F811
@@ -141,11 +142,11 @@ def test_a_page_is_let_through_only_by_his_yes(w, monkeypatch) -> None:  # noqa:
     from daedalus.sandbox.config import ProjectConfig
 
     s, run, seen = plain(w), finished(w, "page", {"src/page.py": "1\n"}), []
-    monkeypatch.setattr(trying, "load_config", lambda repo: ProjectConfig(allow=("pytest",)))
+    monkeypatch.setattr(runner, "load_config", lambda repo: ProjectConfig(allow=("pytest",)))
     versions.set_setting("alpha", "start", "python page.py")
 
     def start(session, k):
-        allowed = trying._settings(session, ["python"]).allow_localhost
+        allowed = trying._settings(session, session.active_repo, ["python"]).allow_localhost
         seen.append(allowed)
         return trying.Trying(k, "The page", link="http://127.0.0.1:1" if allowed else "", said="x", wants_page=not allowed)
     monkeypatch.setattr(trying, "start", start)
@@ -154,7 +155,7 @@ def test_a_page_is_let_through_only_by_his_yes(w, monkeypatch) -> None:  # noqa:
     assert versioning.settle(s, got.asked.id, False).what != "try" and versions.setting("alpha", "pages") != "yes"
     got = versioning.do(s, "try", keys=(key(run),))
     assert versioning.settle(s, got.asked.id, True).trying.link and seen == [False, False, True]
-    assert trying.load_config(w.alpha_repo).allow_localhost is False
+    assert runner.settings(plain(w)).allow_localhost is False
 
 
 def test_why_it_stopped_is_its_own_last_line_and_only_text() -> None:

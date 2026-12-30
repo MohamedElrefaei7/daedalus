@@ -42,8 +42,10 @@ Where each section went, in its old order:
 | The design-decision gate | 6,369 | [decisions.md](decisions.md#the-design-decision-gate) |
 | Uploads: `/add` | 3,939 | [terminal.md](terminal.md#uploads-add) |
 | The sandbox: running commands | 10,043 | [sandbox.md](sandbox.md#the-sandbox-running-commands) |
+| A web page's commands, checks and packages (commit 26a) | 3,416 | [sandbox.md](sandbox.md#a-web-pages-commands-checks-and-packages-commit-26a) |
 | Worktrees and coder mode | 6,830 | [sandbox.md](sandbox.md#worktrees-and-coder-mode) |
 | The coding loop: `/goal` | 11,268 | [loop.md](loop.md#the-coding-loop-goal) |
+| Tests of a web page (commit 26a) | 731 | [loop.md](loop.md#tests-of-a-web-page-commit-26a) |
 | Plans from Claude | 11,006 | [plans.md](plans.md#plans-from-claude) |
 | Agent roles (commit 18b) | 3,646 | [agents.md](agents.md#agent-roles-commit-18b) |
 | Messages between agents (commit 19a) | 2,576 | [agents.md](agents.md#messages-between-agents-commit-19a) |

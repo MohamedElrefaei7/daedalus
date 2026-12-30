@@ -6,9 +6,13 @@ everything that was started ends when he stops it or Daedalus closes; what a cra
 
 from __future__ import annotations
 
+import contextlib
+import http.client
+import json
 import os
 import re
 import shlex
+import signal
 import subprocess
 import tempfile
 import threading
@@ -18,20 +22,22 @@ from pathlib import Path
 from typing import Any
 
 from daedalus.app import describe
-from daedalus.core import versions, worktree
+from daedalus.core import history, versions, worktree
 from daedalus.core.policy import PolicyError
 from daedalus.core.session import Session
 from daedalus.sandbox import runner
-from daedalus.sandbox.config import load_config
-from daedalus.sandbox.errors import SandboxError
+from daedalus.sandbox.errors import NodeMissing, SandboxError
 from daedalus.sandbox.exec import Limits, spawn
 
 from .versions import VersionError, Work, find
 
 PREFIX = "try-"
 WAIT_S = 8.0  # for a page to say where it is
+SETTLES_S = 3.0  # with a part that says nothing beside the page: long enough to see it stop
 _LINK = re.compile(r"https?://(?:127\.0\.0\.1|localhost|0\.0\.0\.0|\[::1?\])(?::(\d{2,5}))[^\s\"'<>]*")
 OUTPUT = 2_000
+_NOT_ALLOWED = re.compile(r"operation not permitted", re.I)
+MOST_PARTS = 3
 _SHELL = frozenset(("&&", "||", "|", ";", "&", ">", ">>", "<", "2>&1"))
 
 
@@ -51,30 +57,50 @@ _live: dict[tuple[str, str], tuple[threading.Event, threading.Thread]] = {}
 _guard = threading.Lock()
 
 
-def command(session: Session) -> list[str]:
+def command(session: Session) -> list[list[str]]:
+    """What he said starts it: one program, or each part of it, a server and a page (commit 26a)."""
     line = versions.setting(session.active, "start")
     if not line:
         raise VersionError(describe.TRY_NO_START)
-    return shlex.split(line)
+    return check_start(line)
 
 
-def check_start(line: str) -> list[str]:
-    """What he typed as "how to start it", or a ValueError he can read."""
+def check_start(line: str) -> list[list[str]]:
+    """What he typed as "how to start it", a part a line (or with " + " between them), or a ValueError he can read."""
+    parts = []
+    for one in re.split(r"\s*\n\s*|\s+\+\s+", line.strip()):
+        try:
+            argv = shlex.split(one)
+        except ValueError:
+            argv = []
+        if not argv or "/" in argv[0]:
+            raise ValueError(describe.TRY_BAD_START)
+        if "=" in argv[0] or argv[0] == "cd" or any(a in _SHELL or a.endswith(";") for a in argv):  # ★ no shell runs it, so these would only fail later
+            raise ValueError(describe.TRY_ONE_PROGRAM)
+        parts.append(argv)
+    if len(parts) > MOST_PARTS:
+        raise ValueError(describe.TRY_TOO_MANY)
+    return parts
+
+
+def offers(session: Session, key: str) -> list[str]:
+    """How the project itself says it starts: the names in its package.json. ★ Only ever offered: he presses one, or types his own."""
+    w = find(session, key)
     try:
-        argv = shlex.split(line)
-    except ValueError:
-        argv = []
-    if not argv or "/" in argv[0]:
-        raise ValueError(describe.TRY_BAD_START)
-    if "=" in argv[0] or argv[0] == "cd" or any(a in _SHELL or a.endswith(";") for a in argv):  # ★ no shell runs it, so these would only fail later
-        raise ValueError(describe.TRY_ONE_PROGRAM)
-    return argv
+        if rec := (worktree.records(session.active).get(w.slug) if w.kind == "copy" else None):
+            text = (Path(rec.path) / "package.json").read_text("utf-8")
+        else:
+            text = (history._content(session.active_repo, w.tip or (w.steps[-1] if w.steps else ""), "package.json") or b"").decode("utf-8")
+        named = json.loads(text).get("scripts")
+    except (OSError, ValueError, AttributeError, subprocess.SubprocessError, worktree.WorktreeError):
+        return []
+    return [line for name, line in (("start", "npm start"), ("dev", "npm run dev")) if isinstance(named, dict) and isinstance(named.get(name), str)]
 
 
-def _settings(session: Session, argv: list[str]) -> Any:
+def _settings(session: Session, folder: Path, argv: list[str]) -> Any:
     """The project's own sandbox settings, and the one program he named. ★ Opening a page on this computer is let through here alone, once he
     has said yes to it (``versions.setting``, "pages"): the agents' own commands keep to daedalus.toml."""
-    config = load_config(session.active_repo)
+    config = runner.settings(session, folder)
     if versions.setting(session.active, "pages") == "yes":
         config = replace(config, allow_localhost=True)
     return replace(config, allow=tuple(dict.fromkeys((*config.allow, argv[0]))))
@@ -110,34 +136,38 @@ def _why(e: BaseException, argv: list[str]) -> VersionError:
     """What kept it from starting, in words for him; the rest is in the detail."""
     if isinstance(e, VersionError):
         return e
+    if isinstance(e, NodeMissing):
+        return VersionError(str(e))
     if isinstance(e, PolicyError):
         return VersionError(describe.try_no_program(argv[0]), str(e))
     return VersionError(describe.TRY_NO_PLACE if isinstance(e, SandboxError) else describe.TRY_FAILED, str(e))
 
 
 def start(session: Session, key: str) -> Trying:
-    w, argv = find(session, key), command(session)
+    w, parts = find(session, key), command(session)
     if versions.setting(session.active, "start_kind") == "terminal":
         return Trying(key, w.title, line=f"daedalus try {shlex.quote(session.active)} {shlex.quote(key)}", said=describe.try_terminal(w.title))
     at = (session.active, key)
     stop(*at)
     ready, end, got = threading.Event(), threading.Event(), Trying(key, w.title)
-    problem: list[BaseException] = []
+    problem: list[tuple[BaseException, list[str]]] = []
 
     def work() -> None:
+        argv = parts[0]
         try:
-            with _Folder(session, w) as folder, tempfile.TemporaryFile() as out:
-                config = _settings(session, argv)
-                with runner.prepared(replace(session, worktree=folder), argv, folder, config, spawn) as p:
+            with _Folder(session, w) as folder, contextlib.ExitStack() as running:
+                started = []
+                for argv in parts:
+                    config = _settings(session, folder, argv)
+                    p = running.enter_context(runner.prepared(replace(session, worktree=folder), argv, folder, config, spawn))
+                    out = running.enter_context(tempfile.TemporaryFile())
                     proc = subprocess.Popen(p.argv, cwd=p.cwd, env=_env(p, folder), stdin=subprocess.DEVNULL, stdout=out,
                                             stderr=subprocess.STDOUT, start_new_session=True, preexec_fn=Limits(3600).apply)
-                    try:
-                        _watch(proc, out, got, ready, end, config.allow_localhost)
-                    finally:
-                        proc.kill()
-                        proc.wait()
+                    running.callback(_end, proc)  # ★ whatever happens to the others, or to starting them
+                    started.append((proc, out))
+                _watch(started, got, ready, end, config.allow_localhost)
         except (VersionError, SandboxError, PolicyError, worktree.WorktreeError, OSError) as e:
-            problem.append(e)
+            problem.append((e, argv))
         finally:
             ready.set()
             with _guard:
@@ -147,27 +177,56 @@ def start(session: Session, key: str) -> Trying:
     with _guard:
         _live[at] = (end, thread)
     thread.start()
-    ready.wait(120)  # the first time, its environment is built
+    ready.wait(300)  # the first time, its environment is built
     if problem:
-        raise _why(problem[0], argv)
+        raise _why(*problem[0])
     if not got.link and not got.said:
         got.said = describe.try_running(w.title)
     return got
 
 
-def _watch(proc: subprocess.Popen, out: Any, got: Trying, ready: threading.Event, end: threading.Event, localhost: bool) -> None:
-    deadline = time.monotonic() + WAIT_S
+def _end(proc: subprocess.Popen) -> None:
+    """The program and what it started itself: `npm start` is only the first of three."""
+    with contextlib.suppress(OSError):
+        os.killpg(proc.pid, signal.SIGKILL)
+    proc.kill()
+    proc.wait()
+
+
+def _answers(port: str) -> tuple[str, bool] | None:
+    """(the address, whether it's a page), once something answers there. ★ Only on this computer."""
+    for host, link in (("127.0.0.1", "127.0.0.1"), ("::1", "localhost")):
+        con = http.client.HTTPConnection(host, int(port), timeout=2)
+        try:
+            con.request("GET", "/", headers={"Accept": "text/html"})
+            return f"http://{link}:{port}", "html" in (con.getresponse().getheader("Content-Type") or "")
+        except (OSError, http.client.HTTPException):
+            continue
+        finally:
+            con.close()
+    return None
+
+
+def _watch(started: list[tuple[subprocess.Popen, Any]], got: Trying, ready: threading.Event, end: threading.Event, localhost: bool) -> None:
+    """★ A link is shown once something answers at it, and it's the page's when a server has one of its own beside it."""
+    began, found = time.monotonic(), {}
+    deadline = began + WAIT_S
     while not end.wait(0.1):
-        text = _tail(out)
-        if not got.link and (m := _LINK.search(text)):
-            got.link, got.said = f"http://127.0.0.1:{m[1]}", describe.try_page(got.title)
-            ready.set()
-        if proc.poll() is not None:
-            got.detail = text
+        texts = [_tail(out) for _, out in started]
+        if not got.link:
+            for n, text in enumerate(texts):
+                if n not in found and (m := _LINK.search(text)) and (answer := _answers(m[1])) is not None:
+                    found[n] = answer
+            pages = [link for link, page in found.values() if page]
+            if len(found) == len(started) or pages and time.monotonic() > began + SETTLES_S or found and time.monotonic() > deadline:
+                got.link, got.said = (pages or [link for link, _ in found.values()])[0], describe.try_page(got.title)
+                ready.set()
+        if over := [n for n, (proc, _) in enumerate(started) if proc.poll() is not None]:
+            got.detail = texts[over[0]] = _tail(started[over[0]][1])
             if not ready.is_set():
-                got.wants_page = not localhost and "Operation not permitted" in text
-                got.said = describe.try_stopped(got.title, _last_line(text))
-            return
+                got.wants_page = not localhost and _NOT_ALLOWED.search(got.detail) is not None
+                got.said = describe.try_stopped(got.title, _last_line(got.detail))
+            return  # ★ one part alone isn't the project: the others end with it
         if time.monotonic() > deadline:
             ready.set()
 
@@ -207,8 +266,11 @@ def stop_all() -> None:
 
 def in_terminal(session: Session, key: str) -> int:
     """``daedalus try <project> <what>``: the program itself in this terminal, in the same sandbox."""
-    w, argv = find(session, key), command(session)
-    with _Folder(session, w) as folder, runner.prepared(replace(session, worktree=folder), argv, folder, _settings(session, argv), spawn) as p:
+    w, parts = find(session, key), command(session)
+    if len(parts) > 1:
+        raise VersionError(describe.TRY_ONE_IN_TERMINAL)
+    argv = parts[0]
+    with _Folder(session, w) as folder, runner.prepared(replace(session, worktree=folder), argv, folder, _settings(session, folder, argv), spawn) as p:
         env = {**_env(p, folder), "TERM": os.environ.get("TERM", "xterm-256color")}
         return subprocess.run(p.argv, cwd=p.cwd, env=env).returncode
 

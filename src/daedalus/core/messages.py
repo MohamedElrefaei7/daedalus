@@ -206,6 +206,22 @@ def ask(session: Session, place: Place, to: str, question: str, about: list[str]
     return m
 
 
+PACKAGE = "package:"  # in ``about``: this question asks for one
+
+
+def for_package(m: Message, source: str, name: str, dev: bool) -> Message:
+    """The question is whether that package may be added (commit 26a)."""
+    return _move(m.id, (OPEN,), OPEN, about=json.dumps([f"{PACKAGE}{source}:{'dev' if dev else 'program'}:{name}"]))
+
+
+def package_of(m: Message) -> tuple[str, str, bool] | None:
+    """(where it's from, its name, whether only the work itself needs it), or None."""
+    if len(m.about) != 1 or not m.about[0].startswith(PACKAGE):
+        return None
+    source, kind, name = m.about[0].removeprefix(PACKAGE).split(":", 2)
+    return source, name, kind == "dev"
+
+
 @activity.recorded("tell", lambda s, place, to, *a, **k: ("agent", to))
 def tell(session: Session, place: Place, to: str, text: str) -> Message:
     """Something the other agent reads at its next turn. Nobody waits for it."""

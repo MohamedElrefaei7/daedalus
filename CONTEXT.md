@@ -1485,8 +1485,25 @@ The first of four commits that get Daedalus ready for the first real project.
 - **Tests:** 2,975 by default, 167 JS, 22 live sandbox. New: `test_daily_cap.py`, `test_sending_cut.py`, `test_switching.py`, `api.test.mjs`.
 - **Breaks:** [docs/breaks/commit-26.txt](docs/breaks/commit-26.txt).
 
+### 2026-12-29 — Commit 26a: a page can be tested, linted and started
+
+Daedalus could only check Python. Mohamed hasn't chosen how his page is built, so this supports web projects in general and chooses nothing.
+
+- **Checks belong to the project** ([sandbox.md](docs/spec/sandbox.md)): pytest and the linter as before, any other a `[[check]]` in `daedalus.toml`. A test check has to name its tests, by JUnit XML. What a report says is put in pytest's form, so the rules about tests are the same ones. A test file that can't be loaded never counts as failing first.
+- **Packages** are in the plan, in plain words, and approving it allows them. Daedalus installs them outside the agents' sandbox with install scripts off, once for every copy, read only. One that turns up later (`need_package`), or one that wants to run a program of its own, is a question for him.
+- **Starting it:** `npm start` and the like, a server and a page together, ended together. With no start line yet, the project's own is offered.
+- **Work that's added** says what no check looked at and that nobody could judge how it looks, with "See it".
+- **The graph** shows imports between scripts, and what a page and a style use.
+- **What assumed a project has Python:** the checkup (lock, pytest, tests), the environment (always from `uv.lock`), and a goal's settings, read before the plan's own existed.
+- **Found on the way:** a plan's `packages` and `checks` were checked and then left out of its note; a passing web test beside a failing one in the same file counted as failing; Daedalus's own lock commit counted as work outside the plan; an agent's `.npmrc` could have said where a package comes from; a `node_modules` he made himself in a copy would have been removed. All fixed, each with a test.
+- **Known limits:** npm only, no pnpm or yarn; ESLint is the only page linter; whether a web test checks less is counted over its file; two parts of a plan that both add a package at the same time can clash in the lock; Python's own imports still aren't drawn.
+- **Decisions the request didn't specify:** a web test file is `*.test.*` or `*.spec.*`, and a new project's Tests agent may write those anywhere (an existing one's note is his to change); a missing import in a web test isn't "failing first" either; package programs he allows run without a network; optional packages' programs are never asked about; every agent that works may run the project's test checks; a task's tests are all Python or all web; a page's linter doesn't run in his own checkout.
+- **Tests:** 3,063 by default, 168 JS, 34 live sandbox. New: `computer.py` (a computer with uv, Node and npm, without any of them), `test_web_work.py`, `test_checks.py`, `test_packages.py`, `test_live_web.py`.
+- **Breaks:** [docs/breaks/commit-26.txt](docs/breaks/commit-26.txt).
+
 ## Key decisions
 
+- ★ **A report by test name is put in pytest's own form** (commit 26a), so there's one set of rules about tests and not one for each tool.
 - ★ **A project's room never changes its project** (commit 26.0). Checking the project at every step would leave one forgotten place where A's work lands in B.
 - ★ **A reply that was cut off isn't an answer, and more room is given only after one was** (after 23). Raising the limit for every call would make each one reserve four times as much, and stop small budgets early.
 - ★ **The page decides places, since only it knows the stage's size** (commit 23a). The server says what each agent is for; the same input always gives the same places. (17b had the server decide.)

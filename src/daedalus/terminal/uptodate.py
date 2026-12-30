@@ -160,7 +160,7 @@ def run(lo: goal_loop.Loop, session: Session, ref: str) -> dict[str, Any]:
     rec, files = worktree.create_conflicted(session, slug, mine, main)
     try:
         text = describe.update_task(pv.title or ref, [(f, side(session, base, main, f), side(session, base, mine, f)) for f in files])
-        goal = Goal(f"update:{ref}", slug, None, text, ("pytest", "-q") if fixes.has_tests(session) else ("lint",), TRIES, BUDGET_USD, 99,
+        goal = Goal(f"update:{ref}", slug, None, text, next(iter(goals.suites(session)), ("lint",)), TRIES, BUDGET_USD, 99,
                     tuple(p for p in protected(pv) if p not in files), role.slug, files=files)
         state = lo.new_state(goal, rec, worktree.head_of(session.active_repo, rec.branch))
         state.update(goal=KIND, asks="", goal_text=text, goal_link=f"[[plans/{ref}]]", resume_hint=f"/update {ref}", for_run=plan_run.id,

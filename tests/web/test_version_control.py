@@ -456,12 +456,13 @@ def test_no_technical_word_in_anything_it_can_say() -> None:
     for k in versions.KINDS:
         add(f"version_done {k}", describe.version_done(act(k)))
         add(f"version_done {k} unsure", describe.version_done(act(k, unsure=["Round up"], left_out=["x"], undoes="1", checked=0)))
+    add("version_done page", describe.version_done(act("add", page=True, unchecked=["a.css", "b.html", "c.js", "d.svg", "e.md", "f.json", "g.woff2", "h.xyz"])))
     for k in ("add", "out", "aside", "pickup", "back", "drop"):
         add(f"did_named {k}", describe.did_named(act(k)))
     samples = {"title": "Fares", "titles": ["Fares", "Maps"], "one": "Fares", "two": "Maps", "others": ["Maps"], "kind": "add", "at": 1.8e9, "to": "on Monday", "did": ["Added Fares"],
                "why": [{"why": w} for w in describe.WAITS_WHY], "more": ["Maps"], "files": ("src/a.py",), "said": ("x",), "who": "public", "theirs": 2, "there": True,
                "line": "npm start", "slug": "x", "network": True, "found": [("a.env", "an API key")], "what": "work", "kinds": ["tests"], "a": act("add"), "n": 2,
-               "state": "stuck", "taken": ["Fares"], "name": "npm", "last": "", "lost": [".env"]}
+               "state": "stuck", "ways": ["npm start"], "taken": ["Fares"], "name": "npm", "last": "", "lost": [".env"]}
     seen = 0
     for name, fn in vars(describe).items():
         if inspect.isfunction(fn) and re.match(r"(?:vc_|version_|try_|send_keys|add_keys|copy_named|start_set|own_changes|fix_named|added_row|point_|after_point|took_out|put_back|notes_saved|part_named)", name) \
@@ -493,3 +494,45 @@ def test_the_page_itself_has_none_either(w, suite) -> None:  # noqa: F811
     seen = [t for k in ("words", "starters", "needs", "tree") for t in every(page[k])] + [t for s in page["said"] for t in (s["text"], *s["facts"], *(b["label"] for b in s["buttons"]))]
     seen += [t for i in items_ for t in (i["title"], i["said"], i["about"], *i["notes"], *i["parts"], *(c["text"] for c in i["checks"]), *(b["label"] for b in i["buttons"]))]
     assert len(seen) > 30 and not [t for t in seen if words.technical(t)], [t for t in seen if words.technical(t)]
+
+
+# A page that changed, and a package's own program (commit 26a) ---------------------------------------------------------------------------------
+
+def test_see_it_opens_a_running_copy_from_the_conversation(w, suite, monkeypatch) -> None:  # noqa: F811
+    from daedalus.terminal import trying
+
+    run = finished(w, "clock", {"web/page.css": "a {}\n"})
+    srv, vc, _ = talking(w, suite)
+    vc.press("add", keys=(key(run),))
+    assert vc.idle(60)
+    said = versioncontrol.page(srv.app.session)["said"][-1]
+    assert "I can't judge how it looks." in said["text"] and [b["label"] for b in said["buttons"]] == ["See it", "Take it out"]
+    monkeypatch.setattr(trying, "start", lambda session, k: trying.Trying(k, "The clock", link="http://127.0.0.1:1", said="Here it is."))
+    versions.set_setting("alpha", "start", "npm start")
+    with client(srv) as c, tab(c) as (ws, _):
+        ws.send_json({"v": 1, "type": "versions_press", "do": said["buttons"][0]["do"], "args": said["buttons"][0]["args"]})
+        until(ws, "versions_changed")
+        assert vc.idle(60)
+    assert versions.said("alpha")[-1].text == "Here it is."
+
+
+@pytest.mark.parametrize("bad", [{"keys": ["plan:x"], "title": 7}, {"keys": ["plan:x"], "title": "x" * 61}, {"keys": ["plan:x"]}, {"title": "npm start"}])
+def test_a_way_to_start_is_checked_before_anything_runs(w, suite, bad) -> None:  # noqa: F811
+    srv, _, _ = talking(w, suite)
+    with pytest.raises(ActionRefused):
+        press(srv, "start", bad)
+
+
+def test_his_answer_about_a_packages_program_is_his_alone(w, suite, monkeypatch) -> None:  # noqa: F811
+    """★ Break 26a/6's other half: only an item he was shown can be answered, for that version."""
+    from daedalus.core import items
+    from daedalus.sandbox import packages
+
+    monkeypatch.setattr(packages, "unanswered", lambda *a: [p for p in ["sharp@1.0.0"] if p not in packages.answers("alpha")])
+    srv, _, _ = talking(w, suite)
+    i = items.add("alpha", items.SCRIPT, "sharp@1.0.0")
+    with client(srv) as c, tab(c) as (ws, _):
+        assert not action(ws, "script", {"id": i.id, "say": "maybe"}, aid="1")["ok"] and not action(ws, "script", {"id": "nosuch", "say": "yes"}, aid="2")["ok"]
+        assert packages.answers("alpha") == {}
+        assert action(ws, "script", {"id": i.id, "say": "no"}, aid="3")["ok"]
+    assert packages.answers("alpha") == {"sharp@1.0.0": False} and not items.get(i.id).open

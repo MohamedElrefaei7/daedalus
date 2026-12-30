@@ -12,7 +12,7 @@ Once a program runs, the path policy no longer applies: it can do anything your 
 1. `daedalus.toml` from your checkout of the project repo, never the worktree, so code an agent edits can't widen what it may run.
 2. Rule 7's shape and name checks.
 3. The worktree must be the session's worktree or the active repo, and not the home folder or above it.
-4. The venv for the current `uv.lock` (below).
+4. The venv for the current `uv.lock` (below), or the page's packages.
 5. Rule 7's pin.
 6. The preflight.
 7. A fresh run folder (`mkdtemp`, then `realpath`) holding the profile and `tmp/`.
@@ -55,6 +55,34 @@ lint = "ruff check"          # commit 21a: the project's code linter: ruff, flak
 An optional `[context]` table (commit 13) takes `exploration_budget` (default 40,000: past it in a read window, reads the briefing didn't give warn). `context_soft_cap` is still accepted, and does nothing since commit 23f. Both are positive integers, and other keys are errors. No file means the project can't run commands, and the refusal shows how to add one; the `[context]` defaults still apply. An optional `[agents]` table takes `max_agents` (commit 18c), `orchestrator_budget` (commit 19b) and `daily_cap` (commit 22.0). Unknown tables or keys are errors, and so are an `allow` entry with a `/`, a non-integer timeout, and a non-boolean `allow_localhost`.
 
 **`python -m daedalus.sandbox run --project <name> [--worktree <path>] -- <program> [args]`** runs one command for a registered project without touching `state.json`. The worktree defaults to your checkout, which the run can read but never write. It prints the output tails and `— sandboxed: exit N in S s`, and exits with the command's code (124 on timeout, 2 if refused).
+
+## A web page's commands, checks and packages (commit 26a)
+
+A project may be Python, a page, or both. What it's built with is Mohamed's choice: nothing here brings a framework, a tool or a linter in by itself.
+
+**Checks belong to the project** (`core/checks.py`). Python's pytest and its linter are the first two, from `[sandbox]` as before; any other is a table in `daedalus.toml`:
+
+```toml
+[[check]]
+name = "The page's tests"    # as Mohamed reads it
+kind = "test"                # or "lint" (ESLint)
+run = "vitest run"           # or "node --test", or another tool with {report} where its JUnit file goes
+covers = ["web/**/*.ts"]     # optional for a tool Daedalus knows
+```
+
+- ★ **A test check has to name its tests.** JUnit XML is the one format; Node's own runner and Vitest write it (confirmed on Node 25.9 and Vitest 4.1.12). One that can't is refused as a test check, because "it fails first, then it passes" couldn't be shown.
+- The runner asks for the report and puts it in pytest's own form (`checks.said`), so every rule about tests is one rule. A test is `path::group > name`. A web test file is `*.test.*` or `*.spec.*`.
+- ★ **A test file that can't be loaded shows nothing.** It has an exit code of its own and never counts as failing first, not even for a missing import: what isn't there yet is imported inside the test.
+- ★ **A file no check covers never counts as checked** (`checks.unchecked`): [versions.md](versions.md) says what he's told.
+- An agent's own `daedalus.toml` or lock never counts. ★ What Daedalus wrote for a plan he approved does, in that plan's copy, to the byte (`sandbox/approved.py`, in the state folder, where no agent can write).
+
+**Packages** (`sandbox/packages.py`). Installed by Daedalus outside the agents' sandbox, from `package-lock.json`, once for every copy, at `~/.cache/daedalus/packages/<project>-<sha12>/`.
+- ★ **No package's own program runs without his yes.** Everything is `npm ci --ignore-scripts`. One that has such a program is an item in his list (`script`), for that version only; after his yes it runs without a network and can write only there. One the lock calls optional isn't asked about: npm goes on without it.
+- ★ Every package comes over https with the lock's own fingerprint. Anything else in the lock refuses the install.
+- **Read only for the agents.** Each copy gets a `node_modules` of links, hidden from git by `.git/info/exclude`. ★ The folders tools cache in (`.cache`, `.vite`, `.vite-temp`) lead to a folder of that copy's own, emptied before each command. His own checkout never gets links, so a page's linter runs only in copies. A `node_modules` Daedalus didn't make is never removed.
+- `node` and `npm` are the only programs from the computer itself. If Node isn't there he's told once, with where to get it. Daedalus never installs it.
+
+**Adding one** (`sandbox/adding.py`, `core/needs.py`). ★ Only for a plan he approved, or a yes to `need_package`. Daedalus writes the package file, the lock, `daedalus.toml` and `.gitignore` in the plan's copy as one commit of its own (`setup: …`), or puts everything back. npm only makes the lock, in a folder apart, so an agent's `.npmrc` has no say; uv takes only ready-made packages (`--no-build`). ★ If a lock or `daedalus.toml` was changed by anything else, nothing is added to it. Agents can't write a lock, `node_modules`, or what `package.json` depends on; its scripts are theirs.
 
 ## Worktrees and coder mode
 

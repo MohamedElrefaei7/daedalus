@@ -82,6 +82,7 @@ STATES = {
     "the parts don't fit": lambda t: a_run(t, trips(t), "failed", *DONE, reason="final_suite", text="the full suite failed"),
     "turned down": lambda t: reject(trips(t, approve=False).id, "Not now"),
     **{f"stopped, {why}": lambda t, why=why: a_run(t, trips(t), "stopped", ("t1", "done"), ("t2", "stopped"), reason=why) for why in ("question", "checkin", "daily_cap", "interrupted", "setup")},
+    "a package with its own program": lambda t: items.add("alpha", items.SCRIPT, "sharp@1.0.0"),
     "a question": lambda t: items.hand_over(open_question(t, "Which colour is the button?")),
     "answered without him": answered,
     "a lesson he kept": kept,

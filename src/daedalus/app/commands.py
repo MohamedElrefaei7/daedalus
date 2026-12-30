@@ -426,6 +426,22 @@ def again(app: App, a: Args) -> None:
     app.plain(describe.LEFT_IT)
 
 
+@command("/script")
+def script(app: App, a: Args) -> None:
+    """★ Mohamed's alone (commit 26a): whether one package may run its own program while it's installed."""
+    from daedalus.sandbox import packages
+
+    item, _, said = a.rest.strip().partition(" ")
+    if not item or said not in ("yes", "no"):
+        raise ValueError("usage: /script <id> yes|no")
+    i = items.get(item)
+    if i.project != app.session.active or i.kind != items.SCRIPT or not i.open:
+        raise ValueError(f"{item} isn't a package that waits for you in {app.session.active}")
+    packages.answer(app.session.active, i.ref, said == "yes")
+    items.settle(item)
+    app.plain(describe.SCRIPT_SAID[said].format(name=i.ref.rsplit("@", 1)[0]))
+
+
 @command("/undo")
 def undo(app: App, a: Args) -> None:
     """★ Mohamed's (commit 19c): take back one note an agent wrote."""

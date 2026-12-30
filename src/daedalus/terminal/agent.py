@@ -99,6 +99,12 @@ PARAMETERS: dict[str, dict[str, Any]] = {
         "about": {"type": "array", "items": _STR, "maxItems": messages.MAX_ABOUT,
                   "description": "files (worktree-relative) or notes it's about; [] if none"},
     }, "required": ["to", "question"]},
+    "need_package": {"type": "object", "properties": {
+        "name": {**_STR, "description": "its name, e.g. 'vitest'"},
+        "origin": {**_STR, "enum": ["npm", "python"], "description": "where it's from"},
+        "use": {**_STR, "description": "what it's for, one line in everyday words, at most 80 characters"},
+        "program_uses_it": {"type": "boolean", "description": "true if the finished program needs it"},
+    }, "required": ["name", "origin", "use"]},
     "tell": {"type": "object", "properties": {
         "to": {**_STR, "description": "an agent's name, or 'orchestrator'"},
         "text": {**_STR, "description": f"at most {messages.MAX_TEXT:,} characters"},
@@ -181,7 +187,7 @@ FEED_NAMES = {"chat": "orchestrator", "ui": "orchestrator", "event": "orchestrat
               "planning": "orchestrator"}
 PROPOSING = ("propose_note", "propose_edit", "propose_lesson", "ask_user")
 DRAFTING = ("propose_note", "propose_edit", "propose_lesson")  # commit 16e: in the browser, each gets its card
-ENDS_TURN = ("ask_user", "report_already_satisfied", "ask", "reply")
+ENDS_TURN = ("ask_user", "report_already_satisfied", "ask", "need_package", "reply")
 ROOM, MOST_TOKENS = 4, 393_216  # a reply after one that was cut off may be this many times longer; the API's own limit
 
 
@@ -288,7 +294,7 @@ def call_tool(session: Session, name: str, args: dict[str, Any],
     if name == "lint":  # what the loop runs after the try, on the same files
         with activity.action(session, "lint"):
             return {"lint": lint() if lint is not None else "There's nothing to lint here."}
-    if name in ("ask", "tell", "write_note", "edit_note"):
+    if name in ("ask", "tell", "need_package", "write_note", "edit_note"):
         return getattr(toolset, name)(session, place, **args)
     if name == "reply":
         return toolset.reply(session, args["answer"], args["known"], to=place.asker if place else "")
@@ -368,7 +374,7 @@ def tool_label(name: str, args: dict[str, Any]) -> str:
     """The one-line form shown in the terminal: → read_note shared:practices/red-test-first.md"""
     main = {"read_note": "ref", "backlinks": "ref", "search": "query", "list_files": "subdir",
             "read_code": "rel_path", "list_notes": "folder", "edit_code": "rel_path", "write_code": "rel_path",
-            "delete_code": "rel_path", "ask": "to", "tell": "to", "write_note": "rel_path", "edit_note": "rel_path"}.get(name)
+            "delete_code": "rel_path", "ask": "to", "tell": "to", "need_package": "name", "write_note": "rel_path", "edit_note": "rel_path"}.get(name)
     if name == "run":
         argv = args.get("argv") or []
         return f"→ run {' '.join(str(a) for a in argv)}".rstrip()
@@ -588,8 +594,8 @@ class Agent:
                         asked = outcome.result
                     elif outcome.ok and outcome.name == "report_already_satisfied":
                         claimed = outcome.result
-                    elif outcome.ok and outcome.name in ("ask", "reply"):
-                        said = {outcome.name: outcome.result}
+                    elif outcome.ok and outcome.name in ("ask", "need_package", "reply"):
+                        said = {"reply" if outcome.name == "reply" else "ask": outcome.result}
                     elif (outcome.ok and self.actor is not None and outcome.name in self.actor.names()
                           and (outcome.result or {}).get("status") in ENDS_TURN_STATUSES):
                         carded = outcome.result  # ★ a card or a pick: no further model call this turn, one at most

@@ -294,15 +294,21 @@ def check_role_program(argv: object, can_run: tuple[str, ...] | None) -> None:
         raise PolicyError(7, str(argv[0]), f"your role can't run {argv[0]!r}; it can run {', '.join(can_run) or 'nothing'}")
 
 
-def authorize_command(argv: object, config: CommandConfig, venv: str | os.PathLike[str]) -> Path:
+def authorize_command(argv: object, config: CommandConfig, venv: str | os.PathLike[str] | None, found: Path | None = None) -> Path:
     """Rule 7: ``argv`` may run only as the pinned program ``<venv>/bin/<argv[0]>``, which is returned.
 
     The name must be bare and allowed. It resolves only inside the venv, so the
     host's PATH never matters and /tmp/evil/pytest is unreachable. The path is
     returned unresolved: a venv's bin/python is a symlink, and Python finds its
     venv from the path it was started as.
+
+    ``venv`` None (commit 26a): the program is ``found``, which the sandbox looked up in the page's own packages, or the installed Node.
     """
     name = check_argv(argv, config)
+    if venv is None:
+        if found is None or not os.access(found, os.X_OK):
+            raise PolicyError(7, name, f"{name!r} is allowed but isn't installed among the page's packages; add it to package.json and its lock")
+        return Path(found)
     pinned = Path(venv) / "bin" / name
     if not (pinned.is_file() and os.access(pinned, os.X_OK)):
         raise PolicyError(7, pinned, f"{name!r} is allowed but isn't installed in the project venv ({venv}); "

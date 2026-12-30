@@ -46,13 +46,12 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Callable, Protocol
 
-from daedalus.core import activity, goals, items, messages, queue, roles, tools, worktree
+from daedalus.core import activity, checks, goals, items, messages, needs, queue, roles, tools, worktree
 from daedalus.core.goals import Baseline, Counts, Goal, GoalError
 from daedalus.core.session import Session
 from daedalus.core.vaultio import write_lock
+from daedalus.sandbox import adding
 from daedalus.sandbox import runner as sandbox_runner
-from daedalus.sandbox import venv as venvs
-from daedalus.sandbox.config import load_config
 from daedalus.sandbox.errors import SandboxError
 from daedalus.sandbox.exec import stop_asked
 from daedalus.core.policy import PolicyError
@@ -424,19 +423,17 @@ class Loop:
 
     # Start ------------------------------------------------------------------------------
 
-    def prepare(self, ref: str, agent: str | None = None) -> tuple[Goal, Path]:
+    def prepare(self, ref: str, agent: str | None = None) -> Goal:
         """Every refusal that needs nothing created: the goal note, who does it, then done_when under rule 7."""
         goal = goals.load(self.session, ref, agent)
         for s in resumable(self.session.active):
             if s["goal_ref"] == goal.ref:
                 raise GoalError(f"run {s['run_id']} of this goal is {s['status']}; /goal resume continues it")
-        config = load_config(self.session.active_repo)
-        goals.check_argv_only(goal, config)  # no venv needed: refuse a program outside allow before any build
-        venv = venvs.ensure_venv(self.session.active, self.session.active_repo, sandbox_runner.spawn)
-        goals.authorize_check(goal, config, venv)
+        goals.check_argv_only(goal, sandbox_runner.settings(self.session))  # nothing needed: refuse a program outside allow before any build
+        goals.authorize_check(goal, self.session)
         if why := linting.missing(self.session):
             raise GoalError(f"{why}. Add it to the project's dependencies, or take lint out of daedalus.toml")
-        return goal, venv
+        return goal
 
     def new_state(self, goal: Goal, rec: worktree.Record, base: str | None = None) -> dict[str, Any]:
         """A fresh run's state for ``goal`` in the worktree ``rec``, starting at ``base`` (default: its base)."""
@@ -469,22 +466,22 @@ class Loop:
         Raises GoalError if a pytest check that ran prints no summary line."""
         wt = Path(state["wt_path"])
         s = self.run_session(state)
-        argv, dropped = (goals.drop_missing_paths(goal.argv, wt) if goal.is_pytest else (list(goal.argv), []))
+        argv, dropped = (goals.drop_missing_paths(goal.argv, wt) if goal.names_tests else (list(goal.argv), []))
         baseline: dict[str, Any] = {"exit_code": None, "counts": None, "node_ids": [], "collection_errors": [],
                                     "test_files": [], "empty": False, "reason": None, "argv": argv,
                                     "dropped": dropped}
         output = ""
-        if goal.is_pytest and dropped and not goals.named_paths(argv):
+        if goal.names_tests and dropped and not goals.named_paths(argv):
             baseline.update(empty=True, reason="all named paths are created by the task")
         else:
             result, _ = self.run_check(s, argv, wt)
             output = result.stdout_tail
             baseline["exit_code"] = result.exit_code
-            if goal.is_pytest and goals.classify_run(result.exit_code, result.stdout_tail,
+            if goal.names_tests and goals.classify_run(result.exit_code, result.stdout_tail,
                                                      result.stderr_tail) == "absent":
                 what = "no such file or test" if result.exit_code == 4 else "no tests collected"
                 baseline.update(empty=True, reason=f"pytest ran nothing (exit {result.exit_code}: {what})")
-            elif goal.is_pytest:
+            elif goal.names_tests:
                 counts = goals.parse_pytest(result.stdout_tail)
                 if counts is None:
                     raise GoalError(f"`{' '.join(argv)}` printed no pytest summary line at the start (exit "
@@ -493,7 +490,7 @@ class Loop:
                 listed = goals.parse_collect(self.runner(s, goals.collect_argv(argv), wt).stdout_tail)
                 baseline.update(counts=counts.__dict__, node_ids=list(listed.node_ids),
                                 collection_errors=list(listed.errors))
-        if goal.is_pytest:
+        if goal.names_tests:
             baseline["test_files"] = list(goals.base_test_files(wt, state["base"]))
         baseline.update(self.collect_suite(s, wt))
         if goal.red:  # a red task leaves the suite failing, so what passed before is checked test by test
@@ -508,7 +505,7 @@ class Loop:
         """Every test in the suite that passes in ``wt``, or None if that can't be told. ★ ``joining``: one that can't run at all
         is the project's setup, not the work's fault, so it's raised and costs no try (commit 22e)."""
         try:
-            return suite.run(s, wt, self.runner).passing
+            return suite.whole(s, wt, self.runner).passing
         except (PolicyError, SandboxError):
             if joining:
                 raise
@@ -517,20 +514,28 @@ class Loop:
     def run_check(self, s: Session, argv: list[str], wt: Path) -> tuple[Any, str | None]:
         """A task's own check: (its result, when it last ran if this is that result again). The whole suite runs once per
         version of the code (commit 22e)."""
-        if not goals.is_whole_suite(argv):
+        check = goals.test_check(s, argv)
+        if check is not None and check.reads == checks.JUNIT and tuple(argv) == check.argv:
+            full = suite.run(s, wt, self.runner, check.argv)
+        elif goals.is_whole_suite(argv):
+            full = suite.run(s, wt, self.runner)
+        else:
             return self.runner(s, argv, wt), None
-        full = suite.run(s, wt, self.runner)
         return full.result, full.same_as
 
     def collect_suite(self, s: Session, wt: Path) -> dict[str, Any]:
-        """The whole suite's test IDs and the files that failed to collect, or why they couldn't be listed."""
-        try:
-            listed = self.runner(s, goals.collect_argv(("pytest",)), wt)
-        except (PolicyError, SandboxError) as e:
-            return {"suite_node_ids": [], "suite_collection_errors": [], "suite_error": str(e)}
-        parsed = goals.parse_collect(listed.stdout_tail)
-        return {"suite_node_ids": list(parsed.node_ids), "suite_collection_errors": list(parsed.errors),
-                "suite_error": None}
+        """The whole suite's test IDs and the files that failed to collect, or why they couldn't be listed: of every test check there is."""
+        ids: list[str] = []
+        errors: list[str] = []
+        for argv in goals.suites(s) or [("pytest",)]:
+            try:
+                listed = self.runner(s, goals.collect_argv(("pytest",) if argv[0] == "pytest" else argv), wt)
+            except (PolicyError, SandboxError) as e:
+                return {"suite_node_ids": [], "suite_collection_errors": [], "suite_error": str(e)}
+            parsed = goals.parse_collect(listed.stdout_tail)
+            ids += parsed.node_ids
+            errors += parsed.errors
+        return {"suite_node_ids": ids, "suite_collection_errors": errors, "suite_error": None}
 
     @_as_agent
     def begin(self, state: dict, baseline: dict, output: str) -> dict:
@@ -544,7 +549,7 @@ class Loop:
 
     @_as_agent
     def start(self, ref: str, *, agent: str | None = None) -> dict:
-        goal, _ = self.prepare(ref, agent)
+        goal = self.prepare(ref, agent)
         made = worktree.create(self.session, goal.slug)
         rec = made.record
         if made.warning:
@@ -854,6 +859,8 @@ class Loop:
         answered = [m for m in messages.asked_in_try(state["run_id"], n) if m.answer is not None]
         if answered:  # this try was stopped after them, so its conversation is gone
             parts.append(_section("What you asked in this try, and the answers", "\n\n".join(map(answer_text, answered))))
+        if state.get("package"):
+            parts.append(_section("The package you asked for", state.pop("package")))
         if state.get("cut"):
             parts.append(_section("You had begun this try when today's money ran out", (
                 "Go on from what's in the worktree. Changed so far, and not checked yet: " + ", ".join(state["carried"]))))
@@ -888,7 +895,7 @@ class Loop:
         nn = state["log_offset"] + n
         s = self.run_session(state)
         try:
-            role = roles.get(self.session, state.get("agent") or roles.DEFAULT)
+            role = roles.get(s, state.get("agent") or roles.DEFAULT)
         except roles.RoleError as e:  # paused or broken since the run began: nothing is spent, and it can resume
             state["status"], state["pause"] = "paused", "interrupted"
             save(state)
@@ -925,7 +932,7 @@ class Loop:
                 save(state)
                 got = self._answered(state)
                 inbox = messages.unread(s.active, role.slug, state.get("plan_run"))
-                text = answer_text(got) + (f"\n\n{_section('From the other agents meanwhile', inbox_text(inbox))}"
+                text = answer_text(got) + (f"\n\n{state.pop('package')}" if state.get("package") else "") + (f"\n\n{_section('From the other agents meanwhile', inbox_text(inbox))}"
                                            if inbox else "")
                 turn = agent.turn(f"{text}\n\nGo on with this same try.", self.ui.events)
                 messages.mark_read(m.id for m in inbox)
@@ -1017,7 +1024,7 @@ class Loop:
                 break
             if m.status == messages.OPEN and m.asked != messages.ORCHESTRATOR:
                 with activity.action(self.session, "waiting", "agent", m.asked):
-                    m = asking.answer(self.agent_session(state, roles.get(self.session, m.asker)), m, ds=self.ds,
+                    m = asking.answer(self.agent_session(state, roles.get(self.run_session(state), m.asker)), m, ds=self.ds,
                                       cfg=self.cfg, session_id=self.session_id, run_cap=state["limit_budget"])
                 continue
             if m.holder == messages.ORCHESTRATOR and self.orchestrate is not None:  # ★ always answered or Mohamed's after
@@ -1029,8 +1036,22 @@ class Loop:
                 raise Held(f"{m.asker} asked: {m.text}")
             m = messages.get(m.id)
         state["asking"] = None
+        state["package"] = self._package(state, m)
         save(state)
         return m
+
+    def _package(self, state: dict, m: messages.Message) -> str:
+        """★ He said yes to a package (commit 26a): Daedalus adds it to this copy, now. What the agent is told of it, or ""."""
+        found = messages.package_of(m)
+        if found is None or m.answered_by != messages.MOHAMED or (m.answer or "").strip() != describe.PACKAGE_YES:
+            return ""
+        source, name, dev = found
+        try:
+            adding.add(self.run_session(state), needs.Needs((needs.Package(name, "", source, dev),)), sandbox_runner.spawn)
+        except (SandboxError, worktree.WorktreeError) as e:
+            self.ui.say(f"{name} couldn't be added: {e}", "yellow")
+            return f"Daedalus couldn't add {name}: {e}. Go on without it, or say what's missing."
+        return f"Daedalus added {name}; it's there from your next command on."
 
     def _pause_asking(self, state: dict, why: str) -> str:
         state["status"], state["pause"] = "paused", "asking"
@@ -1098,11 +1119,11 @@ class Loop:
         out = result.stdout_tail + (("\n" + result.stderr_tail) if result.stderr_tail.strip() else "")
         state["last_output"] = out[-MESSAGE_TAIL_CHARS:]
         goal_like = Goal(state["goal_ref"], state["goal_slug"], None, "", tuple(state["argv"]), 0, 0.0, 1,
-                         tuple(state["protected"]))
+                         tuple(state["protected"]), by_name=goals.by_name(s, state["argv"]))
         baseline = Baseline.from_dict(state["baseline"])
         changed = goals.protected_changes(state["wt_path"], state["base"], tuple(state["protected"]))
         now_ids = None
-        if goal_like.is_pytest:
+        if goal_like.names_tests:
             listed = self.runner(s, goals.collect_argv(state["argv"]), Path(state["wt_path"]))
             now_ids = goals.parse_collect(listed.stdout_tail).node_ids
         suite_now, suite_errors_now = None, ()
@@ -1132,7 +1153,7 @@ class Loop:
                 extra = self.after_check(state)
                 if extra is not None:
                     verdict = goals.Verdict(verdict.done and extra.held, (*verdict.guards, extra))
-        counts = goals.parse_pytest(result.stdout_tail) if goal_like.is_pytest else None
+        counts = goals.parse_pytest(result.stdout_tail) if goal_like.names_tests else None
         missing = sorted(set(baseline.node_ids) - set(now_ids)) if now_ids is not None else None
         if suite_now is not None:
             missing = sorted(set(missing or ()) | (set(baseline.suite_node_ids) - set(suite_now)))

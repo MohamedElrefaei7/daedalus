@@ -24,7 +24,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Iterable
 
-from . import notes
+from . import checks, notes
 from .errors import ProposalError
 from .policy import Op, authorize, path_matches
 from .session import Session
@@ -65,8 +65,7 @@ class Role:
 
 
 def is_test_file(path: str) -> bool:
-    name = posixpath.basename(path)
-    return name == "conftest.py" or (name.endswith(".py") and (name.startswith("test_") or name.endswith("_test.py")))
+    return checks.is_test_file(path)
 
 
 # Reading ---------------------------------------------------------------------------------------------
@@ -143,16 +142,21 @@ def role_problems(slug: str, fm: dict[str, Any], body: str, allow: Iterable[str]
     return out
 
 
-def allowed_programs(repo: Path) -> tuple[str, ...] | None:
-    from daedalus.sandbox.config import FILENAME, load_config
+def _settings(repo: Path):
+    from daedalus.sandbox.config import FILENAME, ProjectConfig, load_config
     from daedalus.sandbox.errors import SandboxConfigError
 
     if not (repo / FILENAME).exists():
         return None
     try:
-        return load_config(repo).allow
+        return load_config(repo)
     except SandboxConfigError:
-        return ()
+        return ProjectConfig(())
+
+
+def allowed_programs(repo: Path) -> tuple[str, ...] | None:
+    config = _settings(repo)
+    return None if config is None else config.allow
 
 
 def _parse(slug: str, text: str, allow: tuple[str, ...] | None) -> Role:
@@ -167,7 +171,8 @@ def _parse(slug: str, text: str, allow: tuple[str, ...] | None) -> Role:
 
 def load_from(vault: Path, repo: Path) -> list[Role]:
     """★ Every role there is, from the notes as they are now: the orchestrator first, then by file name."""
-    folder, found, allow = vault / FOLDER, {}, allowed_programs(repo)
+    config = _settings(repo)
+    folder, found, allow = vault / FOLDER, {}, None if config is None else config.allow
     for path in sorted(folder.glob("*.md")) if folder.is_dir() and not folder.is_symlink() else []:
         try:
             if path.is_symlink():
@@ -176,6 +181,9 @@ def load_from(vault: Path, repo: Path) -> list[Role]:
         except (OSError, UnicodeDecodeError) as e:
             found[path.stem] = Role(path.stem, path.stem, "", (), (), False, "", (f"the note can't be read: {e}",))
     found.pop(VERSION_CONTROL, None)
+    # ★ A test check of the project's own (commit 26a) runs on everyone's work, so everyone may run it. He allowed it with the plan that brought it.
+    if theirs := tuple(c.argv[0] for c in config.more if c.kind == checks.TEST) if config is not None else ():
+        found = {k: replace(r, can_run=tuple(dict.fromkeys((*r.can_run, *theirs)))) if k != ORCHESTRATOR else r for k, r in found.items()}
     first = found.pop(ORCHESTRATOR, None) or Role(ORCHESTRATOR, "Orchestrator", "", (), (), False, "", (
         f"{FOLDER}/{ORCHESTRATOR}.md is missing",))
     return [first, *found.values()]
@@ -199,10 +207,10 @@ def version_control(session: Session) -> Role:
 
 def load(session: Session) -> list[Role]:
     """The project's roles. ★ ``can_run`` has only what's installed: an agent isn't told of a command that isn't there."""
-    found = load_from(session.active_vault, session.active_repo)
-    from daedalus.sandbox.venv import not_installed
+    from daedalus.sandbox import approved, runner
 
-    gone = set(not_installed(session.active, session.active_repo, {c for r in found for c in r.can_run}))
+    found = load_from(session.active_vault, approved.place(session.active, session.active_repo, session.worktree, "daedalus.toml"))
+    gone = set(runner.not_installed(session, {c for r in found for c in r.can_run}))
     return [replace(r, can_run=tuple(c for c in r.can_run if c not in gone), missing=tuple(c for c in r.can_run if c in gone))
             for r in found] if gone else found
 

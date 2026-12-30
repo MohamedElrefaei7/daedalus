@@ -31,6 +31,9 @@ daedalus/
 │   │   ├── runner.py         # run(session, argv, worktree) -> RunResult: checks, preflight, venv, execute
 │   │   ├── profile.py        # the SBPL profile; every path a realpath passed with -D
 │   │   ├── exec.py           # the one place a process is spawned: own session, killpg, rlimits, output tails
+│   │   ├── packages.py       # commit 26a: a page's npm packages: installed once from the lock, links and caches for each copy
+│   │   ├── approved.py       # commit 26a: the settings and locks Daedalus wrote for what he approved
+│   │   ├── adding.py         # commit 26a: writing a plan's packages and checks into its copy, as one commit
 │   │   ├── venv.py           # ~/.cache/daedalus/venvs/<project>-<sha12 of uv.lock>, via uv sync --frozen
 │   │   ├── config.py         # daedalus.toml ([sandbox] allow, timeout_s, allow_localhost)
 │   │   └── __main__.py       # python -m daedalus.sandbox run --project <name> -- <argv>
@@ -133,6 +136,9 @@ daedalus/
 │       ├── context.py        # what Claude reads in its own app (commit 13): the boundary round the briefing, where_is, the read log, read windows
 │       ├── alive.py          # commit 18a: which daedalus processes are still running
 │       ├── activity.py       # the activity feed (commit 17a): who does what, recorded at the core; its own SQLite file
+│       ├── checks.py         # commit 26a: a project's checks, and what a report by test name says
+│       ├── needs.py          # commit 26a: the packages and checks a plan brings, and what agents may not write
+│       ├── weblinks.py       # commit 26a: what a page, a script and a style use
 │       ├── codelint.py       # commit 21a: reading linters' output, and the one table of what silences or loosens each
 │       ├── lint.py           # lint (commit 15): every check, read-only; Finding(check, severity, path, line, message, fix)
 │       └── tools.py          # note read tools; list_files/read_code; propose_*; write_log; edit/write/delete_code
@@ -144,11 +150,11 @@ daedalus/
     ├── test_contract.py      # commit 22e: CLAUDE.md stays short, and every link in it and in docs/spec/ resolves
     ├── core/                 # one file per core part, test_bench.py, test_write_integrity.py
     ├── mcp/                  # daedalus-mcp via FastMCP's in-memory client, plus a stdio subprocess test
-    ├── sandbox/              # runner unit tests (fake executor); test_live.py is marked `sandbox`
+    ├── sandbox/              # runner unit tests (fake executor); test_live.py and test_live_web.py are marked `sandbox`
     ├── terminal/             # recorded SSE streams through httpx2.MockTransport; no live calls
     └── web/                  # the browser server through FastAPI's TestClient (HTTP and WebSocket); js/ runs with `node --test` if Node is installed
 
-Test helpers live in plain modules (`tests/terminal/fakes.py`, `tests/mcp/mcp_helpers.py`), not in conftest:
+Test helpers live in plain modules (`tests/terminal/fakes.py`, `tests/terminal/computer.py` (a computer with uv, Node and npm, without any of them), `tests/mcp/mcp_helpers.py`), not in conftest:
 pytest binds `conftest` to whichever folder's it imported last. Every conftest re-exports the core helpers.
 ```
 

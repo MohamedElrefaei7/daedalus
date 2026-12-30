@@ -3,7 +3,7 @@ type: agent
 status: active
 name: Tests
 specialty: Failing tests first, then the edges
-owns: ["tests/**"]
+owns: ["tests/**", "**/*.test.*", "**/*.spec.*"]
 can_run: ["pytest"]
 created: "{{date}}"
 source: human

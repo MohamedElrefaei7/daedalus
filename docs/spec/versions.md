@@ -41,18 +41,20 @@ Everything that changes the project itself is one of these, in `terminal/version
 
 **Who can see it.** That is asked without his login; without a clear answer he's told it isn't known.
 
-**Trying.** How the project starts is his setting alone (`/start`, in the state folder, so no plan can change it). ★ It runs through `runner.prepared`, the same sandbox as every agent's command, in a folder that's gone afterwards. The start line is one program: anything that needs a shell is refused with why. A web page gives a link. ★ Opening a page on this computer is off until he says yes to being asked (`pages`, a setting per project that nothing else sets): it's for what he tries, and the agents' own commands keep to `allow_localhost` in `daedalus.toml`. A program for the terminal gives the line to type (`daedalus try <project> <what>`). It ends when he stops it or Daedalus closes; what a crash leaves is ended at the next start.
+**Trying.** How the project starts is his setting alone (`/start`, in the state folder, so no plan can change it). ★ It runs through `runner.prepared`, the same sandbox as every agent's command, in a folder that's gone afterwards. The start line is one program: anything that needs a shell is refused with why. A web page gives a link. ★ Opening a page on this computer is off until he says yes to being asked (`pages`, a setting per project that nothing else sets): it's for what he tries, and the agents' own commands keep to `allow_localhost` in `daedalus.toml`. A program for the terminal gives the line to type (`daedalus try <project> <what>`). It ends when he stops it or Daedalus closes; what a crash leaves is ended at the next start. ★ **Two or three parts** (26a), a server and a page, are one line each; they start together and end together, whoever ends first, with everything they started. The link is shown once something answers there, and it's the page's. With no start line yet, he's offered what the project's own `package.json` names (`npm start`, `npm run dev`): one press, and only one of those.
 
 ## Finished work is added, and he's told (commit 25.0)
 
 ★ His standing instruction from Dec 29. `finished` is a setting per project, `add` (the start) or `ask`, and only he changes it (`/finished`). After every job and at startup, `add_finished` looks at each finished plan and fix, one at a time. All of this has to hold:
 - the whole suite passes with today's `main`;
-- it changed only files its plan names;
+- it changed only files its plan names, and what Daedalus itself wrote for what he approved (26a, checked to the byte);
 - no decision is "not followed" ("can't tell" doesn't stop it, and the message names it);
 - it clashes with nothing, no question about it is open, and he hasn't edited its note;
 - it was finished after commit 25.0 was here (`versions.since`). What waited before that is his to add.
 
 ★ The record says `standing`, never "approved". Two that finish together go in one after the other, the second tested with the first. One that doesn't go in says every reason, once, and is looked at again when something about it changes. What he set aside or took out never comes back by itself.
+
+★ **What passing doesn't say is said** (commit 26a). The files that changed and no check covers, by what they are to him: "I couldn't check the page's styles." And when something people see changed (a page, a style, a picture, or a script a page reaches): "I can't judge how it looks.", with **See it**, which starts a copy.
 
 ## The version control agent (commit 25a)
 

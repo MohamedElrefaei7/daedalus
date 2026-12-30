@@ -10,7 +10,7 @@ from collections import Counter
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from daedalus.core import activity, freenotes, index, lint as linting, messages, plain, planning, planruns, policy, queue, roles
+from daedalus.core import activity, freenotes, index, lint as linting, messages, plain, planning, planruns, policy, queue, roles, weblinks
 from daedalus.core.policy import secret_match
 from daedalus.core.registry import SHARED_NAME
 from daedalus.core.session import Session
@@ -64,7 +64,7 @@ def files(session: Session) -> set[str]:
 
 
 def _links(session: Session, known: set[str], folders: dict[str, list[str]]) -> list[list[str]]:
-    """Wikilinks between notes and ``code:`` paths, each pair once; an end in a collapsed folder is the folder."""
+    """Wikilinks between notes, ``code:`` paths, and what a web file uses, each pair once; an end in a collapsed folder is the folder."""
     ctx = linting.context(session.registry, [session.active])
 
     def end(node: str) -> str:
@@ -83,6 +83,9 @@ def _links(session: Session, known: set[str], folders: dict[str, list[str]]) -> 
         b = end(path) if path in known else f"{path}/" if f"{path}/" in folders else None
         if a in known and b is not None:
             pairs.add(tuple(sorted((end(a), b))))  # type: ignore[arg-type]
+    mine = {f for f in known if ":" not in f}  # the checkout's own files (commit 26a)
+    for a, uses in weblinks.all_of(session.active_repo, mine).items():
+        pairs |= {tuple(sorted((end(a), end(b)))) for b in uses}  # type: ignore[misc]
     return [list(p) for p in sorted(pairs) if p[0] != p[1]]
 
 

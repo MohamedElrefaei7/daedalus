@@ -88,6 +88,7 @@ CODER = {
     "run": ({"argv": ["pytest", "-q"]}, ("run", "command", "pytest -q")),
     "ask": ({"to": "tests", "question": "What is it called?"}, ("ask", "agent", "tests")),
     "tell": ({"to": "tests", "text": "It's add()."}, ("ask", "agent", "tests")),
+    "need_package": ({"name": "vitest", "origin": "npm", "use": "A tool for testing the page"}, ("ask", "agent", "orchestrator")),
     "lint": ({}, ("lint", None, None)),
     "report_already_satisfied": ({"evidence": "it passes"}, ("state", None, None)),
 }

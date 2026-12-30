@@ -159,6 +159,15 @@ test("what was added by his standing setting can be taken out from its row, and 
   assert.deepEqual(acts, [["take_out", { id: "7" }]], "pressed twice, it goes out twice");
 });
 
+test("what changed the page has See it, and it's opened from there (commit 26a)", () => {
+  const seenAt = [], rows = createAdded(fakeDoc(), { act: () => {}, see: (a) => seenAt.push(a) });
+  rows.setEnabled(true);
+  rows.update([{ id: "7", title: "A", note: "n", button: "Take it out", see: { label: "See it", args: { keys: ["plan:1"] } } }, { id: "8", title: "B", note: "n", button: "Take it out", see: null }], { got_it: "Got it" });
+  assert.equal(all(rows.body, (e) => e.textContent === "See it" && e.type === "button").length, 1);
+  click(button(rows.body, "See it"));
+  assert.deepEqual(seenAt, [{ keys: ["plan:1"] }]);
+});
+
 test("when he's asked which one he means, none of them stands out (commit 25e)", async () => {
   const two = [{ label: "Saved trips", do: "add", args: { keys: ["plan:1"] } }, { label: "Night mode", do: "add", args: { keys: ["plan:2"] } }];
   const p = await page({ ...PAGE, said: [line("1", "it", "Which one should I add?", { buttons: two, which: true })] });

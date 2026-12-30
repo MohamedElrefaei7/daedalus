@@ -52,6 +52,8 @@ Three import-order errors reached a project's `main` although every task was cle
 
 ★ So `terminal/lastlint.py` lints every file the plan changed once more, on the final code, before the final suite. New errors go to the last task's agent that listed the file, in a copy of the plan's branch, with Fix's own limits (2 tries, $0.05) and Fix's checks: a fix that checks less never joins. ★ What's left, or a look that couldn't run, is beside Merge, never behind "Show all", and it never stops the plan. `plan_lints` keeps what was found and left.
 
+★ **A page's linter** (commit 26a) is a `[[check]]` of kind lint; ESLint is the one Daedalus can read. Each linter looks only at the files it covers. It runs in copies, never in his own checkout, and the page says so. None is ever brought in unasked.
+
 ## Fix: errors nobody is working on (commit 21a)
 
 `app/errors.py` puts every lint error, in the notes and in the checkout's tracked code as committed, in exactly one place:

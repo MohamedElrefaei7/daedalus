@@ -37,13 +37,14 @@ from pathlib import Path
 from typing import Any
 
 from daedalus.app import describe
-from daedalus.core import activity, goals, messages, planruns, plans, queue, rework, roles, worktree
+from daedalus.core import activity, goals, messages, needs, planruns, plans, queue, rework, roles, worktree
 from daedalus.core.goals import Goal, GoalError
 from daedalus.core.planruns import PlanRun, PlanTask, RunError
 from daedalus.core.policy import PolicyError, check_argv
 from daedalus.core.session import Session
+from daedalus.sandbox import adding, approved, packages
 from daedalus.sandbox import venv as venvs
-from daedalus.sandbox.config import load_config, max_agents
+from daedalus.sandbox.config import max_agents
 from daedalus.sandbox.errors import SandboxError
 from daedalus.sandbox.exec import stop_asked
 
@@ -306,8 +307,10 @@ class PlanRunner:
         rec, slug, n, fields, run = launchable(self.session, plan_ref)
         fields = in_order(fields)
         tasks = [goals.load(self.session, f"plan:{rec.id}#{t.get('id')}") for t in fields]  # the launch rule
-        self._check_setup(f"{slug}-v{n}", fields)
-        self._check_commands(tasks)
+        wanted = self._needs(slug, n)
+        self._check_setup(f"{slug}-v{n}", fields, wanted)
+        if not wanted:
+            self._check_commands(self.session, tasks)
         limit = max_agents(self.session.active_repo) if self.parallel else 1
         if run is None:
             before, had = self._goes_on_from(slug, n)
@@ -322,6 +325,16 @@ class PlanRunner:
                         "bold")
         else:
             self.ui.say(f"Resuming plan run {run.id}: {slug} v{n} on {run.branch}.", "bold")
+        if wanted:
+            try:
+                self._bring(run, wanted)
+                at = replace(self.session, worktree=Path(run.worktree_path))
+                tasks = [goals.load(at, f"plan:{rec.id}#{t.get('id')}") for t in fields]  # now that its checks are there
+                self._check_commands(at, tasks)
+            except (SetupNeeded, SandboxError, PolicyError, RunError, worktree.WorktreeError) as e:
+                planruns.set_run(run.id, "stopped", reason="setup", text=str(e), ended=True)
+                self.ui.say(f"Plan {slug} v{n} hasn't started: {e}", "yellow")
+                return planruns.get(run.id)
         jobs = [schedule.Job(t.task_id, goal.agent, tuple(f.get("after") or ()),
                              schedule.DONE if t.finished else schedule.FAILED if t.status == "failed" else
                              schedule.PENDING, (goal, f, files_before(fields, f)))
@@ -389,23 +402,39 @@ class PlanRunner:
             raise RunError(f"the work {slug} v{n} goes on from is gone; ask Claude to change the plan") from None
         return before, {t.task_id: t for t in planruns.tasks(before.id) if t.finished}
 
-    def _check_setup(self, ref: str, fields: list[dict[str, Any]]) -> None:
+    def _needs(self, slug: str, n: int) -> needs.Needs:
+        """The packages and checks he approved with this plan (commit 26a)."""
+        return needs.of(plans._fm_of((self.session.active_vault / f"plans/{slug}-v{n}.md").read_text("utf-8")))
+
+    def _bring(self, run: PlanRun, wanted: needs.Needs) -> None:
+        """★ Before the first task, Daedalus writes what the plan needs into its copy and installs it. A package that wants to run a program of
+        its own waits for his yes, and so does the plan."""
+        at, spawn = replace(self.session, worktree=Path(run.worktree_path)), goal_loop.sandbox_runner.spawn
+        if adding.add(at, wanted, spawn):
+            self.ui.say(f"Added what the plan needs: {', '.join(p.name for p in wanted.packages) or 'its checks'}.", "dim")
+        if packages.unanswered(self.session.active, self.session.active_repo, at.worktree):
+            raise SetupNeeded(describe.SCRIPT_WAITS)
+        for check in goal_loop.sandbox_runner.settings(at).checks:
+            goal_loop.sandbox_runner.ready(at, [check.argv[0], *check.argv[1:]], at.worktree)
+
+    def _check_setup(self, ref: str, fields: list[dict[str, Any]], wanted: needs.Needs = needs.Needs()) -> None:
         """★ Everything a plan needs from the project is there, or nothing starts (commit 22e): the same list its page shows."""
         found = checkup.look(self.session, self.loop.runner, lambda text: self.ui.say(text, "dim"))
-        if stuck := found.blocking(checkup.red_files(fields)):
+        if stuck := [i for i in found.blocking(checkup.red_files(fields)) if not wanted or i.key not in checkup.BROUGHT]:
             raise RunError("\n".join([describe.setup("refused", ref=ref), *(describe.setup_line(i.state, i.text, i.how) for i in stuck)]))
 
-    def _check_commands(self, tasks: list[Goal]) -> None:
+    def _check_commands(self, session: Session, tasks: list[Goal]) -> None:
         """★ Every command a role may run is there, or Mohamed is told; one a task's check needs, and nothing starts."""
         try:
-            venvs.ensure_venv(self.session.active, self.session.active_repo, goal_loop.sandbox_runner.spawn)
+            if goal_loop.sandbox_runner.settings(session).has_python:
+                venvs.ensure_venv(session.active, approved.place(session.active, session.active_repo, session.worktree, "uv.lock"), goal_loop.sandbox_runner.spawn)
         except SandboxError:
             return  # the first task's preflight says why, and stops there
-        for line in roles.missing(self.session):
+        for line in roles.missing(session):
             self.ui.say(f"⚠ {line}, so agents work without it.", "yellow")
-        if why := linting.missing(self.session):
+        if why := linting.missing(session):
             raise RunError(f"{why}. Add it to the project's dependencies, or take lint out of daedalus.toml. Nothing was started.")
-        gone = {r.slug: r.missing for r in roles.load(self.session)}
+        gone = {r.slug: r.missing for r in roles.load(session)}
         if stuck := [f"{t.slug}: `{' '.join(t.argv)}`" for t in tasks if t.argv[0] in gone.get(t.agent, ())]:
             raise RunError(f"{'; '.join(stuck)} can't run, because the command isn't installed in {self.session.active}. "
                            "Add it to the project's dependencies, or revise the plan. Nothing was started.")
@@ -541,14 +570,14 @@ class PlanRunner:
         s = replace(self.session, worktree=trial.path)
         if not trial.same_tree:  # else these are exactly the files its check just ran on
             wants_red = goal.red and state["joining"] != "satisfied_at_base"
-            argv = ["pytest", "-q", *state["red"]["refs"]] if goal.red else list(state["argv"])
+            argv = goals.argv_of(s, state["red"]["refs"]) if goal.red else list(state["argv"])
             result = self.loop.runner(s, argv, trial.path)
             kind = goals.classify_run(result.exit_code, result.stdout_tail, result.stderr_tail)
             if (kind != "red") if wants_red else (result.exit_code != 0):
                 why = ("with the others' work, the new test doesn't fail any more" if wants_red else
                        f"with the others' work, `{' '.join(argv)}` fails (exit {result.exit_code})")
                 return goal_loop.NotJoined(why, True, result.stdout_tail + result.stderr_tail), None
-        if "pytest" not in load_config(self.session.active_repo).allow:
+        if not goals.suites(s):
             return None, None  # a project with no tests to compare
         if head not in self._passing:
             self._passing[head] = self.loop.passing(replace(self.session, worktree=Path(run.worktree_path)),
@@ -580,7 +609,7 @@ class PlanRunner:
         self.ui.say(f"Final gate: the full suite (`pytest -q`) on {run.branch} …", "bold")
         try:
             with activity.acting(roles.ORCHESTRATOR, self.session, plan_run=run.id):
-                full = suite.run(replace(self.session, worktree=wt), wt, self.loop.runner)
+                full = suite.whole(replace(self.session, worktree=wt), wt, self.loop.runner)
                 result = full.result
         except (PolicyError, SandboxError) as e:
             raise SetupNeeded(f"the full suite couldn't run on {run.branch}: {e}") from None
@@ -758,10 +787,10 @@ class PlanRunner:
             return (f"the red test's {', '.join(stray)} doesn't exist on {run.branch}, and neither this task nor one "
                     "it waits for lists it in files, so nothing will write it"), red
         try:
-            config = load_config(self.session.active_repo)
+            s = replace(self.session, worktree=wt, protected=goal.protected)
+            config = goal_loop.sandbox_runner.settings(s)
             goals.check_argv_only(goal, config)
-            venv = venvs.ensure_venv(self.session.active, self.session.active_repo, goal_loop.sandbox_runner.spawn)
-            goals.authorize_check(goal, config, venv)  # rule 7 with the venv pin, which commit 11 couldn't check
+            goals.authorize_check(goal, s)  # rule 7 with the venv pin, which commit 11 couldn't check
         except (GoalError, SandboxError) as e:
             raise SetupNeeded(str(e)) from None
         if not refs:  # the plan says every one of them passes from the start: there's nothing to see fail
@@ -771,13 +800,13 @@ class PlanRunner:
         if not present:
             red.update(status="created_by_task")
             return None, red
-        argv = ["pytest", "-q", *present]
+        argv = goals.argv_of(s, present)
         try:
             check_argv(argv, config)
         except PolicyError as e:
             raise SetupNeeded(f"the red test can't run sandboxed: rule {e.rule}: {e.reason}") from None
         try:
-            result = self.loop.runner(replace(self.session, worktree=wt, protected=goal.protected), argv, wt)
+            result = self.loop.runner(s, argv, wt)
         except (PolicyError, SandboxError) as e:
             raise SetupNeeded(str(e)) from None
         red["exit_code"] = result.exit_code
@@ -839,8 +868,9 @@ class PlanRunner:
         passes = (state.get("red") or {}).get("may_pass")
         if not passes:
             return None
-        argv = ["pytest", "-q", *passes]
-        result = self.loop.runner(self.loop.run_session(state), argv, Path(state["wt_path"]))
+        s = self.loop.run_session(state)
+        argv = goals.argv_of(s, passes)
+        result = self.loop.runner(s, argv, Path(state["wt_path"]))
         held = goals.classify_run(result.exit_code, result.stdout_tail, result.stderr_tail) == "pass"
         return goals.Guard("expected_pass", held, f"{', '.join(passes)} passes, and wasn't shown failing first: the plan says it passes from "
                            "the start" if held else f"the plan says {', '.join(passes)} passes from the start, and it doesn't pass now "
@@ -864,7 +894,7 @@ class PlanRunner:
         root.mkdir(parents=True, exist_ok=True)
         tmp = root / f"{COUNTERFACTUAL_PREFIX}{secrets.token_hex(4)}"
         repo = self.session.active_repo
-        argv = ["pytest", "-q", *red["refs"]]
+        argv = goals.argv_of(self.loop.run_session(state), red["refs"])
         try:
             _git(repo, "worktree", "add", "-q", "--detach", str(tmp), base)
             for rel in copied:
@@ -910,7 +940,7 @@ class PlanRunner:
                 }.get(kind, f"the red test didn't run ({where}: exit {result.exit_code})"))
         mine = {f.casefold() for f in state.get("files") or []}
         extra = [p for p in self._net_changes(wt, base)
-                 if p.casefold() not in mine and posixpath.basename(p) != "conftest.py"]
+                 if p.casefold() not in mine and posixpath.basename(p) != "conftest.py" and not adding.brought(s, p, worktree.checkout_head(wt), base)]
         suite = self.loop.collect_suite(s, wt)
         expected = self._expected(state) if not missing else None
         return [fails, *([expected] if expected is not None else []),

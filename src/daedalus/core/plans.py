@@ -41,12 +41,12 @@ import os
 import posixpath
 import re
 import shlex
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 import yaml
 
-from . import activity, context, gate, notes, plain, planning, planruns, queue, roles, schema, tools
+from . import activity, checks, context, gate, needs, notes, plain, planning, planruns, queue, roles, schema, tools
 from .apply import repo_for
 from .errors import DraftInvalid, ProposalError
 from .policy import Authorized, Op, PolicyError, authorize, check_argv
@@ -73,7 +73,7 @@ DECISION_KEYS = ("category", "choice", "basis")
 DECISION_OPTIONAL = ("consequences",)  # commit 12b: what follows from the choice; written into the note
 DECISION_SERVER_KEYS = ("note",)  # approval links each new decision to the note it wrote
 # What Claude may put in a plan's frontmatter; the server sets the rest.
-CLAUDE_KEYS = ("title", "summary", "spec", "decisions", "tasks", "choices", "leaves_alone", "not_included", "related", "shared_refs", "project_refs")
+CLAUDE_KEYS = ("title", "summary", "spec", "decisions", "tasks", "choices", "leaves_alone", "not_included", "packages", "checks", "related", "shared_refs", "project_refs")
 # Commit 23d: what Mohamed reads. Each is checked by core.plain when Claude hands it in and again when it's shown; a plan without them
 # (from before 23d, or after two tries) gets words made from the records.
 PLAIN_KEYS = ("choices", "leaves_alone", "not_included")
@@ -214,23 +214,25 @@ def _file_errors(session: Session, where: str, files: Any) -> list[str]:
 class _Commands:
     """daedalus.toml from the checkout, loaded once per validation."""
 
-    def __init__(self, session: Session) -> None:
+    def __init__(self, session: Session, wanted: needs.Needs = needs.Needs()) -> None:
         self.session = session
+        self.wanted = wanted  # what the plan itself brings (commit 26a)
         self._loaded = False
         self.config = None
         self.error: str | None = None
 
     def get(self):
         if not self._loaded:
-            from daedalus.sandbox.config import load_config  # the same reader the runner uses
+            from daedalus.sandbox.runner import settings  # the same reader the runner uses
             from daedalus.sandbox.errors import SandboxConfigError
 
             self._loaded = True
             try:
-                self.config = load_config(self.session.active_repo)  # your checkout, never a worktree
+                self.config = settings(replace(self.session, worktree=None))  # your checkout, never a worktree
             except SandboxConfigError as e:
                 first = str(e).split("\n\n", 1)[0].rstrip(":")
                 self.error = first + (' with a [sandbox] table, e.g. allow = ["pytest"]' if first != str(e) else "")
+            self.config = needs.with_plan(self.config, self.wanted)
         return self.config
 
 
@@ -253,14 +255,14 @@ def _done_when_errors(where: str, done_when: Any, commands: _Commands) -> list[s
     return []
 
 
-def _task_errors(session: Session, tasks: Any, cap: float) -> list[str]:
+def _task_errors(session: Session, tasks: Any, cap: float, wanted: needs.Needs = needs.Needs()) -> list[str]:
     if not isinstance(tasks, list):
         return []  # notes.validate already said it must be a list
     if not tasks:
         return ["tasks: must list at least one task"]
     errors: list[str] = []
     seen: dict[str, int] = {}
-    commands = _Commands(session)
+    commands = _Commands(session, wanted)
     order = _Order(tasks)
     team = {r.slug: r for r in roles.load(session)}
     for i, t in enumerate(tasks, 1):
@@ -296,6 +298,7 @@ def _task_errors(session: Session, tasks: Any, cap: float) -> list[str]:
             errors += _file_errors(session, where, t["files"])
         if "red_test" in t:
             errors += _red_test_errors(session, where, t["red_test"], _norm_files(t.get("files")) | waited)
+            errors += _check_errors(where, t, commands)
         if t.get("goal") == "red":
             errors += _red_goal_errors(where, t, tasks, order)
         if "red_test_note" in t and (not isinstance(t["red_test_note"], str) or not t["red_test_note"].strip()):
@@ -412,6 +415,8 @@ def _agent_errors(session: Session, where: str, t: dict[str, Any], team: dict[st
     except (ValueError, IndexError):
         program = None  # done_when's own check says what's wrong
     allowed = commands.get()
+    if program in commands.wanted.programs or allowed is not None and program in {c.argv[0] for c in allowed.more if c.kind == checks.TEST}:
+        return errors  # the plan brings it, or it's one of the project's test checks, which everyone may run
     if program in role.missing:
         errors.append(f"{where}.done_when: {program} is allowed for {slug} but isn't installed in {session.active}, so this "
                       "check could never run. Mohamed can add it to the project's dependencies; or use another command")
@@ -437,7 +442,7 @@ def _red_goal_errors(where: str, t: dict[str, Any], tasks: list[Any], order: _Or
     listed = _norm_files(t.get("files"))
     if extra := sorted(f for f in listed if not roles.is_test_file(f)):
         errors.append(f"{where}.files: a red task writes only tests, and {', '.join(extra)} isn't a test file "
-                      "(test_*.py, *_test.py or conftest.py)")
+                      "(test_*.py, *_test.py, conftest.py, *.test.js or *.spec.ts and the like)")
     if unlisted := sorted(_red_files(t) - listed):
         errors.append(f"{where}.files: must list {', '.join(unlisted)}, which this task writes its red test in")
     if isinstance(t.get("red_test"), list) and t["red_test"] and not must_fail(t) and may_pass(t):
@@ -460,7 +465,7 @@ def _suite_errors(where: str, t: dict[str, Any], tasks: list[Any], order: _Order
         argv = shlex.split(t["done_when"])
     except ValueError:
         return []
-    if argv[:1] != ["pytest"]:
+    if argv[:1] != ["pytest"] and not goals.named_paths(argv):
         return []
     named = {posixpath.normpath(argv[i].split("::", 1)[0]).casefold() for i in goals.named_paths(argv)}
     mine = {t["id"], *order.before(t["id"])}
@@ -498,6 +503,22 @@ def named_tests(t: dict[str, Any]) -> list[str]:
     return [*must_fail(t), *(ref for ref, _ in may_pass(t))]
 
 
+def _check_errors(where: str, t: dict[str, Any], commands: _Commands) -> list[str]:
+    """★ A task's red tests are run together, by one check that says which tests ran (commit 26a). Without one, nobody could see them fail first."""
+    refs = [r for r in named_tests(t) if r.split("::", 1)[0].endswith(".py") or roles.is_test_file(r.split("::", 1)[0])]
+    config = commands.get()
+    if config is None or not refs:
+        return []
+    web = [r for r in refs if checks.is_web_test(r.split("::", 1)[0])]
+    if web and len(web) < len(refs):
+        return [f"{where}.red_test: a task's red tests are run together, so the Python ones and the page's go in tasks of their own"]
+    if checks.running(refs, config.tests) is None and (web or not config.has_python):
+        return [f"{where}.red_test: no check of this project runs {', '.join(refs)}. The project's test checks: "
+                f"{', '.join(f'{c.name} (`{chr(32).join(c.argv)}`, on {chr(44).join(c.covers)})' for c in config.tests) or 'none yet'}. Bring one with the plan: "
+                "packages and checks in its frontmatter, or pytest in packages for Python"]
+    return []
+
+
 def _red_test_errors(session: Session, where: str, raw: Any, creators: set[str]) -> list[str]:
     """★ red_test is a non-empty list of `path.py` or `path.py::node` (commit 12c): nothing parses paths out of
     prose any more, so `[tool.pytest.ini_options]` in a sentence can never become a file."""
@@ -532,8 +553,9 @@ def _red_test_errors(session: Session, where: str, raw: Any, creators: set[str])
             errors.append(f"{where}.red_test: {item!r} has '::' but no test name after it")
         elif os.path.isabs(path) or path.startswith("~"):
             errors.append(f"{where}.red_test: {item!r} must be relative to the repo root")
-        elif not path.endswith(".py"):
-            errors.append(f"{where}.red_test: {item!r} must name a .py test file (path.py or path.py::test_name)")
+        elif not path.endswith(".py") and not checks.is_web_test(path):
+            errors.append(f"{where}.red_test: {item!r} must name a .py test file (path.py or path.py::test_name), or a page's, "
+                          "*.test.js or *.spec.ts and the like (path::name, or path::group > name)")
         elif norm != path or parts[0] == ".." or ".." in parts:
             errors.append(f"{where}.red_test: {item!r} must be a plain repo-relative path, with no '..' or './'")
         elif any(p.casefold() == ".git" for p in parts):
@@ -659,7 +681,10 @@ def validate_plan(session: Session, text: str, *, daily_cap: float | None = None
     if ASKED in fm and not asked_of(fm):
         errors.append(f"{ASKED}: must be a list of what Mohamed wrote")
     errors += _decision_errors(session, fm.get("decisions"))
-    errors += _task_errors(session, fm.get("tasks"), cap)
+    wanted = needs.of(fm)
+    if "packages" in fm or "checks" in fm:
+        errors += needs.problems(fm, _Commands(session).get())
+    errors += _task_errors(session, fm.get("tasks"), cap, wanted)
     if "supersedes" in fm:
         s = fm["supersedes"]
         if not (isinstance(s, str) and s.startswith("[[") and s.endswith("]]") and VERSIONED.fullmatch(s[2:-2])):
@@ -835,7 +860,7 @@ def build(session: Session, slug: str, version: int, frontmatter: dict[str, Any]
         fm["supersedes"] = supersedes
     if asked:  # ★ set by the server from what he typed, never by Claude
         fm[ASKED] = list(asked)
-    for key in (*HEAD_KEYS, *SCHEMA["extra"]["plan"], *PLAIN_KEYS):
+    for key in (*HEAD_KEYS, *SCHEMA["extra"]["plan"], *PLAIN_KEYS, "packages", "checks"):
         if key in given:
             fm[key] = given[key].strip() if key in HEAD_KEYS and isinstance(given[key], str) else given[key]
     if context_used is not None:  # ★ set by the server from its read log, never by Claude
@@ -1088,6 +1113,7 @@ class PlanView:
     leaves_alone: str = ""
     not_included: tuple[str, ...] = ()
     asked: tuple[str, ...] = ()  # what Mohamed wrote, to the letter (commit 23e)
+    needs: needs.Needs = needs.Needs()  # the packages and checks it brings (commit 26a)
 
     @property
     def rests(self) -> str:
@@ -1127,7 +1153,7 @@ def view(text: str, rel_path: str) -> PlanView:
         title, summary, derived = derived_title(slug), derived_summary(rest), True
     return PlanView(slug, n, str(fm.get("spec", "")), sup if isinstance(sup, str) else None, decisions, tasks,
                     rest, used, refused, title, summary, derived, tuple(c for c in _listed(fm.get("choices")) if isinstance(c, dict)),
-                    str(fm.get("leaves_alone") or ""), tuple(str(x) for x in _listed(fm.get("not_included"))), tuple(asked_of(fm)))
+                    str(fm.get("leaves_alone") or ""), tuple(str(x) for x in _listed(fm.get("not_included"))), tuple(asked_of(fm)), needs.of(fm))
 
 
 def _listed(value: Any) -> list[Any]:
