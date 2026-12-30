@@ -1,4 +1,4 @@
-"""The prototype's project (docs/design/workspace-prototype.html), as /api/graph gives it: 20 folders, with six agents or ten. The
+"""The prototype's project, as /api/graph gives it: 20 folders, with six agents or ten. The
 graph is measured on it, at every size in ``STAGES``."""
 
 from __future__ import annotations

@@ -4,7 +4,7 @@ Daedalus is a personal knowledge-graph and agent system built on Obsidian. Each 
 
 ## Where Daedalus is going (commit 17.0)
 
-Daedalus is being overhauled. Today it feels like a chat wrapper around one agent. Mohamed wants several specialized, persistent agents working under one orchestrator, and he wants to **watch** them: which files each one reads and writes, and who is asking whom. The visual reference is `docs/design/workspace-prototype.html`: its layout, motion and wording are the reference; its data is made up. Its project menu has one with six agents and one with ten.
+Daedalus is being overhauled. Today it feels like a chat wrapper around one agent. Mohamed wants several specialized, persistent agents working under one orchestrator, and he wants to **watch** them: which files each one reads and writes, and who is asking whom. The visual reference is his prototype, `docs/design/workspace-prototype.html`, on his computer and not in the repo: its layout, motion and wording are the reference; its data is made up. Its project menu has one with six agents and one with ten.
 
 - **The goal:** see a project's life cycle through agents that work together, not through text.
 - **The first roster:** orchestrator, backend, tests. Mohamed adds more later, so a role is data (a note in the vault), never a hard-coded list.
@@ -114,7 +114,7 @@ Every file is in [layout.md](docs/spec/layout.md).
 | `src/daedalus/web/` | The browser server, its protocol and cards; the page itself is in `static/`. |
 | `src/daedalus/toolset.py`, `mcp_server.py` | Every agent's tools, and Claude's server. |
 | `templates/` | What a new project vault and the shared vault are copied from. |
-| `docs/design/` | The prototypes the page is measured against. Their data is made up. |
+| `docs/design/` | On Mohamed's computer only, never committed: the prototype the page is measured against, whose data is made up, and what he asked for in his own words. |
 | `tests/` | One folder per part, plus `tests/web/js/` for the page's own logic. |
 
 ## How to run things

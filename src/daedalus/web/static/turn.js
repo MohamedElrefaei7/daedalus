@@ -1,5 +1,5 @@
 // How an agent's arrows turn, grow and make room for each other (commit 18.0). Pure: no DOM and no clock, so
-// `node --test` runs thousands of frames of it. Ported from docs/design/workspace-prototype.html. Angles are in degrees,
+// `node --test` runs thousands of frames of it. Ported from Mohamed's prototype. Angles are in degrees,
 // screen-wise (0 is right, 90 is down).
 //
 // ★ One arrow per open action, up to MAX. With one action a second arrow sits straight across; with none, the two rest

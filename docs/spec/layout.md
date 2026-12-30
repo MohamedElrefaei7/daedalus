@@ -11,9 +11,7 @@ daedalus/
 ├── pyproject.toml            # hatchling build, src/ layout; deps pyyaml, fastmcp (pinned), openai, keyring, prompt_toolkit, rich, markitdown (pinned, 4 local extras), fastapi, uvicorn, markdown-it-py, python-multipart
 ├── uv.lock
 ├── docs/
-│   ├── spec/                 # commit 22e: this contract's detail, by topic; README.md there says where each section is
-│   └── design/
-│       └── workspace-prototype.html   # the workspace's visual reference: six and ten agents, plans, decisions, versions (sample data)
+│   └── spec/                 # commit 22e: this contract's detail, by topic; README.md there says where each section is
 ├── config/
 │   └── vaults.example.toml   # shape of ~/.config/daedalus/vaults.toml
 ├── scripts/

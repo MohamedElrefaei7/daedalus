@@ -1,5 +1,5 @@
 // ★ Where everything on the graph sits (commit 23a), and nothing else decides a place. Pure: no DOM, and the same input always gives
-// the same places. Ported from docs/design/workspace-prototype.html.
+// the same places. Ported from Mohamed's prototype.
 //
 // Folders and their files go round the edge: a row along the top, a row along the bottom, and columns between them. The agents share
 // what's left in the middle. ★ No agent, with its arrows at full size, touches a file, a folder, a folder's name, another agent, or
