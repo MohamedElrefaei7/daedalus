@@ -884,7 +884,7 @@ From Mohamed's 16e live check: 16e's automatic card worked (an inbox draft arriv
 
 Daedalus is being overhauled from a chat wrapper around one agent into several specialized, persistent agents under one orchestrator, which Mohamed watches working. Commit 17 builds the part everything else draws from (17a, a recorded activity feed) and the first view of it (17b, the workspace).
 
-- The prototype Mohamed made (`docs/design/workspace-prototype.html`, not in the repo since December 30) is the reference for layout, motion and wording. Its data is made up and its colours aren't final.
+- The prototype Mohamed made is in the repo as `docs/design/workspace-prototype.html`: the reference for layout, motion and wording. Its data is made up and its colours aren't final.
 - CLAUDE.md has a new section, "Where Daedalus is going": the goal, the first roster (orchestrator, backend, tests; a role is a vault note, never a hard-coded list), the orchestrator as the only agent Mohamed talks to, what always needs Mohamed (undecided design decisions, shared practices, merges), condensed items that always carry the server's facts, saved questions for Claude, and projects being general. It says that free working notes are direction, not current behaviour: the path policy and the cards are unchanged until the commit that changes them.
 - Up Next is now the overhaul's order, 18 to 22 and Later; the older items are under "Carried over".
 
@@ -1537,7 +1537,7 @@ Daedalus could only check Python. Mohamed hasn't chosen how his page is built, s
 
 ### 2026-12-30 — Before the repo is shown to people
 
-- **Taken out of the repo:** his prototype (`docs/design/`) and what he asked for in his own words ("From Mohamed"). Both stay on his computer, in `docs/design/`, which `.git/info/exclude` names. The rules that came of them are in CLAUDE.md and `docs/spec/`.
+- **His prototype and "From Mohamed" stay.** They were taken out for an hour, then he said they're fine.
 - **The five commits from 26.0 to the README's last change were made again, on his word,** without some private text. Their dates and messages are the same. That needed a forced push, as an exception he made; the rule against it stands.
 - **The commits' address** is GitHub's private one from here on.
 
@@ -1744,13 +1744,41 @@ Daedalus could only check Python. Mohamed hasn't chosen how his page is built, s
 - ★ **An edit is what a note says, not its bytes** (24b), and what can't be read is an edit. The other way round would let a broken note through.
 - ★ **The orchestrator chooses what Claude sees, not Mohamed** (23f), and he sees what it chose, with why, on the plan. This replaces the sets of commit 13; the soft boundary and the read log stay as they were.
 
+## From Mohamed
+
+What he asked for, in his words or close to them. An item stays until it's in and he has seen it work.
+
+### 2026-12-27, for commit 23
+
+1. Agents must not sit on top of files.
+2. Connect files through their folders: file, folder, folder, file. Keep the real file links, but don't draw them all.
+3. Resize the bottom panel. Hovering a card shows that agent's nametag on the graph.
+4. Cards fit in three rows at most. Mention lint only when there's a problem. A blinking dot replaces the words "Working" and "Idle".
+5. "Add an agent" goes in the graph's top left corner, not the project menu.
+6. No choosing context by hand. The orchestrator works out what Claude needs, and the two talk until the plan is right.
+7. Plans say exactly what gets added and by which agent. Decisions say what went wrong or what's needed, then a little more. No garble.
+8. The six-agent graph is easy to follow. Don't lose that.
+
+### 2026-12-28 and 29, for commit 25
+
+1. A separate page for version control instead of merge decisions he knows nothing about. It's a visual tree with branches, and it has a version control agent of its own.
+2. That agent talks with the orchestrator and with him. It handles the merges. When he wants something outside a plan, he tells it, and it works out what to do.
+3. No technical language there, or in decisions.
+4. Decisions leave out the lower-level details. He picked the **Compare** style.
+5. Across the whole project: he should see issues and solutions at a glance, like a director.
+6. "For you to skim" items need a "Got it" button. (24a)
+
+★ **His standing instruction from Dec 29:** finished work that passes its checks is added, and he's told. He also decided that the orchestrator may change how work gets done without asking. Both are switches he can turn off, and both start on.
+
+His new prototype is in `docs/design/workspace-prototype.html`: the Versions page, the overview strip and the Compare decisions.
+
 ## Up Next
 
 The overhaul (commit 17.0; direction in CLAUDE.md, "Where Daedalus is going"), in this order:
 
 1. **23: plain words, a clear graph, and planning with Claude** is in (23.0 to 23f), and so are the two fixes its live check led to. What that check didn't record is at the end of its log entry.
 2. **24: loose ends from 23's live check** (24.0, 24a, 24b). All three are in, and he did the live check. Still missing: his Claude usage before and after a plan, and the checkup on the real project.
-3. **25: Versions, and the director's view**, in five commits: 25.0 the version actions (in), 25a the version control agent (in), 25b the Versions page (in), 25c decisions side by side (in), 25d the overview strip, plain windows and everyday words (in). The live check and the edge tests are done, and their 27 faults are fixed (25e, in).
+3. **25: Versions, and the director's view**, in five commits: 25.0 the version actions (in), 25a the version control agent (in), 25b the Versions page (in), 25c decisions side by side (in), 25d the overview strip, plain windows and everyday words (in). The live check and the edge tests are done, and their 27 faults are fixed (25e, in). What he asked for is under "From Mohamed".
 4. **26: ready for the first real project**, in four commits: 26.0, 26a, 26b and 26c are in. Its live check is Mohamed's, and it starts that project for real.
 5. **That project itself.** Daedalus changes only when the project needs it.
 

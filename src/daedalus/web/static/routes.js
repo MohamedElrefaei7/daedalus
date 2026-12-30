@@ -1,5 +1,5 @@
 // The way each line takes round the agents (commit 22f). Pure: no DOM, and the clock is passed in. Ported from
-// Mohamed's prototype.
+// docs/design/workspace-prototype.html.
 //
 // ★ No line passes through another agent or its arrows. Each agent, with its arrows at full size and a small margin, is a circle
 // no line may enter. With nothing in the way a line is one plain curve that leaves along its arrow. With an agent in the way it
