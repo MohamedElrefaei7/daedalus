@@ -77,6 +77,9 @@ _V3_TO_V4 = "ALTER TABLE calls ADD COLUMN agent TEXT;" + _COLOURS
 _in_flight: set[tuple[Path, int]] = set()
 
 
+DAY_FULL = "the daily cap would be crossed"  # how a call that today had no room for says so, in a record too
+
+
 class CapExceeded(Exception):
     def __init__(self, cap: str, limit: float, spent: float, worst_case: float) -> None:
         self.cap = cap  # "daily" or "goal"
@@ -89,7 +92,7 @@ class CapExceeded(Exception):
                 f"${spent:.4f} is already spent in this run, and budget_usd is ${limit:.2f}.")
             return
         super().__init__(
-            f"Not sent: the daily cap would be crossed. This call could cost up to ${worst_case:.4f}, "
+            f"Not sent: {DAY_FULL}. This call could cost up to ${worst_case:.4f}, "
             f"${spent:.4f} is already spent today, and the daily cap is ${limit:.2f}. It starts again at midnight. "
             "Only Mohamed can raise it: daily_cap, in ~/.config/daedalus/config.toml or the project's daedalus.toml.")
 
@@ -153,6 +156,11 @@ def connect() -> sqlite3.Connection:
 
 def utc_now() -> dt.datetime:
     return dt.datetime.now(dt.timezone.utc)
+
+
+def today() -> dt.date:
+    """★ The day everything that's counted by the day belongs to: his, like the cap's (commit 26.0)."""
+    return _local_date(utc_now())
 
 
 def _midnight(day: dt.date) -> dt.datetime:

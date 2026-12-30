@@ -204,8 +204,8 @@ def test_a_real_run_and_its_check_in_reach_the_workspace(proj, fake) -> None:
         got = c.get("/api/transcript?agent=backend", headers=BEARER).json()
         ws.send_json({"v": 1, "type": "confirm_response", "id": asked["id"], "answer": "s"})
         until(ws, "action_done", timeout=30)
-        after = agents_when(ws, lambda m: m["agents"][1]["state"].endswith(": stopped at a check-in"))
-    assert after["waiting"] == 0
+        agents_when(ws, lambda m: m["agents"][1]["state"].endswith(": stopped at a check-in")
+                    and m["waiting"] == 1)  # the plan he stopped stays his to go on with, and is counted (commit 26.0)
     wrote = [e for e in got["entries"] if e["kind"] == "write" and e["label"].endswith("conftest.py")]
     assert len(wrote) == 1 and "add" in {ln["cls"] for ln in wrote[0]["lines"]}
 

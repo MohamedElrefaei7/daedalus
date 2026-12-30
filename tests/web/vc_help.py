@@ -102,7 +102,7 @@ def small_world(monkeypatch, now: float, extra: tuple = ()) -> list[tuple[str, d
     monkeypatch.setattr(acts, "points", lambda *_a: points)
     monkeypatch.setattr(acts, "seen", lambda *_a, **_k: "seen")
     monkeypatch.setattr(acts, "judged", lambda *_a: ([], []))
-    monkeypatch.setattr(trying, "live", lambda: {"plan:accounts": SimpleNamespace(key="plan:accounts")})
+    monkeypatch.setattr(trying, "live", lambda _project: {"plan:accounts": SimpleNamespace(key="plan:accounts")})
     monkeypatch.setattr(uptodate, "paused", lambda _r: None)
     monkeypatch.setattr(versioncontrol.versioning, "do", do)
     return did

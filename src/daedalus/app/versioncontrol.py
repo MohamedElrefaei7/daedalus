@@ -161,12 +161,15 @@ def _shares(his: str, title: str) -> bool:
 
 
 def _plainly(thing: str, found: list[Work], works: list[Work]) -> list[Work]:
-    """★ What he named with words that are all in one name and in no other's: no model is asked about that. "The map and the fares" is both.
-    Nothing, unless every part of it is that plain."""
+    """★ What he named with words that are all in one name and in no other's: no model is asked about that. "The map and the fares" is both,
+    and "a, b and c" is three (commit 26.0). Nothing, unless every part of it is that plain. ``thing``: his words, with their commas."""
     out: list[Work] = []
-    for part in re.split(r"\s+and\s+|\s*[,&]\s*", thing):
+    parts = [p for p in re.split(r"\s*[,;&]\s*(?:and\s+)?|\s+and\s+", thing.casefold()) if p.strip()]
+    for part in parts:
         his = {w for w in _norm(part).split() if w not in _SMALL and w not in _KIND_OF}
         fits = [w for w in works if his and his <= set(_norm(w.title).split())]
+        if len(parts) > 1 and not fits:  # ★ about more than one he's asked anyway, so a name he shortened is enough
+            fits = [w for w in works if _shares(part, w.title)] if his else [w for w in found if w.kind == "copy"] if _COPIES.search(part) else []
         if len(fits) != 1 or fits[0] not in found:
             return []
         out.append(fits[0])
@@ -197,7 +200,7 @@ class VersionControl:
         self.app, self.changed, self.hand_over = app, changed, hand_over
         self.job = job or (lambda fn: (fn(), True)[1])
         self.lock = threading.Condition()
-        self.todo: deque[tuple[str, Callable[[], None]]] = deque()  # (the project it's about, what to do)
+        self.todo: deque[Callable[[], None]] = deque()  # ★ all of it about one project: this one's room never changes its own
         self.worker: threading.Thread | None = None
         self.stop = threading.Event()
         self.settling: dict[str, str] = {}  # clashes the agents are to settle, or are at: the work's key -> its plan
@@ -209,7 +212,7 @@ class VersionControl:
         with self.lock:
             if self.stop.is_set():
                 return
-            self.todo.append((self.app.session.active, fn))
+            self.todo.append(fn)
             if self.worker is None:
                 self.worker = threading.Thread(target=self._work, name="daedalus-versions", daemon=True)
                 self.worker.start()
@@ -221,15 +224,12 @@ class VersionControl:
                 if self.stop.is_set() or not self.todo:
                     self.worker = None
                     break
-                project, fn = self.todo[0]
+                fn = self.todo[0]
             try:
-                if project == self.app.session.active:
-                    token = acts.patient.set(True)
-                    with stopping(self.stop):
-                        fn()
-                    acts.patient.reset(token)
-                else:
-                    versions.say(project, IT, describe.VC_OTHER_PROJECT)
+                token = acts.patient.set(True)
+                with stopping(self.stop):
+                    fn()
+                acts.patient.reset(token)
             except Exception:  # noqa: BLE001 - ★ he hears that it didn't work, whatever it was
                 log.exception("version control failed")
                 with contextlib.suppress(Exception):
@@ -258,9 +258,19 @@ class VersionControl:
     def look(self) -> None:
         """Once more over what's finished: something changed that may let it in, or that he has to hear."""
         with self.lock:
-            if self.todo and self.todo[-1][1] == self.app.add_finished:
+            if self.todo and self.todo[-1] == self.app.add_finished:
                 return
         self._later(self.app.add_finished)
+
+    def check_sent(self, told: bool = True) -> None:
+        """What was cut off while it was being sent: GitHub is asked again (commit 26.0). ``told``: he hears it too when it still isn't known."""
+        if sending.unsure(self.app.session):
+            self._later(lambda: self._check_sent(told))
+
+    def _check_sent(self, told: bool) -> None:
+        for a in sending.reconcile(self.app.session):
+            if a.status != "moving" or told:
+                self.say(describe.sent_later(a), action=a.id if a.status == "done" else None)
 
     # What's said --------------------------------------------------------------------------------------------------------------
 
@@ -269,7 +279,7 @@ class VersionControl:
         self.changed()
         return said
 
-    def report(self, got: Outcome, technical: bool = False, undid: bool = False, lead: str = "") -> None:
+    def report(self, got: Outcome, technical: bool = False, undid: bool = False, lead: str = "", tail: str = "") -> None:
         """★ What came of it, once the server knows. Never before."""
         detail: dict[str, Any] = {"undid": True} if undid else {}
         if got.trying is not None:
@@ -279,7 +289,7 @@ class VersionControl:
         text = got.text
         if got.what == "did" and got.action is not None and got.action.kind == ADD and got.undo and not undid:
             text += f" {describe.VC_TAKE_OUT_ANY_TIME}"
-        self.say(f"{lead} {text}".strip(), action=got.action.id if got.action else None, ask=got.asked.id if got.asked else None, **detail)
+        self.say(" ".join(x for x in (lead, text, tail) if x), action=got.action.id if got.action else None, ask=got.asked.id if got.asked else None, **detail)
         if got.action is not None:
             self.app.version_landed([got.action])
             self.app.add_finished()  # what waited for this, or can go in now
@@ -295,7 +305,7 @@ class VersionControl:
         """★ A button of his, or his own words once they're understood: the only two ways to an action."""
         self._later(lambda: self._do(kind, technical=technical, undid=undid or kind == UNDO, **what))
 
-    def _do(self, kind: str, *, technical: bool = False, undid: bool = False, lead: str = "", **what: Any) -> None:
+    def _do(self, kind: str, *, technical: bool = False, undid: bool = False, lead: str = "", tail: str = "", **what: Any) -> None:
         s = self.app.session
         if kind == BACK and not what.get("title"):  # from the page, which says only where
             p = next((p for p in acts.points(s) if what.get("ref") in p.steps), None)
@@ -304,7 +314,7 @@ class VersionControl:
                 return
             what["title"] = describe.after_point(p.title, p.at)
         got = versioning.do(s, kind, runner=self.app.runner, stop=self.app.stop_plan, **what)
-        self.report(got, technical, undid, lead)
+        self.report(got, technical, undid, lead, tail)
         if kind == ADD and got.what == "no" and len(what.get("keys", ())) == 1:
             w = next((w for w in acts.works(s) if w.key == what["keys"][0] and w.state == READY and w.run is not None), None)
             if w is not None and (files := closing.fits_main(s, w.run)[0]):
@@ -447,9 +457,9 @@ class VersionControl:
         works = acts.works(self.app.session)
         found = [w for w in works if w.kind == "copy" and w.slug] if kind == DROP else \
             [w for w in works if w.state in FITS[kind] and (w.state != SET_ASIDE or kind != ADD or w.run is None or w.run.status == "done")]
-        thing, stays = _norm(str(got.get("thing") or "")), _norm(str(got.get("except") or ""))
+        named, thing, stays = str(got.get("thing") or ""), _norm(str(got.get("thing") or "")), _norm(str(got.get("except") or ""))
         if kind == STOP:
-            found = [w for w in found if w.key in trying.live()]
+            found = [w for w in found if w.key in trying.live(self.app.session.active)]
         if kind == OUT:  # the newest first
             at = {s: n for n, p in enumerate(acts.points(self.app.session)) for s in p.steps}
             found.sort(key=lambda w: max((at.get(s, -1) for s in w.steps), default=-1), reverse=True)
@@ -460,11 +470,16 @@ class VersionControl:
         if not found:
             self.say(describe.vc_nothing(kind))
             return
-        doubt = self._doubt(text, got) if kind not in (TRY, STOP) else ""
+        doubt, tail = self._doubt(text, got) if kind not in (TRY, STOP) else "", ""
         if stays or _EXCEPT.search(text):  # ★ what he wants to keep is never what's acted on
             every = [w for w in found if w.state != TAKEN_OUT and w.state != SET_ASIDE] if kind == ADD else found
-            kept = self._fitting(kind, stays, stays, every, before) if stays and stays not in _IT else []
+            kept = self._fitting(kind, stays, stays, every, before, str(got["except"])) if stays and stays not in _IT else []
             fits = [w for w in every if w not in kept]
+            if kind == ADD and kept:
+                fits, tail = self._without_copies(fits)
+                if not fits and tail:
+                    self.say(f"{describe.vc_nothing(kind)} {tail}")
+                    return
             if not kept or not fits:
                 self.say(describe.vc_what_stays(kind, [w.title for w in every[:6]]) if not kept else describe.vc_all_stay([w.title for w in kept]),
                          choices=self._choices(kind, every[:6]) if not kept else [])
@@ -474,30 +489,41 @@ class VersionControl:
             elif kind in (TRY, STOP):
                 self._do(kind, technical=technical, keys=tuple(w.key for w in fits))
             else:
-                self._sure(kind, fits, doubt, technical)
+                self._sure(kind, fits, doubt, technical, tail)
             return
         if got.get("all") is True:
             fits = [w for w in found if w.state != TAKEN_OUT and w.state != SET_ASIDE] if kind == ADD else found
+            if kind == ADD and not _COPIES.search(text):
+                fits, tail = self._without_copies(fits)
+                if not fits:
+                    self.say(f"{describe.vc_nothing(kind)} {tail}".strip())
+                    return
         else:
-            fits = self._fitting(kind, text, thing, found, before)
+            fits = self._fitting(kind, text, thing, found, before, named)
         if not fits:
             self.say(describe.vc_none_fits(kind, [w.title for w in found[:6]]), choices=self._choices(kind, found[:6]))
         elif doubt and (len(fits) == 1 or got.get("all") is True):
-            self._sure(kind, fits, doubt, technical)
-        elif len(fits) == 1 and kind in (ADD, OUT, ASIDE, PICKUP) and got.get("all") is not True and thing not in _IT \
-                and not _named_in(text, fits[0].title):  # ★ the model's word for it isn't enough: the name has to be in his, or he's asked
+            self._sure(kind, fits, doubt, technical, tail)
+        elif len(fits) == 1 and kind in (ADD, OUT, ASIDE, PICKUP) and got.get("all") is not True and not _named_in(text, fits[0].title) \
+                and (thing not in _IT or (kind == ADD and fits[0].kind == "copy" and not _COPIES.search(text))):  # ★ the model's word for it isn't enough: the name has to be in his, or he's asked
             self.say(describe.vc_mean(kind, fits[0].title), choices=self._choices(kind, fits))
-        elif len(fits) > 1 and (kind == TRY or got.get("all") is not True and fits != _plainly(thing, found, works)):  # one at a time can be tried
+        elif len(fits) > 1 and (kind == TRY or got.get("all") is not True and set(fits) != set(_plainly(named, found, works))):  # one at a time can be tried
             self.say(describe.vc_which(kind, [w.title for w in fits[:6]]), choices=self._choices(kind, fits[:6]))
         else:
-            self._do(kind, technical=technical, keys=tuple(w.key for w in fits))
+            self._do(kind, technical=technical, tail=tail, keys=tuple(w.key for w in fits))
 
-    def _sure(self, kind: str, fits: list[Work], lead: str, technical: bool) -> None:
+    def _without_copies(self, fits: list[Work]) -> tuple[list[Work], str]:
+        """★ "Everything" is what was finished and checked. A copy of his goes in only when he names it (commit 26.0), and he hears that one with
+        changes in it was left out."""
+        left = [w.title for w in fits if w.kind == "copy" and acts.copy_changed(self.app.session, w)]
+        return [w for w in fits if w.kind != "copy"], describe.vc_copy_left_out(left) if left else ""
+
+    def _sure(self, kind: str, fits: list[Work], lead: str, technical: bool, tail: str = "") -> None:
         """Asked before it's done, although it could be undone. About more than one, or a copy that would go, ``versioning`` asks anyway."""
         if len(fits) > 1 or kind == DROP:
-            self._do(kind, technical=technical, lead=lead, keys=tuple(w.key for w in fits))
+            self._do(kind, technical=technical, lead=lead, tail=tail, keys=tuple(w.key for w in fits))
         else:
-            self.say(f"{lead} {describe.vc_shall_i(kind, fits[0].title)}".strip(), choices=self._choices(kind, fits))
+            self.say(" ".join(x for x in (lead, describe.vc_shall_i(kind, fits[0].title), tail) if x), choices=self._choices(kind, fits))
 
     def _instead(self, kind: str, w: Work) -> None:
         """He asked for something that can't be done to what he named. ★ How it really stands, and the one thing that comes closest to his wish."""
@@ -508,11 +534,11 @@ class VersionControl:
     def _choices(self, kind: str, found: list[Work]) -> list[dict[str, Any]]:
         return [{"label": w.title, "do": kind, "args": {"keys": [w.key], "given": acts.seen(self.app.session, w.key)}} for w in found]
 
-    def _fitting(self, kind: str, text: str, thing: str, found: list[Work], before: list[versions.Said]) -> list[Work]:
+    def _fitting(self, kind: str, text: str, thing: str, found: list[Work], before: list[versions.Said], named: str = "") -> list[Work]:
         if thing not in _IT and not (kind == STOP and len(found) == 1) and not (kind == DROP and set(thing.split()) <= _SMALL | _KIND_OF | {"copies", "own", "separate"}):
             if exact := [w for w in found if _norm(w.title) == thing]:
                 return exact
-            if plainly := _plainly(thing, found, acts.works(self.app.session)):
+            if plainly := _plainly(named or thing, found, acts.works(self.app.session)):
                 return plainly
             return [found[n] for n in self._pick(text, [f"{w.title} ({describe.VERSION_STATE[w.state]})" for w in found])]
         if kind == DROP:
@@ -523,7 +549,7 @@ class VersionControl:
         about = [] if last is None else [w for w in found if w.key in (done.keys if done is not None else last.detail["needs"])]
         if kind == ADD:
             back = about if done is not None and done.kind in (OUT, BACK) else []
-            return [w for w in found if w.state == READY or w in back] or found
+            return [w for w in found if w.state == READY or w in back] or [w for w in found if w.kind != "copy"] or found
         if kind == TRY or (kind == OUT and done is not None and done.kind == ADD and done.status == "done"):
             return about or found
         return found
@@ -575,6 +601,7 @@ class VersionControl:
         versions.say(project, IT, describe.VC_NOT_HANDED_OVER)
 
     def _question(self, text: str, technical: bool) -> None:
+        self._check_sent(told=False)  # ★ nothing is answered from a record that says "not known" when GitHub can be asked
         facts, week = self._records()
         system = f"{roles.version_control(self.app.session).how}\n\n{ANSWER}{'' if technical else NO_TECHNICAL}"
         user = f"His question: {text}\n\nToday is {_dated(_now())}.\n\n## The records\n\n" + "\n".join(facts)
@@ -607,7 +634,8 @@ class VersionControl:
         rows += [f"- {w.title}: {describe.VERSION_STATE[w.state]}" + (f". Its folder: {copies[w.slug].path}" if w.kind == "copy" and w.slug in copies else "")
                  for w in works.values() if w.state != IN]
         sent = next((n for n in range(len(done) - 1, -1, -1) if done[n].kind == SEND), None)
-        rows += ["", describe.record_of_github(bool(sending.address(s)), done[sent] if sent is not None else None, len(done) - 1 - sent if sent is not None else 0)]
+        rows += ["", describe.record_of_github(bool(sending.address(s)), done[sent] if sent is not None else None, len(done) - 1 - sent if sent is not None else 0,
+                                                next(iter(sending.unsure(s)), None))]
         week = [f"{describe.day(p.at)}: {describe.point_said(p.what, p.title)}" for p in points if now - p.at < 7 * 86400 and p.what != acts.NOTES]
         return rows, week
 
@@ -646,7 +674,7 @@ class VersionControl:
     def _call(self, system: str, user: str) -> str:
         """One call, on version control's own share of the day."""
         app, until = self.app, time.monotonic() + CALL_S
-        day = f"{ledger.utc_now():%Y-%m-%d}"
+        day = ledger.today().isoformat()  # ★ his day, like the cap's: "until midnight" is said of this
 
         def on_delta(_kind: str, _text: str) -> None:
             if self.stop.is_set() or time.monotonic() > until:
@@ -815,7 +843,7 @@ def conversation(session: Any, settling: Container[str] = (), waits: list[dict[s
     """★ Buttons only where pressing one still does what it says: an action that can still be undone, a question that's still open."""
     said, waiting = [s for s in versions.said(session.active) if s.who in versions.SPEAKERS and s.text], {n["key"]: n for n in (needs(session, settling) if waits is None else waits)}
     last = max((i for i, s in enumerate(said) if s.who == HIM), default=-1)
-    out, live = [], trying.live()
+    out, live = [], trying.live(session.active)
     for i, s in enumerate(said):
         d, buttons, careful = s.detail, [], False
         if s.action and acts.can_undo(a := versions.action(s.action)):

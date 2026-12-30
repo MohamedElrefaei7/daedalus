@@ -121,13 +121,15 @@ def test_the_switch_message_names_every_source_of_the_prompt(proj, fake) -> None
     srv = make_server(proj, fake)
     with client(srv) as c, tab(c) as (ws, _):
         command(ws, "/vault gamma")
-        seen = idle_after_job(ws)
+        seen = []
+        until(ws, lambda m: m["type"] == "notice" and "Switched to" in m["html"], seen=seen)
     text = " ".join(text_of(of(seen, "notice")).split())
-    sources = prompts.sources(srv.app.session, "ui")
+    session = srv.house.now.app.session
+    sources = prompts.sources(session, "ui")
     assert "the shared PLAYBOOK.md" in sources
     for source in sources:
         assert source in text, (source, text)
-    blocks = prompts.blocks(srv.app.session, "ui")[1:]
+    blocks = prompts.blocks(session, "ui")[1:]
     assert len(sources) == len(blocks), "one source for every block after the preamble"
     for source, block in zip(sources, blocks):
         name = source.split()[-1] if source.endswith(".md") else None

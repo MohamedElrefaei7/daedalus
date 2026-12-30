@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { createSession } from "../../../src/daedalus/web/static/boot.js";
+import { OLD_PAGE, createSession, whyClosed } from "../../../src/daedalus/web/static/boot.js";
 import { CHANNEL, KEY, shareToken } from "../../../src/daedalus/web/static/token.js";
 
 const TOKEN = "a".repeat(20) + "_-" + "Z".repeat(21);
@@ -117,4 +117,27 @@ test("a bogus #t= with no tab to ask ends at the no-token banner, not a loop (A3
   assert.equal(p.s.noToken, true);
   assert.equal(p.store.has(KEY), false);
   p.close();
+});
+
+test("★ Take over on a page from before a restart asks for a token once more, then says what to do (commit 26.0)", async () => {
+  const other = new BroadcastChannel(CHANNEL);
+  shareToken(other, TOKEN);
+  let good = TOKEN;
+  const p = page("http://127.0.0.1:5000/#t=" + "b".repeat(43), { accept: (t) => t === good, askMs: 50 });
+  await p.s.start();
+  await until(() => p.sockets[1]?.sent.length, "the other tab's token"); // it was refused once already, long ago
+  await quiet();
+  other.close();
+  good = "c".repeat(43); // the same address, and another launch
+  p.s.takeOver({ isTrusted: true });
+  await quiet(150); // three times askMs
+  p.close();
+  assert.equal(p.s.noToken, true, "Take over did nothing, and said nothing");
+});
+
+test("★ what it says when the connection ended has a button only where pressing it can do something", () => {
+  assert.deepEqual(whyClosed({ opened: false, code: 1006 }), { text: OLD_PAGE, again: false });
+  assert.equal(whyClosed({ opened: true, code: 1006 }).again, true);
+  assert.equal(whyClosed({ opened: true, code: 4409 }).again, true);
+  assert.equal(whyClosed({ opened: true, code: 4401 }).again, false);
 });

@@ -98,7 +98,7 @@ def _do(session: Session, kind: str, keys: tuple[str, ...], title: str, ref: str
             return _ask(session, PAGES, {"keys": keys[:1]}, acts.seen(session, keys[0]), describe.try_ask_pages(got.title))
         return Outcome("try", got.said, trying=got, detail=got.detail)
     if kind == STOP:
-        ended = [k for k in keys if trying.stop(k)]
+        ended = [k for k in keys if trying.stop(session.active, k)]
         return Outcome("did", describe.TRY_STOPPED) if ended else Outcome("no", describe.TRY_NOT_RUNNING)  # ★ never "closed" about nothing
     if kind == UNDO:
         return _did(acts.undo(session, ref, runner=runner))
@@ -153,7 +153,7 @@ def settle(session: Session, aid: str, yes: bool, *, runner: Any = None, stop: C
             return _did(sending.send(session, runner=runner, given=a.seen))
         if a.kind == DROP:
             for k in args["keys"]:
-                trying.stop(k)
+                trying.stop(session.active, k)
             return _did(acts.drop_copies(session, args["keys"], given=a.seen))
         if a.kind in (SAFE, SAFE_ADD):  # ★ his word on exactly the content he was told of; what he'd asked for goes on from there
             given = args.get("keys", ())

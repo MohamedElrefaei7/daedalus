@@ -55,6 +55,7 @@ import webbrowser
 from collections import deque
 from pathlib import Path
 from typing import Any, Callable
+from urllib.parse import quote, unquote
 
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
@@ -68,11 +69,11 @@ from daedalus.app.state import App
 from daedalus.app.versioncontrol import VersionControl
 from daedalus.core import activity, items, messages, planning, planruns, playbook, plans, queue, roles, versions, worktree
 from daedalus.core.ingest import MAX_INPUT_BYTES
-from daedalus.core.registry import SHARED_NAME, RegistryError, load_registry
+from daedalus.core.registry import SHARED_NAME, RegistryError
 from daedalus.core.state import StateError, load_session, set_active
 from daedalus.sandbox import runner as sandbox_runner
 from daedalus.sandbox.exec import stopping
-from daedalus.terminal import checkup, closing, fixes, ledger, obsidian, planrun, trying, uptodate
+from daedalus.terminal import checkup, closing, fixes, ledger, obsidian, planrun, uptodate
 from daedalus.terminal import versions as version_acts
 from daedalus.terminal.agent import Events, ToolOutcome
 from daedalus.terminal.config import Config, ConfigError, load_config
@@ -81,6 +82,7 @@ from daedalus.terminal.meter import DayMeter, Reading, bar, day_meter, render_da
 
 from . import cards
 from . import protocol as p
+from .house import House, with_pulled
 from . import render as html_render
 
 log = logging.getLogger("daedalus.web")
@@ -98,6 +100,7 @@ SECURITY_HEADERS = (
 SAFE_METHODS = ("GET", "HEAD", "OPTIONS")
 STATIC = Path(__file__).parent / "static"
 STATIC_NAME = re.compile(r"^[a-z0-9_-]+\.(js|css|html|svg|woff2|txt)$")
+PROJECT_HEADER = "x-daedalus-project"  # which project an answer is about, and which one an upload is for
 USER_CSS = Path("~/.config/daedalus/ui.css")
 AUTH_TIMEOUT_S = 2.0
 IDLE_CHECK_S = 15.0
@@ -413,14 +416,14 @@ class WebUI:
 # The server's state ----------------------------------------------------------------------------------
 
 class Server:
-    """One browser session: the App (state, conversation), the live tab, the worker running a reply or a command,
-    and the idle clock."""
+    """One project's room in the browser session: the App (state, conversation), the live tab, the worker running a reply or a command,
+    and the idle clock. ★ Its project never changes: ``house`` has a room for each one he opens (commit 26.0)."""
 
     def __init__(self, make_app: Callable[[WebUI], App], *, token: str, port: int, idle_minutes: int = 30,
                  clock: Callable[[], float] = time.monotonic, user_css: Path | None = None,
                  auth_timeout: float = AUTH_TIMEOUT_S, registry: dict | None = None,
                  watch_interval: float = WATCH_S, upload_max_bytes: int = MAX_INPUT_BYTES,
-                 upload_root: Path | None = None) -> None:
+                 upload_root: Path | None = None, house: House | None = None) -> None:
         self.token = token
         self.port = port
         self.idle_s = idle_minutes * 60
@@ -437,7 +440,8 @@ class Server:
             playbook.seed(self.app.session.registry)
         except Exception as e:  # noqa: BLE001 - the prompt says there's no playbook; the chat still works
             log.warning("couldn't seed %s: %s", playbook.NAME, e)
-        items.drop_checkins()  # nobody is asking them any more; a resume asks again
+        if house is None:
+            items.drop_checkins()  # nobody is asking them any more; a resume asks again. ★ Once: another project's may be open right now
         self.orchestrator = self.app.orchestrator = Orchestrator(self.app, self.ui.stopping)  # commit 19b
         self.planner = self.app.planner = Planner(self.app, self.planning_changed)  # commit 23e
         self.version_control = self.app.version_control = VersionControl(self.app, changed=self.versions_changed, hand_over=lambda text: self.say(text, typed=text),
@@ -454,8 +458,6 @@ class Server:
         self.last_active = clock()
         self.worker: threading.Thread | None = None
         self.closing = False
-        self.exit_reason: str | None = None
-        self.on_exit: Callable[[], None] = lambda: None
         self.loop: asyncio.AbstractEventLoop | None = None
         self.outbox: asyncio.Queue | None = None
         self.sender: asyncio.Task | None = None
@@ -479,6 +481,37 @@ class Server:
         self.lint_at = 0.0
         self.linting = False
         self._fp_lock = threading.Lock()
+        self.house = house or House(self)
+        self.app.moves = self.house.open
+
+    def sibling(self, session: Any) -> "Server":
+        """Another project's room in the same browser session: the same settings and keys, and nothing of this one's work."""
+        def make(ui: WebUI) -> App:
+            app = App(session, self.app._cfg, self.app.ds, ui, session_id=self.app.session_id, registry_path=self.app.registry_path,
+                      state_path=self.app.state_path, bridge=self.app.bridge)
+            app.runner = self.app.runner
+            return app
+        return Server(make, token=self.token, port=self.port, idle_minutes=self.idle_s // 60, clock=self.clock, user_css=self.user_css,
+                      auth_timeout=self.auth_timeout, registry=self.registry, watch_interval=self.watch_interval,
+                      upload_max_bytes=self.upload_max_bytes, upload_root=self.upload_root, house=self.house)
+
+    def pulled(self, session: Any) -> None:
+        """He's back in this project, and may have pulled others in or out meanwhile."""
+        if self.app.session.pulled != session.pulled and not (self.busy or self.chatting):
+            self.app.session = with_pulled(self.app.session, session)
+            self.app.agent.rebuild(self.app.session)
+
+    @property
+    def exit_reason(self) -> str | None:
+        return self.house.exit_reason
+
+    @property
+    def on_exit(self) -> Callable[[], None]:
+        return self.house.on_exit
+
+    @on_exit.setter
+    def on_exit(self, fn: Callable[[], None]) -> None:
+        self.house.on_exit = fn
 
     # Hosts and origins
     def hosts(self) -> set[str]:
@@ -525,12 +558,7 @@ class Server:
 
     def hello(self, role: str) -> dict:
         s = self.app.session
-        try:
-            names = sorted(load_registry(self.app.registry_path).projects)
-        except RegistryError:
-            names = [s.active]
-        projects = [{"name": n, "active": n == s.active, "pulled": n in s.pulled,
-                     "note": describe.project_note(n == s.active, n in s.pulled)} for n in names]
+        projects = self.house.projects().projects if self.house.now is self else []
         self.ui._shown = self.ui.meter(snapshot(self.app.cfg))
         meter = {k: v for k, v in self.ui._shown.to_json().items() if k not in ("v", "type")}
         return p.Hello(role, s.active, SHARED_NAME, projects, list(commands.names(self.registry)),
@@ -552,6 +580,26 @@ class Server:
                 pass
             self.tabs.discard(old)
         return "live"
+
+    async def greet(self, ws: WebSocket, role: str) -> None:
+        """A tab that's new here: what this project's page shows, from the start. ★ Nothing of another project comes after its hello."""
+        self.tabs.add(ws)
+        await ws.send_json(self.hello(role))
+        if role == "live":
+            self.live = ws
+            for old in list(self.transcript):
+                if old["type"] == "drafts_waiting" and old["id"] not in self.desk.waiting:
+                    continue  # already shown: nothing waits behind it any more
+                await ws.send_json(old)
+            await ws.send_json(self.status().to_json())
+            for req in self.ui.open_requests():
+                await ws.send_json(req.to_json())
+            warn = playbook.warning(self.app.session.registry)
+            if warn is not None:  # ★ never cut silently: Mohamed sees it every time a tab takes the session
+                await ws.send_json(p.Notice(html_render.text(warn, "yellow"), "warn").to_json())
+        await self.send_snapshot(ws)
+        if role == "live":
+            asyncio.get_running_loop().run_in_executor(None, self.go_on)  # one that was let go on while nothing ran here
 
     def detach(self, ws: WebSocket) -> None:
         self.tabs.discard(ws)
@@ -694,6 +742,8 @@ class Server:
                 self.ui.notice("The session ended. The server is stopping; you can close this tab.", "ended")
                 self.request_exit("ended")
 
+        if line.split()[:1] == ["/vault"]:  # ★ another project opens while this one goes on working
+            return self.run_beside(lambda: commands.dispatch(self.app, line, self.registry), after)
         return self.run_job(lambda: commands.dispatch(self.app, line, self.registry), after)
 
     def run_action(self, aid: str, name: str, line: str, preset: tuple[str, str] | None = None,
@@ -838,6 +888,8 @@ class Server:
             log.warning("couldn't read the activity feed: %s", e)
             snap, late = {"open": [], "events": [], "last": 0}, True
         said = await self._last_said(project)
+        if ws not in self.tabs:
+            return  # he opened another project meanwhile
         await ws.send_json(p.Activity(project, True, snap["events"], snap["open"], snap["last"], late,
                                       said).to_json())
         self.said[ws] = said
@@ -854,9 +906,6 @@ class Server:
         """Every tab's events since its last one."""
         run = asyncio.get_running_loop().run_in_executor
         for ws, (project, last, was) in list(self.feed.items()):
-            if project != self.app.session.active:
-                await self.send_snapshot(ws)
-                continue
             late = await run(None, activity.behind) is not None
             try:
                 events = await run(None, activity.since, last, project)
@@ -880,21 +929,24 @@ class Server:
         cards_open = len(self.desk.open_cards()) + len(self.desk.waiting)
         found_here = self.lint_found if self.lint_project == self.app.session.active else None
         shown = html_render.clean_data(waiting.everything(self.app.session, self.ui.listed(), self.app.cfg))
-        found = workspace.agents(self.app.session, cards=cards_open, questions=self.ui.asking(),
-                                 items=len(shown["items"]) - sum(i["kind"] == items.CHECKIN for i in shown["items"]),
-                                 lint=found_here, spent=self.orchestrator.out_of_budget(), about=self.ui.about(),
-                                 first=next((c.heading for c in self.desk.open_cards()), "") or
-                                 next((i["heading"] for i in shown["items"]), ""), fixing=self.app.fixing)
         works, settling = version_acts.works(self.app.session), self.version_control.settling
         needs = versioncontrol.needs(self.app.session, settling, works, shown=False)
         asked = (*(f"q-{r.id}" for r in self.ui.open_requests() if not r.item), *(f"c-{c.id}" for c in self.desk.open_cards()), *(f"c-{wid}" for wid in list(self.desk.waiting)))
+        plans_ = html_render.clean_data(strip.read(self.app.session, shown["items"], asked=asked, settling=settling, works=works, needs=needs))
+        # ★ One number for everything that needs him (commit 26.0): his decisions, and what only the strip shows, such as a plan that stopped.
+        only_there = plans_["count"] - len(asked) - len(shown["items"])
+        found = workspace.agents(self.app.session, cards=cards_open, questions=self.ui.asking(),
+                                 items=len(shown["items"]) - sum(i["kind"] == items.CHECKIN for i in shown["items"]) + only_there,
+                                 lint=found_here, spent=self.orchestrator.out_of_budget(), about=self.ui.about(),
+                                 first=next((c.heading for c in self.desk.open_cards()), "") or next((i["heading"] for i in shown["items"]), "") or
+                                 next((f"{b['name']}: {b['says']}" for b in plans_["blocks"] if b["needs"]), ""), fixing=self.app.fixing)
         return p.Agents(found["project"], found["agents"], found["count"], found["waiting"], found["waiting_text"],
                         describe.BEHIND if activity.behind() is not None else "", shown["items"], shown["without_you"],
                         shown["brief"], sum(p.status == "pending" and plans._parse_rel(p.rel_path) is not None
                                             for p in queue.select(vault=self.app.session.active)),
                         found["count_said"], self.setup_badge(), shown["kept"], versioncontrol.count(self.app.session, settling, needs), shown["added"],
                         describe.PLANNING_BADGE if planning.current(self.app.session.active) else "",
-                        html_render.clean_data(strip.read(self.app.session, shown["items"], asked=asked, settling=settling, works=works, needs=needs))).to_json()
+                        plans_).to_json()
 
     def setup_badge(self) -> str:
         try:
@@ -914,7 +966,7 @@ class Server:
             return
         msg = await asyncio.get_running_loop().run_in_executor(None, self.agents_now)
         for ws in list(self.feed):
-            if self.cards_sent.get(ws) != msg:
+            if ws in self.feed and self.cards_sent.get(ws) != msg:
                 self.cards_sent[ws] = msg
                 with contextlib.suppress(Exception):  # a tab that went away; it detaches itself
                     await ws.send_json(msg)
@@ -935,32 +987,26 @@ class Server:
             self.linting = False
 
     # Idle and exit
-    def idle_due(self) -> bool:
+    def working(self) -> bool:
         # a run waiting on a prompt nobody can see is idle
-        working = (self.busy and not self.ui.waiting()) or self.chatting or self.orchestrator.busy() or self.planner.busy() or self.version_control.busy
-        return not self.tabs and not working and self.clock() - self.last_active >= self.idle_s
+        return (self.busy and not self.ui.waiting()) or self.chatting or self.orchestrator.busy() or self.planner.busy() or bool(self.version_control.busy)
 
     def check_idle(self) -> bool:
-        if self.idle_due():
+        if self.house.idle_due():
             self.request_exit("idle")
             return True
         return False
 
     def request_exit(self, reason: str) -> None:
-        if self.exit_reason is None:
-            self.exit_reason = reason
-            log.info("exit requested: %s", reason)
-            # ★ Unanswered cards expire when the session ends or idles out: expiring is Cancel.
-            self.desk.close_all("the session ended" if reason == "ended" else f"the server stopped ({reason})")
-        self.on_exit()
+        self.house.request_exit(reason)
 
     def shutdown_work(self, timeout: float = 15.0) -> None:
         """Stop what's running the way a REPL exit does: the streaming call is cut (metered as an estimate), an open
-        prompt is declined, and a plan run or goal stops as interrupted, to resume later."""
-        self.closing = True
-        self.ui.cancel()
+        prompt is declined, and a plan run or goal stops as interrupted, to resume later. ★ In every project that's open."""
+        self.house.close(timeout)
+
+    def end_work(self, timeout: float) -> None:
         self.planner.close(timeout)  # ★ Claude ends with daedalus
-        trying.stop_all()  # and so does whatever he was trying
         self.orchestrator.close()
         self.version_control.close()
         for w in (self.worker, *list(self.beside), self.orchestrator.worker, self.version_control.worker):
@@ -1013,20 +1059,29 @@ class Guard:
 def create_app(server: Server) -> Any:
     from contextlib import asynccontextmanager
 
+    house = server.house  # ★ below, ``server`` is only what all the projects share: whose page it is, is asked at every request
+
     @asynccontextmanager
     async def lifespan(_app):
-        server.start()
-        idle = asyncio.get_running_loop().create_task(_idle_watch(server))
-        watch = asyncio.get_running_loop().create_task(_change_watch(server)) if server.watch_interval > 0 else None
-        feed = asyncio.get_running_loop().create_task(_activity_watch(server))
+        run, watched = asyncio.get_running_loop().create_task, set()
+        tasks = [run(_idle_watch(server)), run(house.watch())]
+
+        def watch(room: Server) -> None:
+            if room not in watched:
+                watched.add(room)
+                room.start()
+                tasks.append(run(_activity_watch(room)))
+                if room.watch_interval > 0:
+                    tasks.append(run(_change_watch(room)))
+        house.watches = watch
+        for room in list(house.rooms.values()):
+            watch(room)
         try:
-            with activity.listening(server.wake_feed):
+            with activity.listening(house.wake):
                 yield
         finally:
-            idle.cancel()
-            feed.cancel()
-            if watch is not None:
-                watch.cancel()
+            for t in tasks:
+                t.cancel()
             await asyncio.get_running_loop().run_in_executor(None, server.shutdown_work)
 
     api = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
@@ -1073,7 +1128,7 @@ def create_app(server: Server) -> Any:
     async def api_hello(request: Request) -> Response:
         if not bearer(request):
             return JSONResponse({"error": "unauthorized"}, status_code=401)
-        return JSONResponse(server.hello("readonly" if server.live is not None else "live"))
+        return JSONResponse(house.now.hello("readonly" if house.now.live is not None else "live"))
 
     @api.post("/api/shutdown")
     async def api_shutdown(request: Request) -> Response:
@@ -1083,33 +1138,36 @@ def create_app(server: Server) -> Any:
         return JSONResponse({"ok": True})
 
     # The panels (commit 14b): reads only. Every change is an ``action`` over the socket, through the registry.
-    def read(request: Request, fn: Callable[[], Any]) -> Response:
+    def read(request: Request, fn: Callable[[Server], Any]) -> Response:
+        """★ ``fn`` gets the room that's open now, once, and the answer says which project it's about: the page takes no other's."""
         if not bearer(request):
             return JSONResponse({"error": "unauthorized"}, status_code=401)
+        room = house.now
+        of = {PROJECT_HEADER: quote(room.app.session.active)}
         try:
             with activity.mohamed():  # the panels are his
-                return JSONResponse(fn())
+                return JSONResponse(fn(room), headers=of)
         except (panels.PanelError, queue.ProposalError, worktree.WorktreeError, KeyError, ValueError, OSError) as e:
-            return JSONResponse({"error": str(e)}, status_code=404)
+            return JSONResponse({"error": str(e)}, status_code=404, headers=of)
 
     # ★ The Plans page (commit 20a): reads only, and everything in them is text, cleaned here
     @api.get("/api/plan_cards")
     def api_plan_cards(request: Request) -> Response:
-        return read(request, lambda: html_render.clean_data(planpage.cards(server.app.session, server.ui.listed(), server.app.live_run,
+        return read(request, lambda server: html_render.clean_data(planpage.cards(server.app.session, server.ui.listed(), server.app.live_run,
                                                                               (server.app.cfg.plan_minutes, server.app.cfg.plan_turns))))
 
     @api.get("/api/plan_page")
     def api_plan_page(request: Request, plan: str) -> Response:
-        return read(request, lambda: html_render.clean_data(planpage.detail(server.app.session, plan, server.ui.listed(), server.app.live_run,
+        return read(request, lambda server: html_render.clean_data(planpage.detail(server.app.session, plan, server.ui.listed(), server.app.live_run,
                                                                                lambda ref: acts.run_cost(server.app, ref))))
 
     @api.get("/api/plan_file")
     def api_plan_file(request: Request, plan: str, path: str) -> Response:
-        return read(request, lambda: html_render.clean_data(planpage.file_diff(server.app.session, plan, path)))
+        return read(request, lambda server: html_render.clean_data(planpage.file_diff(server.app.session, plan, path)))
 
     @api.get("/api/plan_text")
     def api_plan_text(request: Request, plan: str) -> Response:
-        def show() -> dict:
+        def show(server: Server) -> dict:
             w = planpage.whole(server.app.session, plan)
             return {"ref": w["ref"], "kind": "plan", "html": html_render.note_markdown(w["body"]),
                     "obsidian": obsidian.open_uri(Path(w["path"])) if w["path"] else None}
@@ -1117,7 +1175,7 @@ def create_app(server: Server) -> Any:
 
     @api.get("/api/note")
     def api_note(request: Request, ref: str) -> Response:
-        def show() -> dict:
+        def show(server: Server) -> dict:
             n = panels.note(server.app.session, ref)
             return {"ref": n["ref"], "unchecked": n["unchecked"], "undo": n["undo"], "vault": n["vault"], "rel_path": n["rel_path"],
                     "html": html_render.frontmatter(n["frontmatter"]) + html_render.note_markdown(n["body"]),
@@ -1126,43 +1184,43 @@ def create_app(server: Server) -> Any:
 
     @api.get("/api/checkup")  # commit 22e: as far as it's known; the checkup action asks the rest
     def api_checkup(request: Request) -> Response:
-        return read(request, lambda: html_render.clean_data(checkup.view(checkup.known(server.app.session))))
+        return read(request, lambda server: html_render.clean_data(checkup.view(checkup.known(server.app.session))))
 
     @api.get("/api/versions")  # commit 25a
     def api_versions(request: Request) -> Response:
-        vc = server.version_control
-        return read(request, lambda: html_render.clean_data(versioncontrol.page(server.app.session, vc.settling, vc.busy)))
+        return read(request, lambda server: html_render.clean_data(
+            versioncontrol.page(server.app.session, server.version_control.settling, server.version_control.busy)))
 
     @api.get("/api/version_item")  # commit 25b: one line or point of the tree
     def api_versions_item(request: Request) -> Response:
-        def show() -> dict:
+        def show(server: Server) -> dict:
             got = versiontree.item(server.app.session, request.query_params.get("key", ""), server.version_control.settling)
             return html_render.clean_data({"item": got})
         return read(request, show)
 
     @api.get("/api/newagent")  # commit 23c: what the form offers
     def api_new_agent(request: Request) -> Response:
-        return read(request, lambda: html_render.clean_data(newagent.form(server.app.session)))
+        return read(request, lambda server: html_render.clean_data(newagent.form(server.app.session)))
 
     @api.get("/api/newagent_check")  # ★ it only looks: the note is written by the agent_new action
     def api_new_agent_check(request: Request) -> Response:
-        def show() -> dict:
+        def show(server: Server) -> dict:
             q = request.query_params
             _asked, wrong, surprises = newagent.check(server.app.session, q.get("name", ""), q.get("good_at", ""), q.getlist("folders"),
                                                       q.getlist("commands"))
             return {"wrong": wrong, "surprises": surprises}
-        return read(request, lambda: html_render.clean_data(show()))
+        return read(request, lambda server: html_render.clean_data(show(server)))
 
     @api.get("/api/graph")
     def api_graph(request: Request) -> Response:
-        def show() -> dict:
+        def show(server: Server) -> dict:
             server.workspace = server.lint_due = True
             return html_render.clean_data(workspace.graph(server.app.session))
         return read(request, show)
 
     @api.get("/api/transcript")
     def api_transcript(request: Request, agent: str, event: int = 0, row: int = 0, part: str = "") -> Response:
-        def show() -> dict:
+        def show(server: Server) -> dict:
             at = part.split(":")
             back_to = (at[0], at[1], int(at[2])) if len(at) == 3 and at[2].isdigit() else None
             if agent != "claude" and agent not in {r.slug for r in roles.load(server.app.session)}:
@@ -1175,11 +1233,14 @@ def create_app(server: Server) -> Any:
     async def api_upload(request: Request) -> Response:
         if not bearer(request):
             return JSONResponse({"error": "unauthorized"}, status_code=401)
-        return await receive_upload(server, request)
+        room = house.now
+        if (meant := request.headers.get(PROJECT_HEADER)) is not None and unquote(meant) != room.app.session.active:
+            return JSONResponse({"error": describe.sent_from(unquote(meant))}, status_code=409)
+        return await receive_upload(room, request)
 
     @api.websocket("/ws")
     async def ws_endpoint(ws: WebSocket) -> None:
-        server.start()
+        house.now.start()
         await ws.accept()
         try:
             first = await asyncio.wait_for(ws.receive_json(), server.auth_timeout)
@@ -1190,23 +1251,10 @@ def create_app(server: Server) -> Any:
         if not isinstance(msg, p.Auth) or not server.token_ok(msg.token):
             await _close(ws, 4401, "authentication failed")
             return
-        role = await server.attach(ws, msg.take_over)
+        house.sockets.add(ws)
         try:
-            await ws.send_json(server.hello(role))
-            if role == "live":
-                for old in list(server.transcript):
-                    if old["type"] == "drafts_waiting" and old["id"] not in server.desk.waiting:
-                        continue  # already shown: nothing waits behind it any more
-                    await ws.send_json(old)
-                await ws.send_json(server.status().to_json())
-                for req in server.ui.open_requests():
-                    await ws.send_json(req.to_json())
-                warn = playbook.warning(server.app.session.registry)
-                if warn is not None:  # ★ never cut silently: Mohamed sees it every time a tab takes the session
-                    await ws.send_json(p.Notice(html_render.text(warn, "yellow"), "warn").to_json())
-            await server.send_snapshot(ws)
-            if role == "live":
-                asyncio.get_running_loop().run_in_executor(None, server.go_on)  # one that was let go on while nothing ran here
+            room = house.now
+            await room.greet(ws, await room.attach(ws, msg.take_over))
             while True:
                 text = await ws.receive_text()
                 try:
@@ -1214,6 +1262,7 @@ def create_app(server: Server) -> Any:
                 except ValueError:
                     await ws.send_json(p.Error("not JSON").to_json())
                     continue
+                room, meant = house.now, raw.pop("project", None) if isinstance(raw, dict) else None
                 try:
                     msg = p.parse_client(raw)
                 except p.ProtocolError as e:
@@ -1222,16 +1271,21 @@ def create_app(server: Server) -> Any:
                         await _close(ws, 4400, "protocol version")
                         return
                     continue
-                if server.live is not ws:
+                if meant is not None and meant != room.app.session.active:  # ★ what he did on one project's page never lands in another
+                    await ws.send_json(p.Error(describe.sent_from(str(meant)[:80])).to_json())
+                    if isinstance(msg, p.Action):
+                        await ws.send_json(p.ActionDone(msg.id[:64], msg.name[:64], False, "").to_json())
+                    continue
+                if room.live is not ws:
                     await ws.send_json(p.Error("This tab is read-only: another tab has the session. Take over to "
                                                "use it here.").to_json())
                     continue
                 with activity.mohamed():
-                    await _handle(server, ws, msg)
+                    await _handle(room, ws, msg)
         except (WebSocketDisconnect, RuntimeError):
             pass
         finally:
-            server.detach(ws)
+            house.leave(ws)
 
     return Guard(api, server)
 

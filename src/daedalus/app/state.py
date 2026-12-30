@@ -27,7 +27,7 @@ from daedalus.core.errors import ProposalError
 from daedalus.sandbox.errors import SandboxError
 from daedalus.sandbox.exec import spawn, stop_asked
 from daedalus.terminal import loop as goal_loop
-from daedalus.terminal import asking, closing, fixes, linting, obsidian, planrun, prompts, trying, uptodate, versions
+from daedalus.terminal import asking, closing, fixes, linting, obsidian, planrun, prompts, sending, trying, uptodate, versions
 from daedalus.terminal.agent import Agent
 from daedalus.terminal.config import Config
 from daedalus.terminal.deepseek import DeepSeek, DeepSeekError
@@ -92,6 +92,7 @@ class App:
         self.planner: Any = None  # app.planner.Planner, where the front end can start Claude and show it (commit 23e)
         self.version_control: Any = None  # app.versioncontrol.VersionControl, where the front end has the Versions page (commit 25a)
         self.orchestrator: Any = None  # app.orchestrator.Orchestrator, where the front end shows several agents
+        self.moves: Callable[[str], None] | None = None  # opens another project beside this one, where the front end can (web.house)
         self.event_notes: list[str] = []
         self.running_changed: Callable[[], None] = lambda: None  # a plan started or ended running here
         self.work_waits: Callable[[], None] = lambda: None  # there may be work that can go on by itself (commit 25c)
@@ -275,6 +276,9 @@ class App:
         if name == self.session.active:
             self.plain(f"{name} is already the active project.")
             return
+        if self.moves is not None:  # ★ the browser: that project has a room of its own, and this one stays as it is (commit 26.0)
+            self.moves(name)
+            return
         if self.coding is not None:
             self.leave_coding()
         self.session = set_active(name, self.registry_path, self.state_path)
@@ -353,6 +357,14 @@ class App:
                 log.info("startup: the project, %s: %s (%s)", a.kind, a.status, a.detail.get("why", ""))
         except Exception:  # noqa: BLE001 - it's tried again at the next start
             log.exception("startup: an action that was cut off couldn't be settled")
+        if self.version_control is not None:  # the net can be slow, so it's asked beside everything else
+            self.version_control.check_sent()
+        else:
+            try:
+                for a in sending.reconcile(self.session):
+                    self.plain(describe.sent_later(a))
+            except Exception:  # noqa: BLE001 - it's asked again at the next start, and before the next send
+                log.exception("startup: whether something was sent couldn't be found out")
         try:
             closed = planrun.reconcile_merged(self.session)
         except Exception as e:  # never block startup on it; /run and /runs reconcile again

@@ -73,6 +73,8 @@ function asking(can = true) {
     send(m) { at.sent.push(m); }, submit() { at.sent.push("submit"); }, form: { requestSubmit() { at.sent.push("requestSubmit"); } } };
   createAsk({ doc, win: { innerWidth: 800, innerHeight: 600 }, button: at.button, composer: at.composer, can: () => can,
     open: async () => at.opened.push("orchestrator"), host: () => ({ append() {} }), place: (...p) => { at.placed = p; } });
+  at.down = (detail) => doc.listeners.mousedown({ detail });
+  at.key = () => doc.listeners.keydown({});
   at.select = (a, b, text) => {
     at.selection = { isCollapsed: !text, toString: () => text, anchorNode: a, focusNode: b, rangeCount: 1, removeAllRanges() { at.selection = null; },
       getRangeAt: () => ({ getBoundingClientRect: () => ({ right: 5000, bottom: 40 }) }) };
@@ -106,4 +108,20 @@ test("no Ask across two plans, with nothing selected, or in a tab without the se
   const other = asking(false);
   other.select(textA, textA, "one");
   assert.equal(other.button.hidden, true);
+});
+
+test("a double-click marks a word, and no Ask floats up; a selection he drags or makes longer has one (commit 26.0)", () => {
+  const p = asking();
+  p.down(2);
+  p.select(textA, textA, "command");
+  assert.equal(p.button.hidden, true, "Ask floats up after a double-click");
+  p.key();
+  p.select(textA, textA, "command that");
+  assert.equal(p.button.hidden, false);
+  p.down(1);
+  p.select(textA, textA, "div command");
+  assert.equal(p.button.hidden, false);
+  p.down(3);
+  p.select(textA, textA, "a whole paragraph");
+  assert.equal(p.button.hidden, false);
 });

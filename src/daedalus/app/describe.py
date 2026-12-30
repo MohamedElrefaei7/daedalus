@@ -1130,7 +1130,6 @@ def version_done(a: Any) -> str:
 
 # Version control (commit 25a): what it says on the Versions page. ★ Every one of these is checked for technical words by a test.
 VC_BROKE = "Something went wrong on my side, and I can't say what came of it. What you see here is how things are now."
-VC_OTHER_PROJECT = "You opened another project before I got to this, so I did nothing."
 VC_TAKE_OUT_ANY_TIME = "You can take it out again at any time."
 VC_NOTHING_ASKED = "I hadn't asked you anything just now. What would you like?"
 VC_SETTING = "That's yours to switch, and I can't do it for you. It's the choice called “Finished work”, above."
@@ -1146,8 +1145,8 @@ VC_START_HOW = "Tell me the exact line you'd type to start it, and I'll remember
 VC_HANDED_OVER = "That's something to build, so I passed it to the orchestrator, in your words. It answers you on the Overview page."
 VC_HANDING_OVER = "That's something to build, so it's for the orchestrator. It's busy right now. I'll pass it on when it's free, and tell you."
 VC_NOT_HANDED_OVER = "Daedalus closed before I could pass your last request to the orchestrator. Please tell it again."
-VC_SPENT = "I've used up my share of today's money for talking, so I can't work out what you mean until tomorrow. The buttons still work."
-VC_DAY_SPENT = "Today's money is used up, so I can't work out what you mean until tomorrow. The buttons still work."
+VC_SPENT = "I've used up my share of today's money for talking, so I can't work out what you mean until midnight. The buttons still work."
+VC_DAY_SPENT = "Today's money is used up, so I can't work out what you mean until midnight. The buttons still work."
 VC_NO_MODEL = "I couldn't work out what you mean just now, so I did nothing. Try again in a moment, or use the buttons."
 VC_FROM_RECORDS = "I can't put it in better words, so here is what I have on it."
 VC_QUIET_WEEK = "I don't have anything on that."
@@ -1162,7 +1161,7 @@ VC_BUTTONS = {"add": "Add it", "add_anyway": "Add it anyway", "try": "Let me try
 # The tree (commit 25b): where a line stands, always written beside it.
 TREE_STATE = {**VERSION_STATE, "checks": "Final checks"}
 STUCK_WHY = {"question": "It has a question for you.", "checkin": "It stopped to ask you how to go on.", "setup": "Your project needs something set up first.",
-             "daily_cap": "It's paused: today's money is spent. It goes on tomorrow.", "interrupted": "It's paused.", "failed": "It couldn't be finished as planned."}
+             "daily_cap": "It's paused: today's money is spent. Nothing is lost, and you can resume it from midnight.", "interrupted": "It's paused.", "failed": "It couldn't be finished as planned."}
 TREE_ABOUT = {"fix": "Small problems an agent cleaned up.", "copy": "A separate copy where nothing can break the real project."}
 WORKS_TOGETHER = "It works together with everything already in the project"
 POINT_THEN = "This is how the project was at that moment."
@@ -1231,6 +1230,11 @@ def vc_undo_which(did: list[str]) -> str:
     return f"Shall I undo this: {did[0]}?" if len(did) == 1 else f"Which one should I undo: {_or(did)}?"
 
 
+def vc_copy_left_out(titles: list[str]) -> str:
+    many = len(titles) > 1
+    return f"I left out {names(titles)}: {'those are copies' if many else 'that is a copy'} of your own with changes in {'them' if many else 'it'}. Say {'their names' if many else 'its name'} to add {'them' if many else 'it'} too."
+
+
 def vc_nothing(kind: str) -> str:
     return {"add": "There's nothing waiting to be added.", "out": "There's nothing in the project that I can take out.", "aside": "Nothing is being built that I could set aside.",
             "pickup": "Nothing is set aside.", "try": "There's nothing to try yet.", "stop": "No copy is running.",
@@ -1288,7 +1292,15 @@ def record_of_work(added: Any | None, cost: float | None) -> str:
     return "".join(f". {s}" for s in said)
 
 
-def record_of_github(address: bool, last: Any | None, since: int) -> str:
+def sent_later(a: Any) -> str:
+    """What became of a send that was cut off, once GitHub was asked again."""
+    return SENT_AFTER_ALL if a.status == "done" else SENT_NOT if a.status == "failed" else SENT_UNKNOWN
+
+
+def record_of_github(address: bool, last: Any | None, since: int, unsure: Any | None = None) -> str:
+    """★ ``unsure``: one that was cut off, when GitHub hasn't said yet whether it arrived."""
+    if unsure is not None:
+        return f"GitHub: something was being sent on {iso_day(unsure.created_at)} when it was cut off, and GitHub hasn't answered since. Nobody knows yet whether it arrived."
     if last is None:
         return "GitHub: nothing was sent from here yet." if address else "GitHub: this project has no address there, and nothing was sent."
     return f"GitHub: last sent on {iso_day(last.created_at)}. {'Nothing was' if not since else plural(since, 'thing') + (' was' if since == 1 else ' were')} added, taken out or put back here since."
@@ -1331,6 +1343,12 @@ FROM_GITHUB = "What GitHub had"
 SEND_NOWHERE = "This project has no place on GitHub yet, so there's nowhere to send it. Nothing changed."
 SEND_NOTHING = "GitHub has everything already, so there was nothing to send."
 SEND_NO_ANSWER = "GitHub didn't take it, so nothing was sent. Nothing was lost here."
+SEND_NO_LOGIN = "GitHub didn't accept the sign-in on this computer, so nothing was sent. Sign in to GitHub in a terminal, then ask me again."
+SEND_UNSURE = "The connection was cut while it was being sent, and GitHub doesn't answer, so I can't tell yet whether it arrived. Nothing was lost here. " \
+              "I'll look again when you ask me, and the next time Daedalus starts."
+SENT_AFTER_ALL = "What I was sending when it was cut off did arrive: your project is on GitHub."
+SENT_UNKNOWN = "Something was being sent to GitHub when it was cut off, and GitHub doesn't answer now, so I can't tell yet whether it arrived. Nothing was lost here."
+SENT_NOT = "What I was sending when it was cut off didn't arrive, so GitHub doesn't have it. Nothing was lost here. Ask me to send it again when you like."
 
 
 def try_terminal(title: str) -> str:
@@ -1847,8 +1865,24 @@ def earlier(n: int) -> str:
     return f"{plural(n, 'earlier action')} not shown here" if n else ""
 
 
-def project_note(active: bool, pulled: bool) -> str:
-    return "Open now" if active else "Pulled in, read only" if pulled else "Switch to it: a fresh conversation"
+def project_note(active: bool, pulled: bool, works: bool = False, waits: int = 0, been: bool = False) -> str:
+    """★ That something runs there, or waits for him, comes before anything else about a project that isn't open."""
+    if active:
+        return "Open now"
+    now = [x for x in ("Working" if works else "", f"{waits} waiting for you" if waits else "") if x]
+    return ". ".join(now) or ("Pulled in, read only" if pulled else "Switch back to it" if been else "Switch to it: a fresh conversation")
+
+
+def waits_elsewhere(waits: dict[str, int]) -> str:
+    return names([f"{n} waiting for you in {name}" for name, n in waits.items()])
+
+
+def back_in(name: str) -> str:
+    return f"Back in {name}. Your conversation is as you left it."
+
+
+def sent_from(name: str) -> str:
+    return f"The page still showed {name} when you did that, so nothing was done. Look here, and do it again if you want it."
 
 
 def chipping(working: int, total: int) -> str:
@@ -2071,10 +2105,13 @@ def lint_plain_heading(n: int) -> str:
     return f"{plural(n, 'mistake')} in notes only you can fix"
 
 
-def cap_why(spent: float, cap: float, free: bool) -> str:
+def cap_why(spent: float, cap: float, free: bool, paused: list[str]) -> str:
+    """★ What's paused, that nothing is lost, and when it goes on. Nothing starts by itself at midnight: he presses Resume (commit 26.0)."""
     from daedalus.terminal.meter import dollars
 
-    return f"${spent:.2f} of today's {dollars(cap)} is spent." + (" There's room again now." if free else " It starts again at midnight, or when you raise it. More detail says how.")
+    what = f"Paused: {names(paused[:4])}{f' and {len(paused) - 4} more' if len(paused) > 4 else ''}. " if paused else ""
+    return f"{what}Nothing is lost. " + ("There's money for today again, so it goes on when you press the button." if free else
+                                         f"${spent:.2f} of today's {dollars(cap)} is spent. From midnight there's money again, and it goes on when you press Resume here.")
 
 
 CHECKIN_WHY = "It wants to know how to go on."
@@ -2466,6 +2503,9 @@ def fix_facts(given: list[dict[str, Any]], stat: str, tests: list[str], notes: l
 # The daily cap stopped work (commit 22.0).
 CAP_HEADING = "Work is paused: it reached today's cap"
 CAP_FREE = "Work was paused by the daily cap, and can go on now"
+CAP_SMALL = "an agent's small job"
+CAP_PLANNING = "writing a plan"
+CAP_PLAN_AGAIN = "Go on with the planning"
 
 
 def cap_paused_plan(title: str, tasks: list[str]) -> str:
@@ -2484,7 +2524,7 @@ def cap_facts(spent: float, cap: float, paused: list[str], where: tuple[Any, boo
 
     path, own = where
     return [f"Spent today: ${spent:.2f} of {dollars(cap)}", *(f"Paused: {p}" for p in paused),
-            "The cap starts again at midnight, your time",
+            "The cap starts again at midnight, your time. Nothing starts by itself then: Resume is here from that moment",
             f"To raise it, set daily_cap{' under [agents]' if own else ''} in {path}, for example daily_cap = {cap + 1:.2f}. "
             f"It counts at once{'' if own else ', and the file can be made if it isn’t there'}. Only you can."]
 

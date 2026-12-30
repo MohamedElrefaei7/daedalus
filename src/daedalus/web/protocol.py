@@ -48,6 +48,16 @@ class Hello(Message):
 
 
 @dataclass(frozen=True)
+class Projects(Message):
+    """The project menu (commit 26.0): what goes on in the others while this one is open."""
+
+    TYPE: ClassVar[str] = "projects"
+    projects: list[dict]  # as in Hello
+    waiting: int  # how much waits for him in the others, together
+    said: str  # where, in words
+
+
+@dataclass(frozen=True)
 class Token(Message):
     TYPE: ClassVar[str] = "token"
     text: str
@@ -322,7 +332,7 @@ class CardResponse(Message):
     reason: str = ""  # commit 16e: Cancel on a drafted change's card rejects it, with this reason (optional)
 
 
-SERVER: dict[str, type[Message]] = {c.TYPE: c for c in (Hello, Token, MessageDone, Meter,
+SERVER: dict[str, type[Message]] = {c.TYPE: c for c in (Hello, Projects, Token, MessageDone, Meter,
                                                          ConfirmRequest, ConfirmDone, Status, Error, Notice,
                                                          PlansChanged, ActionDone,
                                                          RunsChanged, VersionsChanged, Card, CardDone,

@@ -2,7 +2,8 @@
 // nothing. ★ Everything on it is text (textContent); the drawer's note is the one piece of server-rendered HTML
 // (drawer.js). ★ Each control sends what the old page's does, so it goes through the same command layer and checks.
 import { CHANNEL } from "./token.js";
-import { V, createSession } from "./boot.js";
+import { OLD_PAGE, V, createSession, whyClosed } from "./boot.js";
+import { createApi } from "./api.js";
 import { buildCard, statusLabel } from "./cards.js";
 import { controls } from "./session.js";
 import { titleWithBadge } from "./runs.js";
@@ -13,7 +14,7 @@ import { createFeed } from "./feed.js";
 import { createGraph, symbol } from "./graph.js";
 import { createGlance, createLog } from "./windows.js";
 import { createAsk, createChip, mark, sayMessage } from "./ask.js";
-import { grow } from "./dom.js";
+import { grow, stayAtEnd } from "./dom.js";
 import { createUploads, postFile } from "./uploads.js";
 import { createDecisions, createPlaces } from "./decisions.js";
 import { createPlans } from "./plans.js";
@@ -72,16 +73,11 @@ const can = () => controls({ role, ended, busy, talk });
 
 function send(obj) {
   if (!ws || ws.readyState !== WebSocket.OPEN) return false;
-  ws.send(JSON.stringify({ v: V, ...obj }));
+  ws.send(JSON.stringify({ v: V, project, ...obj })); // ★ the project he sees: the server refuses it if another one is open by then
   return true;
 }
 
-async function api(path) {
-  const r = await fetch(path, { headers: { Authorization: `Bearer ${session.token()}` } });
-  const body = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(body.error || `${r.status}`);
-  return body;
-}
+const api = createApi({ fetch: (path, how) => window.fetch(path, how), token: () => session.token(), project: () => project });
 
 // The graph -------------------------------------------------------------------------------------------------
 const still = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -198,7 +194,7 @@ function renderProjects(projects) {
     b.dataset.active = p.active;
     b.addEventListener("click", () => {
       closeMenu();
-      if (!p.active && can().actions) send({ type: "command", line: `/vault ${p.name}` });
+      if (!p.active && can().live) send({ type: "command", line: `/vault ${p.name}` });
     });
     return b;
   });
@@ -406,6 +402,8 @@ const log = createLog({
   fetchEntries: (agent, at, part) => api(`/api/transcript?agent=${encodeURIComponent(agent)}&event=${at.event}&row=${at.row}&part=${encodeURIComponent(part)}`),
 });
 
+stayAtEnd($("log"));
+
 let fromText = "";
 function showFrom() { // what the window's agent is working from; for Claude, what it has and why
   const from = agents.find((a) => a.slug === log.agent())?.from;
@@ -488,7 +486,7 @@ function setEnabled() {
   uploads.setEnabled(c.actions);
   $("add-agent").disabled = !c.live;
   $("stop").hidden = !c.stop || log.agent() !== ORCHESTRATOR; // the others are view only
-  for (const b of $("project-menu").querySelectorAll("button")) b.disabled = b.dataset.active === "true" || !c.actions;
+  for (const b of $("project-menu").querySelectorAll("button")) b.disabled = b.dataset.active === "true" || !c.live; // ★ another project opens while this one works
   for (const v of cards.values()) {
     if (!v.refresh) v.show.disabled = !c.actions;
     else {
@@ -596,7 +594,7 @@ createAsk({
 // Adding files (14b's rules, on this page since commit 21c): the result shows in the orchestrator's Activity.
 const uploads = createUploads({
   doc: document, hint: $("drop-hint"), button: $("attach"), input: $("files"), can, ready: toMessageBox,
-  say: (text) => log.aside(text), send: postFile(() => new XMLHttpRequest(), () => new FormData(), () => session.token()),
+  say: (text) => log.aside(text), send: postFile(() => new XMLHttpRequest(), () => new FormData(), () => session.token(), () => project),
 });
 
 // The session ------------------------------------------------------------------------------------------------
@@ -616,6 +614,13 @@ function onHello(m) {
     graphText = "";
     if (win.open) win.close();
     $("checkup").close();
+    cards.clear(); // ★ nothing of the other project stays: this one's own come right after
+    questions.close();
+    asked.clear();
+    fixing.clear();
+    streaming = null;
+    lastAgents = null;
+    replaying = !first;
     composer.setRef(null); // what it's about is in the other project
     waits = { items: [], without_you: [] };
     showDecisions();
@@ -636,7 +641,17 @@ function onHello(m) {
   else showView();
 }
 
+function onProjects(m) { // what goes on in the others, while this one is open
+  renderProjects(m.projects);
+  $("elsewhere").textContent = m.waiting ? String(m.waiting) : "";
+  $("elsewhere").hidden = !m.waiting;
+  $("project").title = m.said;
+  $("project").setAttribute("aria-label", [project, m.said].filter(Boolean).join(". "));
+  setEnabled();
+}
+
 const handlers = {
+  projects: onProjects,
   plans_changed: plansMoved,
   runs_changed: plansMoved,
   versions_changed: () => versions.moved(),
@@ -710,6 +725,8 @@ const handlers = {
 function attach(sock) {
   ws = sock;
   replaying = true;
+  let opened = false;
+  sock.addEventListener("open", () => { opened = true; });
   sock.addEventListener("message", (e) => {
     const m = JSON.parse(e.data);
     if (m.v === V && handlers[m.type]) handlers[m.type](m);
@@ -719,9 +736,8 @@ function attach(sock) {
     role = null;
     closeQuestion();
     setEnabled();
-    if (e.code === 4409) showBanner("Another tab took over this session.");
-    else if (e.code === 4401) showBanner("Not authorized: asking the other open tabs for the token…", false);
-    else if (!ended) showBanner("Disconnected from the daedalus server.", true);
+    const why = whyClosed({ opened, code: e.code });
+    if (!ended || e.code >= 4000) showBanner(why.text, why.again);
   });
 }
 
@@ -739,7 +755,7 @@ const session = createSession({
   onNoToken: () => {
     role = null;
     setEnabled();
-    showBanner("No token, and no other open tab of this server shared one: open the URL `daedalus ui` printed.", false);
+    showBanner(OLD_PAGE, false);
   },
 });
 session.start();

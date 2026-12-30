@@ -192,11 +192,13 @@ def test_the_sidebar_switch_is_vault_through_the_command_layer(gworld, fake) -> 
             ("alpha", True, False), ("beta", False, True), ("gamma", False, False)]
         assert hello["shared"] == "shared"
         command(ws, "/vault gamma")
-        msgs = idle_after_job(ws)
+        msgs = []
+        until(ws, lambda m: m["type"] == "notice" and "Switched to" in m["html"], seen=msgs)
     assert "Switched to gamma. Fresh conversation" in text_of(msgs)
-    assert [m["project"] for m in any_of(msgs, "hello")] == ["gamma"]
+    assert {m["project"] for m in any_of(msgs, "hello")} == {"gamma"}
     assert json.loads((gworld.root / "state.json").read_text())["active"] == "gamma"
-    assert srv.app.session.active == "gamma" and srv.app.agent.history == []
+    now = srv.house.now.app
+    assert now.session.active == "gamma" and now.agent.history == [] and srv.app.session.active == "alpha", "alpha's own room moved"
 
 
 def test_upload_works_from_the_input_box_with_a_path(gworld, fake) -> None:

@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import inspect
 import json
+import pathlib
 import re
 from types import SimpleNamespace
 
@@ -104,6 +105,69 @@ def test_everything_is_asked_once_and_then_done(w, suite) -> None:  # noqa: F811
     (said,) = say(vc, "put everything in")
     assert said.ask and not versions.actions("alpha") and "one after the other" in said.text
     assert say(vc, "yes") and {"src/fares.py", "src/maps.py"} <= set(code(w))
+
+
+def his_copy(w, title: str = "My colours", files: dict | None = None):  # noqa: F811
+    """A copy of his own, with a change he saved in it."""
+    made = acts.separate_copy(plain(w), title)
+    if files is not None:
+        write(pathlib.Path(made.detail["path"]), files)
+        git(made.detail["path"], "add", "-A")
+        git(made.detail["path"], "commit", "-q", "-m", "mine")
+    return made
+
+
+COLOURS = {"src/colours.py": "C = 1\n"}
+
+
+@pytest.mark.parametrize("many", [True, False])
+def test_everything_never_takes_his_own_copy_with_it(w, suite, many) -> None:  # noqa: F811
+    """★ Break 26.0/2 target."""
+    finished(w, "fares", FARES)
+    if many:
+        finished(w, "maps", MAPS)
+    his_copy(w, files=COLOURS)
+    _, vc, _ = talking(w, suite, understand={"wants": "add", "thing": "", "all": True})
+    said = say(vc, "put everything in")
+    assert describe.vc_copy_left_out(["My colours"]) in said[0].text, "it was left out, and he wasn't told"
+    if many:
+        say(vc, "yes")
+    now = code(w)
+    assert "src/fares.py" in now and ("src/maps.py" in now) == many and "src/colours.py" not in now, "his own copy went in, and he never named it"
+
+
+def test_a_copy_goes_in_when_he_names_it_and_only_after_the_tests(w, suite) -> None:  # noqa: F811
+    his_copy(w, files=COLOURS)
+    _, vc, _ = talking(w, suite, understand=[{"wants": "add", "thing": "", "all": True}, {"wants": "add", "thing": "my colours"}])
+    (said,) = say(vc, "put everything in")
+    assert said.text == f"{describe.vc_nothing('add')} {describe.vc_copy_left_out(['My colours'])}" and not suite.ran
+    say(vc, "add my colours")
+    assert "src/colours.py" in code(w) and suite.ran, "it went in untested"
+
+
+def test_a_copy_with_nothing_in_it_isnt_mentioned(w, suite) -> None:  # noqa: F811
+    finished(w, "fares", FARES), his_copy(w)
+    _, vc, _ = talking(w, suite, understand={"wants": "add", "thing": "", "all": True})
+    assert "left out" not in " ".join(texts(say(vc, "put everything in"))) and "src/fares.py" in code(w)
+
+
+def test_everything_except_one_leaves_his_copy_out_too(w, suite) -> None:  # noqa: F811
+    finished(w, "fares", FARES), finished(w, "maps", MAPS), his_copy(w, files=COLOURS)
+    _, vc, _ = talking(w, suite, understand={"wants": "add", "thing": "", "all": True, "except": "the maps plan"})
+    (said,) = say(vc, "put in everything except the maps plan")
+    assert "My colours" in said.text and code(w).keys() & {"src/fares.py", "src/maps.py", "src/colours.py"} <= {"src/fares.py"}
+
+
+@pytest.mark.parametrize("words_", ["the fares, the maps and the stops", "the fares, the maps, and the stops", "fares plan, maps plan, stops plan", "fares & maps & stops"])
+def test_three_names_with_commas_are_three_things_and_one_question(w, suite, words_) -> None:  # noqa: F811
+    runs = [finished(w, s, f) for s, f in (("fares", FARES), ("maps", MAPS), ("stops", {"src/stops.py": "S = 1\n"}))]
+    for r in runs:
+        acts.add(plain(w), key(r), runner=suite)
+    _, vc, fake = talking(w, suite, understand={"wants": "out", "thing": words_}, which={"fits": []})
+    (said,) = say(vc, f"take out {words_}")
+    assert said.ask and all(title(w, r) in said.text for r in runs), said.text
+    say(vc, "yes")
+    assert not {"src/fares.py", "src/maps.py", "src/stops.py"} & set(code(w)) and len(fake.told) == 1
 
 
 def test_yes_to_shall_i_add_it(w, suite) -> None:  # noqa: F811
@@ -386,7 +450,7 @@ def test_no_technical_word_in_anything_it_can_say() -> None:
         elif isinstance(v, (list, tuple)):
             [add(f"{name}[{i}]", x) for i, x in enumerate(v)]
     for name, v in vars(describe).items():
-        if re.match(r"(?:VC|VERSION|TRY|SEND|WAITS|FINISHED_SET|THEN|YOUR_COPY|YOUR_EDITS|FROM_GITHUB|HANDLED|PROJECT_STARTED|WENT_BACK_UNDONE|TREE|STUCK_WHY|WORKS_TOGETHER|POINT)", name):
+        if re.match(r"(?:VC|VERSION|TRY|SEND|SENT|WAITS|FINISHED_SET|THEN|YOUR_COPY|YOUR_EDITS|FROM_GITHUB|HANDLED|PROJECT_STARTED|WENT_BACK_UNDONE|TREE|STUCK_WHY|WORKS_TOGETHER|POINT)", name):
             add(name, v)
     kinds = ("add", "out", "aside", "pickup", "try", "stop", "drop")
     for k in versions.KINDS:

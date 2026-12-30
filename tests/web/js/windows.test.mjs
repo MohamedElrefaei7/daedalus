@@ -2,7 +2,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { atBottom, blocks, createGlance, createLog, stepNode } from "../../../src/daedalus/web/static/windows.js";
+import { blocks, createGlance, createLog, stepNode } from "../../../src/daedalus/web/static/windows.js";
+import { atBottom, stayAtEnd } from "../../../src/daedalus/web/static/dom.js";
 import { all, byClass, click, fakeDoc, seen } from "./fakedom.mjs";
 
 const EVIL = "<img src=x onerror=alert(1)>";
@@ -140,4 +141,18 @@ test("★ a window starts with what it does now and what it did, and every step 
   g.open(false);
   g.set(got);
   assert.deepEqual([box.hidden, steps.hidden, lately.children.length], [true, false, 0], "the orchestrator's window is its conversation");
+});
+
+test("a conversation at its end is at its end after a resize, and one he reads back in stays where it is (commit 26.0)", () => {
+  const box = { scrollHeight: 1000, scrollTop: 700, clientHeight: 300, on: {}, addEventListener(n, fn) { this.on[n] = fn; } };
+  let resized = null;
+  stayAtEnd(box, class { constructor(fn) { resized = fn; } observe() {} });
+  box.clientHeight = 100; // lower, and nobody scrolled
+  resized();
+  assert.equal(box.scrollTop, 1000, "it isn't at its end after the resize");
+  box.scrollTop = 200;
+  box.on.scroll();
+  box.clientHeight = 300;
+  resized();
+  assert.equal(box.scrollTop, 200, "he was reading back, and it moved");
 });

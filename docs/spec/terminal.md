@@ -54,7 +54,8 @@ Then it prints the checkup (commit 22e) for the new project.
 | `deepseek-v4-pro` | $0.022 | $0.66 | $1.98 |
 
 - **Peak** is 01:00–04:00 and 06:00–10:00 UTC, Monday to Friday. Each window is half-open: 04:00:00 is off-peak.
-- **Prices follow UTC; the day follows Mohamed's clock** (commit 22.0). The daily cap resets at local midnight (`ledger.start_of_day`), worked out from the machine's time zone at every call, so a 23- or 25-hour day is one day and a change of zone while running takes effect at once.
+- **Prices follow UTC; the day follows Mohamed's clock** (commit 22.0). The daily cap resets at local midnight (`ledger.start_of_day`), worked out from the machine's time zone at every call, so a 23- or 25-hour day is one day and a change of zone while running takes effect at once. ★ **So does every smaller budget for a day** (commit 26.0): version control's and the talk about decisions counted from midnight in UTC before.
+- ★ **At the cap** (commit 26.0, `tests/web/test_daily_cap.py`): no new call starts, in any project, by any agent; the ones running finish inside what was reserved for them. He has one item: what is paused (plans, and planning), that nothing is lost, and when it goes on. **At local midnight the meter starts at zero and nothing starts by itself:** that item then says it can go on now, with a button for each. A restart changes nothing about what was spent.
 - **Chinese public holidays are off-peak** in DeepSeek's billing, but they can't be known here. A weekday in a peak window is always priced as peak, which overestimates on holidays: the safe direction for a cap.
 - **A call is priced at its start time.** Reasoning tokens are part of `completion_tokens` and bill as output.
 

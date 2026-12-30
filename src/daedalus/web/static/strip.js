@@ -36,7 +36,7 @@ export function createStrip({ doc, box, go }) {
       box.setAttribute("aria-label", words.label);
       box.classList.toggle("quiet", !!d.quiet); // ★ small, once nothing runs and nothing needs him
       const list = d.blocks.map((b) => [b.id, { ...b, to: b.go }]);
-      if (d.more) list.push(["more", { name: d.more, says: "", tone: d.more_needs ? "warn" : "", to: { to: "plans", ref: "" } }]);
+      if (d.more) list.push(["more", { name: d.more, says: "", to: { to: "plans", ref: "" } }]);
       if (handled) list.push(["handled", { name: words.handled, says: (handled === 1 ? words.one : words.many).replace("{n}", handled), to: { to: "decision", ref: "handled" } }]);
       for (const id of [...nodes.keys()]) if (!list.some(([k]) => k === id)) nodes.delete(id);
       if (quiet.textContent !== d.quiet) quiet.textContent = d.quiet;

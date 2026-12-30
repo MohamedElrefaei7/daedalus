@@ -1,6 +1,6 @@
 // The Versions page (commits 25a and 25b): the project as a tree, what he picked on it, and the conversation with version control beside it.
 // ★ It shows what the server sends, all of it as text, and a button sends exactly what the server put on it. Nothing here decides anything.
-import { arrange, button, el } from "./dom.js";
+import { arrange, atBottom, button, el, stayAtEnd } from "./dom.js";
 import { carefulButton, steady } from "./careful.js";
 import { createTree } from "./tree.js";
 
@@ -14,6 +14,7 @@ export function createVersions({ doc, box, api, act, send, open = () => {}, stil
   const problem = el(doc, "p", "v-problem warn");
   log.setAttribute("role", "log");
   log.tabIndex = 0;
+  stayAtEnd(log);
   problem.setAttribute("role", "status");
   field.autocomplete = "off";
   field.maxLength = 2000;
@@ -138,7 +139,7 @@ export function createVersions({ doc, box, api, act, send, open = () => {}, stil
       box.append(main, side);
     }
     pick.value = data.finished;
-    const low = log.scrollHeight - log.scrollTop - log.clientHeight < 60 || !log.children.length;
+    const low = atBottom(log) || !log.children.length;
     const settle = steady(box);
     const rows = kept(said, data.said, "id", sayRow);
     const busy = data.busy ? [Object.assign(el(doc, "p", "dim v-busy", w.busy))] : [];

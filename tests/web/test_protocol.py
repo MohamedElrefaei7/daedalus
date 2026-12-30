@@ -73,6 +73,7 @@ def test_every_event_the_server_sends_validates(gworld, fake) -> None:
         say(ws, "")  # empty: ignored
         ws.send_json({"v": 1, "type": "command", "line": "plans"})
         seen.append(until(ws, "error"))
+        until(ws, "projects", seen=seen)  # commit 26.0: the menu, looked at every few seconds
     assert {m["type"] for m in seen} == set(p.SERVER), set(p.SERVER) - {m["type"] for m in seen}
     for m in seen:
         assert p.validate(m, p.SERVER) is p.SERVER[m["type"]]

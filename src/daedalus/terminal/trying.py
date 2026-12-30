@@ -46,7 +46,8 @@ class Trying:
     wants_page: bool = False  # it stopped because it may not open one: he's asked whether it may
 
 
-_live: dict[str, tuple[threading.Event, threading.Thread]] = {}
+# ★ By project and by what's tried: "copy:mine" is another thing in another project (commit 26.0).
+_live: dict[tuple[str, str], tuple[threading.Event, threading.Thread]] = {}
 _guard = threading.Lock()
 
 
@@ -118,7 +119,8 @@ def start(session: Session, key: str) -> Trying:
     w, argv = find(session, key), command(session)
     if versions.setting(session.active, "start_kind") == "terminal":
         return Trying(key, w.title, line=f"daedalus try {shlex.quote(session.active)} {shlex.quote(key)}", said=describe.try_terminal(w.title))
-    stop(key)
+    at = (session.active, key)
+    stop(*at)
     ready, end, got = threading.Event(), threading.Event(), Trying(key, w.title)
     problem: list[BaseException] = []
 
@@ -139,11 +141,11 @@ def start(session: Session, key: str) -> Trying:
         finally:
             ready.set()
             with _guard:
-                if _live.get(key, (None,))[0] is end:
-                    del _live[key]
+                if _live.get(at, (None,))[0] is end:
+                    del _live[at]
     thread = threading.Thread(target=work, name="daedalus-try", daemon=True)
     with _guard:
-        _live[key] = (end, thread)
+        _live[at] = (end, thread)
     thread.start()
     ready.wait(120)  # the first time, its environment is built
     if problem:
@@ -181,14 +183,14 @@ def _tail(out: Any) -> str:
     return os.pread(out.fileno(), 200_000, max(0, size - 200_000)).decode("utf-8", "replace")[-OUTPUT * 5:]
 
 
-def live() -> list[str]:
+def live(project: str) -> list[str]:
     with _guard:
-        return list(_live)
+        return [key for p, key in _live if p == project]
 
 
-def stop(key: str) -> bool:
+def stop(project: str, key: str) -> bool:
     with _guard:
-        found = _live.get(key)
+        found = _live.get((project, key))
     if found is None:
         return False
     found[0].set()
@@ -197,8 +199,10 @@ def stop(key: str) -> bool:
 
 
 def stop_all() -> None:
-    for key in live():
-        stop(key)
+    with _guard:
+        every = list(_live)
+    for at in every:
+        stop(*at)
 
 
 def in_terminal(session: Session, key: str) -> int:

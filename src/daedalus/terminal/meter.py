@@ -180,7 +180,7 @@ def _metered_call(
     ds: DeepSeek, meter: Meter, cfg: Config, session_id: str, messages: list[dict], tools: list[dict] | None,
     on_reading: Callable[[Reading], None] = lambda r: None,
     on_delta: Callable[[str, str], None] = lambda kind, text: None,
-    now: Callable[[], dt.datetime] = ledger.utc_now,
+    now: Callable[[], dt.datetime] | None = None,
     run_id: str | None = None,
     run_cap: float | None = None,
     room: int | None = None,
@@ -189,7 +189,7 @@ def _metered_call(
 
     ``room``: a longer reply than usual, after one that was cut off. ★ Its whole reservation has to fit under the daily cap, or it isn't
     sent (commit 24.0). Where only a task's own budget can't cover it, the call is made with the usual limit instead."""
-    when, who = now(), activity.who() or activity.UNKNOWN
+    when, who = (now or ledger.utc_now)(), activity.who() or activity.UNKNOWN
     peak = is_peak(when)
     chars = request_chars(messages, tools)
     input_tokens = meter.tokens(chars)

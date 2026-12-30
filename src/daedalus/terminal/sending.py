@@ -1,5 +1,7 @@
 """Sending the project to GitHub (commit 25.0): a normal push of ``main``, after a look at everything that would leave this computer.
 
+★ Whether it arrived is never guessed (commit 26.0): when the connection is cut or Daedalus is closed halfway, GitHub is asked what it has,
+and until it answers he's told that it isn't known (``settle_cut``).
 ★ Never forced: what GitHub has that isn't here comes in first, like any other work. ★ Every version of every file that would be sent is
 looked at, not only the newest: a key that was taken out again is still in the history. ★ Nothing found is ever repeated or stored.
 """
@@ -8,9 +10,11 @@ from __future__ import annotations
 
 import os
 import re
+import signal
 import subprocess
 import tempfile
-from collections.abc import Container, Iterator
+import time
+from collections.abc import Callable, Container, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -20,11 +24,13 @@ from daedalus.core import history, versions, worktree
 from daedalus.core.policy import secret_match
 from daedalus.core.session import Session
 from daedalus.core.versions import ADD, ASKED, SEND, Action
+from daedalus.sandbox.exec import stop_asked
 
 from . import versions as acts
 from .versions import VersionError
 
 NET_TIMEOUT_S = 120.0
+AGAIN_S = 3.0  # before "it isn't there" is believed, after a cut
 PUBLIC, PRIVATE, UNKNOWN = "public", "private", "unknown"
 KEY_FILE = "a file for keys or passwords"
 _KEYS = {
@@ -84,15 +90,38 @@ class Look:
     main: str
 
 
-def _net(repo: Path, *args: str) -> str:
-    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
+_NO_LOGIN = re.compile(r"Authentication failed|could not read (?:Username|Password)|Permission denied|terminal prompts disabled|Invalid username or (?:password|token)|"
+                       r"returned error: 40[13]|Host key verification failed", re.I)
+LOGIN, REFUSED, CUT = "login", "refused", "cut"  # why the net didn't do it: GitHub didn't let him in, it said no, or nobody knows
+
+
+def _net(repo: Path, *args: str, began: Callable[[int], None] | None = None) -> str:
+    """One git command that talks to GitHub. ★ It ends when Daedalus does, so nothing goes on sending behind his back. ``began`` gets its process."""
+    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C"}
+    git = subprocess.Popen(["git", "-C", str(repo), *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env, stdin=subprocess.DEVNULL,
+                           start_new_session=True)
+    until, why = time.monotonic() + NET_TIMEOUT_S, ""
     try:
-        proc = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, timeout=NET_TIMEOUT_S, env=env, stdin=subprocess.DEVNULL)
-    except subprocess.TimeoutExpired:
-        raise VersionError(describe.SEND_NO_ANSWER, f"git {args[0]} took more than {NET_TIMEOUT_S:.0f} s") from None
-    if proc.returncode:
-        raise VersionError(describe.SEND_NO_ANSWER, proc.stderr.strip()[:500])
-    return proc.stdout
+        if began is not None:
+            began(git.pid)
+        while True:
+            try:
+                out, err = git.communicate(timeout=0.2)
+                break
+            except subprocess.TimeoutExpired:
+                why = "Daedalus was closed" if stop_asked() else f"git {args[0]} took more than {NET_TIMEOUT_S:.0f} s" if time.monotonic() > until else ""
+                if why:
+                    raise VersionError(describe.SEND_NO_ANSWER, why, why=CUT) from None
+    finally:
+        if git.poll() is None:
+            os.killpg(git.pid, signal.SIGKILL)  # its ssh too
+            git.communicate()
+    if git.returncode:
+        said = err.strip()[:500]
+        if _NO_LOGIN.search(said):
+            raise VersionError(describe.SEND_NO_LOGIN, said, why=LOGIN)
+        raise VersionError(describe.SEND_NO_ANSWER, said, why=REFUSED if re.search(r"\[(?:remote )?rejected\]", said) else CUT)
+    return out
 
 
 def _where(repo: Path) -> tuple[str, str]:
@@ -199,6 +228,8 @@ def send(session: Session, *, runner: Any = None, given: str | None = None) -> A
     def go() -> Action:
         repo = session.active_repo
         acts._still(session, given, exact=True)
+        for a in unsure(session):
+            settle_cut(session, a)
         at = look(session)
         if at.theirs:
             _bring_in(session, at, runner)
@@ -208,18 +239,66 @@ def send(session: Session, *, runner: Any = None, given: str | None = None) -> A
         if not at.mine:
             raise VersionError(describe.SEND_NOTHING)
         refuse_keys(session, at)
-        a = versions.begin(session.active, SEND, (), (), ASKED, target=at.main, remote=at.remote, branch=at.branch, n=at.mine)
+        a = versions.begin(session.active, SEND, (), (), ASKED, target=at.main, remote=at.remote, branch=at.branch, n=at.mine, who_sees=at.who)
         try:
-            _net(repo, "-c", "push.followTags=false", "push", "-q", at.remote, f"{at.main}:refs/heads/{at.branch}")
-            now = _net(repo, "ls-remote", at.remote, f"refs/heads/{at.branch}").split("\t")[0].strip()
+            _net(repo, "-c", "push.followTags=false", "push", "-q", at.remote, f"{at.main}:refs/heads/{at.branch}",
+                 began=lambda pid: versions.settle(a.id, "moving", pid=pid))
         except VersionError as e:
-            versions.settle(a.id, "failed", why=e.detail)
-            raise
-        if now != at.main:
-            versions.settle(a.id, "failed", why=f"GitHub is at {now[:7]}")
-            raise VersionError(describe.SEND_NO_ANSWER, f"GitHub is at {now[:7]}, not {at.main[:7]}")
-        return versions.settle(a.id, "done", who_sees=at.who)
+            if e.why in (LOGIN, REFUSED):  # ★ GitHub said no, so nothing arrived
+                versions.settle(a.id, "failed", why=e.detail)
+                raise
+            done = settle_cut(session, a, e.detail)
+            if done.status == "done":
+                return done
+            raise VersionError(describe.SEND_NO_ANSWER if done.status == "failed" else describe.SEND_UNSURE, e.detail) from None
+        return versions.settle(a.id, "done")  # git says so itself: GitHub took it
     return acts._one(go)
+
+
+# When nobody knows whether it arrived (commit 26.0) -----------------------------------------------------------------------------------------
+
+def _still_sending(pid: Any) -> bool:
+    """Whether the git that a killed Daedalus had started is at it yet."""
+    if not isinstance(pid, int):
+        return False
+    said = subprocess.run(["ps", "-o", "command=", "-p", str(pid)], capture_output=True, text=True).stdout
+    return "git" in said and " push " in said
+
+
+def settle_cut(session: Session, a: Action, why: str = "") -> Action:
+    """★ Only GitHub can say whether it arrived: ``done`` when it has it, ``failed`` when it answers and hasn't, and otherwise it stays as it was,
+    and is asked again later."""
+    repo, there = session.active_repo, f"refs/heads/{a.detail['branch']}"
+    until = time.monotonic() + NET_TIMEOUT_S
+    while _still_sending(a.detail.get("pid")):
+        if stop_asked() or time.monotonic() > until:
+            return versions.settle(a.id, "moving", unsure=why or "it's still being sent")
+        time.sleep(0.2)
+    if stop_asked():
+        return versions.settle(a.id, "moving", unsure=why or "Daedalus was closed")
+    try:
+        ask = lambda: _net(repo, "ls-remote", a.detail["remote"], there).split("\t")[0].strip()  # noqa: E731
+        if (now := ask()) != a.target:  # ★ what was all there when the line was cut may be taken a moment later
+            time.sleep(AGAIN_S)
+            now = ask()
+        if now and now != a.target:  # somebody may have added to it since
+            _net(repo, "fetch", "-q", "--no-tags", a.detail["remote"], there)
+    except (VersionError, worktree.WorktreeError) as e:
+        return versions.settle(a.id, "moving", unsure=getattr(e, "detail", "") or str(e))
+    if now and worktree.contains(repo, now, a.target):
+        return versions.settle(a.id, "done", found_later=True)
+    return versions.settle(a.id, "failed", why=why or "Daedalus stopped before it was sent")
+
+
+def unsure(session: Session) -> list[Action]:
+    return [a for a in versions.actions(session.active) if a.kind == SEND and a.status == "moving"]
+
+
+def reconcile(session: Session) -> list[Action]:
+    """What was cut off before, asked about again. ★ One at a time with every other change, so one that's being sent right now isn't touched."""
+    if not unsure(session):
+        return []
+    return acts._one(lambda: [settle_cut(session, a) for a in unsure(session)])
 
 
 def _bring_in(session: Session, at: Look, runner: Any) -> None:
@@ -235,4 +314,4 @@ def _bring_in(session: Session, at: Look, runner: Any) -> None:
     acts._land(session, ADD, (f"github:{at.there}",), (title,), ASKED, make, target, at.main, checked, tip=at.there)
 
 
-__all__ = ["Look", "keys_in", "look", "send", "visibility"]
+__all__ = ["Look", "keys_in", "look", "reconcile", "send", "settle_cut", "unsure", "visibility"]

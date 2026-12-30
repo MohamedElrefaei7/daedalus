@@ -310,28 +310,41 @@ def _may_pass(session: Session, run: planruns.PlanRun) -> list[tuple[str, str]]:
     return [x for t in view.tasks for x in t.may_pass]
 
 
-def capped(session: Session) -> list[tuple[str, str]]:
-    """What the daily cap stopped and hasn't gone on since: (what it is, the plan's ref or "")."""
+def out_of_day(p: planning.Planning) -> bool:
+    """★ Planning that today's money stopped: it's in the cap's own item, so he sees one message and not two (commit 26.0)."""
+    from daedalus.terminal.ledger import DAY_FULL
+
+    return p.status == planning.PAUSED and p.paused_for == "budget" and DAY_FULL in (p.paused_text or "")
+
+
+def capped(session: Session) -> list[tuple[str, str, str]]:
+    """What the daily cap stopped and hasn't gone on since: (what it is, the plan's ref or "", what he calls it)."""
     from daedalus.terminal import loop
 
     out = []
     for r in planruns.runs(session.active):
         held = [t for t in planruns.tasks(r.id) if t.status == "stopped" and t.stop_reason == "daily_cap"]
         if held and r.status == "stopped" and not r.closed:
-            out.append((describe.cap_paused_plan(plan_title(session, r), [t.task_id for t in held]), f"{r.slug}-v{r.version}"))
+            out.append((describe.cap_paused_plan(plan_title(session, r), [t.task_id for t in held]), f"{r.slug}-v{r.version}", plan_title(session, r)))
     for s in loop.all_runs(session.active):
         if s["stop_reason"] == loop.DAILY_CAP and s["status"] == "stopped" and not s.get("plan_run") and Path(s["wt_path"]).is_dir():
-            out.append((describe.cap_paused_run(s["goal_slug"], s["agent"], s.get("goal") or ""), ""))
+            out.append((describe.cap_paused_run(s["goal_slug"], s["agent"], s.get("goal") or ""), "", describe.CAP_SMALL))
+    out += [(describe.CAP_PLANNING, "", describe.CAP_PLANNING) for p in planning.paused(session.active) if out_of_day(p)]
     return out
+
+
+def _room_now(session: Session, cfg: Any = None) -> bool:
+    from daedalus.terminal import planrun
+    from daedalus.terminal.config import load_config
+
+    return planrun.room_today(cfg or load_config().at(session.active_repo)) >= planrun.ROOM_TO_GO_ON
 
 
 def _frees(session: Session, cfg: Any = None) -> list[tuple[str, bool]]:
     """Each plan the cap stopped, and whether there's room for it to go on now."""
-    from daedalus.terminal import planrun
-    from daedalus.terminal.config import load_config
-
-    free = planrun.room_today(cfg or load_config().at(session.active_repo)) >= planrun.ROOM_TO_GO_ON
-    return [(ref, free) for _, ref in capped(session) if ref]
+    refs = [ref for _, ref, _ in capped(session) if ref]
+    free = bool(refs) and _room_now(session, cfg)
+    return [(ref, free) for ref in refs]
 
 
 def _cap(session: Session, cfg: Any) -> dict[str, Any]:
@@ -341,8 +354,10 @@ def _cap(session: Session, cfg: Any) -> dict[str, Any]:
 
     cfg = cfg or load_config().at(session.active_repo)
     cap, spent, paused = cfg.cap(), ledger.spent(since_utc=ledger.start_of_day(ledger.utc_now())), capped(session)
-    free = [_button(f"Resume {ref}", "resume", plan=ref) for ref, room in _frees(session, cfg) if room]
-    return {"label": describe.YOUR_CALL if free else describe.WENT_WRONG, "heading": describe.CAP_FREE if free else describe.CAP_HEADING, "why": describe.cap_why(spent, cap, bool(free)),
+    room = _room_now(session, cfg)
+    free = [_button(f"Resume {ref}", "resume", plan=ref) for _, ref, _ in paused if ref and room]
+    free += [_button(describe.CAP_PLAN_AGAIN, "planning_again", id=p.id) for p in planning.paused(session.active) if room and out_of_day(p)]
+    return {"label": describe.YOUR_CALL if free else describe.WENT_WRONG, "heading": describe.CAP_FREE if free else describe.CAP_HEADING, "why": describe.cap_why(spent, cap, bool(free), list(dict.fromkeys(name for _, _, name in paused))),
             "more": _more("records", describe.cap_facts(spent, cap, [what for what, *_ in paused], cfg.cap_file())), "buttons": free}
 
 
@@ -396,7 +411,7 @@ def sync(session: Session) -> None:
         if unfinished(session, r):
             items.add(session.active, items.FAILED, r.id, r.id, again=True)
     asked = planning.waiting(session.active)
-    stuck = {f"{p.id}:{p.pauses}" for p in asked if p.status == planning.PAUSED}
+    stuck = {f"{p.id}:{p.pauses}" for p in asked if p.status == planning.PAUSED and not out_of_day(p)}
     for ref in stuck:  # each pause is an item of its own: one that was settled never comes back
         items.add(session.active, items.PLANNING, ref)
     ready = {ref for ref in planning.made(session.active) if _pending(session, ref)}

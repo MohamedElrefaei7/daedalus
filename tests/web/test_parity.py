@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import io
 import re
+import time
 from pathlib import Path
 
 from rich.console import Console
@@ -59,7 +60,11 @@ def test_both_front_ends_accept_exactly_the_registry(gworld, fake, monkeypatch) 
     with client(srv) as c, tab(c) as (ws, _):
         for name in commands.names():
             command(ws, f"{name} probe")
-            idle_after_job(ws)
+            if name != "/vault":  # it waits for nothing that runs (commit 26.0), so the page isn't busy
+                idle_after_job(ws)
+        deadline = time.monotonic() + 10
+        while "/vault" not in reached["web"] and time.monotonic() < deadline:
+            time.sleep(0.02)
     assert reached["repl"] == reached["web"] == set(commands.names()), "every command reaches the one registry"
 
 

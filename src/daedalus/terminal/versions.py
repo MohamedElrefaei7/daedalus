@@ -679,6 +679,12 @@ def separate_copy(session: Session, title: str, start: str = "HEAD") -> Action:
     return _done(session, COPY, (f"copy:{slug}",), (title,), path=rec.path, slug=slug)
 
 
+def copy_changed(session: Session, w: Work) -> bool:
+    """Whether he did anything in this copy of his: saved, or only in its folder."""
+    rec = worktree.records(session.active).get(w.slug) if w.kind == "copy" and w.slug else None
+    return rec is not None and bool(sum(worktree.unmerged(session.active_repo, rec)) or worktree._dirty_in(rec.path))
+
+
 def keep_edits(session: Session, files: Iterable[str], title: str, given: str | None = None) -> Action:
     """★ Only when he says yes: his unsaved edits to these files, saved in a separate copy, and then the files as the project has them.
     Each one is read back from the copy before the original is touched, and one he changed meanwhile stays."""
@@ -835,7 +841,7 @@ def recover(session: Session) -> list[Action]:
             return []  # another window is at it, alive
         with write_lock():
             for a in versions.actions(session.active):
-                if a.status != "moving":
+                if a.status != "moving" or a.kind == versions.SEND:  # ★ whether that arrived, only GitHub can say (``sending.reconcile``)
                     continue
                 if a.kind not in versions.MOVES_MAIN:
                     out.append(versions.settle(a.id, "failed", why="Daedalus stopped halfway"))

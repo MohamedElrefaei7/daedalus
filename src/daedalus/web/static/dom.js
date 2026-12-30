@@ -20,6 +20,16 @@ export function grow(field, lines = 6) {
   while (field.rows < lines && field.scrollHeight > field.clientHeight) field.rows += 1;
 }
 
+// Scroll only when already at the bottom: Mohamed reading back is never moved.
+export const atBottom = (log) => log.scrollHeight - log.scrollTop - log.clientHeight < 60;
+
+// A conversation that was at its end is there after its box changed size too (commit 26.0): the size changes first, and nobody scrolled.
+export function stayAtEnd(log, Observer = globalThis.ResizeObserver) {
+  let end = true;
+  log.addEventListener("scroll", () => { end = atBottom(log); });
+  if (Observer) new Observer(() => { if (end) log.scrollTop = log.scrollHeight; }).observe(log);
+}
+
 // Makes `box` hold exactly `nodes`, in order. ★ `keep` (the node he's reading or typing in) is never moved: the others
 // are placed round it, so its focus, its caret and its scroll stay.
 export function arrange(box, nodes, keep = null) {

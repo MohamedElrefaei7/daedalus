@@ -29,6 +29,7 @@ button:disabled { opacity: .5; cursor: default; }
 nav { display: flex; gap: 4px; }
 .nav[aria-current] { background: var(--raise); }
 #project, .nav { min-height: 40px; padding: 8px 12px; border-radius: 8px; }
+#elsewhere[hidden] { display: none; }
 #project:hover, .nav:hover { background: var(--raise); }
 #planning { border: 1px solid var(--line); }
 .drop { position: relative; }
@@ -472,7 +473,7 @@ input[type="search"] { font-family: inherit; font-size: 16px; line-height: 1.4; 
 
 /* The Versions page (commit 25a) */
 #versions { flex: 1; min-height: 0; display: flex; }
-#versions-need { display: inline-block; margin-inline-start: 7px; min-width: 20px; padding: 0 6px; border-radius: 10px; background: var(--ink); color: var(--bg); font-size: 13px; line-height: 20px; text-align: center; }
+#versions-need, #elsewhere { display: inline-block; margin-inline-start: 7px; min-width: 20px; padding: 0 6px; border-radius: 10px; background: var(--ink); color: var(--bg); font-size: 13px; line-height: 20px; text-align: center; }
 .v-main { flex: 1; min-width: 0; overflow: auto; padding: 20px 28px 32px; font-size: 16px; line-height: 1.55; }
 .v-main h1 { margin: 0 0 8px; font-size: 26px; line-height: 1.2; }
 .v-main h2 { margin: 28px 0 10px; font-size: 18px; line-height: 1.3; }

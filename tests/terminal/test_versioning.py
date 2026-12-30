@@ -112,9 +112,9 @@ def test_a_page_is_tried_in_a_folder_of_its_own(w, suite, bare) -> None:
     argv, folder, config = bare[0]
     assert argv == ["python", "src/page.py"] and folder != w.alpha_repo and (folder / "src/page.py").is_file() and "python" in config.allow
     assert (head(w.alpha_repo), sorted(p.name for p in w.alpha_repo.iterdir())) == before, "the project was touched"
-    assert trying.live() == [key(run)]
+    assert trying.live("alpha") == [key(run)]
     assert versioning.do(s, "stop", keys=(key(run),)).text == describe.TRY_STOPPED
-    assert not trying.live() and not folder.exists(), "it was left behind"
+    assert not trying.live("alpha") and not folder.exists(), "it was left behind"
 
 
 def test_one_that_ends_at_once_says_so(w, bare) -> None:
@@ -138,9 +138,9 @@ def test_everything_he_was_trying_ends_with_daedalus(w, bare) -> None:
     versioning.do(s, "try", keys=(key(run),))
     trying.stop_all()
     deadline = time.monotonic() + 5
-    while trying.live() and time.monotonic() < deadline:
+    while trying.live("alpha") and time.monotonic() < deadline:
         time.sleep(0.02)
-    assert not trying.live() and not bare[0][1].exists()
+    assert not trying.live("alpha") and not bare[0][1].exists()
 
 
 @pytest.mark.parametrize("line", ["", "/usr/bin/python app.py", "'unfinished"])

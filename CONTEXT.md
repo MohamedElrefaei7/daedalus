@@ -1458,8 +1458,36 @@ All 27 are fixed. The contract is in [versions.md](docs/spec/versions.md), [plai
 - **Tests:** 2,920 by default, 159 JS, 22 live sandbox. New: `test_his_words.py`, `test_version_words.py`, `test_said_plainly.py`, `test_keys_and_copies.py`.
 - **Breaks:** 39 more in [docs/breaks/commit-25.txt](docs/breaks/commit-25.txt).
 
+### 2026-12-29 — Commit 26.0: nothing that needs him can be missed, and the daily cap is proven
+
+The first of four commits that get Daedalus ready for the first real project.
+
+- **The strip** folds away only what needs nothing. A stopped plan is always there and counted.
+- **"Put everything in"** leaves his own copy out and says so. Three names with commas are three things and one question.
+- **The daily cap** was tested with six agents, two projects, a restart, and midnight on a day of 23 and of 25 hours. It held. **One fault:** version control's budget for a day, and the one for talking about decisions, started again at midnight in UTC, not his. Planning that the cap paused had a message of its own beside the cap's; now there is one.
+- **At midnight** nothing starts by itself. That was so, and stays: the message changes to "can go on now", with a button.
+- **Sending** was tested against a bare repository here: closed before, during and after, a refused login, and a cut line. It used to say "not sent" for one that had arrived. Now GitHub is asked, and when it doesn't answer he hears that nobody knows yet.
+- **Switching projects while something runs** was refused before. Now each project has a room of its own ([browser.md](docs/spec/browser.md)).
+- **Small faults:** Take over after a restart, the Ask button after a double-click, the conversation's end after a resize.
+- **The 14 new requests** (Part G), once, on the code as it was, with the real model: **9 of 14**. $0.008. Nobody tuned on them. The five misses changed nothing:
+
+  | He types | It should | It did |
+  |---|---|---|
+  | get rid of whatever you just did | take out the last addition | asked what to undo, offering just that one |
+  | actually put that back | add it again | asked which of two |
+  | dont add anything else today | ask, or turn the switch | "I hadn't asked you anything just now" |
+  | bring it back to how it was before the login stuff | ask once, naming what comes out | asked which moment |
+  | put it online | ask: GitHub, or a site | asked only about GitHub |
+
+- **Owed from 25's report.** SHAs: 25.0 `232f02a`, 25a `01e80ce`, 25b `336d70f`, 25c `7f521e3`, 25d `760784c`, 25e `c60f82f`. The records show no part of its live check done by Mohamed. One piece of work was added without asking, "Add a double command" in scratch2 (`30835ba`): the whole suite had passed on the same code, only its own files were touched, no decision was left out and nothing clashed. No question was only about the way of working.
+- **Owed from 24's.** "Version 1 hadn't been removed" came from the old conversation, with nothing newer beside it; "Nothing has been built yet" from an event that was given only its own plan. `app/standing.py` ended both. Version 2's four empty tries were all cut-off replies: 8,000 tokens each, all of them thinking.
+- **Decisions the request didn't specify:** the menu also looks at projects that aren't open, once a minute; an action from a page of another project is refused, not carried over; after a cut line GitHub is asked twice, 3 seconds apart; "add it" with only his copy there is asked about.
+- **Tests:** 2,975 by default, 167 JS, 22 live sandbox. New: `test_daily_cap.py`, `test_sending_cut.py`, `test_switching.py`, `api.test.mjs`.
+- **Breaks:** [docs/breaks/commit-26.txt](docs/breaks/commit-26.txt).
+
 ## Key decisions
 
+- ★ **A project's room never changes its project** (commit 26.0). Checking the project at every step would leave one forgotten place where A's work lands in B.
 - ★ **A reply that was cut off isn't an answer, and more room is given only after one was** (after 23). Raising the limit for every call would make each one reserve four times as much, and stop small budgets early.
 - ★ **The page decides places, since only it knows the stage's size** (commit 23a). The server says what each agent is for; the same input always gives the same places. (17b had the server decide.)
 - ★ **A test may say it passes from the start, and then that's said wherever the plan is** (commit 23.0). The default stays "fails first".

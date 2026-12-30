@@ -17,7 +17,7 @@ from daedalus.core import accept, activity, items, messages, plain, planning, pl
 from daedalus.core.items import Item
 from daedalus.sandbox.config import orchestrator_budget
 from daedalus.terminal.deepseek import DeepSeekError
-from daedalus.terminal.ledger import CapExceeded, utc_now
+from daedalus.terminal.ledger import CapExceeded, today
 from daedalus.terminal.meter import Interrupted, metered_call
 
 from . import describe, waiting
@@ -130,7 +130,7 @@ def _call(app: "App", i: Item, system: str, user: str) -> str:
     def on_delta(_kind: str, _text: str) -> None:
         if time.monotonic() > until:
             raise KeyboardInterrupt
-    run = f"orchestrator-{i.plan_run}" if i.plan_run else f"decisions-{app.session.active}-{utc_now():%Y-%m-%d}"
+    run = f"orchestrator-{i.plan_run}" if i.plan_run else f"decisions-{app.session.active}-{today().isoformat()}"
     with activity.acting(messages.ORCHESTRATOR, app.session), activity.action(app.session, "event_turn") as span:  # ★ the raw reply isn't for reading
         try:
             reply, _ = metered_call(app.ds, app.agent.meter, app.cfg, app.session_id, [{"role": "system", "content": system}, {"role": "user", "content": user}], None,

@@ -86,6 +86,7 @@ export function mark(node, kind, id, title) {
 // host(): what the button belongs in, since an open window is above the page. place(x, y): where, in numbers (the CSP).
 export function createAsk({ doc, win, button, composer, can, open, host, place }) {
   let now = null; // {text, ref} while the button shows
+  let word = false; // a double-click marks a word, wherever it lands: that isn't a selection he made to ask about (commit 26.0)
   const hide = () => {
     now = null;
     button.hidden = true;
@@ -93,7 +94,7 @@ export function createAsk({ doc, win, button, composer, can, open, host, place }
   function look() {
     const sel = doc.getSelection();
     const text = sel && !sel.isCollapsed ? sel.toString().trim() : "";
-    const box = text && can() ? commonContainer(sel.anchorNode, sel.focusNode) : null;
+    const box = text && !word && can() ? commonContainer(sel.anchorNode, sel.focusNode) : null;
     if (!box || !sel.rangeCount) return hide();
     const r = sel.getRangeAt(sel.rangeCount - 1).getBoundingClientRect();
     place(Math.round(Math.min(win.innerWidth - 72, Math.max(0, r.right + 4))), Math.round(Math.min(win.innerHeight - 52, Math.max(0, r.bottom + 4))));
@@ -103,6 +104,8 @@ export function createAsk({ doc, win, button, composer, can, open, host, place }
     return undefined;
   }
   doc.addEventListener("selectionchange", look);
+  doc.addEventListener("mousedown", (e) => { word = e.detail === 2; });
+  doc.addEventListener("keydown", () => { word = false; }); // he makes it longer with the keys
   button.addEventListener("mousedown", (e) => e.preventDefault()); // keep the selection
   button.addEventListener("click", async () => {
     if (!now) return;

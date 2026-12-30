@@ -174,17 +174,49 @@ def test_a_block_leads_to_the_same_thing_after_another_was_settled(two) -> None:
 # How many, and in which order -------------------------------------------------------------------------------------------------------------------
 
 @pytest.mark.as_shipped
-def test_what_needs_him_is_first_and_past_five_theres_a_count(w, suite, monkeypatch) -> None:  # noqa: F811
+def test_what_needs_him_is_first_and_only_the_rest_is_ever_folded(w, suite, monkeypatch) -> None:  # noqa: F811
     versions.set_setting("alpha", "finished", "ask")
     runs = [finished(w, f"plan-{n}", {f"src/p{n}.py": "A = 1\n"}) for n in "abcdefg"]
     acts.add(plain(w), key(runs[0]), runner=suite)
     d = shown(w)
-    assert len(d["blocks"]) == 5 and d["more"] == "2 more" and d["more_needs"] and all(b["needs"] for b in d["blocks"])
+    assert [b["needs"] for b in d["blocks"]] == [True] * 6 and d["more"] == "1 more" and d["count"] == 6
     acts.add(plain(w), key(runs[1]), runner=suite)
     acts.add(plain(w), key(runs[2]), runner=suite)
     d = shown(w)
-    assert [b["needs"] for b in d["blocks"]] == [True] * 4 + [False] and d["more"] == "2 more" and not d["more_needs"]
+    assert [b["needs"] for b in d["blocks"]] == [True] * 4 + [False] and d["more"] == "2 more" and d["count"] == 4
     assert d["blocks"][4]["go"]["ref"] == key(runs[2]), "what went in last isn't the first of those"
+
+
+def test_a_stopped_plan_past_five_is_there_and_counted(w) -> None:  # noqa: F811
+    """★ Break 26.0/1 target: seven plans, and the stopped one is the last."""
+    versions.set_setting("alpha", "finished", "ask")
+    for n in "abcdef":
+        finished(w, f"plan-{n}", {f"src/p{n}.py": "A = 1\n"})
+    stopped = finished(w, "zoo", {"src/zoo.py": "A = 1\n"}, status="stopped")
+    d = shown(w)
+    assert (d["blocks"][-1]["go"], d["blocks"][-1]["needs"]) == ({"to": "plan", "ref": "zoo-v1"}, True), "the stopped plan is folded away"
+    assert len(d["blocks"]) == 7 and d["more"] == "" and d["count"] == 7, "the stopped plan isn't counted"
+    assert planruns.get(stopped.id).status == "stopped"
+    with client(make_server(w, FakeDeepSeek())) as c, tab(c) as (ws, _):
+        c.get("/api/graph", headers=BEARER)
+        got = until(ws, "agents")
+        assert got["waiting"] == 7 and got["waiting_text"] == "7 waiting for you", "the number at the orchestrator leaves something out"
+
+
+def test_each_thing_that_needs_him_is_counted_once(two) -> None:  # noqa: F811
+    trips(two, approve=False)
+    assert shown(two)["count"] == 1
+    q = items.hand_over(open_question(two, "Which colour is the button?"))
+    d = shown(two, asked=("q-1",))
+    assert d["count"] == 3 and q.item, "a plan to read, a decision, and a question that's open on his page"
+
+
+def test_what_waits_and_two_questions_of_one_plan_are_counted_as_they_are(two) -> None:  # noqa: F811
+    with running(two) as run:
+        assert shown(two)["count"] == 0, "work that needs nothing is counted"
+        asked(two, run), items.hand_over(open_question(two, "How many are shown?", plan_run=run.id, task="t3"))
+        d = shown(two)
+        assert len(d["blocks"]) == 1 and d["count"] == 2
 
 
 def test_the_words_and_the_number_dont_ask_a_model(two, monkeypatch) -> None:  # noqa: F811

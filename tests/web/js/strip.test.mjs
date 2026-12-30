@@ -8,7 +8,7 @@ import { all, click, fakeDoc, seen } from "./fakedom.mjs";
 
 const WORDS = { label: "How each plan is going", handled: "Handled for you", one: "1 thing", many: "{n} things", bar: "{done} of {parts} parts finished" };
 const block = (id, name, says, more = {}) => ({ id, name, says, tone: "", done: null, parts: 0, go: { to: "decision", ref: id }, needs: false, ...more });
-const strip = (blocks, more = {}) => ({ blocks, more: "", more_needs: false, quiet: "", words: WORDS, ...more });
+const strip = (blocks, more = {}) => ({ blocks, more: "", quiet: "", words: WORDS, ...more });
 function page() {
   const doc = fakeDoc(), box = doc.createElement("nav"), went = [];
   const s = createStrip({ doc, box, go: (to) => went.push(to) });
@@ -17,7 +17,7 @@ function page() {
 
 test("one block each, in the server's order, then how many more, and what was handled last", () => {
   const p = page();
-  p.s.set(strip([block("a", "Fares", "Stuck. Needs your choice", { tone: "warn" }), block("b", "Trips", "Nearly done", { done: 3, parts: 4 })], { more: "2 more", more_needs: true }), 3);
+  p.s.set(strip([block("a", "Fares", "Stuck. Needs your choice", { tone: "warn" }), block("b", "Trips", "Nearly done", { done: 3, parts: 4 })], { more: "2 more" }), 3);
   assert.deepEqual(p.blocks().map((b) => b.children[0].textContent), ["Fares", "Trips", "2 more", "Handled for you"]);
   assert.deepEqual(p.blocks().map((b) => b.children[1].textContent), ["Stuck. Needs your choice", "Nearly done", "", "3 things"]);
   const bars = p.blocks().map((b) => b.children[2]);

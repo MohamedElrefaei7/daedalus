@@ -59,11 +59,12 @@ export function createUploads({ doc, hint, button, input, can, ready, say, send 
 }
 
 // The request itself: the token, one file, and how far it is.
-export function postFile(makeRequest, makeForm, token) {
+export function postFile(makeRequest, makeForm, token, project = () => null) {
   return (file, progress) => new Promise((resolve) => {
     const xhr = makeRequest();
     xhr.open("POST", "/api/upload");
     xhr.setRequestHeader("Authorization", `Bearer ${token()}`);
+    if (project()) xhr.setRequestHeader("x-daedalus-project", encodeURIComponent(project())); // the one he sees
     xhr.upload.addEventListener("progress", (e) => { if (e.lengthComputable) progress(e.loaded / e.total); });
     xhr.addEventListener("load", () => {
       let body = {};

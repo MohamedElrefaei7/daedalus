@@ -2,7 +2,7 @@
 // steps. ★ Every action is in the window, in its real order: a group only folds what's next to each other. ★ Everything
 // came from a model, a note or a run, so every string is set with textContent and never parsed as HTML.
 import { mark } from "./ask.js";
-import { arrange, button, el } from "./dom.js";
+import { arrange, atBottom, button, el } from "./dom.js";
 
 const KINDS = { write: "write", ask: "ask", answer: "ask" };
 const isBad = (e) => e.outcome === "refused" || e.outcome === "failed";
@@ -72,9 +72,6 @@ function sayNode(doc, e, about) { // what he said and its answer are one entry, 
   e.lines.forEach((l, i) => box.append(about(el(doc, "div", l.cls === "you" ? "u" : l.cls, l.text), e, i)));
   return box;
 }
-
-// Scroll only when already at the bottom: Mohamed reading back is never moved.
-export const atBottom = (log) => log.scrollHeight - log.scrollTop - log.clientHeight < 60;
 
 // The top of an agent's window (commit 25d): what it's doing now, the last things it did, and "Every step", closed until he opens it. The
 // orchestrator's window has none of it: there everything is the conversation. ★ Closed is only out of sight: the steps are all there.
