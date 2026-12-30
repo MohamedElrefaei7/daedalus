@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Any
 
 from daedalus.app import describe
-from daedalus.core import checks, history, items, messages, planruns, rework, versions, weblinks, worktree
+from daedalus.core import checks, history, idea, items, messages, planruns, rework, versions, weblinks, worktree
 from daedalus.core.planruns import PlanRun
 from daedalus.core.session import Session
 from daedalus.core.vaultio import write_lock
@@ -484,7 +484,7 @@ def _add(session: Session, w: Work, runner: Any, who: str, detail: dict[str, Any
         if e.why == "tests" and not back:
             _broken(session, w, e)
         raise
-    return _land(session, ADD, (w.key,), (w.title,), who, make, target, main, checked, tip=w.tip, branch=w.branch, **_beside(repo, main, target, checked), **detail)
+    return _land(session, ADD, (w.key,), (w.title,), who, make, target, main, checked, tip=w.tip, branch=w.branch, **_beside(repo, main, target, checked), **_stand_ins(session, w, target), **detail)
 
 
 def _beside(repo: Path, main: str, target: str, checked: Checked) -> dict[str, Any]:
@@ -497,6 +497,22 @@ def _beside(repo: Path, main: str, target: str, checked: Checked) -> dict[str, A
     if checked.seen & set(files):
         out["page"] = True
     return out
+
+
+def _stand_ins(session: Session, w: Work, target: str) -> dict[str, Any]:
+    """★ What agents said stands in for something he hasn't decided (commit 26c), and still does in the very code that goes in. One that
+    was replaced meanwhile is no placeholder any more."""
+    if w.run is None:
+        return {}
+    said = []
+    before = rework.carried(session.active)  # ★ the parts that were finished before it went on another way are in it too
+    runs = [r.id for r in planruns.runs(session.active) if r.id == w.run.id or r.slug == w.run.slug and r.id in before]
+    for p in idea.placeholders(session.active, runs):
+        if p.stands and p.stands in history.text_at(session.active_repo, target, p.place or ""):
+            said.append(p.said)
+        else:
+            idea.replaced(p.id)
+    return {"placeholders": list(dict.fromkeys(said))} if said else {}
 
 
 def _broken(session: Session, w: Work, e: VersionError) -> None:

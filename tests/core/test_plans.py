@@ -57,7 +57,7 @@ def plainly(fm: dict | None = None) -> dict:
     """good(), with everything Claude has to say in plain words (commit 23d)."""
     fm = fm or good()
     for t, adds in zip(fm["tasks"], ("Multiplying two numbers", "Adding two numbers from the command line")):
-        t["adds"] = adds
+        t["adds"], t["source"] = adds, ["choice: 2"]
     return {**fm, "leaves_alone": "Adding works as it did.", "not_included": ["Dividing"], "choices": [
         {"decision": 2, "question": "How do you add two numbers from the command line?", "options": [
             {"name": "One short command", "good": "It's quick to type", "but": "It only adds", "changes_tasks": False},

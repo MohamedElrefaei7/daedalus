@@ -26,7 +26,7 @@ def test_plans_diff_reject_and_approve_refused(gworld, fake, keyed) -> None:
     v1 = plans.submit(gworld.session, "claude", "mathx", good(), BODY, daily_cap=1.0).proposal
     before = gworld.snapshot()
     reason = "make the CLI task protect a CLI test I'll write"
-    code, out = run_repl(gworld, fake, "/plans", f"/diff {v1.id}", f"/approve {v1.id}", "n",
+    code, out = run_repl(gworld, fake, "/plans", f"/diff {v1.id}", f"/approve {v1.id} --pick 1", "n",
                          f"/reject {v1.id} {reason}", "/plans")
     assert code == 0 and fake.requests == []
 
@@ -85,15 +85,18 @@ def test_approve_writes_nothing_without_an_explicit_y(gworld, fake, keyed, monke
         return read
 
     monkeypatch.setattr(test_repl, "script", recording)
+    code, out = run_repl(gworld, fake, f"/approve {v1.id}")
+    assert "nothing is chosen for you: 1." in out and "(1: " in out and not [q for q in asked if "[y/N]" in q], "it asked, or went on, before he had chosen"
+    assert queue.get(v1.id).status == "pending" and gworld.snapshot()["heads"] == before["heads"]
     for answer in ("", "n", "yes", "yy", "N"):
-        code, out = run_repl(gworld, fake, f"/approve {v1.id}", answer)
+        code, out = run_repl(gworld, fake, f"/approve {v1.id} --pick 1", answer)
         assert f"not approved; {v1.id} stays pending. Nothing was written." in out, answer
         assert "  decision 2 → decisions/interface-python-m-scratch2-mathx-add-2-3.md" in out
         after = gworld.snapshot()
         assert after["digests"] == before["digests"] and after["heads"] == before["heads"], answer
         assert queue.get(v1.id).status == "pending"
     assert "Accept 1 new decision as precedent? [y/N] " in asked
-    code, out = run_repl(gworld, fake, f"/approve {v1.id}", "y")
+    code, out = run_repl(gworld, fake, f"/approve {v1.id} --pick 1", "y")
     assert f"approved plan mathx v1 in commit" in out and "alpha:decisions/interface-python-m-scratch2-mathx-add-2-3.md" in out
     assert queue.get(v1.id).status == "applied" and (gworld.alpha / "plans" / "mathx-v1.md").is_file()
 
@@ -119,7 +122,7 @@ def test_approve_shows_every_revalidation_error(gworld, fake, keyed) -> None:
     plan_world(gworld)
     v1 = plans.submit(gworld.session, "claude", "mathx", good(), BODY, daily_cap=1.0).proposal
     (gworld.alpha / "decisions" / "storage-engine.md").unlink()
-    code, out = run_repl(gworld, fake, f"/approve {v1.id}")  # refused before any question is asked
+    code, out = run_repl(gworld, fake, f"/approve {v1.id} --pick 1")  # refused before any question is asked
     assert "no longer validates, so it stays pending" in out and "decisions[1].basis:" in out
     assert queue.get(v1.id).status == "pending"
 
@@ -139,7 +142,9 @@ def test_queue_cli_needs_accept_decisions_for_a_plan(gworld, capsys) -> None:
     monkeypatch_cap = core_plans.default_cap
     core_plans.default_cap = lambda session: 1.0
     try:
-        assert queue_cli.main([*argv, "--accept-decisions"]) == 0
+        assert queue_cli.main([*argv, "--accept-decisions"]) == 1 and "nothing is chosen for you" in capsys.readouterr().err
+        assert gworld.snapshot() == before
+        assert queue_cli.main([*argv, "--accept-decisions", "--pick", "1"]) == 0
     finally:
         core_plans.default_cap = monkeypatch_cap
     assert "approved plan mathx v1" in capsys.readouterr().out

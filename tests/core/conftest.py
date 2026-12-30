@@ -83,7 +83,16 @@ DEFAULTS: dict[str, Any] = {
 # conftest re-exports exactly this list (`export_helpers`), never a hand-kept subset.
 HELPERS = ("DROP", "TEMPLATES", "REPO", "frontmatter", "note_text", "draft_text", "write_note", "write_raw", "spawn",
            "git", "git_init", "git_commit_all", "make_project", "make_shared", "write_registry", "tree_hash",
-           "vault_digest", "head", "build_world", "open_world", "World", "clone_tree", "own", "golden", "staged", "give")
+           "vault_digest", "head", "build_world", "open_world", "World", "clone_tree", "own", "golden", "staged", "give",
+           "approve_first")
+
+
+def approve_first(session, change_id: str, **kw):
+    """Approve a plan the way Mohamed does: a pick for each of its choices, here the first of each."""
+    from daedalus.core import plans, queue
+
+    rec = queue.get(change_id)
+    return plans.approve_plan(session, change_id, **{"daily_cap": 1.0, "picks": [1] * len(plans.choices_of(session, plans.view(rec.content, rec.rel_path))), **kw})
 
 
 def export_helpers(namespace: dict) -> None:

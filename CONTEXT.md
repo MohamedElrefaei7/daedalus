@@ -1511,8 +1511,33 @@ Daedalus could only check Python. Mohamed hasn't chosen how his page is built, s
 - **Tests:** 3,120 by default, 172 JS, 34 live sandbox. New: `test_beginning.py`, `test_first_plan.py`, `test_new_project.py`, `newproject.test.mjs`.
 - **Breaks:** [docs/breaks/commit-26.txt](docs/breaks/commit-26.txt).
 
+### 2026-12-29 — Commit 26c: his idea is the rule
+
+- **His idea** is the first card on the Plans page, to the letter, and only he writes it. Under it is a quiet list of what's still open, each with its line. He can answer any of them; none is asked before a plan needs it.
+- **Each line a plan adds says where it comes from**, with a quote the server looks up. What has no source is a choice of his. What he didn't ask for is one closed line at the end.
+- **Nothing is selected in advance any more**, in any project. This replaces the preselected choice of 23d and 25c.
+- **Placeholders:** an agent names what stands in for something he hasn't decided. He's told when the work is added, and it stays on the list.
+- The rules, and what the quote check can't prove: [idea.md](docs/spec/idea.md). The queue is at v28 (two tables added).
+- **Decisions the request didn't specify:**
+  - What a person would notice has a category of its own, `product`, for plans only. The agents keep their four, so no live vault's `AGENTS.md` had to change.
+  - A line without a source goes back to Claude once. If it comes back the same, the server makes the choice: keep it, or leave it out.
+  - What Claude calls "nobody would notice" is its claim. It's listed, not checked.
+  - A quote from a line that's still open counts only when the plan puts that question to him too.
+  - The list is made again after a save, 15 quiet seconds after an edit in Obsidian, or when a decision changes: at most 40 questions, on a daily budget of its own. A look that failed isn't tried again by itself.
+  - His answer to an open question becomes an accepted decision.
+  - A choice with one option has to be pressed too. A card in the chat can't approve a plan with choices, and `queue_cli` needs `--pick`.
+  - A quote may differ in spacing, capitals and curly quotes only, and needs two words and eight characters.
+  - A placeholder leaves the list when its work is taken out, and comes back with it.
+  - Plans from before 26c don't have "Where this comes from".
+- **On a real idea of his, once, with the real model** ($0.0108): of ten questions from an agent, nine were answered as he'd want and one half. Every settled answer had a quote that was there. Two add a sentence beyond the quote, which the check can't judge. Nothing was tuned on this. The idea and the answers aren't in this repo.
+- **Looked at** in a real browser on a throwaway project, wide and narrow. It only drew: nothing was planned or run in it.
+- **Tests:** 3,191 by default, 177 JS, 34 live sandbox. New: `test_idea.py`, `test_his_idea.py`, `test_placeholders.py`, `idea.test.mjs`.
+- **Breaks:** 20, all red on their own assertion and restored: [docs/breaks/commit-26.txt](docs/breaks/commit-26.txt).
+- **Not done here:** the live check (Part F). It's Mohamed's.
+
 ## Key decisions
 
+- ★ **What a person using the project would notice is his to decide, and nothing is chosen for him in advance** (commit 26c). A quote shows where a line comes from; without one it's a choice, never a refusal that hides it.
 - ★ **A report by test name is put in pytest's own form** (commit 26a), so there's one set of rules about tests and not one for each tool.
 - ★ **A project's room never changes its project** (commit 26.0). Checking the project at every step would leave one forgotten place where A's work lands in B.
 - ★ **A reply that was cut off isn't an answer, and more room is given only after one was** (after 23). Raising the limit for every call would make each one reserve four times as much, and stop small budgets early.
@@ -1748,8 +1773,8 @@ The overhaul (commit 17.0; direction in CLAUDE.md, "Where Daedalus is going"), i
 1. **23: plain words, a clear graph, and planning with Claude** is in (23.0 to 23f), and so are the two fixes its live check led to. What that check didn't record is at the end of its log entry.
 2. **24: loose ends from 23's live check** (24.0, 24a, 24b). All three are in, and he did the live check. Still missing: his Claude usage before and after a plan, and the checkup on the real project.
 3. **25: Versions, and the director's view**, in five commits: 25.0 the version actions (in), 25a the version control agent (in), 25b the Versions page (in), 25c decisions side by side (in), 25d the overview strip, plain windows and everyday words (in). The live check and the edge tests are done, and their 27 faults are fixed (25e, in). What he asked for is under "From Mohamed".
-4. **Then the first real project**, start to finish. If it isn't all Python, running its tests and lint comes first. The checkup on that project comes before anything else.
-5. **Later:** a frontend agent, which needs JavaScript support in the sandbox and in the "done" checks.
+4. **26: ready for the first real project**, in four commits: 26.0, 26a, 26b and 26c are in. Its live check is Mohamed's, and it starts that project for real.
+5. **That project itself.** Daedalus changes only when the project needs it.
 
 ### Carried over
 

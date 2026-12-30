@@ -11,7 +11,7 @@ from pathlib import Path
 
 import httpx2
 import pytest
-from core_conftest import git, write_note
+from core_conftest import approve_first, git, write_note
 from fakes import reply_chunks, sse
 from test_loop import ASK, UI, Runner, lessons_reply, plain, proj, pytest_out, turn  # noqa: F401
 
@@ -56,7 +56,7 @@ def make_plan(w, *tasks_, slug="mathx", approve=True):
           "tasks": list(tasks_) or [task()]}
     p = plans.submit(plain(w), "claude", slug, fm, "Why it's shaped this way.", daily_cap=1.0).proposal
     if approve:
-        plans.approve_plan(plain(w), p.id, daily_cap=1.0)
+        approve_first(plain(w), p.id)
     return p
 
 
@@ -78,7 +78,7 @@ def test_a_pending_plans_provenance_is_refused(proj) -> None:
     p = make_plan(proj, approve=False)
     with pytest.raises(GoalError, match="is pending, not approved"):
         goals.load(plain(proj), f"plan:{p.id}#t1")
-    plans.approve_plan(plain(proj), p.id, daily_cap=1.0)
+    approve_first(plain(proj), p.id)
     g = goals.load(plain(proj), f"plan:{p.id}#t1")
     assert (g.ref, g.slug, g.argv, g.max_iterations, g.budget_usd) == \
         (f"plan:{p.id}#t1", "plan-mathx-v1-t1", ("pytest", "-q"), 2, 0.5)
@@ -228,9 +228,9 @@ def test_a_check_that_isnt_installed_refuses_the_plan_at_every_step(proj, fake) 
     p = make_plan(proj, task("t1", done_when="ruff check"), approve=False)
     _installed(proj, False)
     with pytest.raises(plans.PlanInvalid, match=said):
-        plans.approve_plan(plain(proj), p.id, daily_cap=1.0)
+        approve_first(plain(proj), p.id)
     _installed(proj, True)
-    plans.approve_plan(plain(proj), p.id, daily_cap=1.0)
+    approve_first(plain(proj), p.id)
     _installed(proj, False)
     with pytest.raises(RunError, match="isn't installed in alpha.*Nothing was started"):
         runner_for(proj, fake, UI(), Runner()).run("mathx")

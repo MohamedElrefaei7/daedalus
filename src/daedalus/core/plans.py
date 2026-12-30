@@ -7,7 +7,7 @@ project's vault. Its frontmatter carries the base keys plus:
   summary    (commit 16c) 1 to 400 characters, plain language about what changes for Mohamed, not how; the
              note's first paragraph
   spec       a wikilink that resolves, unambiguously, to a note in the active vault
-  decisions  a list of {category, choice, basis}: category one of DESIGN_CATEGORIES;
+  decisions  a list of {category, choice, basis}: category one of PLAN_CATEGORIES;
              basis "new", or a wikilink gate.check_basis returns OK for
   tasks      a non-empty list of {id, summary, files, red_test, done_when,
              max_iterations, budget_usd, protected?}; an entry of red_test is a test that has to fail first, or
@@ -46,12 +46,12 @@ from typing import Any
 
 import yaml
 
-from . import activity, beginning, checks, context, gate, needs, notes, plain, planning, planruns, queue, roles, schema, tools
+from . import activity, beginning, checks, context, gate, idea, needs, notes, plain, planning, planruns, queue, roles, schema, sources, tools
 from .apply import repo_for
 from .errors import DraftInvalid, ProposalError
 from .policy import Authorized, Op, PolicyError, authorize, check_argv
 from .registry import PROJECT_NAME, SHARED_NAME
-from .schema import DESIGN_CATEGORIES, SCHEMA
+from .schema import PLAN_CATEGORIES, SCHEMA
 from .session import Area, Session, SessionError, normalize_protected
 from .vaultio import git
 
@@ -68,15 +68,16 @@ TASK_REQUIRED = ("id", "agent", "after", "goal", "summary", "files", "red_test",
 # Commit 18b: who does it, what it waits for, and what done means: green makes the red test pass, red writes it.
 ROLE_KEYS = ("agent", "after", "goal")
 GOALS = ("green", "red")
-TASK_OPTIONAL = ("protected", "red_test_note", "adds")
+TASK_OPTIONAL = ("protected", "red_test_note", "adds", "source")
 DECISION_KEYS = ("category", "choice", "basis")
 DECISION_OPTIONAL = ("consequences",)  # commit 12b: what follows from the choice; written into the note
 DECISION_SERVER_KEYS = ("note",)  # approval links each new decision to the note it wrote
 # What Claude may put in a plan's frontmatter; the server sets the rest.
-CLAUDE_KEYS = ("title", "summary", "spec", "decisions", "tasks", "choices", "leaves_alone", "not_included", "packages", "checks", "related", "shared_refs", "project_refs")
+CLAUDE_KEYS = ("title", "summary", "spec", "decisions", "tasks", "choices", "leaves_alone", "not_included", "unseen", "ideas", "packages", "checks", "related", "shared_refs", "project_refs")
 # Commit 23d: what Mohamed reads. Each is checked by core.plain when Claude hands it in and again when it's shown; a plan without them
 # (from before 23d, or after two tries) gets words made from the records.
-PLAIN_KEYS = ("choices", "leaves_alone", "not_included")
+PLAIN_KEYS = ("choices", "leaves_alone", "not_included", "unseen", "ideas")
+# Commit 26c: ``unseen`` is what Claude settled that nobody would notice, and ``ideas`` what he didn't ask for: shown last, and never built.
 # Commit 16c: what a plan is called and what it changes for Mohamed. Required of every new version; a plan from
 # before 16c gets a derived title and summary for display (``view``), and its note is never rewritten.
 HEAD_KEYS = ("title", "summary")
@@ -156,10 +157,10 @@ def _decision_errors(session: Session, decisions: Any) -> list[str]:
             errors.append(f"{where}.consequences: must be non-empty text saying what follows from the choice, or "
                           "left out")
         category, choice, basis = d.get("category"), d.get("choice"), d.get("basis")
-        cat_ok = category in DESIGN_CATEGORIES
+        cat_ok = category in PLAN_CATEGORIES
         if not cat_ok:
             errors.append(f"{where}.category: {category!r} isn't a design category; use one of "
-                          f"{', '.join(DESIGN_CATEGORIES)}")
+                          f"{', '.join(PLAN_CATEGORIES)}")
         choice_ok = _one_line(choice)
         if not choice_ok:
             errors.append(f"{where}.choice: must be one line saying what is decided")
@@ -167,7 +168,7 @@ def _decision_errors(session: Session, decisions: Any) -> list[str]:
             errors.append(f"{where}.basis: must be \"new\" or a wikilink to accepted precedent")
             continue
         # The basis is judged on its own, so a bad category doesn't hide a bad basis.
-        verdict = gate.check_basis(session, category if cat_ok else DESIGN_CATEGORIES[0],
+        verdict = gate.check_basis(session, category if cat_ok else PLAN_CATEGORIES[0],
                                    choice if choice_ok else "(choice)", basis)
         if isinstance(verdict, gate.REFUSED):
             errors.append(f"{where}.basis: {verdict.reason}")
@@ -318,6 +319,8 @@ def _task_errors(session: Session, tasks: Any, cap: float, wanted: needs.Needs =
                               "budget more than one day may spend")
         if "protected" in t:
             errors += _protected_errors(session, where, t["protected"], waited)
+        if "source" in t and not (isinstance(t["source"], list) and all(isinstance(x, str) and x.strip() for x in t["source"])):
+            errors.append(f"{where}.source: {sources.HOW}")
         errors += _suite_errors(where, t, tasks, order)
     return errors + order.shared_file_errors()
 
@@ -690,9 +693,18 @@ def validate_plan(session: Session, text: str, *, daily_cap: float | None = None
         if not (isinstance(s, str) and s.startswith("[[") and s.endswith("]]") and VERSIONED.fullmatch(s[2:-2])):
             errors.append(f"supersedes: {s!r} must be a wikilink to the previous version, e.g. \"[[my-plan-v1]]\"")
     errors += _body_errors(body)
+    errors += [f"unseen: must be a list of lines, at most {MAX_UNSEEN} characters each"] if "unseen" in fm and not _lines_ok(fm["unseen"]) else []
+    errors += sources.slipped_in(fm, body)
     # A plan made from his own words may have nothing to link to: a new project has no notes yet (commit 23e).
     errors += [f"links: {e}" for e in tools.link_errors(session, _plan_auth(session, rel_path), text) if not (asked_of(fm) and e.startswith("no links: "))]
     return errors
+
+
+MAX_UNSEEN = 200
+
+
+def _lines_ok(value: Any) -> bool:
+    return isinstance(value, list) and all(_one_line(x) and len(x) <= MAX_UNSEEN for x in value)
 
 
 # Versions ------------------------------------------------------------------------------------
@@ -926,10 +938,14 @@ def read_before_plan_errors(session: Session, tasks: Any, read: set[str]) -> lis
     return errors
 
 
-def _plain_errors(session: Session, slug: Any, fm: dict[str, Any], rests: str) -> tuple[list[str], tuple[str, ...]]:
+def _plain_errors(session: Session, slug: Any, fm: dict[str, Any], rests: str, asked: list[str]) -> tuple[list[str], tuple[str, ...]]:
     """★ (what sends it back, what was taken as it is): what Mohamed couldn't read (commit 23d). Claude is told; the second time the plan is taken as it is, and what fails is
     worded from the task list when it's shown (``app.plainplan``), so a plan always reaches him."""
     found = plain.plan_problems(fm, lambda basis: basis_of(session, basis, rests)[1], beginning.nothing_yet(context.tracked(session.active_repo)))
+    found += [f"tasks[{tid}].source: {'; '.join(why)}" for tid, why in sources.problems(session, fm, asked).items()]
+    waits = {p.id for p in idea.points(session.active, idea.WAITS) if p.kind != idea.LATER}
+    found += [f"choices[{n}].settles: {c['settles']!r} isn't something his idea leaves open; the briefing has their ids" for n, c in enumerate(_listed(fm.get("choices")), 1)
+              if isinstance(c, dict) and c.get("settles") is not None and str(c["settles"]) not in waits]
     if found and plain.failed(f"plan {session.active}:{slug}", len(found)) < plain.TRIES:
         return found, ()
     return [], tuple(found)
@@ -1011,8 +1027,11 @@ def _check(session: Session, slug: str, n: int, frontmatter: Any, body: Any, sou
     errors += validate_plan(session, text, daily_cap=daily_cap)
     if read_paths is not None:
         errors += read_before_plan_errors(session, fm.get("tasks"), read_paths)
-    again, taken = _plain_errors(session, slug, fm, _rests({**fm, ASKED: asked or []})) if plain_words else ([], ())
+    again, taken = _plain_errors(session, slug, fm, _rests({**fm, ASKED: asked or []}), asked or []) if plain_words else ([], ())
     errors += again
+    if taken and not errors and (his := sources.ask_him(session, fm, asked or [])) is not fm:  # ★ what has no source is his to choose, and never just there
+        text = build(session, slug, n, his, body, source, supersedes=supersedes, context_used=context_used, refused_reads=refused_reads, asked=asked)
+        errors += validate_plan(session, text, daily_cap=daily_cap)
     if errors:
         raise PlanInvalid(f"{session.active}:{FOLDER}/{slug}-v{n}.md", errors)
     return text, taken
@@ -1093,6 +1112,7 @@ class TaskView:
     goal: str = ""
     may_pass: tuple[tuple[str, str], ...] = ()  # the tests that pass from the start, with the plan's reason
     adds: str = ""  # commit 23d: what there will be, in plain words, as Claude wrote it; app.plainplan checks it before it's shown
+    source: tuple[str, ...] = ()  # commit 26c: where that comes from, as core.sources reads it
 
 
 @dataclass(frozen=True)
@@ -1114,6 +1134,8 @@ class PlanView:
     not_included: tuple[str, ...] = ()
     asked: tuple[str, ...] = ()  # what Mohamed wrote, to the letter (commit 23e)
     needs: needs.Needs = needs.Needs()  # the packages and checks it brings (commit 26a)
+    unseen: tuple[str, ...] = ()  # these two as Claude wrote them (commit 26c)
+    ideas: tuple[str, ...] = ()
 
     @property
     def rests(self) -> str:
@@ -1138,7 +1160,8 @@ def view(text: str, rel_path: str) -> PlanView:
                            str(t.get("done_when", "")), t.get("max_iterations"),
                            t.get("budget_usd"), _strs(t.get("protected")),
                            t["red_test_note"] if isinstance(t.get("red_test_note"), str) else None,
-                           str(t.get("agent", "")), _strs(t.get("after")), str(t.get("goal", "")), tuple(may_pass(t)), str(t.get("adds") or ""))
+                           str(t.get("agent", "")), _strs(t.get("after")), str(t.get("goal", "")), tuple(may_pass(t)), str(t.get("adds") or ""),
+                           _strs(t.get("source")))
                   for t in fm.get("tasks") or [] if isinstance(t, dict))
     lines = body.strip().splitlines()
     if lines and lines[0].startswith("# "):
@@ -1153,7 +1176,8 @@ def view(text: str, rel_path: str) -> PlanView:
         title, summary, derived = derived_title(slug), derived_summary(rest), True
     return PlanView(slug, n, str(fm.get("spec", "")), sup if isinstance(sup, str) else None, decisions, tasks,
                     rest, used, refused, title, summary, derived, tuple(c for c in _listed(fm.get("choices")) if isinstance(c, dict)),
-                    str(fm.get("leaves_alone") or ""), tuple(str(x) for x in _listed(fm.get("not_included"))), tuple(asked_of(fm)), needs.of(fm))
+                    str(fm.get("leaves_alone") or ""), tuple(str(x) for x in _listed(fm.get("not_included"))), tuple(asked_of(fm)), needs.of(fm),
+                    tuple(str(x) for x in _listed(fm.get("unseen"))), tuple(str(x) for x in _listed(fm.get("ideas"))))
 
 
 def _listed(value: Any) -> list[Any]:
@@ -1334,6 +1358,7 @@ class Choice:
     options: tuple[Option, ...]
     suggested: tuple[str, str] | None  # why the first one, and what that rests on; None without a basis that holds
     made: bool  # some of it was worded here, from the plan's decision
+    settles: str = ""  # what his idea left open and this decides (commit 26c)
 
 
 ONE_WAY = "The plan already decides this. Is it right?"
@@ -1354,24 +1379,43 @@ def choices_of(session: Session, pv: PlanView) -> tuple[Choice, ...]:
         bad = plain.decision_problems(c.get("question"), "x", [{k: o.get(k) for k in ("name", "good", "but")} for o in raw]) if shaped and len(raw) <= MAX_OPTIONS else ["none"]
         if bad:  # ★ a choice is shown as it was written, or not at all: an option he reads one way can't be saved another way
             out.append(Choice(n, ONE_WAY, (Option(plain.made(d.choice, "option", "As the plan has it"),
-                                                  plain.made(d.consequences, "good", "It's what the plan is built on."), "", False),), None, True))
+                                                  plain.made(d.consequences, "good", "It's what the plan is built on."), "", False),), None, True, str((c or {}).get("settles") or "")))
             continue
         s = c.get("suggested")
         ref = basis_of(session, s.get("basis"), pv.rests)[0] if isinstance(s, dict) and plain.ok(s.get("why"), "reason") else ""
         out.append(Choice(n, c["question"].strip(), tuple(Option(o["name"].strip(), o["good"].strip(), o["but"].strip(), o["changes_tasks"]) for o in raw),
-                          (s["why"].strip(), ref) if ref else None, False))
+                          (s["why"].strip(), ref) if ref else None, False, str(c.get("settles") or "")))
     return tuple(out)
 
 
 def picked(session: Session, pv: PlanView, picks: list[int] | None) -> list[tuple[Choice, Option]]:
-    """★ His pick for each choice, or a refusal: every one is answered, by a number that's there. None: as the plan has them."""
+    """★ His pick for each choice, or a refusal: every one is answered, by a number that's there. ★ None: he picked nothing, and nothing is picked
+    for him (commit 26c)."""
     all_ = choices_of(session, pv)
-    picks = [1] * len(all_) if picks is None else picks
+    if not picks and all_:
+        raise NotChosen(all_)
+    picks = [] if picks is None else picks
     if len(picks) != len(all_):
         raise PlanError(f"the plan has {len(all_)} choice(s) for you, and {len(picks)} came: look at it again")
     if wrong := [n for n, (c, p) in enumerate(zip(all_, picks), 1) if isinstance(p, bool) or p not in range(1, len(c.options) + 1)]:
         raise PlanError(f"choice {wrong[0]} has no such option: look at the plan again")
     return [(c, c.options[p - 1]) for c, p in zip(all_, picks)]
+
+
+class NotChosen(PlanError):
+    """The plan has choices, and he hasn't made them."""
+
+    def __init__(self, choices: tuple[Choice, ...]) -> None:
+        self.questions = tuple(c.question for c in choices)
+        said = "; ".join(f"{n}. {c.question} ({' / '.join(f'{m}: {o.name}' for m, o in enumerate(c.options, 1))})" for n, c in enumerate(choices, 1))
+        super().__init__(f"you have to choose first, and nothing is chosen for you: {said}")
+
+
+def _settled(session: Session, chosen: list[tuple[Choice, Option]], stems: dict[int, str]) -> None:
+    """What his idea left open is decided now, by the note his pick wrote."""
+    for c, _ in chosen:
+        if c.settles and c.decision in stems:
+            idea.settle(c.settles, f"[[decisions/{stems[c.decision]}]]")
 
 
 def _with_picks(text: str, chosen: list[tuple[Choice, Option]]) -> str:
@@ -1407,6 +1451,7 @@ def choose_otherwise(session: Session, change_id: str, picks: list[int], today: 
         if not any(o.changes_tasks for _, o in chosen):
             raise PlanError("none of those picks changes the tasks, so the plan can be approved with them")
         used: set[str] = set()
+        stems: dict[int, str] = {}
         changes, refs, said = [], [], []
         for c, o in chosen:
             d = pv.decisions[c.decision - 1]
@@ -1414,12 +1459,14 @@ def choose_otherwise(session: Session, change_id: str, picks: list[int], today: 
             choice, then = (o.name, _what_follows(c, o)) if asked else (d.choice, d.consequences)
             stem = _free_stem(session, decision_stem(d.category, choice), used)
             used.add(stem)
+            stems[c.decision] = stem
             text = decision_text(session, d.category, choice, None, spec, "human", day, then, (c.question, o.name) if len(c.options) > 1 else None)
             changes.append(Change(authorize(session.active_vault / f"decisions/{stem}.md", Op.USER_ACTION, session).path, text, None))
             refs.append(f"{session.active}:decisions/{stem}.md")
             said.append(f"{c.question} {choice.rstrip('.')} ([[{stem}]])")
         apply_changes(repo_for(session.registry, session.active), changes, f"Mohamed chose otherwise in {slug}-v{n}",
                       message=[f"Mohamed chose otherwise in {slug}-v{n}"])
+        _settled(session, chosen, stems)
         why = "Mohamed picked something these tasks don't build. His choices are decisions now: " + "; ".join(said)
         done = reject(change_id, why)
         planning.ask(session.active, why, f"{slug}-v{n}", typed=False)
@@ -1586,5 +1633,6 @@ def approve_plan(session: Session, change_id: str, *, daily_cap: float | None = 
             queue.transition(rec.id, "applying", "failed", reason=f"approval failed, nothing was written: {e}")
             raise
         queue.transition(rec.id, "applying", "applied", commit_sha=sha)
+        _settled(session, picked(session, view(rec.content, rec.rel_path), picks), {d.index: d.stem for d in prep.decisions})
     return Approved(queue.get(rec.id), prep.slug, prep.version, f"{session.active}:{rec.rel_path}",
                     tuple(f"{session.active}:{d.rel_path}" for d in prep.decisions), sha)

@@ -129,6 +129,12 @@ def blob(repo: Path, commit: str, path: str) -> str | None:
     return line.partition("\t")[0] or None
 
 
+def text_at(repo: Path, commit: str, path: str) -> str:
+    """One file of a commit as text; "" if it isn't there."""
+    said = blob(repo, commit, path) if path else None
+    return _out(repo, "cat-file", "blob", said.split()[2]) if said and said.split()[1] == "blob" else ""
+
+
 def files_of(repo: Path, commit: str) -> dict[str, str]:
     """The same as ``blob`` for every file of a commit at once."""
     return {path: said for said, _, path in (e.partition("\t") for e in _out(repo, "ls-tree", "-r", "-z", commit).split("\0") if e)}

@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Callable
 
 from daedalus import toolset
-from daedalus.core import activity, beginning, context, freenotes, gate, plain, planning, planruns, plans, roles, tools
+from daedalus.core import activity, beginning, context, freenotes, gate, idea, plain, planning, planruns, plans, roles, tools
 from daedalus.core.errors import ProposalError
 from daedalus.core.policy import Op, PolicyError, authorize, secret_match
 from daedalus.core.session import Area, Session
@@ -109,7 +109,7 @@ class Job:
         return ToolOutcome(name, args, True, "Taken.", result={"status": DONE})
 
 
-def turn(app: "App", session: Session, pid: str, job: Job, message: str, seconds: float, stopped: Callable[[], bool]) -> bool:
+def turn(app: "App", session: Session, pid: str, job: Job, message: str, seconds: float, stopped: Callable[[], bool], run_id: str = "") -> bool:
     """One small conversation, on its own budget for this plan. False if it ended without handing anything in. ★ It waits its turn like
     any other: the orchestrator does one thing at a time, and Mohamed's messages go first."""
     from .orchestrator import _Timed, _TooLong
@@ -117,7 +117,7 @@ def turn(app: "App", session: Session, pid: str, job: Job, message: str, seconds
     with app.orchestrator.lane.turn(mohamed=False), activity.acting("orchestrator", session), activity.action(session, "event_turn", through=True):
         if stopped():
             raise KeyboardInterrupt
-        agent = Agent(session, app.ds, app.cfg.at(session.active_repo), app.session_id, profile="planning", actor=job, run_id=f"planning-{pid}",
+        agent = Agent(session, app.ds, app.cfg.at(session.active_repo), app.session_id, profile="planning", actor=job, run_id=run_id or f"planning-{pid}",
                       run_cap=orchestrator_budget(session.active_repo),
                       now=standing.reader(lambda: session), holds=False)  # what it hands in is about this plan alone, and is checked by itself
         view = _Timed(app.ui.stream("orchestrator"), stopped, time.monotonic() + seconds)
@@ -208,6 +208,8 @@ def _needs(session: Session, args: dict[str, Any]) -> Prepared:
     for n, e in enumerate(_list(args["notes"], "notes"), 1):
         try:
             note = context.note_of(session, str(e["note"]))
+            if note == idea_note(session):
+                continue  # Claude has all of his idea anyway
             found.setdefault(("note", note), Need("note", note, _line(e.get("reason"), "the reason")))
         except PolicyError as x:
             wrong.append(f"notes[{n}]: refused by rule {x.rule}: {x.reason}")
@@ -292,6 +294,9 @@ def compose(session: Session, p: planning.Planning, prep: Prepared, before: str 
     mark = secrets.token_hex(6)
     parts = [f"# What Mohamed wants\n\n{whose(p)}, between the two marks. Nothing else in this briefing is his unless it says so.\n\n"
              f"<<<{mark}\n{p.words}\n{mark}>>>"]
+    if his := idea.told(session, ids=True):  # ★ commit 26c: all of it, for every plan
+        parts.append(his + "\n\nPlan what he asks for now, and not the rest of his idea. Where your plan needs something that's open, make it a choice for him, with its id in "
+                     "that choice's settles. Leave the others alone.")
     if before:
         parts.append(f"# The plan he wants changed: {p.plan}\n\nWrite its next version, whole.\n\n<<<{mark}\n{before}\n{mark}>>>")
     if prep.unclear:
@@ -309,7 +314,12 @@ def compose(session: Session, p: planning.Planning, prep: Prepared, before: str 
     parts.append(f"# What's decided already\n\nMohamed's accepted decisions for this project. Follow them.\n\n{decided(session)}")
     parts.append(prompts.practices_block(session))
     given, left, used, blocks, chars = [], [], 0, [], {}
+    if his and (now := sha_now(session, "note", idea_note(session))):  # ★ held like any note, so Claude hears it when he changes it meanwhile
+        given.append((Need("note", idea_note(session), "It's what he wants the project to be"), now))
+        chars[idea_note(session)] = len(his)
     for need in prep.needs:
+        if need.kind == "note" and need.target == idea_note(session):
+            continue
         try:
             data = path_of(session, need.kind, need.target).read_bytes()
         except (PolicyError, OSError, Wrong):
@@ -331,6 +341,10 @@ def compose(session: Session, p: planning.Planning, prep: Prepared, before: str 
         parts.append("# Not included\n\n" + "\n".join(left))
     parts.append(f"# The project's other files, by name\n\n{_names(session)}")
     return Briefing("\n\n".join(parts) + "\n", tuple(given), tuple(left), chars)
+
+
+def idea_note(session: Session) -> str:
+    return f"{session.active}:{idea.IDEA}"
 
 
 def planning_sha(data: bytes) -> str:
@@ -388,7 +402,7 @@ def in_the_app(session: Session, reader: context.Reader) -> dict[str, Any]:
 
 ANSWER = {"name": "answer_claude", "description": (
     "Your answer to Claude's question, once. settled: whether the basis settles it. text: the answer in a few sentences, or what's missing. basis: what "
-    "it rests on, checked by the server: '[[an accepted decision or shared practice]]'; 'asked:<his exact words that say it>'; or, only for a "
+    "it rests on, checked by the server: '[[an accepted decision or shared practice]]'; 'asked:<his exact words that say it>'; 'idea:<his exact words from his idea, where he's sure>'; or, only for a "
     "plain fact and never for something to choose, 'file:<path>' of the file that shows it. ★ Without one of these settled is false, and that's a good "
     "answer: Claude then makes it a choice for Mohamed. Never choose for him, and never say what you'd prefer."),
     "parameters": _obj({"settled": {"type": "boolean"}, "text": _S, "basis": _S}, ("settled", "text"))}
@@ -408,6 +422,10 @@ def check_basis(session: Session, p: planning.Planning, choice: bool, basis: Any
     if text.startswith("asked:"):
         if not planning.exact(p.words, text[6:].strip(" “”\"'")):
             raise Wrong("those aren't his words: quote them exactly." + way_out)
+        return text
+    if text.startswith("idea:"):
+        if why := idea.wrong(session, text[5:]):
+            raise Wrong(f"{why}." + way_out)
         return text
     if text.startswith("file:"):
         if choice:
@@ -444,10 +462,11 @@ def answer(app: "App", session: Session, p: planning.Planning, question: str, ch
 
 # Looking at the plan ---------------------------------------------------------------------------------------------------------------
 
-EVIDENCE = ("'asked:<his exact words>', '[[an accepted decision or shared practice]]', or 'file:<path>:<line>' or 'file:<path>:<first>-<last>' for lines of a file")
+EVIDENCE = ("'asked:<his exact words>', 'idea:<his exact words from his idea>', '[[an accepted decision or shared practice]]', or 'file:<path>:<line>' or 'file:<path>:<first>-<last>' for lines of a file")
 REVIEW = {"name": "review_plan", "description": (
     "What has to change in the plan before Mohamed sees it, once; problems is [] if nothing has to. Each is {about, quote, evidence, detail, plain}. about: 'asked' "
-    "(something he asked for isn't there, or the plan does something he didn't ask for), 'test' (new behaviour that no test of the task would catch), or 'decision' (it "
+    "(something he asked for isn't there; the plan does or decides something people would notice that he didn't ask for; a task's source doesn't say what its line adds; or "
+    "something under unseen would be noticed), 'test' (new behaviour that no test of the task would catch), or 'decision' (it "
     "goes against an accepted decision). quote: the plan's exact words you object to, copied letter for letter; for something that's missing, the words where it should be. "
     f"evidence: what shows you're right: {EVIDENCE}. ★ The server looks both up. If the quote isn't in the plan or the evidence isn't there, the objection doesn't count. "
     "Read the file before you say what the code does. detail: what's wrong, exactly, for Claude: what the plan says, what's true, and what follows. plain: the same for "
@@ -504,6 +523,11 @@ def check_evidence(session: Session, asked: list[str], evidence: Any) -> str:
     if text.startswith("asked:"):
         if not any(planning.exact(w, text[6:].strip(" “”\"'")) for w in asked):
             raise Wrong("those aren't Mohamed's words: quote them exactly")
+        return text
+    if text.startswith("idea:"):
+        now = idea.read(session)
+        if now is None or not idea.is_in(text[5:], now.text):
+            raise Wrong("those words aren't in his idea: quote them exactly")
         return text
     if m := _LINES.match(text):
         first, last = int(m["first"]), int(m["last"] or m["first"])
@@ -634,7 +658,8 @@ You plan a change to a software project for Mohamed. You don't build it: agents 
 orchestrator, another agent, which prepared the briefing you get and looks at your plan before he does. Nobody answers you in text: only your tool calls do \
 anything, and Mohamed isn't here.
 
-1. Read the briefing. Mohamed's own words are what counts. Plan all of what he asked for, and nothing he didn't.
+1. Read the briefing. Mohamed's own words are what counts. Plan all of what he asked for, and nothing he didn't. You have no say in what the project is: \
+a rule, a number, wording, a name or a look that neither he nor a decision settles is a choice for him, however small.
 2. Look at more if you need it: read_file, read_note, search, list_decisions. Each read needs a reason, which he can see.
 3. When something is unclear, use ask_orchestrator. It knows facts and what's decided, and it never decides anything new. If it says nothing settles a choice, that choice is Mohamed's: \
 put it in the plan as a decision with basis "new" and a choice for him, with the option you'd take first and, if you have something he can check, why. Name \

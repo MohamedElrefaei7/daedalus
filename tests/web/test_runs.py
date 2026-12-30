@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 
 import httpx2
-from core_conftest import git, head
+from core_conftest import approve_first, git, head
 from fakes import chunk, usage
 from test_baselines import IMPL, NEW_TASK, counterfactual, real_test
 from test_chat import Gated
@@ -38,7 +38,7 @@ def second_plan(w, slug):
           "decisions": [{"category": "interface", "choice": f"{slug} CLI", "basis": "new"}],
           "tasks": [task("t1")]}
     p = plans.submit(plain(w), "claude", slug, fm, "Why.", daily_cap=1.0).proposal
-    plans.approve_plan(plain(w), p.id, daily_cap=1.0)
+    approve_first(plain(w), p.id)
     return p
 
 

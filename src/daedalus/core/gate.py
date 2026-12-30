@@ -28,7 +28,7 @@ from .notes import Note
 from .policy import Op, authorize, hidden
 from .queue import Proposal
 from .registry import SHARED_NAME
-from .schema import DESIGN_CATEGORIES
+from .schema import DESIGN_CATEGORIES, PLAN_CATEGORIES
 from .session import Session
 
 PRECEDENT_FOLDERS = {"active": "decisions/", SHARED_NAME: "practices/"}
@@ -77,8 +77,8 @@ def _valid_basis_hint() -> str:
 
 def check_basis(session: Session, category: str, choice: str, basis: str) -> Verdict:
     """Is ``basis`` precedent for ``choice`` (a design choice in ``category``)?"""
-    if category not in DESIGN_CATEGORIES:
-        return REFUSED(f"unknown design category {category!r}; the categories are {', '.join(DESIGN_CATEGORIES)}")
+    if category not in PLAN_CATEGORIES:
+        return REFUSED(f"unknown design category {category!r}; the categories are {', '.join(PLAN_CATEGORIES)}")
     if not isinstance(choice, str) or not choice.strip():
         return REFUSED("say what the design choice is")
     basis = (basis or "").strip()

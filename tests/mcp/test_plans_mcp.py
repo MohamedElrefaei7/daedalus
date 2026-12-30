@@ -9,6 +9,7 @@ sys.path.insert(0, str(Path(__file__).parents[1] / "core"))  # test_plans' fixtu
 
 from mcp_helpers import CONTEXT_TOOLS, PLAN_TOOLS, QUESTION_TOOLS, TOOLS, run  # noqa: E402
 from mcp_helpers import run as run_  # noqa: E402
+from core_conftest import approve_first  # noqa: E402
 from test_plans import BODY, plan_world, plainly  # noqa: E402
 
 from daedalus import toolset  # noqa: E402
@@ -134,7 +135,7 @@ def test_read_runs_over_daedalus_mcp(mcp, mworld) -> None:
         async with mcp:
             none = await mcp.refused("read_runs")
             with activity.mohamed():
-                plans.approve_plan(mworld.session, p.id, daily_cap=1.0)
+                approve_first(mworld.session, p.id)
             run = planruns.create(plan_change_id=p.id, project="alpha", slug="mathx", version=1,
                                   branch="agent/plan-mathx-v1", worktree_path=str(mworld.root / "wt"),
                                   wt_slug="plan-mathx-v1", task_rows=[("t1", "add multiply(a, b)"),

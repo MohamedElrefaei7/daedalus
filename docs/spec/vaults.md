@@ -6,7 +6,7 @@ Part of the build contract ([CLAUDE.md](../../CLAUDE.md)). A section named here 
 
 `templates/project-vault/` and `templates/shared-vault/` are the source of truth for vault structure: folders, `AGENTS.md`, `.gitignore`, and one note template per type. Change vault structure there and nowhere else. `tests/test_templates.py` guards them. The `SCHEMA` dict in `daedalus.core.schema` validates both the templates and live notes, and must agree with the block below.
 
-★ **`Your idea.md`** (commit 26b, `schema.IDEA`), at the vault's root, is what Mohamed wants the project to be, byte for byte as he wrote it: no frontmatter, and nothing linted in it. Like the other root files it's never a link target. `templates/more-agents/` holds agents he can add when he starts a project.
+★ **`Your idea.md`** (commit 26b, `schema.IDEA`), at the vault's root, is what Mohamed wants the project to be, byte for byte as he wrote it: no frontmatter, and nothing linted in it. Like the other root files it's never a link target. `templates/more-agents/` holds agents he can add when he starts a project. Only he writes it (commit 26c): [idea.md](idea.md).
 
 ## Search index
 

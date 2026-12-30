@@ -14,11 +14,11 @@ import logging
 import re
 from typing import Any
 
-from daedalus.core import accept, activity, context, freenotes, gate, items, messages, needs, plain, planruns, plans, policy, queue, roles, tools
+from daedalus.core import accept, activity, context, freenotes, gate, idea, items, messages, needs, plain, planruns, plans, policy, queue, roles, sources, tools
 from daedalus.core.codelint import LINTERS
-from daedalus.core.schema import DESIGN_CATEGORIES
+from daedalus.core.schema import DESIGN_CATEGORIES, PLAN_CATEGORIES
 from daedalus.core.notes import NoteSchemaError
-from daedalus.core.policy import Op, PolicyError, authorize
+from daedalus.core.policy import Op, PolicyError, authorize, path_matches
 from daedalus.core.registry import SHARED_NAME, RegistryError
 from daedalus.core.session import Session, SessionError
 from daedalus.core.state import StateError
@@ -48,7 +48,7 @@ AGENT_NAMES = NAMES + ("propose_edit", "propose_lesson", "ask_user")
 # An agent that works in code (a plan's task, a goal, /code <slug>): the eight read and propose tools, the code tools,
 # find_precedent, and what it can say to the others (commit 19a). ★ No ask_user: only the orchestrator talks to Mohamed.
 # Claude never writes code, so daedalus-mcp has none of these.
-CODER_NAMES = NAMES[:8] + ("edit_code", "write_code", "delete_code", "run", "find_precedent", "ask", "tell", "need_package", "write_note", "edit_note",
+CODER_NAMES = NAMES[:8] + ("edit_code", "write_code", "delete_code", "run", "find_precedent", "ask", "tell", "need_package", "placeholder", "write_note", "edit_note",
                            "lint", "report_already_satisfied")
 # ★ An answering call (commit 19a): it reads and it replies. It can't ask, so no circle of agents can wait on each other,
 # and it can't write, run or act, so a question can't make an agent do anything.
@@ -313,6 +313,26 @@ def need_package(s: Session, place: messages.Place | None, name: str, origin: st
     items.escalate(s.active, [m.id], items.worded(*describe.package_question(who, use.strip())), m.item)
     return {"id": m.id, "to": messages.MOHAMED, "question": m.text,
             "message": "Your turn ends until Mohamed answers; then this same try goes on. If he says yes, Daedalus adds it."}
+
+
+@activity.recorded("placeholder", lambda s, place, what, rel_path, *a, **k: ("file", str(rel_path)))
+def placeholder(s: Session, place: messages.Place | None, what: str, rel_path: str, stands: str) -> dict[str, Any]:
+    """★ Something nobody settled, with something obvious in its place for now (commit 26c). He's told when the work is added, and it stays open."""
+    at = _place(place)
+    if at.plan_run is None:
+        raise messages.MessageError("a placeholder is noted only while you work on a plan's task; ask the orchestrator instead")
+    if bad := plain.problems(what, "adds"):
+        raise messages.MessageError(f"what: Mohamed reads it, and {'; '.join(bad)}. Name the thing that isn't decided, e.g. \"the names of the badges\"")
+    if not isinstance(stands, str) or len(stands.strip()) < 2 or len(stands) > 400:
+        raise messages.MessageError("stands: the exact text that's in the file for now, 2 to 400 characters")
+    if s.writes is not None and not path_matches(rel_path, s.writes):
+        raise messages.MessageError(f"{rel_path} isn't one of your files")
+    at_ = tools._repo_target(s, rel_path, "rel_path")
+    if not at_.path.is_file() or stands not in at_.path.read_text("utf-8", errors="replace"):
+        raise messages.MessageError(f"{rel_path} doesn't have that text. Put the placeholder in first, in one place, and mark it with a comment that says PLACEHOLDER")
+    said = " ".join(what.split()).rstrip(".")
+    pid = idea.placeholder(s.active, at.plan_run, at.task, said, at_.rel, stands)
+    return {"id": pid, "message": "Noted. Mohamed is told when the work is added, and it stays on his open list. Go on."}
 
 
 def tell(s: Session, place: messages.Place | None, to: str, text: str) -> dict[str, Any]:
@@ -607,6 +627,12 @@ DESCRIPTIONS = {
         "is what it's for in his words, never its name: \"A tool for testing the page\". program_uses_it: true if the finished program itself needs "
         "it, not only the work on it. It ends your turn until he answers, and counts as a question to the orchestrator."
     ),
+    "placeholder": (
+        "Says that something in your work stands in for what nobody settled: a number, a text, a name, a rule or a look that somebody using the project would notice. "
+        "Use it when the work can go on without the answer: put something obvious in one place, mark it there with a comment that says PLACEHOLDER, then call this. what "
+        "names the thing in Mohamed's words, at most 80 characters (\"the names of the badges\"); rel_path is the file it's in; stands is the exact text that's there for now. "
+        "He's told when the work is added, and it stays on his list until he decides. If the work can't go on without the answer, ask the orchestrator instead. Never let one pass as decided."
+    ),
     "tell": (
         "Tells another agent, or the orchestrator, something it should know: a name you chose, a file you moved, a problem "
         "you saw in its files. It reads it at its next turn; nobody answers, and you go on. It can't give anyone "
@@ -670,7 +696,7 @@ DESCRIPTIONS = {
         "ONLY these keys (type, status, created, source, supersedes, context_used, and refused_reads are set by the "
         "server; never pass them): "
         "title: what the plan is called, one line, at most 80 characters, e.g. \"Add a div command\". "
-        "★ Mohamed reads title, summary, each task's adds, choices, leaves_alone and not_included in ten seconds, without knowing the code. Write "
+        "★ Mohamed reads title, summary, each task's adds, choices, leaves_alone, not_included and ideas in ten seconds, without knowing the code. Write "
         "them in everyday words for whoever uses the project: no file paths, function or test names, ids, code marks, wiki links or Daedalus's own "
         "words (t1, red test, baseline, worktree). They're checked, and you're told exactly what to put right; after a second time he gets words made "
         "from your task list instead. Everything else stays as exact as before: it's one press away for him, and the agents work from it. "
@@ -684,17 +710,22 @@ DESCRIPTIONS = {
         "the project, will notice, never how it's built: not the words test, step, task, file, function, error code, merge, commit, branch, conflict, push or repository, and "
         "\"Nothing\" in but only when the tasks stay as they are: the FIRST is what your tasks build; changes_tasks is true when the tasks would have to change if he "
         "picks it, and then the plan comes back to you before anything runs. suggested is {why (at most 120 characters), basis}, for the first option only, and basis is something "
-        "he can check: a \"[[wikilink]]\" to a decision or practice he accepted, the plan's spec, or \"file:<path>\". Leave it out if you have none. "
+        "he can check: a \"[[wikilink]]\" to a decision or practice he accepted, the plan's spec, or \"file:<path>\". Leave it out if you have none. Nothing is picked for him: "
+        "it's only advice. settles (optional): the id of something his idea leaves open that this choice decides. "
+        "★ The plan has no ideas of its own. Anything somebody using the project would notice comes from him: a rule, a number, wording, a name, a look, what's saved about people, "
+        "what costs money. Where nothing he wrote or decided says it, it's a decision with basis \"new\" (category product) and a choice for him. unseen (optional): what you settled "
+        f"that nobody would notice, such as how a file is organised, one line each of at most {plans.MAX_UNSEEN} characters. ideas (optional): what you'd suggest and he didn't ask for, one line "
+        "each; he sees them closed, at the very end, and they're in no task and not in the body. "
         "spec: a wikilink to the spec note in the active vault, e.g. \"[[mathx-cli-spec]]\". "
         "decisions: a list of {category, choice, basis, consequences?}, one per design choice the plan makes; "
         "consequences (optional, non-empty if given) says what follows from the choice and goes into the decision "
         "note; category is one of "
-        + ", ".join(DESIGN_CATEGORIES) + "; basis is a wikilink to accepted precedent (find_precedent finds it: "
+        + ", ".join(PLAN_CATEGORIES) + "; basis is a wikilink to accepted precedent (find_precedent finds it: "
         "an accepted note in this project's decisions/ or an accepted shared practice) or \"new\" when there is "
         "none. Proposed, draft, superseded, ambiguous, missing, and pulled-project notes are refused. Every 'new' "
         "decision becomes binding when he approves the plan, so he sees them first. "
         f"tasks: a non-empty list of {{id, agent, after, goal, summary, adds (what there will be once it's done, at most {_P['adds']} characters: \"A sign-in page\", "
-        "not \"Implement auth views\"), files, red_test, done_when, max_iterations, "
+        "not \"Implement auth views\"), source, files, red_test, done_when, max_iterations, "
         "budget_usd, protected?, red_test_note?}: id t1, t2, ... unique; "
         "agent the one who does it, by its name in the agents list (read_context's manifest and plan_status have it, "
         "with each one's specialty, the files it owns and the programs it can run): every file in files must be one it "
@@ -703,6 +734,7 @@ DESCRIPTIONS = {
         "other, directly or through another, may run at the same time, so they may not list the same file; "
         "goal \"green\" (make the red test pass) or \"red\" (write a test that fails because the behaviour isn't there "
         "yet: it lists only test files, and a green task must wait for it and list those files in protected); "
+        f"source is {sources.HOW}. The server looks each quote up, and what has no source becomes a choice for him; a red task needs none; "
         "summary one line; files a non-empty list of "
         "repo-relative paths (never under vault/ or .git, never escaping the repo); red_test a LIST of the tests that "
         "fail before the change and pass after, each \"path.py\" or \"path.py::test_name\" (e.g. "

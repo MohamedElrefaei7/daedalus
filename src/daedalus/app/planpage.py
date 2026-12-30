@@ -19,7 +19,7 @@ from daedalus.core.planruns import PlanRun
 from daedalus.core.session import Session
 from daedalus.sandbox.config import max_agents
 
-from . import describe, panels, plainplan, reading, waiting
+from . import describe, ideas, panels, plainplan, reading, waiting
 
 
 
@@ -263,7 +263,7 @@ def cards(session: Session, prompts: Any = (), live_run: str | None = None, limi
     out = [c for s in by_status for c in sorted(by_status[s], key=lambda c: (c["newest"], c["ref"]), reverse=True)]
     done = sum(c["finished"] for c in out)
     left = [describe.leftover_line(c) for c in closing.leftovers(session)]  # ★ named here, never deleted for him
-    return {"project": session.active, "talk": talk(session, limits), "talk_words": describe.TALK_WORDS, "cards": out, "leftovers": [describe.COPIES_KEPT, *left] if left else [], "words": {**describe.PLANS_WORDS, "finished": f"Finished ({done})" if done else ""}}
+    return {"project": session.active, "idea": ideas.view(session), "talk": talk(session, limits), "talk_words": describe.TALK_WORDS, "cards": out, "leftovers": [describe.COPIES_KEPT, *left] if left else [], "words": {**describe.PLANS_WORDS, "finished": f"Finished ({done})" if done else ""}}
 
 
 # The conversation (commit 23f) ---------------------------------------------------------------------------------------

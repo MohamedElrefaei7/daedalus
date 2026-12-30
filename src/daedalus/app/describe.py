@@ -476,8 +476,77 @@ def standing_instead(lines: list[str]) -> str:
 COMPARE = {"get": "You get", "give_up": "You give up", "extra": "Extra work", "choose": "Choose this", "suggested": "I'd pick this", "open": "Open it"}
 PLAIN_WORDS = {"brings": "What it installs for you", "one_choice": "One choice for you", "choices": "{n} choices for you", "follows": "Your decisions it follows", "leaves": "What it leaves alone",
                "not": "Not part of this plan:", "more": "More detail", "start": "Approve and start", "back": "Send it back to Claude", "change": "Ask for changes",
-               "change_hint": "What should be different?", "send": "Send to Claude", "never_mind": "Never mind", "pick": "Pick an answer to each choice first.",
+               "change_hint": "What should be different?", "send": "Send to Claude", "never_mind": "Never mind", "pick": "Choose first: {left}", "from": "Where this comes from", "unseen": "Settled without asking, because nobody would notice",
                **COMPARE}
+SOURCES = {"idea": "Your idea", "asked": "What you asked for", "spec": "What it was written from", "choice": "You choose it in this plan", "unseen": "Nobody who uses the project would notice it"}
+NO_SOURCE, SOURCE_GONE = "Nothing says where this comes from.", "These words aren't there any more, or you decided otherwise since."
+
+
+def not_asked_for(n: int) -> str:
+    return f"{plural(n, 'idea')} you didn't ask for"
+
+
+def choose_on_page(title: str, n: int) -> str:
+    return f"“{title}” has {plural(n, 'choice')} for you, and nothing is chosen for you. Open it on the Plans page to choose and approve it"
+
+
+# His idea (commit 26c): the first card on the Plans page.
+IDEA_WORDS = {"title": "Your idea", "none": "You haven't written down what this project should be. What you write here is the rule: what it doesn't settle, you're asked.",
+              "write": "Write it down", "change": "Change it", "save": "Save", "cancel": "Never mind", "whole": "Read all of it", "less": "Show less",
+              "hint": "In your own words. Only you can change it, here or in Obsidian.", "earlier": "How it was before", "again": "Try again", "from": "From:",
+              "answer": "Answer it", "answer_hint": "What you decide", "settle": "Save as my decision", "open": "Open it", "working": "Saving…",
+              "quiet": "Nobody waits for these. You're asked when a plan needs one, or answer any of them now."}
+IDEA_LOOKING = "The orchestrator is reading it for what's still open."
+NOTHING_OPEN = "Nothing in it is open."
+IDEA_REFUSED = {"empty": "Write something first. To remove it, delete the note in Obsidian.", "too_long": "It's too long to keep as one idea.", "unreadable": "Your idea's note isn't plain text, so it can't be read here. Open it in Obsidian.",
+                "moved": "Your idea was changed somewhere else since you opened it here. Nothing was saved: copy what you wrote, and open it again.",
+                "no_such": "That earlier version isn't there.", "no_point": "That question isn't there any more.", "settled": "You've decided that already."}
+_IDEA_FAILED = {"budget": "today's limit is reached", "nothing": "it didn't give an answer", "error": "the model couldn't be reached"}
+
+
+def idea_failed(why: str) -> str:
+    return f"What's still open couldn't be listed: {_IDEA_FAILED.get(why, _IDEA_FAILED['error'])}. Your idea itself is saved."
+
+
+def still_open(n: int) -> str:
+    return f"Still open ({n})"
+
+
+def decided_since(what: str) -> str:
+    return f"You decided otherwise since: {what}"
+
+
+def settled_since(question: str) -> str:
+    return f"You've decided this: {question}"
+
+
+def stands_in(what: str, stands: str) -> str:
+    return f"{what[:1].upper()}{what[1:]}. For now it says “{one_line(stands, 60)}”"
+
+
+def idea_saved(changed: bool) -> str:
+    return "Your idea is saved, exactly as you wrote it." if changed else "Nothing changed."
+
+
+def idea_answered(question: str, placeholder: bool) -> str:
+    return f"Decided: {question.rstrip('.')}" + ("" if question.endswith("?") else ".") + (" The placeholder is still in the project: ask for it to be changed when you want it in." if placeholder else "")
+
+
+def day_of(at: str) -> str:
+    d = datetime.fromisoformat(at).astimezone()
+    return f"{d:%B} {d.day}, {d:%H:%M}"
+
+
+_COUNTS = ("No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten")
+
+
+def stand_ins(what: Iterable[str]) -> str:
+    """★ In the message that says the work was added: what isn't his yet, named."""
+    said = list(what)
+    n = _COUNTS[len(said)] if len(said) < len(_COUNTS) else str(len(said))
+    return f"{n} {'thing is a placeholder' if len(said) == 1 else 'things are placeholders'} until you decide: {listed(said)}."
+
+
 CHANGING = "Claude hasn't picked it up yet. It will when you next talk to it."
 CHANGING_NOW = "Claude and the orchestrator are working on the new version."
 CHANGING_WAITS = "What you asked for is kept: start it from the plan's page."
@@ -1144,7 +1213,7 @@ CANT_JUDGE = "I can't judge how it looks."
 
 
 def _beside(d: dict[str, Any]) -> str:
-    return (f" {none_looks_at(d['unchecked'])}" if d.get("unchecked") else "") + (f" {CANT_JUDGE}" if d.get("page") else "")
+    return (f" {none_looks_at(d['unchecked'])}" if d.get("unchecked") else "") + (f" {CANT_JUDGE}" if d.get("page") else "") + (f" {stand_ins(d['placeholders'])}" if d.get("placeholders") else "")
 
 
 def version_done(a: Any) -> str:
@@ -1700,6 +1769,7 @@ def _done_line(name: str, args: dict[str, Any], result: dict[str, Any] | None) -
         "ask": lambda: f"Asked {args.get('to')}: {_quoted(args.get('question'), 100)}",
         "write_note": lambda: f"Wrote {_name(args.get('rel_path'))}",
         "edit_note": lambda: f"Edited {_name(args.get('rel_path'))}",
+        "placeholder": lambda: f"Put in a placeholder for {args.get('what')}",
         "need_package": lambda: f"Asked you for a package: {_quoted(args.get('use'), 100)}",
         "tell": lambda: f"Told {args.get('to') or args.get('role')}: {_quoted(args.get('text'), 100)}",
         "answer": lambda: f"Answered a question, from {args.get('basis')}",
@@ -1799,6 +1869,7 @@ DOING = {
     "ask": lambda t, d: f"Asking {t}",
     "show_plan": lambda t, d: f"Showing {t} the plan",
     "need_package": lambda t, d: "Asking you for a package",
+    "placeholder": lambda t, d: f"Noting a placeholder in {t}",
     "tell": lambda t, d: f"Telling {t}",
     "waiting": lambda t, d: waiting_for(t),
     "reply": lambda t, d: f"Answering {t}",
@@ -2254,7 +2325,7 @@ def failed_task(t: Any) -> str:
 
 
 # What an answer given without Mohamed rests on. "fact": a file shows it, and nothing was chosen.
-BASIS_LABELS = {"plan": "From the plan", "decision": "From a decision", "practice": "From a shared practice", "fact": "Fact",
+BASIS_LABELS = {"plan": "From the plan", "decision": "From a decision", "practice": "From a shared practice", "fact": "Fact", "idea": "From your idea",
                 None: "From its own work"}
 
 

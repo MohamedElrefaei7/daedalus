@@ -7,7 +7,7 @@ import dataclasses
 from contextlib import closing
 
 import pytest
-from conftest import git_commit_all, give, write_note, write_raw
+from conftest import approve_first, git_commit_all, give, write_note, write_raw
 from test_plans import BODY, CAP, good, plan_world
 
 from daedalus.core import context, planning, plans, queue, tools
@@ -258,7 +258,7 @@ def test_approval_links_the_notes_the_plan_was_built_from(pcw) -> None:
     p = plans.submit(pcw.plain, "claude", "mathx", good(), BODY, daily_cap=CAP, context_used=used,
                      read_paths={"src/mathx.py", "tests/test_mathx.py"}).proposal
     assert plans._fm_of(queue.get(p.id).content)["context_used"] == used
-    done = plans.approve_plan(pcw.plain, p.id, daily_cap=CAP)
+    done = approve_first(pcw.plain, p.id, daily_cap=CAP)
     fm = plans._fm_of((pcw.alpha / "plans" / "mathx-v1.md").read_text())
     assert "[[decisions/cache]]" in fm["related"] and "[[concepts/mathx-cli-spec]]" not in fm["related"], \
         "the spec is linked once, by its own link"

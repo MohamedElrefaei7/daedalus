@@ -27,6 +27,7 @@ Part of the build contract ([CLAUDE.md](../../CLAUDE.md)). A section named here 
 An agent at work has two tools for the others (`core.messages`, `terminal.asking`):
 - **`ask(to, question, about)`** needs an answer. `to` is a role or `orchestrator`; each file or note in `about` is checked by the path policy as the asker's own read. The asker's turn ends, and the same try, in the same conversation, goes on with the answer. **Asking uses up no try.**
 - **`need_package(name, origin, use)`** (commit 26a) asks Mohamed at once, in the server's words: a package he hasn't approved is never the orchestrator's to allow.
+- **`placeholder(what, rel_path, stands)`** (commit 26c) says that something he hasn't decided has something obvious in its place for now: [idea.md](idea.md). An answer to an agent may also rest on his idea (`idea:<his words>`).
 - **`tell(to, text)`** needs none. The other agent reads it at its next turn.
 
 ★ **Only the orchestrator talks to Mohamed.** No agent at work has `ask_user`, and none can write to him. Check-ins are the loop's, as before.

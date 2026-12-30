@@ -265,6 +265,6 @@ def test_a_plan_with_a_choice_shows_it_the_same_way(two) -> None:  # noqa: F811
 
     trips(two, approve=False)
     (choice,) = planpage.detail(plain(two), "saved-trips-v1")["plain"]["choices"]
-    assert choice["picked"] == choice["options"][0]["n"] == 1 and choice["options"][0]["why"], "the suggested one isn't picked already"
+    assert choice["picked"] == 0 and choice["options"][0]["why"], "the suggested one is picked for him, or isn't suggested any more"  # commit 26c
     assert [o["back"] for o in choice["options"]] == [False, True, False]
     assert plans.MAX_OPTIONS == items.MAX_OPTIONS

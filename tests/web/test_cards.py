@@ -56,9 +56,9 @@ def idea(w) -> str:
     return toolset.propose_note(plain(w), "deepseek", "inbox/idea.md", IDEA, "an idea")["id"]
 
 
-def pending_plan(w, slug="other"):
+def pending_plan(w, slug="other", basis="new"):
     fm = {"title": f"{slug} plan", "summary": f"The {slug} CLI.", "spec": "[[spec]]",
-          "decisions": [{"category": "interface", "choice": f"{slug} CLI", "basis": "new"}],
+          "decisions": [{"category": "interface", "choice": f"{slug} CLI", "basis": basis}],
           "tasks": [task("t1")]}
     return plans.submit(plain(w), "claude", slug, fm, "Why.", daily_cap=1.0).proposal
 
@@ -73,9 +73,9 @@ def worktree_with_a_commit(w, slug="tidy"):
 
 
 def card_world(w):
-    """An approved plan (mathx), a pending plan (other), a worktree one commit ahead (tidy), a pending note."""
+    """An approved plan (mathx), a pending plan (other) that leaves nothing for him to choose, a worktree one commit ahead (tidy), a pending note."""
     make_plan(w, task("t1"), task("t2", budget_usd=0.25))
-    return {"plan": pending_plan(w), "wt": worktree_with_a_commit(w), "idea": idea(w)}
+    return {"plan": pending_plan(w, basis="[[interface-a-tiny-cli]]"), "wt": worktree_with_a_commit(w), "idea": idea(w)}
 
 
 # The registry walk -----------------------------------------------------------------------------------------
@@ -227,8 +227,8 @@ def test_a_card_refuses_if_its_target_changed(proj, fake) -> None:  # noqa: F811
     srv = make_server(proj, fake)
     with client(srv) as c, tab(c) as (ws, _):
         (card,) = of(ask(fake, ws, "approve it", act_call("approve_plan", {"id": plan.id})), "card")
-        assert card["control"] == {"kind": "tick", "label": "I accept this 1 new decision, and every agent follows it from now on", "n": 1}
-        assert card["facts"][:2] == ["What changes for you: The other CLI.", "New decision (interface): other CLI"]
+        assert card["control"] == {"kind": "tick", "label": "Approve this plan", "n": 0}
+        assert card["facts"][:2] == ["What changes for you: The other CLI.", "Cites [[interface-a-tiny-cli]] (interface): other CLI"]
         fm = {"title": "other plan", "summary": "A smaller other CLI.", "spec": "[[spec]]",
               "decisions": [{"category": "interface", "choice": "other CLI, smaller",
                                                  "basis": "new"}], "tasks": [task("t1")]}
@@ -268,6 +268,17 @@ def test_the_cards_controls_are_checked_on_the_server(proj, fake) -> None:  # no
         ws.send_json({"v": 1, "type": "card_response", "id": drop["id"], "choice": "do", "typed": world["wt"].branch})
         assert until(ws, "card_done", timeout=20)["status"] == "done"
     assert queue.get(world["plan"].id).status == "applied" and "tidy" not in worktree.records("alpha")
+
+
+def test_a_card_never_approves_a_plan_with_a_choice_in_it(proj, fake) -> None:  # noqa: F811
+    """★ Commit 26c: nothing is chosen for him, and a card has nowhere to choose."""
+    make_plan(proj, task("t1"))
+    p = pending_plan(proj, "more")
+    srv = make_server(proj, fake)
+    with client(srv) as c, tab(c) as (ws, _):
+        seen = ask(fake, ws, "approve it", act_call("approve_plan", {"id": p.id}), then="ok")
+    assert of(seen, "card") == [] and "nothing is chosen for you" in json.dumps(fake.bodies()[-1]["messages"], ensure_ascii=False)
+    assert queue.get(p.id).status == "pending"
 
 
 def test_check_ins_are_never_deepseeks(proj, fake) -> None:  # noqa: F811

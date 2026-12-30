@@ -21,7 +21,7 @@ from typing import Any, Callable
 
 import yaml
 
-from daedalus.core import accept, activity, beginning, context, freenotes, items, messages, notes, planning, plans, queue, roles, titles, worktree
+from daedalus.core import accept, activity, beginning, context, freenotes, idea, items, messages, notes, planning, plans, queue, roles, titles, worktree
 from daedalus.core.apply import apply, diff, is_plan_proposal, pending, reject
 from daedalus.core import versions
 from daedalus.core.goals import GoalError
@@ -39,7 +39,7 @@ from daedalus.terminal import loop as goal_loop
 from daedalus.terminal.deepseek import DeepSeekError
 from daedalus.toolset import refusal
 
-from . import about, describe, frontend, newagent, panels, reading, waiting
+from . import about, describe, frontend, ideas, newagent, panels, reading, waiting
 from .state import App, LoopView
 
 HELP = """\
@@ -227,6 +227,30 @@ def new(app: App, a: Args) -> None:
     app.plain(made.instructions())
     app.say(describe.setup("heading"), "bold")
     app.check_setup(Session(load_registry(app.registry_path), words[0]))
+
+
+@command("/idea")
+def his_idea(app: App, a: Args) -> None:
+    """★ His own words (commit 26c). Everything after the first line is the text, to the letter; no act runs this, so no agent can."""
+    line, _, text = a.raw.partition("\n")
+    words = line.split()
+    try:
+        if not words:
+            now = idea.read(app.session)
+            app.plain(now.text if now else describe.IDEA_WORDS["none"])
+        elif words[0] == "--save" and len(words) <= 2:
+            app.say(describe.idea_saved(idea.save(app.session, text, words[1] if len(words) == 2 else "")), "green")
+        elif words[0] == "--answer" and len(words) == 2:
+            p, done = ideas.answer(app.session, words[1], text)
+            app.say(describe.idea_answered(p.said, p.kind == idea.PLACEHOLDER), "green")
+            app.say_path("  ", done.decision_ref)
+        elif words == ["--look"] and not text and app.ideas is not None:
+            app.ideas.nudge(again=True)
+            app.say(describe.IDEA_LOOKING)
+        else:
+            raise ValueError("usage: /idea, or on the Plans page")
+    except idea.IdeaError as e:
+        raise ValueError(describe.IDEA_REFUSED[e.why]) from None
 
 
 @command("/vaults")

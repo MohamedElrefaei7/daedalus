@@ -26,9 +26,9 @@ A decision has `headline` (90), `why` (160), the same options with `work` in pla
 - ★ **The page checks again when it shows a text**, whatever let it through: a note edited by hand, or a plan from before 23d. Those get the label. No call is spent on rewriting them.
 - `plain.counts()` says how many texts and fields were sent back, and how many were made from the records in the end.
 
-★ **"I'd pick this" needs a basis he can check**: an accepted decision or practice, what he asked for (the plan's spec), or a file; for a decision, the plan too (`plans.basis_of`, `orchestrator.check_basis`). It's looked at again when the page is shown, so a decision that's superseded takes the suggestion with it. Without a suggestion nothing is picked for him, and Approve waits.
+★ **"I'd pick this" needs a basis he can check**: an accepted decision or practice, what he asked for (the plan's spec), or a file; for a decision, the plan too (`plans.basis_of`, `orchestrator.check_basis`). It's looked at again when the page is shown, so a decision that's superseded takes the suggestion with it. ★ It's advice only: nothing is picked for him, and Approve waits until he has chosen (commit 26c, [idea.md](idea.md)).
 
-**A plan's page** (`app/plainplan.py`), in this order: its state, title and one sentence; where it is; what it adds and who does it; his choices; which of his decisions it follows; what it leaves alone; the cost, with **Approve and start** and **Ask for changes**, which stay in view; "More detail". A card on `/plans` has the title, the sentence and who adds what.
+**A plan's page** (`app/plainplan.py`), in this order: its state, title and one sentence; where it is; what it adds and who does it; his choices; which of his decisions it follows; what it leaves alone; the cost, with **Approve and start** and **Ask for changes**, which stay in view; "More detail", with where each line comes from; and, closed, what he didn't ask for (commit 26c). A card on `/plans` has the title, the sentence and who adds what.
 
 - ★ **The groups are the tasks' real order** (`plainplan.levels`): nothing in a group waits, directly or through others, for something else in it. "At the same time" is said only of as many as may work at once (`max_agents`), and an agent does one part at a time. Once it stops, the groups are Added, Stopped and Not started.
 - ★ **A time is given only from this project's own finished plans**, otherwise only the budget: "Up to $0.30".
@@ -48,7 +48,7 @@ Overview, Plans, Versions, Decisions, "Handled for you", the add-an-agent form a
 
 ## Options side by side (commit 25c)
 
-**A choice of his looks the same everywhere** (`app/compare.py`, `static/compare.js`): in a decision and in a plan. Two or three options beside each other, each with its name, **You get**, **You give up**, **Extra work** and **Choose this**; under each other on a narrow panel. The suggested one is first, marked "I'd pick this", with one line on why and what it rests on: the note opens, and anything else is named. In a plan it's picked already.
+**A choice of his looks the same everywhere** (`app/compare.py`, `static/compare.js`): in a decision and in a plan. Two or three options beside each other, each with its name, **You get**, **You give up**, **Extra work** and **Choose this**; under each other on a narrow panel. The suggested one is first, marked "I'd pick this", with one line on why and what it rests on: the note opens, and anything else is named. ★ Nothing is picked already, in a decision or a plan (commit 26c).
 
 - ★ **An option says what he, or whoever uses the project, will notice.** The kinds in `plain.CHOICE` also refuse the words about how it's built (`plain._BUILDING`): test, step, task, file, function, error code, and those of commit 25a. What's made from the records has something else in their place.
 - ★ **The server sets "Extra work"**, never the writer. The writer lists what would have to be done for the option (`work`: `[]`, or a list of `{files, budget_usd}`), and `compare.extra` works it out: **None** for nothing, **Small** when it's all in the files the part that asked may change and fits what's left of what the plan may cost, **Big** otherwise, and when there's no plan. A list that's missing or can't be read is sent back. In a plan, `changes_tasks` says it: Big, since the plan goes back to Claude.
@@ -71,7 +71,7 @@ Overview, Plans, Versions, Decisions, "Handled for you", the add-an-agent form a
 
 ## His picks, and asking for changes (commit 23d)
 
-**Approve and start** sends his pick for each choice, by number (`/approve <id> --pick 1,2`, then `/run`). ★ Every choice is answered, by an option that's there, or nothing is approved. ★ A new decision Claude wrote no choice for is shown as a choice with one option, so nothing new is approved unseen.
+**Approve and start** sends his pick for each choice, by number (`/approve <id> --pick 1,2`, then `/run`). ★ Every choice is answered, by an option that's there, or nothing is approved. ★ Since commit 26c none is picked in advance: until he has, the button waits and says what's missing (`plans.NotChosen`). ★ A new decision Claude wrote no choice for is shown as a choice with one option, so nothing new is approved unseen.
 
 - **A pick the tasks already allow** goes into every task's text ("Mohamed chose, for “…”: …") and is saved as his decision when the plan is approved.
 - ★ **A pick that changes the tasks starts nothing** (`plans.choose_otherwise`). All his picks are saved as decisions in one commit, this version is rejected, and the request goes to Claude. The button says "Send it back to Claude" before he presses it.

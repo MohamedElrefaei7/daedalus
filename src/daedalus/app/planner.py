@@ -18,7 +18,7 @@ import uuid
 from typing import TYPE_CHECKING, Any, Callable
 
 from daedalus import toolset
-from daedalus.core import activity, planning, plans, queue, tools
+from daedalus.core import activity, idea, planning, plans, queue, tools
 from daedalus.core.errors import ProposalError
 from daedalus.core.session import Session
 from daedalus.terminal import claude
@@ -368,12 +368,17 @@ class Planner:
     def _go_on(self, talk: Talk, p: planning.Planning, before: str) -> str:
         """What Claude hears when a conversation goes on."""
         moved, mark = talk._moved(), secrets.token_hex(6)
+        note = briefing.idea_note(talk.session)
+        his = ""  # ★ an earlier conversation may have started before he wrote his idea down
+        if note not in {h.target for h in planning.held(p.id)} and (his := idea.told(talk.session, ids=True)):
+            planning.hold(p.id, "note", note, briefing.sha_now(talk.session, "note", note) or "", "It's what he wants the project to be", given=True)
+            his = f"\n\n{his}"
         changed = ("\n\nThese changed since you had them, so read them again before you hand anything in:\n" + "\n".join(f"- {m['file']}: {m['now']}" for m in moved)) if moved else ""
         if p.claude or not p.plan:
             return ("You were stopped before the plan was with Mohamed. Go on where you were: what he wants hasn't changed, and the same rules hold. When you're "
-                    f"ready, hand the whole plan in with submit_plan.{changed}\n")
+                    f"ready, hand the whole plan in with submit_plan.{changed}{his}\n")
         return (f"Mohamed wants something different in {p.plan}, the plan from this conversation. {briefing.whose(p)}, between the two marks:\n\n<<<{mark}\n{p.words}\n"
-                f"{mark}>>>\n\nThe plan as it was last:\n\n{before}\n\nWrite its next version, whole, and hand it in with submit_plan. The same rules hold.{changed}\n")
+                f"{mark}>>>\n\nThe plan as it was last:\n\n{before}\n\nWrite its next version, whole, and hand it in with submit_plan. The same rules hold.{changed}{his}\n")
 
     def _talk(self, program: str, talk: Talk, p: planning.Planning, session: str, resume: bool, text: str) -> None:
         minutes, turns = self._limits()

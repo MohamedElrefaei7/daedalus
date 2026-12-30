@@ -89,7 +89,7 @@ PY = {"red_test": ["tests/test_ask.py::test_ask"], "done_when": "pytest -q tests
 FIRST = {"title": "The first question", "summary": "You can answer one question.", "decisions": [], "choices": [], "not_included": [],
          "packages": [{"name": "pytest", "for": "A tool for testing", "from": "python", "dev": True}],
          "tasks": [{"id": "t1", "agent": "tests", "goal": "red", "after": [], "summary": "Write its test", "adds": "A check that a right answer counts", "files": ["tests/test_ask.py"], **PY},
-                   {"id": "t2", "agent": "backend", "goal": "green", "after": ["t1"], "summary": "Make it pass", "adds": "One question you can answer", "files": ["src/ask.py"],
+                   {"id": "t2", "agent": "backend", "goal": "green", "after": ["t1"], "summary": "Make it pass", "adds": "One question you can answer", "source": ["asked: the first question"], "files": ["src/ask.py"],
                     "protected": ["tests/test_ask.py"], **PY}]}
 
 

@@ -52,6 +52,7 @@ daedalus/
 │   │   ├── errors.py         # commit 21a: whose lint errors are whose, each in exactly one place; read-only
 │   │   ├── workspace.py      # commit 17b: the workspace's graph, agent cards and windows; read-only
 │   │   ├── newproject.py     # commit 26b: what "New project" says before anything is made
+│   │   ├── ideas.py          # commit 26c: what's still open in his idea, found in the background and checked, and the card that shows it
 │   │   ├── newagent.py       # commit 23c: what "Add an agent" offers, and what would surprise Mohamed; read-only
 │   │   ├── plainplan.py      # commit 23d: a plan in plain words: what it adds, who does it, in which order, and what it costs; read-only
 │   │   ├── planner.py        # commit 23e: a plan the orchestrator and Claude write together: the rounds, the pauses, and what each of Claude's calls does
@@ -72,7 +73,7 @@ daedalus/
 │   │   ├── protocol.py       # the WebSocket events (v1) as dataclasses, and their validator
 │   │   ├── cards.py          # commit 16a: the Actor that runs act, and the Desk of action cards only Mohamed's click completes
 │   │   ├── render.py         # server-side HTML: markdown-it-py with HTML off, links http/https/mailto only
-│   │   └── static/           # no build. The page: index.html, colors.css, workspace.css, workspace.js; the graph: graph.js, seats.js (every position on it), names.js, turn.js, wires.js, routes.js (how lines go round agents), slots.js, targets.js; the top bar: rings.js, phrases.js; strip.js (the strip above the graph); the windows: windows.js, feed.js, decisions.js, items.js, compare.js (options side by side), questions.js, runs.js, cards.js, split.js, agentcard.js (the cards, and an agent's lint errors), panel.js (the cards' rows and height), newagent.js (the form that adds an agent), ask.js, uploads.js; the Plans page: plans.js, talk.js (asking for a plan, and the conversation), checkup.js, route.js; the Versions page: versions.js, tree.js, treelayout.js (where everything on it sits); drawer.js, dom.js, careful.js (no accept in a button's first second); api.js (asks the server, and asks again when the answer is another project's), boot.js, session.js, token.js; michroma.woff2
+│   │   └── static/           # no build. The page: index.html, colors.css, workspace.css, workspace.js; the graph: graph.js, seats.js (every position on it), names.js, turn.js, wires.js, routes.js (how lines go round agents), slots.js, targets.js; the top bar: rings.js, phrases.js; strip.js (the strip above the graph); the windows: windows.js, feed.js, decisions.js, items.js, compare.js (options side by side), questions.js, runs.js, cards.js, split.js, agentcard.js (the cards, and an agent's lint errors), panel.js (the cards' rows and height), newagent.js (the form that adds an agent), ask.js, uploads.js; the Plans page: plans.js, idea.js (his idea, the first card), talk.js (asking for a plan, and the conversation), checkup.js, route.js; the Versions page: versions.js, tree.js, treelayout.js (where everything on it sits); drawer.js, dom.js, careful.js (no accept in a button's first second); api.js (asks the server, and asks again when the answer is another project's), boot.js, session.js, token.js; michroma.woff2
 │   ├── terminal/             # `daedalus`: the REPL (commit 5), now one front end over app/ (commit 14a)
 │   │   ├── repl.py           # Repl: the front-end interface with rich and prompt_toolkit; main() is the script
 │   │   ├── agent.py          # tool specs, the 12-round tool loop, reasoning_content kept in history
@@ -138,6 +139,8 @@ daedalus/
 │       ├── alive.py          # commit 18a: which daedalus processes are still running
 │       ├── activity.py       # the activity feed (commit 17a): who does what, recorded at the core; its own SQLite file
 │       ├── beginning.py      # commit 26b: a project from nothing, all of it or none
+│       ├── idea.py           # commit 26c: his idea: read, kept, saved by him alone, quoted; what's open in it, and placeholders
+│       ├── sources.py        # commit 26c: where each line of what a plan adds comes from; what has no source becomes his choice
 │       ├── checks.py         # commit 26a: a project's checks, and what a report by test name says
 │       ├── needs.py          # commit 26a: the packages and checks a plan brings, and what agents may not write
 │       ├── weblinks.py       # commit 26a: what a page, a script and a style use

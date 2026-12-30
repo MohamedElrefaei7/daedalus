@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from daedalus.app import describe
-from daedalus.core import messages, planruns, queue, worktree
+from daedalus.core import idea, messages, planruns, queue, worktree
 from daedalus.core.planruns import PlanRun, RunError
 from daedalus.core.session import Session
 
@@ -114,6 +114,7 @@ def discard(session: Session, run: PlanRun, force: bool = False) -> list[Copy]:
     mine = [c for c in mine if worktree.drop(session.registry, session.active, c.slug, force=force) is not None]  # one pressed twice is said once
     if not run.closed:
         planruns.set_run(run.id, "failed", reason="needs_revision", text=describe.DISCARDED)
+        idea.drop(session.active, run.id)  # nothing of it stands in for anything any more
         for t in planruns.tasks(run.id):
             if t.run_id and not t.finished:
                 messages.close_run(t.run_id)

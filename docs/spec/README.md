@@ -58,6 +58,7 @@ Where each section went, in its old order:
 | Running a plan: `/run` | 17,422 | [plans.md](plans.md#running-a-plan-run) |
 | The whole suite, once per version of the code (commit 22e) | 1,143 | [plans.md](plans.md#the-whole-suite-once-per-version-of-the-code-commit-22e) |
 | The checkup (commit 22e) | 2,075 | [plans.md](plans.md#the-checkup-commit-22e) |
+| His idea is the rule (commit 26c) | 5,515 | [idea.md](idea.md#his-idea-is-the-rule-commit-26c) |
 | The version actions (commit 25.0) | 5,613 | [versions.md](versions.md#the-version-actions-commit-250) |
 | Finished work is added, and he's told (commit 25.0) | 993 | [versions.md](versions.md#finished-work-is-added-and-hes-told-commit-250) |
 | The version control agent (commit 25a) | 5,149 | [versions.md](versions.md#the-version-control-agent-commit-25a) |

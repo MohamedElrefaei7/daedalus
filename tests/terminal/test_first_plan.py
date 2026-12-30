@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import pytest
 from computer import computer  # noqa: F401  (a fixture)
-from core_conftest import git
+from core_conftest import approve_first, git
 from test_loop import UI, turn
 from test_planrun import statuses
 
@@ -70,7 +70,7 @@ def test_the_first_plan_is_approved_run_and_added(atlas, fake, kind) -> None:
     ui = UI()
     try:
         pid, turns = first_plan(atlas, kind)
-        plans.approve_plan(atlas, pid, daily_cap=1.0)
+        approve_first(atlas, pid)
         stuck = [i.text for i in checkup.look(atlas, runner.run).blocking()]
         fake.responses += turns
         run = planrun.PlanRunner(atlas, fake.client(), Config(), "s", ui, runner=runner.run).run("first")

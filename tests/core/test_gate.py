@@ -7,7 +7,7 @@ from conftest import note_text, write_note, write_raw
 
 from daedalus.core import gate, queue
 from daedalus.core.gate import NEEDS_USER, OK, REFUSED, check_basis, find_precedent, propose_with_basis
-from daedalus.core.schema import DESIGN_CATEGORIES
+from daedalus.core.schema import DESIGN_CATEGORIES, PLAN_CATEGORIES
 
 
 def verdict(w, basis, category="data_source", choice="store data in SQLite"):
@@ -175,3 +175,4 @@ def test_find_precedent_none_and_bad_input(gworld) -> None:
 
 def test_categories_are_the_four() -> None:
     assert DESIGN_CATEGORIES == ("schema", "dependency", "interface", "data_source")
+    assert PLAN_CATEGORIES == (*DESIGN_CATEGORIES, "product"), "what people would notice is a category of plans, and no agent's"

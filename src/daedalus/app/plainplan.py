@@ -9,7 +9,7 @@ from datetime import datetime
 from statistics import median
 from typing import Any
 
-from daedalus.core import plain, planruns, plans, rework
+from daedalus.core import idea, plain, planruns, plans, rework, sources
 from daedalus.core.planruns import PlanRun, PlanTask
 from daedalus.core.session import Session
 from daedalus.sandbox.config import max_agents
@@ -155,13 +155,42 @@ def view(session: Session, pv: plans.PlanView, rows: Rows, run: PlanRun | None, 
     return {
         "title": title(pv), "one": one, "now": now(status, why, rows, names, run, went_on(session, pv)), "made": describe.FROM_TASKS if made else "",
         "adds": describe.WHO_ADDS if run is None else describe.HOW_FAR, "groups": groups(rows, names, max_agents(session.active_repo), run, asking),
-        "choices": [{"question": c.question, "picked": 1 if c.suggested or len(c.options) == 1 else 0, **compare.shown([
+        "choices": [{"question": c.question, "picked": 0,  # ★ nothing is selected in advance (commit 26c)
+                     **compare.shown([
             {**compare.option(o.name, o.good, o.but, plain.BIG if o.changes_tasks else plain.NONE, *((c.suggested[0], note_ref(c.suggested[1]), c.suggested[1]) if n == 1 and c.suggested else ()), n=n, back=o.changes_tasks),
              **({"extra": describe.CHANGES_TASKS} if o.changes_tasks else {})}
             for n, o in enumerate(c.options, 1)])} for c in choices],
         "follows": [{"text": plain.made(f["text"], "line", "One of your decisions"), "ref": f["ref"]} for f in follows],
         "brings": [{"text": plain.made(p.what, "line", "Something the work needs"), "name": p.name} for p in pv.needs.packages],
-        "leaves": left, "not": out, "cost": cost(session, rows, run)}
+        "leaves": left, "not": out, "cost": cost(session, rows, run),
+        "from": came_from(session, pv, rows), "unseen": [describe.one_line(x, plans.MAX_UNSEEN) for x in pv.unseen], "ideas": ideas(pv)}
+
+
+def came_from(session: Session, pv: plans.PlanView, rows: Rows) -> list[dict[str, Any]]:
+    """★ Where each line of what it adds comes from: the quote, looked up again now. [] for a plan from before commit 26c."""
+    if not any(t.source for t, _ in rows):
+        return []
+    fm = {"spec": pv.spec, "decisions": [{"basis": d.basis} for d in pv.decisions]}
+    out = []
+    for t, _ in rows:
+        if t.goal == "red":
+            continue
+        lines = []
+        for s in map(sources.read, t.source):
+            if s is None:
+                continue
+            gone = bool(s.quote) and (not idea.stands(session, s.quote) if s.kind == "idea" else bool(sources.wrong(session, s, fm, list(pv.asked))))
+            chosen = pv.decisions[int(s.ref) - 1] if s.kind == "choice" and 0 < int(s.ref) <= len(pv.decisions) else None
+            lines.append({"name": "One of your decisions" if s.kind == "decision" else describe.SOURCES[s.kind], "quote": s.quote, "ref": s.ref if s.kind == "decision" else chosen.note if chosen else "",
+                          "gone": describe.SOURCE_GONE if gone else ""})
+        out.append({"text": adds(t)[0], "lines": lines, "none": "" if lines else describe.NO_SOURCE})
+    return out
+
+
+def ideas(pv: plans.PlanView) -> dict[str, Any] | None:
+    """What somebody would suggest and he didn't ask for: one closed line, last."""
+    said = [x for x in pv.ideas if plain.ok(x, "line")]
+    return {"title": describe.not_asked_for(len(said)), "lines": said} if said else None
 
 
 def note_ref(ref: str) -> str:
@@ -169,4 +198,4 @@ def note_ref(ref: str) -> str:
     return "" if ref.startswith(("file:", "asked:")) else ref
 
 
-__all__ = ["adds", "groups", "levels", "note_ref", "summary", "title", "view"]
+__all__ = ["adds", "came_from", "groups", "ideas", "levels", "note_ref", "summary", "title", "view"]

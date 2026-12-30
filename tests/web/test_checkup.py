@@ -203,7 +203,7 @@ def test_approve_and_run_show_the_same_list(ready, fake) -> None:
         assert action(ws, "checkup", {}, aid="c1")["ok"]
         waiting = page()["actions"]["setup"]
         assert first != waiting and all(r["state"] != "unknown" for r in waiting["rows"])
-        assert action(ws, "approve", {"plan": p.id, "accept": True, "new_decisions": 1}, aid="a1")["ok"]
+        assert action(ws, "approve", {"plan": p.id, "picks": [1]}, aid="a1")["ok"]
         now = page()
         assert now["actions"]["setup"] == waiting and "run" in now["actions"]
         assert c.get("/api/checkup", headers=BEARER).json()["rows"] == waiting["rows"], "the menu's list is another one"

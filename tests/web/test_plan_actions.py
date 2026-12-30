@@ -6,7 +6,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from core_conftest import git, git_commit_all, head
+from core_conftest import approve_first, git, git_commit_all, head
 from parallel import ByTask, Several, Truth, writes
 from test_loop import plain, proj, turn  # noqa: F401  (proj is a fixture)
 from test_parallel import plan, two  # noqa: F401  (two is a fixture)
@@ -35,7 +35,7 @@ def finished(w, slug: str, letter: str) -> planruns.PlanRun:
     fm = {"title": f"{slug} plan", "summary": f"What {slug} changes.", "spec": "[[spec]]", "decisions": [],
           "tasks": [task("t1", **t)]}
     p = plans.submit(plain(w), "claude", slug, fm, "Why.", daily_cap=1.0).proposal
-    plans.approve_plan(plain(w), p.id, daily_cap=1.0)
+    approve_first(plain(w), p.id)
     run = runner_for(w, ByTask({"t1": turn(*edit)}), Several(), Truth()).run(slug)
     assert run.status == "done", run
     return run

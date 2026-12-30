@@ -320,6 +320,9 @@ def plan_problems(fm: dict[str, Any], basis: Callable[[Any], str], first: bool =
     out += [e for n, x in enumerate(_list(fm.get("not_included")), 1) for e in _say(f"not_included[{n}]", x, "line")]
     if not isinstance(fm.get("not_included", []), list):
         out.append("not_included: must be a list of lines; [] if nothing is left for later")
+    out += [e for n, x in enumerate(_list(fm.get("ideas")), 1) for e in _say(f"ideas[{n}]", x, "line")]
+    if not isinstance(fm.get("ideas", []), list):
+        out.append("ideas: must be a list of lines, what you'd suggest and he didn't ask for; [] if there are none")
     choices = fm.get("choices", [])
     if not isinstance(choices, list):
         return [*out, "choices: must be a list; [] if there's nothing for him to choose"]
@@ -330,8 +333,8 @@ def plan_problems(fm: dict[str, Any], basis: Callable[[Any], str], first: bool =
         if not isinstance(c, dict):
             out.append(f"{where}: must be {{decision, question, options, suggested?}}")
             continue
-        if extra := sorted(set(c) - {"decision", "question", "options", "suggested"}):
-            out.append(f"{where}: unknown {', '.join(extra)}; a choice has decision, question, options and suggested")
+        if extra := sorted(set(c) - {"decision", "question", "options", "suggested", "settles"}):
+            out.append(f"{where}: unknown {', '.join(extra)}; a choice has decision, question, options, suggested and settles")
         which = c.get("decision")
         if which not in new or which in taken or isinstance(which, bool):
             out.append(f"{where}.decision: {which!r} must be the number of a decision whose basis is \"new\", each once "

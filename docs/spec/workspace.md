@@ -106,6 +106,7 @@ Part of the build contract ([CLAUDE.md](../../CLAUDE.md)). A section named here 
 ## The Plans page (commit 20a)
 
 `/plans` is every plan in the active project, and `/plans/<slug>-v<N>` is one of them. It's the workspace's own page (`/`, `/plans` and a plan's address all serve `index.html`), so the top bar, the session and the agents' windows stay. `app/planpage.py` says what's shown, read-only; `static/plans.js` shows it.
+- ★ **The first card is "Your idea"** (commit 26c, `static/idea.js`), with what's still open under it: [idea.md](idea.md). A redraw never takes away what he's typing in it.
 - ★ **Status, tasks, tries and costs come from the records, never from the orchestrator's summary.** `planpage.status_of` is the one place a plan's status is decided. In the page's order: Needs you, Setup needed, In progress, Ready to add, Needs revision, Waiting for approval, then In your project, Taken out but kept, Rejected and Discarded under "Finished", closed, and Set aside. ★ Work that was taken out or set aside says so here and in the records' line under the orchestrator's messages (commit 25e).
 - **Where it stands** is the orchestrator's `brief` with when it was written. ★ One older than the last finished try says so. Without one, a summary is made from the records and labelled as made from them.
 - A plan is one card, at its latest version. An earlier version has its own card only while its unmerged work is still there.

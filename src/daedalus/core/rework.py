@@ -99,7 +99,7 @@ def differences(old: dict[str, Any], new: dict[str, Any], step: str, spent: floa
     if any(now.get(k) != t for k, t in others.items()):
         out.append(("steps", "another task changes too"))
     for key, called in (("title", "its title"), ("summary", "its summary"), ("spec", "what it was written from"), ("leaves_alone", "what it leaves alone"),
-                        ("not_included", "what it doesn't include"), ("packages", "what it installs"), ("checks", "how it's tested")):
+                        ("not_included", "what it doesn't include"), ("packages", "what it installs"), ("checks", "how it's tested"), ("ideas", "what it suggests besides"), ("unseen", "what it settled by itself")):
         if (old.get(key) or None) != (new.get(key) or None):
             out.append(("words", f"{called} changes"))
     decided = lambda fm: [(d.get("category"), d.get("choice")) for d in fm.get("decisions") or []]  # noqa: E731
@@ -110,6 +110,8 @@ def differences(old: dict[str, Any], new: dict[str, Any], step: str, spent: floa
         return [*out, ("checks", f"{step} is gone")]
     if any(t.get("adds") != mine.get("adds") for t in pieces):
         out.append(("adds", f"what it adds changes: “{mine.get('adds') or mine.get('summary')}”"))
+    if any(t.get("source") != mine.get("source") for t in pieces):  # ★ or where that comes from: a way of working never adds an idea (commit 26c)
+        out.append(("adds", "where what it adds comes from changes"))
     if _files(pieces) != _files([mine]):
         differ = sorted(_files(pieces) ^ _files([mine]))
         out.append(("files", f"the files that may change aren't the same: {', '.join(differ)}"))

@@ -8,6 +8,8 @@ Part of the build contract ([CLAUDE.md](../../CLAUDE.md)). A section named here 
 
 **The four categories** are `DESIGN_CATEGORIES` in `daedalus.core.schema`: `schema`, `dependency`, `interface`, `data_source`. Every `AGENTS.md` (both templates and every live vault) names exactly these four in its "Design choices" section, as `` - `name`: ... `` bullets. `tests/test_templates.py::test_agents_md_names_exactly_the_design_categories` checks the templates and every vault in the real registry.
 
+★ **A plan has a fifth, `product`** (commit 26c, `schema.PLAN_CATEGORIES`): something a person using the project would notice, such as a rule, a number, wording, a name, looks, what's saved about people, or what costs money. It's for plans only. An agent that needs one asks the orchestrator, so `AGENTS.md` keeps its four.
+
 **What counts as precedent, and nothing else:**
 - an accepted note (`status: accepted`, passing the schema) in the **active** project's `decisions/`;
 - an accepted note in the **shared** vault's `practices/`.

@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Iterator
 
 from daedalus import toolset
-from daedalus.core import activity, gate, items, messages, plain, planruns, plans, rework, tools, versions
+from daedalus.core import activity, gate, idea, items, messages, plain, planruns, plans, rework, tools, versions
 from daedalus.core import items as store
 from daedalus.core.errors import ProposalError
 from daedalus.core.messages import ORCHESTRATOR, Message, MessageError
@@ -76,15 +76,16 @@ OPTIONS_WORDS = (f"options are answers he could give: name (at most {_L['option'
                  "it, so each is a whole answer, with no blank for him to fill, no instruction to him and no question; good is what he gets, "
                  f"and but is what he gives up (at most {_L['good']} each), in terms of what he or whoever uses the project will notice: \"Riders add the two up "
                  "themselves\", not how it's built. but is never empty, and \"Nothing\" only when nothing more has to be done for it. Leave out one you can't "
-                 f"finish: he has a field for his own. suggested is the option you'd take, why (at most {_L['reason']}), and the basis he can check: '[[an accepted decision or shared practice]]', 'plan:<task id or heading>' or "
+                 f"finish: he has a field for his own. suggested is the option you'd take, why (at most {_L['reason']}), and the basis he can check: '[[an accepted decision or shared practice]]', 'idea:<his exact words>', 'plan:<task id or heading>' or "
                  "'file:<path>'. Leave it out if you have none. ")
 WORK_WORDS = ("Each option's work says what would have to be done for it beyond the plan's tasks: [] for nothing, else a list of {files, budget_usd}. The server "
               "works out from it how much extra work he's shown. ")
 
 SPECS = [
     _spec("answer", "Answers an agent's question. ★ Only with a basis, which is checked: 'plan:<task id>' or 'plan:<a "
-          "heading in the plan>' when the plan settles it; '[[an accepted decision or shared practice]]' when that does; or, "
-          "for a plain fact and never for a choice, 'file:<path>' of the code that shows it. With none of these, it isn't "
+          "heading in the plan>' when the plan settles it; 'idea:<Mohamed's exact words from his idea>' when they settle it, and he's sure of it there; "
+          "'[[an accepted decision or shared practice]]' when that does; or, "
+          "for a plain fact and never for a choice or for something people would notice, 'file:<path>' of the code that shows it. With none of these, it isn't "
           "yours to answer: use escalate. Mohamed sees every answer you give, with its basis.",
           ("question", "text", "basis"), question={**_STR, "description": "the question's id"},
           text={**_STR, "description": "the answer, in a few sentences"}, basis=_STR),
@@ -150,6 +151,10 @@ def check_basis(session: Any, m: Message, basis: str) -> tuple[str, str]:
             raise Refused(f"the plan has no task or heading {rest.strip()!r}; its tasks are "
                           f"{', '.join(t.id for t in v.tasks)}." + escalate)
         return f"[[plans/{run.slug}-v{run.version}]] “{found}”", "plan"
+    if kind == "idea" and rest.strip():  # ★ his idea, unless he isn't sure of it there or decided otherwise since (commit 26c)
+        if why := idea.wrong(session, rest):
+            raise Refused(f"{why}." + escalate)
+        return f"“{idea.flat(idea.bare(rest))}”", "idea"
     if kind == "file" and rest.strip():
         code = tools.read_code(session, rest.strip())  # the path policy, and that it's there
         return code.path, "fact"

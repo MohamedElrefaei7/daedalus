@@ -457,6 +457,17 @@ def answer_message(session: Session, wanted: str, answer: str) -> Decided:
     return Decided(f"{session.active}:{rel}", chosen, sha)
 
 
+def answer_idea(session: Session, point: Any, answer: str) -> Decided:
+    """★ Mohamed settles something his idea left open, or that a placeholder stands in for, whenever he likes (commit 26c): one accepted decision."""
+    if not answer.strip():
+        raise AnswerError("write what you decided")
+    where = f"From his idea: “{_one_line(point.line, 300)}”" if point.line else f"A placeholder stands in for it: {point.stands}"
+    run = planruns.get(point.plan_run) if point.plan_run else None
+    question = point.said if point.said.rstrip().endswith("?") else f"What should this be: {point.said}?"
+    rel, chosen, sha = _decide(session, title_from(question), question, f"[[plans/{run.slug}-v{run.version}]]" if run else f"[[agents/{messages.ORCHESTRATOR}]]", answer, where)
+    return Decided(f"{session.active}:{rel}", chosen, sha)
+
+
 def correct(session: Session, message_id: str, correction: str) -> Decided:
     """★ Mohamed corrects an answer given without him: his words become a decision, and the agent that asked is told."""
     with write_lock():

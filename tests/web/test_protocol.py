@@ -66,7 +66,7 @@ def test_every_event_the_server_sends_validates(gworld, fake) -> None:
             for i in range(4)]))
         say(ws, "draft four ideas")
         idle_after_job(ws, seen)
-        command(ws, f"/approve {plan.id}")
+        command(ws, f"/approve {plan.id} --pick 1")
         req = until(ws, "confirm_request", seen=seen)
         ws.send_json({"v": 1, "type": "confirm_response", "id": req["id"], "answer": "n"})
         idle_after_job(ws, seen)

@@ -401,6 +401,18 @@ input[type="text"], textarea { flex: 1; width: 100%; font-family: inherit; font-
 /* asking for a plan, and the conversation it's planned in (commit 23f) */
 .want { display: flex; align-items: flex-end; gap: 10px; max-width: 760px; margin-bottom: 24px; }
 .want textarea { flex: 1; min-width: 0; }
+.idea { max-width: 760px; margin-bottom: 28px; padding: 18px 20px 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); }
+#plans .idea h2 { margin: 0 0 8px; }
+.idea-his { white-space: pre-wrap; overflow-wrap: anywhere; }
+.idea-text.short { max-height: 9.6em; overflow: hidden; -webkit-mask-image: linear-gradient(var(--ink) 70%, transparent); mask-image: linear-gradient(var(--ink) 70%, transparent); } /* the last lines fade: there's more */
+.idea-since { margin: 8px 0 12px; padding-left: 12px; border-left: 2px solid var(--line); color: var(--dim); font-size: 14px; }
+.idea-edit textarea { width: 100%; min-height: 40vh; resize: vertical; font: inherit; }
+.idea-open, .idea-before { margin-top: 12px; }
+.idea-open > summary, .idea-before > summary { min-height: 32px; cursor: pointer; }
+.idea-open li { padding: 8px 0; }
+.idea-open li small { display: block; }
+.idea-open li textarea { width: 100%; margin-top: 6px; font: inherit; }
+.idea-old { max-height: 360px; margin-top: 6px; overflow: auto; color: var(--dim); }
 .talk { max-width: 760px; margin-bottom: 32px; padding: 18px 20px 10px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); }
 #plans .talk h2 { margin: 0 0 6px; }
 .talk p { margin: 0 0 10px; }

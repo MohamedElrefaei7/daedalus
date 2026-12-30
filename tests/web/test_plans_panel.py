@@ -84,8 +84,11 @@ def test_approval_needs_the_acceptance_tick(gworld, fake) -> None:
         assert calls == [] and queue.get(v1.id).status == "pending"
         after = gworld.snapshot()
         assert after["digests"] == before["digests"] and after["heads"] == before["heads"]
-        done = action(ws, "approve", {"plan": v1.id, "accept": True, "new_decisions": 1}, aid="ok")
-    assert calls == [("/approve", v1.id)]
+        done = action(ws, "approve", {"plan": v1.id, "accept": True, "new_decisions": 1}, aid="x8")
+        assert not done["ok"] and "nothing is chosen for you" in html_text(done["html"]) and queue.get(v1.id).status == "pending"  # commit 26c
+        calls.clear()
+        done = action(ws, "approve", {"plan": v1.id, "picks": [1]}, aid="ok")
+    assert calls[0] == ("/approve", f"{v1.id} --pick 1")
     assert done["ok"], done["html"]
     p = queue.get(v1.id)
     out = html_text(done["html"])

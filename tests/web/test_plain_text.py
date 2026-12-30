@@ -11,7 +11,7 @@ from contextlib import contextmanager
 from types import SimpleNamespace
 
 import pytest
-from core_conftest import git
+from core_conftest import approve_first, git
 from plain_page import item_text, need_text, plan_text
 from test_loop import plain, proj  # noqa: F401  (a fixture)
 from test_orchestrator import open_question, tool
@@ -37,17 +37,17 @@ TRIPS = {
     "leaves_alone": "Searching for a trip works as it did.",
     "not_included": ["Sharing a saved trip", "Reminders before a trip"],
     "tasks": [
-        task("t1", summary="trips table and TripStore", adds="A place to keep saved trips", files=["src/a.py"], red_test=["tests/test_a.py::test_a"], done_when="pytest -q tests/test_a.py", budget_usd=0.1),
-        task("t2", summary="GET /trips", adds="A list of saved trips on the first screen", after=["t1"], files=["src/c.py"], red_test=["tests/test_a.py::test_a"], budget_usd=0.1),
-        task("t3", agent="tests", summary="cover TripStore", adds="Checks that a saved trip comes back the same", after=["t1"], files=["src/b.py"], red_test=["tests/test_b.py::test_b"], budget_usd=0.05),
-        task("t4", summary="wire the save button", adds="A save button on every trip", after=["t2", "t3"], files=["src/d.py"], red_test=["tests/test_a.py::test_a"], budget_usd=0.05)]}
+        task("t1", summary="trips table and TripStore", adds="A place to keep saved trips", source=["choice: 2"], files=["src/a.py"], red_test=["tests/test_a.py::test_a"], done_when="pytest -q tests/test_a.py", budget_usd=0.1),
+        task("t2", summary="GET /trips", adds="A list of saved trips on the first screen", source=["choice: 2"], after=["t1"], files=["src/c.py"], red_test=["tests/test_a.py::test_a"], budget_usd=0.1),
+        task("t3", agent="tests", summary="cover TripStore", adds="Checks that a saved trip comes back the same", source=["unseen"], after=["t1"], files=["src/b.py"], red_test=["tests/test_b.py::test_b"], budget_usd=0.05),
+        task("t4", summary="wire the save button", adds="A save button on every trip", source=["choice: 2"], after=["t2", "t3"], files=["src/d.py"], red_test=["tests/test_a.py::test_a"], budget_usd=0.05)]}
 
 
 def trips(w, approve: bool = True, **more) -> queue.Proposal:
     fm = {**json.loads(json.dumps(TRIPS)), **more}
     p = plans.submit(plain(w), "claude", "saved-trips", fm, "Why it's shaped this way.", daily_cap=1.0, plain_words=True).proposal
     if approve:
-        plans.approve_plan(plain(w), p.id, daily_cap=1.0)
+        approve_first(plain(w), p.id)
     return p
 
 
@@ -132,7 +132,7 @@ What it adds, and who does it
 
 One choice for you
   What does a saved trip keep?
-  ● Only the two stops   (I'd pick this)
+  ○ Only the two stops   (I'd pick this)
       You keep readings the same way: only what never goes stale.  [Open it]
       You get: It's always right, whenever it's opened.
       You give up: Riders pick the time again.
@@ -320,7 +320,7 @@ What it adds, and who does it
 
 One choice for you
   The plan already decides this. Is it right?
-  ● Two stop ids, see storage engine
+  ○ Two stop ids, see storage engine
       You get: It's what the plan is built on.
       You give up: Not written down. Ask about it below
       Extra work: None

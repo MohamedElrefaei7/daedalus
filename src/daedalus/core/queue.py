@@ -44,7 +44,7 @@ from .errors import (  # re-exported: callers import these from daedalus.core.qu
 
 STATE_ROOT = Path("~/.local/state/daedalus").expanduser()
 MAX_CONTENT_BYTES = 256 * 1024
-SCHEMA_VERSION = 27
+SCHEMA_VERSION = 28
 
 KINDS = ("create", "edit")
 STATUSES = ("pending", "applying", "applied", "rejected", "stale", "failed", "superseded")
@@ -71,7 +71,7 @@ PICK_STATUSES = ("proposed", "over_cap", "applied", "undone")
 # v13 (commit 19): what agents say to each other (core.messages).
 MESSAGE_KINDS = ("ask", "tell")
 MESSAGE_STATUSES = ("open", "passed", "waiting", "answered", "closed", "sent")
-BASIS_KINDS = ("plan", "decision", "practice", "fact")
+BASIS_KINDS = ("plan", "decision", "practice", "fact", "idea")
 ITEM_KINDS = ("decision", "practice", "merge", "checkin", "lint", "cap", "failed", "planning", "planned", "unanswered", "script")  # what waits for Mohamed (core.items)
 ITEM_STATUSES = ("open", "done", "gone")
 # v20 (commit 23d): what Mohamed asked Claude to plan, or to change in a plan (core.planning).
@@ -452,6 +452,33 @@ _SAID_TABLES = (
     )""",
     "CREATE INDEX version_says_by_project ON version_says (project, id)",
 )
+# v28 (commit 26c): what his idea leaves open, what an agent put in for the time being, and which of its lines he decided otherwise since.
+_IDEA_TABLES = (
+    """CREATE TABLE idea_points (
+        id         TEXT PRIMARY KEY,
+        project    TEXT NOT NULL,
+        kind       TEXT NOT NULL,  -- open: the idea leaves it open; placeholder: an agent put something in for now; later: he decided otherwise since
+        said       TEXT NOT NULL,  -- the question, what it's a placeholder for, or what he decided
+        line       TEXT NOT NULL,  -- the idea's own words, to the letter; '' for a placeholder
+        status     TEXT NOT NULL,  -- open, settled, or gone
+        decision   TEXT,           -- the note that settles it, a wikilink
+        plan_run   TEXT,
+        task       TEXT,
+        place      TEXT,           -- a placeholder: the file it's in
+        stands     TEXT,           -- and what's written there for now
+        created_at TEXT NOT NULL,
+        settled_at TEXT
+    )""",
+    "CREATE INDEX idea_points_by_project ON idea_points (project, status)",
+    """CREATE TABLE idea_looks (
+        project TEXT PRIMARY KEY,
+        idea    TEXT NOT NULL,  -- the sha256 of the text that was looked at
+        decided TEXT NOT NULL,  -- and of the decisions it was held against
+        status  TEXT NOT NULL,  -- looking, done or failed
+        why     TEXT NOT NULL,
+        at      TEXT NOT NULL
+    )""",
+)
 # v19 (commit 23.0): what lint said of a plan's finished code.
 _LINT_TABLES = (
     """CREATE TABLE plan_lints (
@@ -731,6 +758,9 @@ def _ensure_schema(con: sqlite3.Connection) -> None:
                 con.execute(ddl)
         if version < 26:  # tables added, nothing rebuilt
             for ddl in _COMPARE_TABLES:
+                con.execute(ddl)
+        if version < 28:  # tables added, nothing rebuilt
+            for ddl in _IDEA_TABLES:
                 con.execute(ddl)
         for ddl in _INDEXES:
             con.execute(ddl)

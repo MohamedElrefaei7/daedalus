@@ -2,7 +2,7 @@
 
     python -m daedalus.queue_cli --vault scratch list
     python -m daedalus.queue_cli --vault scratch diff <id>
-    python -m daedalus.queue_cli --vault scratch apply <id> [--accept-decisions]   (a plan needs the flag)
+    python -m daedalus.queue_cli --vault scratch apply <id> [--accept-decisions --pick 1,2]   (a plan needs both, if it has choices)
     python -m daedalus.queue_cli --vault scratch reject <id> "<reason>"
 
 Deliberately thin: every command is one call into daedalus.core, so the REPL
@@ -32,6 +32,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("id")
     ap.add_argument("--accept-decisions", action="store_true",
                     help="for a plan: accept its new decisions as precedent (required; without it a plan is refused)")
+    ap.add_argument("--pick", type=lambda s: [int(n) for n in s.split(",")], default=None, metavar="1,2",
+                    help="for a plan with choices: which option of each (nothing is chosen for you)")
     rej = sub.add_parser("reject", help="reject a proposal with a reason")
     rej.add_argument("id")
     rej.add_argument("reason")
@@ -54,7 +56,7 @@ def main(argv: list[str] | None = None) -> int:
                     print(f"error: {args.id} is a plan; approving it makes its new decisions binding precedent, so "
                           "pass --accept-decisions to say you accept them. Nothing was written.", file=sys.stderr)
                     return 1
-                done = plans.approve_plan(session, args.id)
+                done = plans.approve_plan(session, args.id, picks=args.pick)
                 print(f"approved plan {done.slug} v{done.version} in commit {done.commit_sha}: "
                       + ", ".join((done.plan_ref, *done.decision_refs)))
             else:

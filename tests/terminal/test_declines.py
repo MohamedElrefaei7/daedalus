@@ -190,7 +190,7 @@ def decline_approve(request):
     before = w.snapshot()
     repl, buf = plain_repl(w, fake)
     script = repl.read_line = Decline("new decision")
-    repl.command(f"/approve {v1.id}")
+    repl.command(f"/approve {v1.id} --pick 1")
     assert script.declined
     assert queue.get(v1.id).status == "pending"
     after = w.snapshot()

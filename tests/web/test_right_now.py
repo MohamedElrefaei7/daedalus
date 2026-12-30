@@ -8,7 +8,7 @@ from __future__ import annotations
 import dataclasses
 
 import pytest
-from core_conftest import git_commit_all, write_note
+from core_conftest import approve_first, git_commit_all, write_note
 from fakes import reply_chunks, usage
 from test_cards import act_call, pending_plan
 from test_loop import plain, proj  # noqa: F401  (a fixture)
@@ -248,7 +248,7 @@ def test_a_failed_plans_card_says_how_its_other_versions_stand(built) -> None:
     two, first = built
     fm = plans._fm_of((plain(two).active_vault / "plans/one-v1.md").read_text())
     p = plans.revise(plain(two), "claude", "one-v1", {k: fm[k] for k in ("title", "summary", "spec", "decisions", "tasks")}, "Again.", 1.0).proposal
-    plans.approve_plan(plain(two), p.id, daily_cap=1.0)
+    approve_first(plain(two), p.id)
     old, new = standing.read(plain(two)).plans
     assert [(old.ref, old.status), (new.ref, new.status)] == [("one-v1", "ready"), ("one-v2", "needs_you")]
     assert [k["text"] for k in waiting._versions_now(plain(two), dataclasses.replace(first, version=2))] == [old.line], "it could say nothing has been built"

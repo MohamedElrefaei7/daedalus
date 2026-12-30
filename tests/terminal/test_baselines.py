@@ -8,7 +8,7 @@ import io
 import json
 
 import pytest
-from core_conftest import git
+from core_conftest import approve_first, git
 from rich.console import Console
 from test_loop import UI, Runner, goal, lessons_reply, make_loop, plain, proj, pytest_out, turn  # noqa: F401
 from test_planrun import make_plan, runner_for, statuses, task
@@ -299,7 +299,7 @@ def test_approve_never_cuts_a_file_name_at_80_columns(proj, fake) -> None:
     repl = Repl(load_session(proj.registry_path, state_file), Config(), fake.client(),
                 Console(file=buf, width=80, force_terminal=False, color_system=None),
                 registry_path=proj.registry_path, state_path=state_file)
-    lines = [f"/approve {v2.id}", "y"]
+    lines = [f"/approve {v2.id} --pick 1", "y"]
     repl.run(lambda prompt="": lines.pop(0) if lines else (_ for _ in ()).throw(EOFError))
     out = buf.getvalue()
     stem = "interface-cli-lives-in-src-scratch2-mathx-py"
@@ -331,7 +331,7 @@ def test_consequences_are_written_or_said_to_be_missing(proj) -> None:
                                 "choice, or left out"]
     fm["decisions"].pop()
     v2 = plans.revise(plain(proj), "claude", "mathx", fm, "Why.", daily_cap=1.0).proposal
-    plans.approve_plan(plain(proj), v2.id, daily_cap=1.0)
+    approve_first(plain(proj), v2.id)
     with_c = (proj.alpha / "decisions" / "interface-a-tiny-cli.md").read_text()
     without = (proj.alpha / "decisions" / "schema-results-are-json-lines.md").read_text()
     assert with_c.rstrip().endswith("## Consequences\n\nEvery subcommand is another argparse parser.")

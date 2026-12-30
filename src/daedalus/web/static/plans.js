@@ -4,6 +4,7 @@
 import { carefulButton, steady } from "./careful.js";
 import { compare } from "./compare.js";
 import { arrange, button, el } from "./dom.js";
+import { createIdea } from "./idea.js";
 import { mark } from "./ask.js";
 import { planPath } from "./route.js";
 import { createTalk } from "./talk.js";
@@ -50,7 +51,8 @@ export function createPlans({ doc, box, api, act, stop, go, openNote, openPlan, 
   finished.append(finishedTitle, old);
   const left = el(doc, "div", "leftovers dim"); // copies that belong to no open plan
   const talk = createTalk({ doc, act, go });
-  list.append(heading, talk.box, search, none, grid, finished, left);
+  const idea = createIdea({ doc, act, api, openNote, later }); // ★ the first card (commit 26c)
+  list.append(heading, idea.box, talk.box, search, none, grid, finished, left);
   search.addEventListener("input", () => {
     over = false; // he asked for it to change
     showList();
@@ -90,6 +92,7 @@ export function createPlans({ doc, box, api, act, stop, go, openNote, openPlan, 
       }
     }
     heading.textContent = words.heading;
+    if (got.idea) idea.set(got.idea);
     talk.set(got.talk, got.talk_words);
     search.placeholder = words.search;
     search.setAttribute("aria-label", words.search);
@@ -217,7 +220,7 @@ export function createPlans({ doc, box, api, act, stop, go, openNote, openPlan, 
   // The bar that stays in view: approving with what he picked, or asking for changes (commit 23d).
   const picks = new Map(); // question -> the option he picked, from 1
   let asking = false; // the field for what should be different is open
-  const pickOf = (c) => picks.get(c.question) ?? c.picked;
+  const pickOf = (c) => picks.get(c.question) ?? 0; // ★ nothing is picked for him (commit 26c)
 
   function bar(d) {
     const { approve, change } = d.actions;
@@ -233,7 +236,7 @@ export function createPlans({ doc, box, api, act, stop, go, openNote, openPlan, 
         button(doc, w.never_mind, "btn", () => { asking = false; again(); }));
       later(() => f.focus());
     } else {
-      const picked = all.every(pickOf);
+      const missing = all.filter((c) => !pickOf(c)), picked = !missing.length;
       const back = all.some((c) => c.options.some((o) => o.back && o.n === pickOf(c))); // ★ then nothing starts: it goes to Claude
       if (approve) out.push(press(back ? w.back : w.start, "btn go", () => can.actions && picked, "approve", () => ({ plan: approve.id, picks: all.map(pickOf) })));
       if (change) {
@@ -241,7 +244,7 @@ export function createPlans({ doc, box, api, act, stop, go, openNote, openPlan, 
         controls.bar.push([ask, () => can.live]);
         out.push(ask);
       }
-      out.push(el(doc, "span", "dim", approve && !picked ? w.pick : d.plain.cost));
+      out.push(el(doc, "span", "dim", approve && !picked ? w.pick.replace("{left}", () => missing.map((c) => c.question).join(" ")) : d.plain.cost));
     }
     part = "page";
     return [said, row(...out)];
@@ -253,7 +256,7 @@ export function createPlans({ doc, box, api, act, stop, go, openNote, openPlan, 
     if (!all.length) return [];
     return [el(doc, "h2", "", all.length === 1 ? w.one_choice : w.choices.replace("{n}", all.length)), ...all.map((c, n) => {
       const set = el(doc, "fieldset");
-      set.append(el(doc, "legend", "", c.question), ...compare(doc, c, w, (o) => { // the suggested one is picked already
+      set.append(el(doc, "legend", "", c.question), ...compare(doc, c, w, (o) => { // ★ the suggested one is advice, and isn't picked
         const label = el(doc, "label", "cmp-pick"), r = el(doc, "input");
         Object.assign(r, { type: "radio", name: `choice-${n}`, checked: pickOf(c) === o.n });
         r.setAttribute("aria-label", `${w.choose}: ${o.name}`);
@@ -327,10 +330,21 @@ export function createPlans({ doc, box, api, act, stop, go, openNote, openPlan, 
     ["waiting"],
     ["follows", (d) => [d.plain.follows, d.plain.leaves, d.plain.not, d.plain.brings], follows],
     ["actions", (d) => d.actions, actions],
+    ["ideas", (d) => d.plain.ideas, (d) => (d.plain.ideas ? [fold("ideas", "part", [d.plain.ideas.title], () => [lines(d.plain.ideas.lines)])] : [])],
     ["bar", (d) => [d.actions.approve, d.actions.change, d.plain.choices, asking || [d.plain.cost, ...picks]], bar],
   ];
   // What's under "More detail": the tasks, the files, the tests, the tries, and what Claude was given.
   const MORE = [
+    ["from", (d) => [d.plain.from, d.plain.unseen], (d) => [...(d.plain.from?.length ? [el(doc, "h2", "", d.plain_words.from), ...d.plain.from.flatMap((f) => {
+      const all = lines(f.lines.map((s) => {
+        const li = el(doc, "li", "", s.name);
+        if (s.quote) li.append(": ", el(doc, "q", "", s.quote));
+        if (s.ref) li.append(" ", button(doc, d.plain_words.open, "linkish", () => openNote(s.ref)));
+        if (s.gone) li.append(" ", el(doc, "span", "warn", s.gone));
+        return li;
+      }));
+      return [el(doc, "p", "", f.text), ...(f.none ? [el(doc, "p", "warn", f.none)] : []), all];
+    })] : []), ...(d.plain.unseen?.length ? [el(doc, "h2", "", d.plain_words.unseen), lines(d.plain.unseen)] : [])]],
     ["brings", (d) => d.plain.brings, (d) => (d.plain.brings?.length ? [el(doc, "h2", "", d.plain_words.brings), lines(d.plain.brings.map((b) => `${b.text}: ${b.name}`))] : [])],
     ["asked_for", (d) => [d.asked_for, d.by], (d) => [...(d.asked_for ? [el(doc, "h2", "", d.asked_for.heading), ...d.asked_for.words.map((w) => el(doc, "div", "code his", w))] : []),
       ...(d.by ? [el(doc, "p", "dim", d.by)] : [])]],
@@ -424,7 +438,7 @@ export function createPlans({ doc, box, api, act, stop, go, openNote, openPlan, 
     arrange(moreBody, put(MORE));
     moreTitle.textContent = d.plain_words.more;
     const nodes = put(SECTIONS);
-    nodes.splice(-1, 0, more); // the bar is last, so it can stay in view
+    nodes.splice(-2, 0, more); // then what he didn't ask for; and the bar is last, so it can stay in view
     allow();
     arrange(page, nodes, own.waiting);
     own.answered.hidden = !d.without_you.length;
@@ -471,7 +485,7 @@ export function createPlans({ doc, box, api, act, stop, go, openNote, openPlan, 
       return mine.openFirst();
     },
     done(name, ok, text) { // how what he pressed here went
-      if (talk.done(name, ok, text)) return true;
+      if (idea.done(name, ok, text) || talk.done(name, ok, text)) return true;
       if (working !== name) return false;
       working = null;
       said.className = `acted ${ok ? "" : "warn"}`;
@@ -487,6 +501,7 @@ export function createPlans({ doc, box, api, act, stop, go, openNote, openPlan, 
     setEnabled(c) {
       can = c;
       talk.setEnabled(c);
+      idea.setEnabled(c);
       if (!c.live) working = null; // its answer went to another tab
       allow();
     },

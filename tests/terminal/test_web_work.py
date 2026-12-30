@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 from computer import RUNS_ONE, computer  # noqa: F401  (a fixture)
-from core_conftest import git
+from core_conftest import approve_first, git
 from fakes import reply_chunks
 from test_loop import UI, plain, proj, turn  # noqa: F401  (a fixture)
 from test_planrun import make_plan, runner_for, statuses, task
@@ -152,7 +152,7 @@ def with_packages(w, *tasks, found=(VITEST,), checks=(CHECK,), slug="clock", app
     fm = {"title": "A clock", "summary": "The page has a clock.", "spec": "[[spec]]", "decisions": [], "packages": list(found), "checks": list(checks), "tasks": list(tasks)}
     p = plans.submit(plain(w), "claude", slug, fm, "Why.", daily_cap=1.0).proposal
     if approve:
-        plans.approve_plan(plain(w), p.id, daily_cap=1.0)
+        approve_first(plain(w), p.id)
     return p
 
 
@@ -161,7 +161,7 @@ def test_what_a_plan_brings_is_installed_before_its_first_task(proj, computer, f
     put(proj, {"daedalus.toml": TOML.split("\n[[")[0].replace(', "vitest"', "") + "\n"})
     with_packages(proj, red(), green(), approve=False)
     assert not computer.ran("npm"), "something was installed before he approved it"
-    plans.approve_plan(plain(proj), plans.versions(plain(proj), "clock")[-1].id, daily_cap=1.0)
+    approve_first(plain(proj), plans.versions(plain(proj), "clock")[-1].id, daily_cap=1.0)
     fake.responses += [*turn(write(TEST, WAITS)), *turn(write(PAGE, "export const tick = 1;\n"))]
     run, ui = go(proj, fake)
     assert run.status == "done", (ui.said, statuses(run.id))

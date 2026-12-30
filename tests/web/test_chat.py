@@ -224,7 +224,7 @@ def test_a_confirmation_is_a_modal_with_its_choices(gworld, fake) -> None:
     with client(srv) as c, tab(c) as (ws, _):
         asks, msgs = [], []
         for answer, after in (("n", "pending"), ("y", "applied")):
-            command(ws, f"/approve {p.id}")
+            command(ws, f"/approve {p.id} --pick 1")
             req = until(ws, "confirm_request", seen=msgs)
             asks.append((req["prompt"], req["choices"]))
             ws.send_json({"v": 1, "type": "confirm_response", "id": req["id"], "answer": answer})
@@ -273,7 +273,7 @@ def test_a_tab_without_the_session_can_change_nothing(gworld, fake) -> None:
     v1 = plans.submit(gworld.session, "claude", "mathx", good(), BODY, daily_cap=1.0).proposal
     srv = make_server(gworld, fake)
     with client(srv) as c, tab(c) as (live, _):
-        command(live, f"/approve {v1.id}")
+        command(live, f"/approve {v1.id} --pick 1")
         asked = until(live, "confirm_request")
         with tab(c) as (second, hello):
             assert hello["role"] == "readonly"
@@ -316,7 +316,7 @@ def test_a_run_waiting_on_a_prompt_nobody_can_see_is_idle_and_shutdown_declines_
     srv = make_server(gworld, fake, clock=clock)
     with client(srv) as c:
         with tab(c) as (ws, _):
-            command(ws, f"/approve {p.id}")
+            command(ws, f"/approve {p.id} --pick 1")
             until(ws, "confirm_request")
         clock.now += 30 * 60
         assert srv.busy and srv.ui.waiting() and srv.check_idle() is True

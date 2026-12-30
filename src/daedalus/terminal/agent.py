@@ -105,6 +105,11 @@ PARAMETERS: dict[str, dict[str, Any]] = {
         "use": {**_STR, "description": "what it's for, one line in everyday words, at most 80 characters"},
         "program_uses_it": {"type": "boolean", "description": "true if the finished program needs it"},
     }, "required": ["name", "origin", "use"]},
+    "placeholder": {"type": "object", "properties": {
+        "what": {**_STR, "description": "what isn't decided, in everyday words, at most 80 characters"},
+        "rel_path": {**_STR, "description": "the file it's in, one of yours"},
+        "stands": {**_STR, "description": "the exact text that's there for now"},
+    }, "required": ["what", "rel_path", "stands"]},
     "tell": {"type": "object", "properties": {
         "to": {**_STR, "description": "an agent's name, or 'orchestrator'"},
         "text": {**_STR, "description": f"at most {messages.MAX_TEXT:,} characters"},
@@ -294,7 +299,7 @@ def call_tool(session: Session, name: str, args: dict[str, Any],
     if name == "lint":  # what the loop runs after the try, on the same files
         with activity.action(session, "lint"):
             return {"lint": lint() if lint is not None else "There's nothing to lint here."}
-    if name in ("ask", "tell", "need_package", "write_note", "edit_note"):
+    if name in ("ask", "tell", "need_package", "placeholder", "write_note", "edit_note"):
         return getattr(toolset, name)(session, place, **args)
     if name == "reply":
         return toolset.reply(session, args["answer"], args["known"], to=place.asker if place else "")
@@ -374,7 +379,7 @@ def tool_label(name: str, args: dict[str, Any]) -> str:
     """The one-line form shown in the terminal: → read_note shared:practices/red-test-first.md"""
     main = {"read_note": "ref", "backlinks": "ref", "search": "query", "list_files": "subdir",
             "read_code": "rel_path", "list_notes": "folder", "edit_code": "rel_path", "write_code": "rel_path",
-            "delete_code": "rel_path", "ask": "to", "tell": "to", "need_package": "name", "write_note": "rel_path", "edit_note": "rel_path"}.get(name)
+            "delete_code": "rel_path", "ask": "to", "tell": "to", "need_package": "name", "placeholder": "what", "write_note": "rel_path", "edit_note": "rel_path"}.get(name)
     if name == "run":
         argv = args.get("argv") or []
         return f"→ run {' '.join(str(a) for a in argv)}".rstrip()

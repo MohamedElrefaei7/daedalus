@@ -18,11 +18,11 @@ const PAGE = { back: "All plans", stands: "Where it stands", tasks: "Tasks", wai
 const ACTIONS = { drop: "Don't build this plan", reject: "Turn it down", why_not: "Why not?", run: "Run", resume: "Resume", stop: "Stop all", discard: "Discard this plan's work", working: "Working on it…" };
 const PLAIN_WORDS = { brings: "What it installs for you", one_choice: "One choice for you", choices: "{n} choices for you", follows: "Your decisions it follows", leaves: "What it leaves alone", not: "Not part of this plan:",
   more: "More detail", start: "Approve and start", back: "Send it back to Claude", change: "Ask for changes", change_hint: "What should be different?", send: "Send to Claude",
-  never_mind: "Never mind", pick: "Pick an answer to each choice first.", open: "Open it", suggested: "I'd pick this", get: "You get", give_up: "You give up", extra: "Extra work", choose: "Choose this" };
+  never_mind: "Never mind", pick: "Choose first: {left}", from: "Where this comes from", unseen: "Settled without asking", open: "Open it", suggested: "I'd pick this", get: "You get", give_up: "You give up", extra: "Extra work", choose: "Choose this" };
 const plain = (more = {}) => ({ title: "X", one: "People can add numbers.", now: "", made: "", adds: "What it adds, and who does it", cost: "Up to $0.30", choices: [], follows: [], leaves: "", not: [],
   groups: [{ name: "First", rows: [{ id: "t1", who: "Backend", what: "A way to add", state: "", tone: "" }] },
     { name: "Last", rows: [{ id: "t2", who: "Tests", what: "Checks for it", state: "", tone: "" }] }], ...more });
-const choice = (more = {}) => ({ question: "How is it saved?", picked: 1, others: "", none: "",
+const choice = (more = {}) => ({ question: "How is it saved?", picked: 0, others: "", none: "",
   options: [{ n: 1, name: "Two stops", good: "It's short", but: "No time", extra: "None", back: false, why: "You chose it before", ref: "[[stops]]", basis: "" },
     { n: 2, name: "With the time", good: "It's exact", but: "It gets old", extra: "Big. The plan goes back to Claude first", back: true, why: "", ref: "", basis: "" }], ...more });
 const detail = (more = {}) => ({ plain: plain(), plain_words: PLAIN_WORDS, ref: "x-v1", title: "X", summary: "adds x", label: "In progress", tone: "good", why: "", words: PAGE, newer: null, spec: "[[spec]]",
@@ -150,6 +150,7 @@ test("Approve and start sends what he picked, and one that changes the tasks say
   const w = await planPage({ approve: { id: "p1" }, change: { plan: "x-v1" } }, { choices: [choice()] });
   const radio = (n) => all(w.box, (e) => e.type === "radio")[n];
   assert.match(seen(w.box), /One choice for you\|How is it saved\?\|I'd pick this\|Two stops\|You chose it before\|Open it\|You get\|It's short\|You give up\|No time\|Extra work\|None/);
+  assert.equal(all(w.box, (e) => e.type === "radio" && e.checked).length, 0, "it was chosen for him");
   const before = radio(1);
   click(button(w.box, "Approve and start"), false);
   assert.deepEqual(w.did, [], "a click he didn't make counted");
@@ -167,11 +168,40 @@ test("Approve and start sends what he picked, and one that changes the tasks say
   assert.deepEqual(w.did.slice(1), [["approve", { plan: "p1", picks: [1] }]], "it asked the server twice");
 });
 
-test("with no suggestion nothing is picked for him, and Approve waits for his answer", async () => {
-  const w = await planPage({ approve: { id: "p1" } }, { choices: [choice({ picked: 0 })] });
+test("★ nothing is picked for him, whatever anyone would pick, and Approve says what's missing until he has chosen all of it", async () => { // 26c's break 3
+  const other = choice({ question: "Whose $& is it?" });
+  const w = await planPage({ approve: { id: "p1" } }, { choices: [choice({ picked: 1 }), other] });
   assert.equal(button(w.box, "Approve and start").disabled, true, "Approve works before he has chosen");
-  assert.match(seen(w.box), /Pick an answer to each choice first\./);
+  assert.match(seen(w.box), /Choose first: How is it saved\? Whose \$& is it\?/);
   assert.equal(all(w.box, (e) => e.type === "radio" && e.checked).length, 0);
+  all(w.box, (e) => e.type === "radio")[0].listeners.change();
+  assert.equal(button(w.box, "Approve and start").disabled, true, "one of two was enough");
+  assert.match(seen(w.box), /Choose first: Whose \$& is it\?/);
+  click(button(w.box, "Approve and start"));
+  assert.deepEqual(w.did, []);
+  all(w.box, (e) => e.type === "radio")[2].listeners.change();
+  click(button(w.box, "Approve and start"));
+  assert.deepEqual(w.did, [["approve", { plan: "p1", picks: [1, 1] }]]);
+});
+
+test("★ where each line comes from, and what he didn't ask for in one closed line at the end", async () => { // 26c
+  const from = [{ text: "People can answer a question", lines: [{ name: "Your idea", quote: `one question ${EVIL}`, ref: "", gone: "" }, { name: "One of your decisions", quote: "by the multiple", ref: "[[scoring]]", gone: "Gone." }], none: "" },
+    { text: "A share button", lines: [], none: "Nothing says where this comes from." }];
+  const w = await page({ "/api/plan_page": detail({ plain: plain({ from, unseen: ["One file for each kind of question"], ideas: { title: "2 ideas you didn't ask for", lines: ["A dark look", EVIL] } }) }) });
+  await w.plans.show({ view: "plan", ref: "x-v1" });
+  assert.ok(!seen(w.box).includes("Where this comes from") && !seen(w.box).includes("A dark look"), "it isn't closed");
+  assert.ok(seen(w.box).endsWith("2 ideas you didn't ask for"), "they aren't last");
+  const more = byClass(w.box, "more");
+  more.open = true;
+  const said = seen(more);
+  assert.ok(said.includes("Where this comes from|People can answer a question|Your idea: |one question"), said);
+  assert.ok(said.includes("by the multiple") && said.includes("Gone.") && said.includes("A share button|Nothing says where this comes from.") && said.includes("Settled without asking|One file for each kind of question"), said);
+  click(button(more, "Open it"));
+  assert.deepEqual(w.opened, [["note", "[[scoring]]"]]);
+  const ideas = all(w.box, (e) => e.tag === "details" && e.className.includes("part")).at(-1);
+  ideas.open = true;
+  ideas.listeners.toggle();
+  assert.ok(seen(ideas).includes(`A dark look|${EVIL}`));
 });
 
 test("asking for changes sends his words, and turning a plan down needs his reason", async () => {

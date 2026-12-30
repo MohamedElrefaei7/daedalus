@@ -31,7 +31,7 @@ from dataclasses import dataclass, field
 from typing import Callable
 
 import pytest
-from conftest import DROP, git, note_text, write_note, write_raw, write_registry
+from conftest import DROP, approve_first, git, note_text, write_note, write_raw, write_registry
 from test_apply import install_hook
 
 from daedalus.core import plans, queue
@@ -484,7 +484,7 @@ def _pid(w, fm=None):
 
 
 def _approve(w, pid):
-    return lambda: plans.approve_plan(w.session, pid, daily_cap=1.0)
+    return lambda: approve_first(w.session, pid)
 
 
 def plan_approve_superseded(w):

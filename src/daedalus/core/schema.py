@@ -32,6 +32,10 @@ SCHEMA = {
 # Design choices that need precedent (an accepted decision or shared practice) or the human's answer.
 # Every AGENTS.md names exactly these in its "Design choices" section; tests/test_templates.py checks.
 DESIGN_CATEGORIES = ("schema", "dependency", "interface", "data_source")
+# ★ And one that's a plan's alone (commit 26c): anything someone using the project would notice, such as a rule, a number, wording, a name, a look, what's
+# saved about people, or what costs money. It's his even when it's small, so no agent is told it could settle one.
+PRODUCT = "product"
+PLAN_CATEGORIES = (*DESIGN_CATEGORIES, PRODUCT)
 
 # The frontmatter /add writes on a source note, in this order. sources/ is exempt from the typed schema
 # (a source is a converted document, not a note an agent writes), but ingest must write exactly these keys.

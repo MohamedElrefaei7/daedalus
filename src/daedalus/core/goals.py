@@ -629,7 +629,7 @@ def load_plan_task(session: Session, change_id: str, task_id: str) -> Goal:
 
 def task_text(slug: str, n: int, fm: dict, t: dict, body: str) -> str:
     """What the coding agent reads as its goal: the task, the plan's binding decisions, and its context."""
-    from . import plans
+    from . import plans, sources
 
     fails, passes = plans.must_fail(t), plans.may_pass(t)
     tests = ("- Your job: write a test that fails because the behaviour is missing: " if t["goal"] == "red" else
@@ -639,6 +639,8 @@ def task_text(slug: str, n: int, fm: dict, t: dict, body: str) -> str:
              f"Plan: [[plans/{slug}-v{n}]] (approved)." + (f" Spec: {fm['spec']} (read it with read_note)." if fm.get("spec") else ""), "",
              *(x for said in plans.asked_of(fm) for x in ("What Mohamed asked for, in his own words (your task is only your part of it):", "",
                                                           *(f"> {ln}" for ln in said.splitlines()), "")),
+             *(["Where your part comes from, in his words. Anything else about it that somebody using the project would notice isn't settled: ask, or use a placeholder and say so.", "",
+                *quoted, ""] if (quoted := sources.for_agent(fm, t)) else []),
              f"- Your files, the only ones you may change: {', '.join(t.get('files') or [])}",
              *([tests + note] if tests else []),
              *(f"- A test that passes from the start, which the plan expects: {ref} ({why})" for ref, why in passes),

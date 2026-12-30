@@ -349,6 +349,8 @@ def _d_approve_plan(a: dict[str, Any], app: "App") -> str:
 def _f_approve_plan(a: dict[str, Any], app: "App") -> list[str]:
     p = _pending_proposal(a, app, plan=True)
     pv = _plan_view(p)
+    if his := plans.choices_of(app.session, pv):  # ★ nothing is chosen for him, and a card has nowhere to choose (commit 26c)
+        raise ActRefused(describe.choose_on_page(pv.title, len(his)))
     out = [f"What changes for you: {pv.summary}"] if pv.summary else []
     out += [f"New decision ({d.category}): {d.choice}" for d in pv.decisions if d.is_new]
     out += [f"Cites {d.basis} ({d.category}): {d.choice}" for d in pv.decisions if not d.is_new]
@@ -782,7 +784,7 @@ NEVER_CONTROLS = ("answering a check-in", "the acceptance tick", "typing a branc
 
 # ★ Commands with no act on purpose (commit 18b): roles are Mohamed's, so DeepSeek can't even prepare a card for one.
 MOHAMEDS = ("/agent", "/owns", "/change", "/correct", "/claude", "/undo", "/checked", "/takeback", "/plan", "/again", "/script", "/gotit", "/titles",
-            "/version", "/finished", "/start", "/ways", "/about", "/settle", "/rework")  # what enters the project, by his press or words, never by a card
+            "/version", "/finished", "/start", "/ways", "/about", "/settle", "/rework", "/idea")  # what enters the project, by his press or words, never by a card
 
 
 def uncovered(registry: dict | None = None) -> list[str]:

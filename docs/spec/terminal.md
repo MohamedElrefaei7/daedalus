@@ -13,7 +13,7 @@ Part of the build contract ([CLAUDE.md](../../CLAUDE.md)). A section named here 
 - `/agent new "<name>" "<what it's good at>" --owns <folders>… [--run <commands>…]` (commits 18b, 23c); `/correct <id> <answer>` (commit 19b); `/claude <item>`, `/undo <id>` (commit 19c); `/checked <note>` (commit 21); `/takeback <note>` (commit 23.0); `/again <id> [drop]` (commit 24.0); `/gotit <what>…`, `/titles [save]` (commit 24a);
 - `/checkup`, `/setup lock|commands`, `/owns <agent> <files>…` (commit 22e);
 - `/fix <agent>` (commit 21a); `/update <plan>` (commit 22c); `/goal <note> [agent]`, `/goal resume [guidance]`, `/goal list`, `/review lessons`;
-- `/cost`, `/pending`, `/plans`, `/diff <id>`, `/approve <id> [--pick 1,2]`, `/plan <what you want to build>`, `/planning [stop | again <id> | drop <id> | chat <how many of his messages>]`, `/change <plan> <what should be different>`, `/reject <id> <reason>`, `/run <plan>`, `/runs [plan]`, `/lint [project] [--all]`, `/help`, `/quit`.
+- `/cost`, `/pending`, `/plans`, `/diff <id>`, `/approve <id> [--pick 1,2]`, `/plan <what you want to build>`, `/planning [stop | again <id> | drop <id> | chat <how many of his messages>]`, `/change <plan> <what should be different>`, `/idea` (commit 26c: his idea; the page writes it), `/reject <id> <reason>`, `/run <plan>`, `/runs [plan]`, `/lint [project] [--all]`, `/help`, `/quit`.
 
 `daedalus` isn't on your PATH: run it as `uv run --directory ~/code/daedalus daedalus [project]`, or `… daedalus ui [project]` for the browser (below). Since commit 14a the commands are the command layer's (`daedalus.app`), shared with the browser.
 

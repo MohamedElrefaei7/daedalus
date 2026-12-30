@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import pytest
-from conftest import git, head, write_note
+from conftest import approve_first, git, head, write_note
 from test_plans import BODY, CAP, good, plan_world
 
 from daedalus.core import apply as apply_mod, gate, notes, plans, queue, tools
@@ -30,7 +30,7 @@ def submit(w, fm=None, slug="mathx"):
 
 
 def approve(w, pid):
-    return plans.approve_plan(w.session, pid, daily_cap=CAP, today=DAY)
+    return approve_first(w.session, pid, daily_cap=CAP, today=DAY)
 
 
 def fm_of(path):

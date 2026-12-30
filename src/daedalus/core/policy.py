@@ -14,6 +14,7 @@ Rules (the number is PolicyError.rule):
      ★ Never agents/ either (commit 18b): an agent that could change its own `owns` could write anywhere.
      CREATE_ROLE, Mohamed's "Add an agent", makes a new note there and changes none. SET_OWNS, his too (commit 22e),
      changes the ``owns`` of one that exists and nothing else in it.
+     ★ "Your idea.md" is written by WRITE_IDEA alone, his own page action (commit 26c). Nothing an agent can call uses it.
      PROPOSE into decisions/, concepts/ or components/ only edits a note that exists (commit 16f), and
      only within core.scope's edit scope: never a decision's title, its ## Decision section, or a
      non-link frontmatter key.
@@ -38,6 +39,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Iterable, Mapping, Protocol
 
+from .schema import IDEA
 from .session import Area, Session
 
 
@@ -51,6 +53,7 @@ class Op(Enum):
     WRITE_NOTE = "write_note"  # an agent writes a working note without a click (commit 19c)
     UNDO_NOTE = "undo_note"  # Mohamed takes one back
     CREATE_ROLE = "create_role"  # Mohamed adds an agent (commit 18b); no agent and no proposal has it
+    WRITE_IDEA = "write_idea"  # Mohamed changes his own idea, on the page (commit 26c); no agent, no proposal and no Claude has it
     SET_OWNS = "set_owns"  # Mohamed changes which files an agent may write, on the checkup (commit 22e); no one else has it
 
 
@@ -86,6 +89,7 @@ ACTIVE_VAULT_ALLOW: Mapping[Op, tuple[str, ...]] = {
     # ★ Commit 19c: the only places an agent writes with no click. Never what Mohamed decides or accepts.
     Op.WRITE_NOTE: ("concepts/", "components/", "logs/"),
     Op.UNDO_NOTE: ("concepts/", "components/", "logs/"),
+    Op.WRITE_IDEA: (IDEA,),  # ★ this one file, and no other op may write it
     Op.CREATE_ROLE: ("agents/",),
     Op.SET_OWNS: ("agents/",),
 }
@@ -165,6 +169,8 @@ def authorize(path: str | os.PathLike[str], op: Op, session: Session) -> Authori
         raise PolicyError(5, real, f"a fix changes only the notes with the errors it was given: {', '.join(session.notes) or 'none'}")
     if op is Op.WRITE_NOTE and session.deny_secrets:  # ★ Claude proposes; it never writes
         raise PolicyError(5, real, "Claude writes no notes: draft it with propose_note, and Mohamed approves it")
+    if op is Op.WRITE_IDEA and (session.deny_secrets or session.writes is not None):  # ★ an agent at work, or Claude
+        raise PolicyError(5, real, "the idea is Mohamed's: only he changes it")
     if op is Op.READ and session.deny_secrets:
         hit = secret_match(rel) or secret_match(os.path.basename(raw))  # a symlink named .env counts too
         if hit is not None:

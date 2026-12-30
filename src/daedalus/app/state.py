@@ -90,6 +90,7 @@ class App:
         # The orchestrator between his messages (commit 19b): its event turns, and one line about each for the chat.
         self.said: deque[tuple[str, bool]] = deque(maxlen=5)  # his latest messages, and whether every word is his typing (commit 23f)
         self.planner: Any = None  # app.planner.Planner, where the front end can start Claude and show it (commit 23e)
+        self.ideas: Any = None  # app.ideas.Ideas, which lists what his idea leaves open (commit 26c)
         self.version_control: Any = None  # app.versioncontrol.VersionControl, where the front end has the Versions page (commit 25a)
         self.orchestrator: Any = None  # app.orchestrator.Orchestrator, where the front end shows several agents
         self.moves: Callable[[str], None] | None = None  # opens another project beside this one, where the front end can (web.house)

@@ -63,11 +63,12 @@ from python_multipart.multipart import MultipartParser, parse_options_header
 
 from daedalus import secrets
 from daedalus.app import acts, commands, describe, errors, frontend, newagent, newproject, panels, planpage, refs, startup, strip, versioncontrol, versiontree, versioning, waiting, workspace
+from daedalus.app.ideas import Ideas, mark as idea_mark
 from daedalus.app.orchestrator import Orchestrator
 from daedalus.app.planner import Planner
 from daedalus.app.state import App
 from daedalus.app.versioncontrol import VersionControl
-from daedalus.core import activity, beginning, items, messages, planning, planruns, playbook, plans, queue, roles, versions, worktree
+from daedalus.core import activity, beginning, idea, items, messages, planning, planruns, playbook, plans, queue, roles, versions, worktree
 from daedalus.core.ingest import MAX_INPUT_BYTES
 from daedalus.core.registry import SHARED_NAME, RegistryError
 from daedalus.core.state import StateError, load_session, set_active
@@ -444,6 +445,7 @@ class Server:
             items.drop_checkins()  # nobody is asking them any more; a resume asks again. ★ Once: another project's may be open right now
         self.orchestrator = self.app.orchestrator = Orchestrator(self.app, self.ui.stopping)  # commit 19b
         self.planner = self.app.planner = Planner(self.app, self.planning_changed)  # commit 23e
+        self.ideas = self.app.ideas = Ideas(self.app, self.idea_changed)  # commit 26c
         self.version_control = self.app.version_control = VersionControl(self.app, changed=self.versions_changed, hand_over=lambda text: self.say(text, typed=text),
                                                                          job=self.run_job)  # commit 25a
         self.app.running_changed = self.post_status
@@ -818,7 +820,7 @@ class Server:
         project = self.app.session.active
         if not path.exists():  # nothing written yet: empty, so the first write is a change
             return {"project": project, "main": self._main(), "plans": repr(([], [])),
-                    "runs": repr(([], [], [])), "pending": []}
+                    "runs": repr(([], [], [])), "pending": [], "idea": ""}
         try:
             con = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=5)
         except sqlite3.Error:
@@ -836,10 +838,14 @@ class Server:
         finally:
             con.close()
         return {"project": project, "main": self._main(), "plans": repr((rows, runs)),
-                "runs": repr((runs, tasks, planned)), "pending": [r[0] for r in rows if r[1] == "pending"]}
+                "runs": repr((runs, tasks, planned)), "pending": [r[0] for r in rows if r[1] == "pending"], "idea": idea_mark(self.app.session)}
 
     def check_changes(self) -> list[str]:
         """Compare the queue with the last look; send plans_changed, runs_changed for what moved."""
+        try:
+            self.ideas.nudge()  # his idea, or a decision of his, may be new
+        except Exception as e:  # noqa: BLE001 - what's open in it can wait; what moved can't
+            log.warning("his idea couldn't be looked at: %s", e)
         with self._fp_lock:
             fp = self.fingerprints()
             if fp is None:
@@ -859,11 +865,18 @@ class Server:
             sent.append("runs_changed")
         if sent:
             self.versions_changed()
+        elif old["idea"] != fp["idea"]:
+            self.idea_changed()
         return sent
 
     def versions_changed(self) -> None:
         """From any thread: the Versions page has something new, and so may the number beside its name."""
         self.ui.send(p.VersionsChanged(self.app.session.active))
+        self.wake_feed()
+
+    def idea_changed(self) -> None:
+        """From any thread: the first card on the Plans page has something new."""
+        self.ui.send(p.PlansChanged(self.app.session.active, list((self._fp or {}).get("pending", []))))
         self.wake_feed()
 
     def planning_changed(self) -> None:
@@ -1009,6 +1022,7 @@ class Server:
 
     def end_work(self, timeout: float) -> None:
         self.planner.close(timeout)  # ★ Claude ends with daedalus
+        self.ideas.close(timeout)
         self.orchestrator.close()
         self.version_control.close()
         for w in (self.worker, *list(self.beside), self.orchestrator.worker, self.version_control.worker):
@@ -1157,6 +1171,15 @@ def create_app(server: Server) -> Any:
     def api_plan_cards(request: Request) -> Response:
         return read(request, lambda server: html_render.clean_data(planpage.cards(server.app.session, server.ui.listed(), server.app.live_run,
                                                                               (server.app.cfg.plan_minutes, server.app.cfg.plan_turns))))
+
+    @api.get("/api/idea")  # commit 26c: how his idea read before. ★ Only one of its own earlier texts
+    def api_idea(request: Request, commit: str) -> Response:
+        def show(server: Server) -> dict:
+            try:
+                return {"text": idea.earlier(server.app.session, commit)}
+            except idea.IdeaError as e:
+                raise panels.PanelError(describe.IDEA_REFUSED[e.why]) from None
+        return read(request, lambda server: html_render.clean_data(show(server)))
 
     @api.get("/api/plan_page")
     def api_plan_page(request: Request, plan: str) -> Response:
@@ -1413,11 +1436,11 @@ class ActionRefused(ValueError):
 
 
 _ID = re.compile(r"^[0-9a-z]{4,40}$")
-ACTIONS = ("change", "approve", "reject", "run", "resume", "wt_merge", "discard", "agent_new", "project_new", "answer", "correct",
+ACTIONS = ("change", "approve", "reject", "run", "resume", "wt_merge", "discard", "agent_new", "project_new", "answer", "correct", "idea_save", "idea_answer", "idea_look",
            "ask_claude", "undo", "promote", "checked", "fix", "check_lint", "answer_resume", "update", "checkup", "setup", "owns", "takeback", "plan", "planning_again", "planning_stop", "planning_drop", "again", "got_it", "finished", "take_out", "about", "settle", "rework", "ways", "leave", "script")
-BESIDE = ("plan", "planning_again", "planning_stop", "planning_drop", "agent_new", "project_new", "change", "answer", "correct", "ask_claude", "undo", "promote", "takeback", "reject", "checked", "checkup", "got_it", "finished", "take_out", "about", "settle", "rework", "ways", "leave", "script")  # these run while a plan does: an agent may be waiting for one
+BESIDE = ("idea_save", "idea_answer", "idea_look", "plan", "planning_again", "planning_stop", "planning_drop", "agent_new", "project_new", "change", "answer", "correct", "ask_claude", "undo", "promote", "takeback", "reject", "checked", "checkup", "got_it", "finished", "take_out", "about", "settle", "rework", "ways", "leave", "script")  # these run while a plan does: an agent may be waiting for one
 BESIDE_CARDS = ("answer_question",)
-HIS_WORDS = ("plan", "project_new", "change", "answer", "answer_resume", "correct", "about", "settle", "reject", "again")  # what these say repeats what he wrote
+HIS_WORDS = ("plan", "idea_save", "idea_answer", "project_new", "change", "answer", "answer_resume", "correct", "about", "settle", "reject", "again")  # what these say repeats what he wrote
 LIVE_ACTIONS = ("run", "resume", "fix", "update", "again")  # their output goes to the chat and the live view, as a typed /run's does
 _HANDLED = re.compile(r"^(?:(?:answer|added|way):[0-9a-z]{4,40}|kept:shared:(?:lessons|practices)/[^\0\r\n/]{1,200})\Z")
 _REF = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,90}$")
@@ -1656,6 +1679,23 @@ def action_line(server: Server, name: str, args: dict) -> tuple[str, tuple[str, 
         if seen["wrong"]:
             raise ActionRefused(seen["wrong"])
         return newproject.line(seen["name"], args["place"].strip() or seen["place"], args["idea"], args["frontend"]), None
+    if name == "idea_save":  # ★ commit 26c: his own text, to the letter, and only from this page
+        _keys(args, {"text", "was"})
+        if not isinstance(args["text"], str) or not isinstance(args["was"], str) or not re.fullmatch(r"(?:[0-9a-f]{64})?", args["was"]):
+            raise ActionRefused("text: your idea; was: the one you were shown")
+        if len(args["text"]) > beginning.IDEA_MAX:
+            raise ActionRefused(describe.IDEA_REFUSED["too_long"])
+        return f"/idea --save {args['was']}\n{args['text']}", None
+    if name == "idea_answer":
+        _keys(args, {"id", "text"})
+        if not isinstance(args["id"], str) or not _ID.match(args["id"]) or not isinstance(args["text"], str):
+            raise ActionRefused("id: which one; text: what you decide")
+        if not _words(args["text"]):
+            raise ActionRefused("Write something first.")
+        return f"/idea --answer {args['id']}\n{_words(args['text'])}", None
+    if name == "idea_look":
+        _keys(args, set())
+        return "/idea --look", None
     if name == "again":  # commit 24.0: what he asked, when the answer was cut off
         _keys(args, {"id"}, {"drop"})
         if not isinstance(args["id"], str) or not _ID.match(args["id"]) or not isinstance(args.get("drop", False), bool):

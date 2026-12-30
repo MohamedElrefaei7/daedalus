@@ -136,7 +136,7 @@ class FakeDeepSeek:
         r = self.planning(said) if self.planning is not None else None
         if isinstance(r, httpx2.Response):
             return r
-        default = {"brief_claude": {"files": [], "notes": [], "unclear": []}, "answer_claude": {"settled": False, "text": ""}, "review_plan": {"problems": []}}
+        default = {"brief_claude": {"files": [], "notes": [], "unclear": []}, "answer_claude": {"settled": False, "text": ""}, "review_plan": {"problems": []}, "list_open": {"open": [], "later": []}}
         name = next(t["function"]["name"] for t in body["tools"] if t["function"]["name"] in default)
         return httpx2.Response(200, headers={"content-type": "text/event-stream"},
                                content=sse(r or reply_chunks(tool_calls=[{"name": name, "args": default[name]}])))
