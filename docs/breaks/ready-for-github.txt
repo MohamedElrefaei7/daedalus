@@ -17,3 +17,21 @@ RED  the strip says nothing about it | tests/web/test_ready.py::test_what_is_mis
 RED  Check again doesn't look | tests/web/test_ready.py::test_check_again_looks_for_both
 RED  planning calls it unreachable | tests/web/test_ready.py::test_planning_without_a_key_says_its_the_key
 RED  Claude isn't asked at the start | tests/test_readme.py::test_without_a_key_and_without_claude_the_page_opens_and_says_so
+
+The demo and the recording:
+
+RED  the demo empties a folder that isn't its own | tests/web/test_demo.py::test_only_a_folder_it_made_is_ever_emptied[his files]
+RED  the demo in his own Daedalus | tests/web/test_demo.py::test_only_a_folder_it_made_is_ever_emptied[his home]
+RED  starting over forgets what was spent | tests/web/test_demo.py::test_it_starts_from_the_same_point_each_time_and_holds_no_activity
+RED  something is left from the last time | tests/web/test_demo.py::test_it_starts_from_the_same_point_each_time_and_holds_no_activity
+RED  made again while it's open | tests/web/test_demo.py::test_it_isnt_made_again_while_its_open
+RED  the script uses his own folder | tests/web/test_demo.py::test_his_own_projects_arent_in_it
+RED  a window with an address bar | tests/web/test_demo.py::test_the_window_for_the_recording_shows_only_the_demo
+RED  the token in the terminal | tests/web/test_demo.py::test_the_window_for_the_recording_shows_only_the_demo
+RED  his extensions in the window | tests/web/test_demo.py::test_the_window_for_the_recording_shows_only_the_demo
+RED  nothing to start it with | tests/web/test_demo.py::test_a_trip_can_be_saved_and_opened_from_the_request_to_try_it
+RED  the folders above the environment can't be named | tests/sandbox/test_runner.py::test_the_folders_above_the_environment_may_be_named_and_nothing_else
+RED  what's beside the environment can be listed | tests/sandbox/test_live.py::test_python_can_find_out_where_its_environment_is
+RED  made-up activity in the demo | tests/web/test_demo.py::test_it_starts_from_the_same_point_each_time_and_holds_no_activity
+RED  Ctrl-C prints a traceback | tests/web/test_demo.py::test_the_window_for_the_recording_shows_only_the_demo
+RED  the page hears Ctrl-C twice | tests/web/test_demo.py::test_the_window_for_the_recording_shows_only_the_demo

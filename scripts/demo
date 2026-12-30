@@ -1,0 +1,5 @@
+#!/bin/sh
+# A small trip planner to try Daedalus on, apart from your own projects. Run it again to start over.
+cd "$(dirname "$0")/.." || exit 1
+export DAEDALUS_HOME="${DAEDALUS_HOME:-$HOME/daedalus-demo}"
+exec uv run --quiet python scripts/demo.py "$@"

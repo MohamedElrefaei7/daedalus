@@ -17,6 +17,10 @@ daedalus/
 │   ├── spec/                 # commit 22e: this contract's detail, by topic; README.md there says where each section is
 │   └── design/
 │       └── workspace-prototype.html   # the workspace's visual reference: six and ten agents, plans, decisions, versions (sample data)
+├── scripts/
+│   ├── demo, demo.py         # a trip planner to record, in ~/daedalus-demo with settings and records of its own; again from the same point each time, with no activity in it
+│   ├── demo-project/         # what it's made from: the code, its tests, and the vault's notes and agents
+│   └── record, record.py     # opens it in a Chrome window without an address bar (that holds the token), 1440x900, dark, with a new profile
 ├── src/daedalus/
 │   ├── places.py             # where Daedalus keeps its own files, and DAEDALUS_HOME
 │   ├── new_cli.py            # `daedalus new <name> [folder]`: a project from the terminal, the first one too

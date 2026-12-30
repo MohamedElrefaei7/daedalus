@@ -83,8 +83,9 @@ def params(inputs: ProfileInputs) -> dict[str, str]:
         out[f"MORE_{i}"] = d
     if inputs.cache:
         out["CACHE"] = real(inputs.cache)
-    # Node asks what each folder above a package is, link by link; the names only, as above the worktree.
-    above = dict.fromkeys(a for p in (*inputs.packages, *([inputs.cache] if inputs.cache else [])) for a in ancestors_under_home(home, real(p)))
+    # Node asks what each folder above a package is, link by link, and Homebrew's Python does above its own environment; the names only, as
+    # above the worktree.
+    above = dict.fromkeys(a for p in (inputs.venv, *inputs.python_dirs, *inputs.packages, *([inputs.cache] if inputs.cache else [])) for a in ancestors_under_home(home, real(p)))
     for i, folder in enumerate(a for a in above if a not in ancestors_under_home(home, wt)):
         out[f"ABOVE_{i}"] = folder
     for i, folder in enumerate(ancestors_under_home(home, wt)):

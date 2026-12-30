@@ -1,0 +1,4 @@
+# What agents may run here, always in the sandbox.
+[sandbox]
+allow = ["pytest"]
+timeout_s = 120

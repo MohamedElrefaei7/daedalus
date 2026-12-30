@@ -1,0 +1,13 @@
+[project]
+name = "larkhaven-trips"
+version = "0.1.0"
+description = "Finds a way across Larkhaven by tram, bus and ferry."
+requires-python = ">=3.11"
+dependencies = []
+
+[dependency-groups]
+dev = ["pytest==8.4.2"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

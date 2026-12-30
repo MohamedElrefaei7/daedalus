@@ -1551,6 +1551,15 @@ Daedalus could only check Python. Mohamed hasn't chosen how his page is built, s
 - **Moved or removed:** `SPEC.md` is `docs/short-version.md`, word for word. `config/vaults.example.toml` went, since `daedalus new` makes the real one, and so did `scripts/smoke_read.py`, a leftover from commit 2 that read his scratch project.
 - 17 guards broken, each red ([docs/breaks/ready-for-github.txt](docs/breaks/ready-for-github.txt)).
 
+### 2026-12-30 — A demo to record
+
+- **`scripts/demo`** makes a trip planner for a made-up city: 26 Python files in seven folders, 27 tests, six agents and a few notes. It has its own folder, settings, records and shared vault, so his projects aren't in the menu. Run again, it starts from the same point. ★ It holds no activity: what a recording shows has to come from a real run. ★ It only empties a folder it made, and today's spending stays, so starting over is no way round the daily cap.
+- **`scripts/record`** opens it in a Chrome window of its own, 1440x900 and dark, with a new profile and no address bar, because the address holds the page's token. The token isn't printed either.
+- **Tested from the request to a saved trip that opens** (`tests/web/test_demo.py`, one of the sandbox tests): the real server, plan, sandbox and project, with a DeepSeek and a Claude that are made up. Five agents, eight tasks, three at work at once, one question between agents, one choice of his.
+- **Homebrew's Python (3.14) didn't start in the sandbox.** It asks where its environment really is, folder by folder, and wasn't told about the folders above it. Only their names may be read now. His own computer uses another Python, so it never showed here.
+- **Ctrl-C ends the page quietly.** It printed a long error with his folders in it.
+- 15 guards broken, each red (the same file).
+
 ## Key decisions
 
 - ★ **What a person using the project would notice is his to decide, and nothing is chosen for him in advance** (commit 26c). A quote shows where a line comes from; without one it's a choice, never a refusal that hides it.

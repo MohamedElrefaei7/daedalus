@@ -1,0 +1,5 @@
+#!/bin/sh
+# Opens the demo in a Chrome window of its own, for a recording: 1440x900, dark, no address bar, a fresh profile.
+cd "$(dirname "$0")/.." || exit 1
+export DAEDALUS_HOME="${DAEDALUS_HOME:-$HOME/daedalus-demo}"
+exec uv run --quiet python scripts/record.py "$@"

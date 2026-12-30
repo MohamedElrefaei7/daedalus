@@ -109,6 +109,19 @@ def test_metadata_under_home_is_only_the_worktrees_ancestors_and_pytest_config_n
     assert text.index('(deny file-read* (subpath (param "HOME")))') < text.index(rule)
 
 
+def test_the_folders_above_the_environment_may_be_named_and_nothing_else(tmp_path) -> None:
+    """★ Homebrew's Python asks where its environment really is, folder by folder, and doesn't start when it isn't told."""
+    home = Path(os.path.realpath(tmp_path)) / "home"
+    venv, python = home / ".cache/venvs/a", home / ".local/python"
+    for d in (venv, python, home / "code/proj"):
+        d.mkdir(parents=True)
+    inputs = profile.ProfileInputs(str(home), str(home / "code/proj"), str(venv), "/tmp/r", (str(python),))
+    above = {v for k, v in profile.params(inputs).items() if k.startswith("ABOVE_")}
+    assert above == {str(home / d) for d in (".cache", ".cache/venvs", ".local")}
+    (rule,) = [line for line in profile.render(inputs).splitlines() if '"ABOVE_0"' in line]
+    assert rule.startswith("(allow file-read-metadata (literal") and "subpath" not in rule
+
+
 def test_a_worktree_outside_home_needs_no_metadata_rule(tmp_path) -> None:
     home = Path(os.path.realpath(tmp_path)) / "home"
     home.mkdir()

@@ -2047,4 +2047,5 @@ def _serve(asgi: Any, sock: socket.socket, server: Server) -> None:
     userver = uvicorn.Server(config)
     server.on_exit = lambda: setattr(userver, "should_exit", True)
     server.run_job(lambda: None)  # finished work that was cut off before it went in (``add_finished``)
-    userver.run(sockets=[sock])
+    with contextlib.suppress(KeyboardInterrupt):  # uvicorn has closed everything by then, and sends the Ctrl-C on
+        userver.run(sockets=[sock])

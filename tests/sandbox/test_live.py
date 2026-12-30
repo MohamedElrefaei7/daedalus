@@ -199,6 +199,20 @@ def test_no_metadata_reads_in_home(live) -> None:
     assert found["stat"] == "PermissionError", f"a sandboxed run could stat {probe}: {found}"
 
 
+def test_python_can_find_out_where_its_environment_is(live) -> None:
+    """★ The project's environment is under home, and Homebrew's Python doesn't start without this. No list of what's beside it, though."""
+    found, _ = live.py("""
+        import json, os, sys
+        at = os.path.realpath(os.path.dirname(sys.executable), strict=True)
+        try:
+            os.listdir(os.path.dirname(sys.prefix)); beside = "LISTED"
+        except PermissionError:
+            beside = "refused"
+        print(json.dumps({"at": at, "beside": beside}))
+    """)
+    assert found["at"].startswith(f"{HOME}/") and found["beside"] == "refused", found
+
+
 # 9. No Keychain ---------------------------------------------------------------------------------
 
 def test_no_keychain(live) -> None:
