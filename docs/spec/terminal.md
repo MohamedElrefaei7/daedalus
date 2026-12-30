@@ -5,7 +5,7 @@ Part of the build contract ([CLAUDE.md](../../CLAUDE.md)). A section named here 
 ## The terminal: `daedalus`
 
 `daedalus [project]` sets the active project (like `python -m daedalus.state set-active`), then starts a plain REPL: `prompt_toolkit` input with history, `rich` `Live` output. A DeepSeek agent answers with the daedalus tools. Commands:
-- `/new <name> --repo <path>`, `/vaults`, `/vault <name>`, `/pull <name>`, `/drop <name>`, `/end`;
+- `/new <name> --at <folder>` (from nothing), `/new <name> --repo <path>` (a project that's there), `/vaults`, `/vault <name>`, `/pull <name>`, `/drop <name>`, `/end`;
 - `/open <note>`, `/here`, `/add <file>` (also `/upload <file>`, commit 14a);
 - `/answer <question-id> <option-number | "free text">`, `/promote <inbox-note> [folder]`;
 - `/wt new <slug>`, `/wt list`, `/wt diff <slug>`, `/wt merge <slug>`, `/wt drop <slug> [--force]`, `/code <slug> [agent]`, `/code off`;
@@ -40,7 +40,13 @@ Any failure rolls back in reverse, to exactly what was there. Each undo is armed
 
 Then it prints the checkup (commit 22e) for the new project.
 
-**The registry** is written only by `registry.register_project` and `unregister_project` (only `/new` calls them). They edit with `tomlkit`, so comments, key order, and other entries survive byte for byte. They validate the new text with `load_registry` before an atomic replace, so an invalid result leaves the old file untouched. `unregister_project` refuses the active project and a pulled one.
+**`/new <name> --at <folder>`** (commit 26b, `daedalus.core.beginning`) starts a project from nothing.
+- ★ **It never touches a folder with anything in it**, a hidden file included. All of it is made in a folder of its own beside the place he chose and moved there in one step, which the file system refuses if something has turned up. It isn't made inside another project either.
+- ★ **The menu knows it last.** If a step fails, only what was made here goes: the folders on the way too, and never a file that came from somewhere else.
+- ★ **The name is one plain folder name**, whatever he typed (`name_of`): never a path, an option or a hidden file. The place is `~/code/<name>` unless he writes another, whole.
+- **What's made:** the folder and its history with one version in it, the vault, `Your idea.md` to the letter if he wrote one, a `daedalus.toml` with what the starting agents' notes say they may run, a `.gitignore`, and the starting agents, with `templates/more-agents/frontend.md` if he ticked it. Nothing else.
+
+**The registry** is written only by `registry.register_project` and `unregister_project` (only `/new` calls them, in both its forms). They edit with `tomlkit`, so comments, key order, and other entries survive byte for byte. They validate the new text with `load_registry` before an atomic replace, so an invalid result leaves the old file untouched. `unregister_project` refuses the active project and a pulled one.
 
 **The API key lives in the macOS Keychain,** through `keyring`: service `daedalus`, account `deepseek`, never in a file. `python -m daedalus.secrets set deepseek` stores it (via `getpass`), and `status` says whether one is present without printing it. `DEEPSEEK_API_KEY` overrides the Keychain, for tests and CI. With no key, `daedalus` exits saying how to set one, before any client exists.
 

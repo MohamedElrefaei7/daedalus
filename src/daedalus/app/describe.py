@@ -376,6 +376,7 @@ SETUP = {
     "testpaths_gone": "testpaths names {paths}, which isn't there, so pytest looks everywhere instead", "testpaths_gone_how": "Name the folders that hold the tests.",
     "no_agents": "No agent can take work", "no_agents_how": "Add one from this menu, or correct a note in agents/.",
     "role_ok": "{name} may write {owns}", "role_broken": "{name} can't work: {why}", "role_broken_how": "Correct its note.",
+    "role_first": "{name} may write {owns}", "start_later": "There's nothing to start yet",
     "role_nowhere": "{name} may write {owns}, and no file here matches that",
     "role_better": "This is where such files are now. Change it as you like, then save it.",
     "role_later": "That's right if its first task makes them. If they go somewhere else, open its note and say where.",
@@ -1968,6 +1969,48 @@ def try_count(task: str, n: int, of: int | None) -> str:
 
 # An agent's dot (commit 23b): working is a call, a tool or a command running for it right now, and nothing else is.
 WORKING, IDLE = "Working", "Idle"
+
+
+# A project from nothing (commit 26b) ------------------------------------------------------------------------------------------------
+
+NEW_PROJECT = {"title": "New project", "name": "Name", "place": "Where it goes",
+               "idea": "Your idea", "idea_note": "Type it, paste it, or drop a text file here. It's kept exactly as you wrote it, and only you can change it.",
+               "frontend": "Also add a Frontend agent, for the page", "makes": "What will be made", "add": "Make it", "cancel": "Cancel",
+               "not_text": "That isn't a text file, so it wasn't put in.", "too_long": "That's too long for an idea: at most 200,000 characters.",
+               "making": "Making it…"}
+
+
+def begins(place: str, team: Iterable[str], idea: bool, parents: Iterable[str] = ()) -> list[str]:
+    """★ Said before he presses: exactly what will be there afterwards."""
+    return [f"The folder {place}" + (f", and {names(list(parents))} on the way there" if parents else "") + ", with its history.",
+            "A vault for Obsidian in it, with the project's notes" + (" and your idea." if idea else ". You can write your idea later."),
+            "A small settings file that says what agents may run.",
+            f"The agents {names(team)}.",
+            "Nothing else: no code, no framework and no packages. Those come from plans you approve."]
+
+
+_CANT_BEGIN = {
+    "name": "Give it a name with at least one letter or digit.",
+    "name_long": "That name is too long: at most 60 characters.",
+    "taken": "There's already a project called {name}.",
+    "place": "Write the whole folder, like ~/code/my-project.",
+    "not_a_folder": "{place} is there already, and it isn't a folder.",
+    "something_there": "{place} already has something in it, so nothing was made. Choose another place.",
+    "inside": "That's inside another project, {place}. Choose a place outside it.",
+    "cant_write": "Nothing can be made in {place}. Choose another place.",
+    "identity": "Git doesn't know your name yet. In the Terminal, set user.name and user.email with git config, then try again.",
+    "idea_long": "That's too long for an idea: at most 200,000 characters.",
+    "failed": "It couldn't be made, and nothing is left of it: {why}",
+}
+
+
+def cant_begin(why: str, /, **about: str) -> str:
+    text = _CANT_BEGIN[why].format(**about)
+    return text.replace(" already has something in it", f" already has something in it ({about['what']})") if about.get("what") else text
+
+
+def begun(name: str, place: str) -> str:
+    return f"{name} is there, in {place}. To see its notes in Obsidian, open {place}/vault as a vault."
 
 
 # Adding an agent (commit 23c).

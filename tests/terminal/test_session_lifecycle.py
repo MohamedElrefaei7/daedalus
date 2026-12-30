@@ -149,7 +149,7 @@ def test_new_from_the_repl(world, fake, tmp_path) -> None:
     assert 'as "init: daedalus vault from template"' in out
     assert "Open folder as vault" in out and str(repo / "vault") in buf.getvalue()
     assert state(world)["active"] == "delta"
-    assert "usage: /new <name> --repo <path>" in out
+    assert "usage: /new <name> --at <folder>, or /new <name> --repo <path>" in out
     assert fake.requests == []
 
 

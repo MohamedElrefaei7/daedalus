@@ -21,7 +21,7 @@ from typing import Any, Callable
 
 import yaml
 
-from daedalus.core import accept, activity, context, freenotes, items, messages, notes, planning, plans, queue, roles, titles, worktree
+from daedalus.core import accept, activity, beginning, context, freenotes, items, messages, notes, planning, plans, queue, roles, titles, worktree
 from daedalus.core.apply import apply, diff, is_plan_proposal, pending, reject
 from daedalus.core import versions
 from daedalus.core.goals import GoalError
@@ -208,9 +208,19 @@ def _id(value: str, usage: str) -> str:
 
 @command("/new")
 def new(app: App, a: Args) -> None:
-    words = a.words
-    if len(words) != 3 or words[1] != "--repo":
-        raise ValueError("usage: /new <name> --repo <path>")
+    line, _, idea = a.raw.partition("\n")  # ★ his idea is everything after the first line, to the letter
+    words = shlex.split(line)
+    if words[1:2] == ["--at"] and len(words) in (3, 3 + 2 * words.count("--with")):  # commit 26b: from nothing
+        if any(w != "--with" for w in words[3::2]):
+            raise ValueError("usage: /new <name> --at <folder> [--with frontend]")
+        try:
+            begun = beginning.begin(words[0], words[2], idea, tuple(words[4::2]), app.registry_path, app.state_path)
+        except beginning.CantBegin as e:
+            raise ValueError(describe.cant_begin(e.why, **e.about)) from None
+        app.say(describe.begun(begun.name, str(begun.place)), "green")
+        return
+    if len(words) != 3 or words[1] != "--repo" or idea:
+        raise ValueError("usage: /new <name> --at <folder>, or /new <name> --repo <path> for a project that's there already")
     made = new_project(words[0], words[2], app.registry_path, app.state_path)
     app.plain(f"{len(made.files)} files committed in {made.repo} as \"init: daedalus vault from "
               f"template\" ({made.commit_sha[:7]}).")

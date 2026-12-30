@@ -11,6 +11,7 @@ This vault is the project's knowledge graph. Agents read it before acting. The a
 | Path | Holds | Who writes |
 |---|---|---|
 | `AGENTS.md` | These rules | Human only |
+| `Your idea.md` | What the human wants the project to be, exactly as they wrote it. Not every project has one | Human only |
 | `CONTEXT.md` | Running log, decisions index, where things live, Up Next | Agents propose, human approves |
 | `agents/` | One note per agent: what it owns and how it works | Human only |
 | `goals/` | One note per goal with a done-condition and caps | Human, or a run of an approved plan |

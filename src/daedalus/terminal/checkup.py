@@ -33,7 +33,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable
 
 from daedalus.app import describe
-from daedalus.core import checks, goals, lifecycle, plans, roles, versions
+from daedalus.core import beginning, checks, goals, lifecycle, plans, roles, versions
 from daedalus.core.errors import CommitFailed, ProposalError
 from daedalus.core.policy import PolicyError
 from daedalus.core.session import Session
@@ -83,7 +83,7 @@ class Found:
         return sum(i.state == PROBLEM or bool(i.better) for i in self.items)
 
 
-_kept: dict[tuple[str, str], tuple[tuple, tuple[Item, ...], str]] = {}  # (project, repo) -> (what was read, the quick items, the code)
+_kept: dict[tuple[str, str], tuple[tuple, tuple[Item, ...], str, bool]] = {}  # (project, repo) -> (what was read, the quick items, the code, whether there's nothing yet)
 _asked: dict[tuple[str, str], tuple[str, dict[str, Item]]] = {}  # (project, repo) -> (the code, what took longer)
 
 
@@ -145,7 +145,7 @@ def _lock_item(repo: Path) -> Item:
     if not sandbox_runner.has_python(repo):  # ★ nothing in Python yet, so nothing of it is missing
         loose = [p.parent for p in (repo / "package.json", *sorted(repo.glob("*/package.json"))) if p.is_file() and p.parent.name not in ("vault", "node_modules")
                  and not (p.parent / packages.LOCK).is_file()]
-        return Item("lock", PROBLEM, say("page_unlocked"), say("page_unlocked_how")) if loose else Item("lock", OK, say("page_locked" if packages.folders("", repo, None) else "lock_later"))
+        return Item("lock", PROBLEM, say("page_unlocked"), say("page_unlocked_how")) if loose else Item("lock", OK, say("page_locked")) if packages.folders("", repo, None) else Item("lock", NOTE, say("lock_later"))
     if not (repo / "pyproject.toml").is_file():
         return Item("lock", PROBLEM, say("no_pyproject"), say("no_pyproject_how"))
     if _ignored(repo, ["uv.lock"]):
@@ -167,7 +167,7 @@ def _command_items(session: Session) -> list[Item]:
         return [Item("commands", PROBLEM, say("no_toml"), say("no_toml_how"), TOML)]
     web = [c for c in config.tests if c.reads == checks.JUNIT]
     if not config.has_python and not web:
-        return [Item("commands", OK, say("commands_later"))]
+        return [Item("commands", NOTE, say("commands_later"))]  # ★ neither a problem nor passed
     if config.has_python and not web and "pytest" not in config.allow:
         return [Item("commands", PROBLEM, say("no_pytest"), say("no_pytest_how"))]
     if (web or any(c.argv[0] == "eslint" for c in config.linters)) and packages.find("node") is None:
@@ -265,7 +265,9 @@ def _role_items(session: Session, files: list[str]) -> list[Item]:
             out.append(Item("roles", state, say("role_broken", name=r.name, why="; ".join(r.problems)), say("role_broken_how"), agent=r.slug))
         elif r.slug != roles.ORCHESTRATOR and not r.paused:
             owns = ", ".join(r.owns)
-            if any(r.may_write(f) for f in files):
+            if beginning.nothing_yet(files):
+                out.append(Item("roles", NOTE, say("role_first", name=r.name, owns=owns), agent=r.slug, owns=r.owns))
+            elif any(r.may_write(f) for f in files):
                 out.append(Item("roles", OK, say("role_ok", name=r.name, owns=owns), agent=r.slug, owns=r.owns))
             else:
                 better = _folders(files, writes_tests(r.owns))
@@ -276,18 +278,21 @@ def _role_items(session: Session, files: list[str]) -> list[Item]:
     return out
 
 
-def _quick(session: Session) -> tuple[tuple[Item, ...], str]:
-    """The items that need nothing but git, and the code they're about."""
+def _quick(session: Session) -> tuple[tuple[Item, ...], str, bool]:
+    """The items that need nothing but git, the code they're about, and whether there's any yet."""
     key, stamp = (session.active, str(session.active_repo)), _stamp(session)
     if key in _kept and _kept[key][0] == stamp:
-        return _kept[key][1], _kept[key][2]
+        return _kept[key][1:]
     repo = session.active_repo
     files = [f for f in git(repo, "ls-files", "-z").split("\0") if f and not f.startswith("vault/")]
-    found = (*_git_items(repo), _lock_item(repo), *_command_items(session), Item("tests", UNKNOWN, describe.setup("tests_unknown")),
-             _testpaths_item(repo), *_role_items(session, files))
-    code = _code_key(session)
-    _kept[key] = (_stamp(session), found, code)  # git may have refreshed its index
-    return found, code
+    commands = _command_items(session)
+    untested = commands[0].state == NOTE  # nothing says what to test with, because there's nothing to test
+    found = (*_git_items(repo), _lock_item(repo), *commands,
+             Item("tests", NOTE, describe.setup("tests_later")) if untested else Item("tests", UNKNOWN, describe.setup("tests_unknown")),
+             *((_testpaths_item(repo),) if sandbox_runner.has_python(repo) else ()), *_role_items(session, files))
+    code, nothing = _code_key(session), beginning.nothing_yet(files)
+    _kept[key] = (_stamp(session), found, code, nothing)  # git may have refreshed its index
+    return found, code, nothing
 
 
 # What takes longer --------------------------------------------------------------------------------------------------
@@ -321,7 +326,7 @@ def _tests_now(session: Session, runner: Callable[..., Any]) -> Item:
     except (SandboxError, PolicyError) as e:
         return Item("tests", PROBLEM, say("tests_cant_run", why=describe.one_line(str(e), 400)), say("tests_cant_run_how"))
     if not found:
-        return Item("tests", OK, say("tests_later"))
+        return Item("tests", NOTE, say("tests_later"))
     there = [r for r in found if r.exit_code != 5] or found[:1]
     done = next((r for r in there if r.exit_code or r.timed_out), there[0])
     got = goals.parse_collect("\n".join(r.stdout_tail for r in there) if done.exit_code == 0 else done.stdout_tail)
@@ -345,11 +350,11 @@ def red_files(tasks: Iterable[Any]) -> list[str]:
 
 # The list -------------------------------------------------------------------------------------------------------------
 
-def _start_item(session: Session) -> Item:
+def _start_item(session: Session, nothing: bool) -> Item:
     """Not kept with the others: it's his own setting, in no file they watch."""
     say, line = describe.setup, versions.setting(session.active, "start")
     if not line:
-        return Item("start", NOTE, say("start_none"), say("start_none_how"))
+        return Item("start", NOTE, say("start_later")) if nothing else Item("start", NOTE, say("start_none"), say("start_none_how"))
     try:
         opens = "terminal" == versions.setting(session.active, "start_kind") or versions.setting(session.active, "pages") == "yes" or load_config(session.active_repo).allow_localhost
     except SandboxConfigError:  # the commands' own line says what's wrong with it
@@ -359,10 +364,10 @@ def _start_item(session: Session) -> Item:
 
 def known(session: Session) -> Found:
     """The list as far as it's known without running anything but git."""
-    items, code = _quick(session)
+    items, code, nothing = _quick(session)
     asked = _asked.get((session.active, str(session.active_repo)))
     slow = asked[1] if asked and asked[0] == code else {}
-    return Found((*(slow.get(i.key, i) if i.state == UNKNOWN else i for i in items), _start_item(session)))
+    return Found((*(slow.get(i.key, i) if i.state == UNKNOWN else i for i in items), _start_item(session, nothing)))
 
 
 def look(session: Session, runner: Callable[..., Any] | None = None, say: Callable[[str], None] | None = None) -> Found:

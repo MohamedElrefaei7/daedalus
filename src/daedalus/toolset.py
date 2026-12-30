@@ -676,7 +676,7 @@ DESCRIPTIONS = {
         "from your task list instead. Everything else stays as exact as before: it's one press away for him, and the agents work from it. "
         f"summary: one sentence about what the project does for its users once this is in, at most {_P['summary']} characters, e.g. "
         "\"You can divide two numbers, and dividing by zero says what went wrong.\" "
-        f"leaves_alone: one line on what stays as it is, at most {_P['line']} characters. not_included: a list of what somebody might expect and won't get, "
+        f"leaves_alone: one line on what stays as it is, at most {_P['line']} characters; leave it out if the project has nothing in it yet. not_included: a list of what somebody might expect and won't get, "
         "one line each, [] if nothing. "
         "choices: one for every decision whose basis is \"new\", [] if there are none: {decision (its number in decisions, from 1), question (what he has "
         f"to choose, at most {_P['question']}), options, suggested?}}. options are 2 to {plans.MAX_OPTIONS} of {{name (at most {_P['option']}), good (what he gets), but (what he gives "

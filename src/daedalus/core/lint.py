@@ -196,7 +196,7 @@ def context(registry: Registry, projects: list[str], shared: bool = True) -> Con
     for v in vaults:
         for rel in catalogs[v.name].rels:
             d = _parse(v.name, v.root, rel)
-            if d is not None:
+            if d is not None and rel != schema.IDEA:  # ★ his own words, as he wrote them: nothing in them is an error (commit 26b)
                 docs.append(d)
         tdir = v.root / "templates"
         template_rels[v.name] = {f"templates/{p.name}" for p in tdir.glob("*.md")} if tdir.is_dir() else set()

@@ -40,7 +40,8 @@ SOURCE_KEYS = ("title", "original_name", "original_sha256", "original_bytes", "c
 # The files at a vault's root that describe it and aren't notes: never a link target (the link rule, lint's
 # link-root), and never a stray note (lint's note-stray). One list, read by all of them (commit 16.0).
 # PLAYBOOK.md (commit 16a) is only in the shared vault: how DeepSeek works for Mohamed in the browser chat.
-ROOT_FILES = ("AGENTS.md", "CONTEXT.md", "PLAYBOOK.md")
+IDEA = "Your idea.md"  # ★ what he wants the project to be, exactly as he wrote it: no frontmatter, and nobody else's to write (commit 26b)
+ROOT_FILES = ("AGENTS.md", "CONTEXT.md", "PLAYBOOK.md", IDEA)
 
 # Frontmatter keys that hold lists of quoted wikilinks.
 LINK_KEYS = ("related", "shared_refs", "project_refs")

@@ -97,6 +97,12 @@ Part of the build contract ([CLAUDE.md](../../CLAUDE.md)). A section named here 
 - **The note is exactly what he entered**, on the vault's own template, committed alone. How the agent works is the template's text until he changes it in Obsidian. The agent is on the graph, idle, straight away, and can be added while a plan runs: that plan's tasks stay with the agents it names.
 - ★ **Only his page sends it** (`agent_new`), with the token, from the tab that has the session. No act, tool or proposal can. The form's own requests only look.
 
+## A new project (commit 26b)
+
+"New project" in the project menu (`static/newproject.js`, `app/newproject.py`) asks for a name, where it goes and his idea; Frontend is a box to tick. ★ What will be made is said before he makes it, by the server, for exactly what he has entered. Only his own press sends it (`project_new`, `/new <name> --at <folder> [--with frontend]`, with his idea after the first line). A dropped text file goes in to the letter, not as the text box shows it. When it's made it opens, and what runs in the project he was in goes on. How it's made is in [terminal.md](terminal.md).
+
+★ **A project with nothing in it isn't a problem, and hasn't passed anything.** The checkup's lines say "There's nothing to test yet" with "·", neither ✓ nor ✗. `beginning.nothing_yet` says whether there's only what Daedalus made. Then Claude's briefing says so too, and a plan needn't say what it leaves as it is.
+
 ## The Plans page (commit 20a)
 
 `/plans` is every plan in the active project, and `/plans/<slug>-v<N>` is one of them. It's the workspace's own page (`/`, `/plans` and a plan's address all serve `index.html`), so the top bar, the session and the agents' windows stay. `app/planpage.py` says what's shown, read-only; `static/plans.js` shows it.

@@ -144,6 +144,9 @@ def test_what_reaches_the_page_says_none(two, fake) -> None:  # noqa: F811
         assert not bad({k: v for k, v in got.items() if k not in ("graph",)}, MORE)
         assert not bad(c.get("/api/versions", headers=BEARER).json())
         assert not bad(c.get("/api/newagent", headers=BEARER).json())
+        for place in ("/nowhere/x", "relative"):  # commit 26b: what's made, and why not
+            assert not bad(c.get("/api/newproject", params={"name": "Atlas", "place": place, "frontend": True}, headers=BEARER).json())
+        assert not bad([v for k, v in describe._CANT_BEGIN.items() if k != "identity"]), "that one names what to type in the Terminal"
         assert not bad(c.get("/api/checkup", headers=BEARER).json())
 
 

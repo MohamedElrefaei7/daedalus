@@ -62,12 +62,12 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Resp
 from python_multipart.multipart import MultipartParser, parse_options_header
 
 from daedalus import secrets
-from daedalus.app import acts, commands, describe, errors, frontend, newagent, panels, planpage, refs, startup, strip, versioncontrol, versiontree, versioning, waiting, workspace
+from daedalus.app import acts, commands, describe, errors, frontend, newagent, newproject, panels, planpage, refs, startup, strip, versioncontrol, versiontree, versioning, waiting, workspace
 from daedalus.app.orchestrator import Orchestrator
 from daedalus.app.planner import Planner
 from daedalus.app.state import App
 from daedalus.app.versioncontrol import VersionControl
-from daedalus.core import activity, items, messages, planning, planruns, playbook, plans, queue, roles, versions, worktree
+from daedalus.core import activity, beginning, items, messages, planning, planruns, playbook, plans, queue, roles, versions, worktree
 from daedalus.core.ingest import MAX_INPUT_BYTES
 from daedalus.core.registry import SHARED_NAME, RegistryError
 from daedalus.core.state import StateError, load_session, set_active
@@ -772,6 +772,8 @@ class Server:
             html, failed = result if result else ("", True)
             self.lint_due |= name == "check_lint"
             self.ui.send(p.ActionDone(aid, name, not failed, html))
+            if name == "project_new" and not failed:  # it's there, so it opens; what runs in this one goes on
+                self.run_beside(lambda: commands.dispatch(self.app, f"/vault {shlex.split(line.partition(chr(10))[0])[1]}", self.registry))
 
         return self.run_beside(fn, after) if beside else self.run_job(fn, after)
 
@@ -1202,6 +1204,11 @@ def create_app(server: Server) -> Any:
     def api_new_agent(request: Request) -> Response:
         return read(request, lambda server: html_render.clean_data(newagent.form(server.app.session)))
 
+    @api.get("/api/newproject")  # commit 26b: the form's words, and what would be made of what he entered. ★ It only looks
+    def newproject_(request: Request, name: str = "", place: str = "", frontend: bool = False, idea: bool = False) -> Any:
+        return read(request, lambda server: html_render.clean_data({"words": describe.NEW_PROJECT, "most": beginning.IDEA_MAX, **newproject.check(
+            name, place, frontend, idea, server.app.registry_path)}))
+
     @api.get("/api/newagent_check")  # ★ it only looks: the note is written by the agent_new action
     def api_new_agent_check(request: Request) -> Response:
         def show(server: Server) -> dict:
@@ -1406,11 +1413,11 @@ class ActionRefused(ValueError):
 
 
 _ID = re.compile(r"^[0-9a-z]{4,40}$")
-ACTIONS = ("change", "approve", "reject", "run", "resume", "wt_merge", "discard", "agent_new", "answer", "correct",
+ACTIONS = ("change", "approve", "reject", "run", "resume", "wt_merge", "discard", "agent_new", "project_new", "answer", "correct",
            "ask_claude", "undo", "promote", "checked", "fix", "check_lint", "answer_resume", "update", "checkup", "setup", "owns", "takeback", "plan", "planning_again", "planning_stop", "planning_drop", "again", "got_it", "finished", "take_out", "about", "settle", "rework", "ways", "leave", "script")
-BESIDE = ("plan", "planning_again", "planning_stop", "planning_drop", "agent_new", "change", "answer", "correct", "ask_claude", "undo", "promote", "takeback", "reject", "checked", "checkup", "got_it", "finished", "take_out", "about", "settle", "rework", "ways", "leave", "script")  # these run while a plan does: an agent may be waiting for one
+BESIDE = ("plan", "planning_again", "planning_stop", "planning_drop", "agent_new", "project_new", "change", "answer", "correct", "ask_claude", "undo", "promote", "takeback", "reject", "checked", "checkup", "got_it", "finished", "take_out", "about", "settle", "rework", "ways", "leave", "script")  # these run while a plan does: an agent may be waiting for one
 BESIDE_CARDS = ("answer_question",)
-HIS_WORDS = ("plan", "change", "answer", "answer_resume", "correct", "about", "settle", "reject", "again")  # what these say repeats what he wrote
+HIS_WORDS = ("plan", "project_new", "change", "answer", "answer_resume", "correct", "about", "settle", "reject", "again")  # what these say repeats what he wrote
 LIVE_ACTIONS = ("run", "resume", "fix", "update", "again")  # their output goes to the chat and the live view, as a typed /run's does
 _HANDLED = re.compile(r"^(?:(?:answer|added|way):[0-9a-z]{4,40}|kept:shared:(?:lessons|practices)/[^\0\r\n/]{1,200})\Z")
 _REF = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,90}$")
@@ -1639,6 +1646,16 @@ def action_line(server: Server, name: str, args: dict) -> tuple[str, tuple[str, 
         if new := newagent.unseen(surprises, args["seen"]):  # ★ he adds it knowing this, or not at all
             raise ActionRefused(" ".join(new))
         return "/agent new " + shlex.join([asked.name, asked.good_at, "--owns", *asked.owns, "--run", *asked.can_run]), None
+    if name == "project_new":  # commit 26b: his form in the project menu; the command makes it, or nothing
+        _keys(args, {"name", "place", "idea", "frontend"})
+        if not all(isinstance(args[k], str) for k in ("name", "place", "idea")) or not isinstance(args["frontend"], bool):
+            raise ActionRefused("name, place and idea are text; frontend: true or false")
+        if len(args["idea"]) > beginning.IDEA_MAX:
+            raise ActionRefused(describe.NEW_PROJECT["too_long"])
+        seen = newproject.check(args["name"], args["place"], args["frontend"], bool(args["idea"].strip()), server.app.registry_path)
+        if seen["wrong"]:
+            raise ActionRefused(seen["wrong"])
+        return newproject.line(seen["name"], args["place"].strip() or seen["place"], args["idea"], args["frontend"]), None
     if name == "again":  # commit 24.0: what he asked, when the answer was cut off
         _keys(args, {"id"}, {"drop"})
         if not isinstance(args["id"], str) or not _ID.match(args["id"]) or not isinstance(args.get("drop", False), bool):

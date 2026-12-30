@@ -21,6 +21,7 @@ import { createPlans } from "./plans.js";
 import { createVersions } from "./versions.js";
 import { planPath, route } from "./route.js";
 import { createNewAgent } from "./newagent.js";
+import { createNewProject } from "./newproject.js";
 import { createPanel } from "./panel.js";
 import { createStrip } from "./strip.js";
 import { initSplit } from "./split.js";
@@ -205,7 +206,14 @@ function renderProjects(projects) {
     closeMenu();
     openCheckup();
   });
-  $("project-menu").replaceChildren(...items, check);
+  const begin = el("button", "", "New project");
+  begin.type = "button";
+  begin.append(el("small", "", "Start one from nothing"));
+  begin.addEventListener("click", () => {
+    closeMenu();
+    newProject.open();
+  });
+  $("project-menu").replaceChildren(...items, begin, check);
 }
 
 $("project").addEventListener("click", (e) => {
@@ -286,6 +294,8 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden && pr
 const newAgent = createNewAgent({ doc: document, dialog: $("new"), api, act, live: () => can().live });
 $("new").append(newAgent.form);
 $("add-agent").addEventListener("click", () => newAgent.open());
+const newProject = createNewProject({ doc: document, dialog: $("new-project"), api, act, live: () => can().live });
+$("new-project").append(newProject.form);
 
 // The checkup (commit 22e): from the project's menu, and beside Approve and Run on a plan's page.
 const roleNote = (path) => showNote(`${project}:${path}`);
@@ -694,7 +704,8 @@ const handlers = {
   action_done: (m) => {
     if (newAgent.done(m, textOf(m.html))) {
       if (m.ok) loadGraph(); // what it's for, so it sits near that
-    } else if (checkup.done(m, textOf(m.html)) || planCheckup.done(m, textOf(m.html))) return;
+    } else if (newProject.done(m, textOf(m.html))) return; // the server opens it
+    else if (checkup.done(m, textOf(m.html)) || planCheckup.done(m, textOf(m.html))) return;
     else if (fixing.has(m.id)) {
       lint.say(fixing.get(m.id), m.ok ? "" : textOf(m.html));
       fixing.delete(m.id);

@@ -1501,6 +1501,16 @@ Daedalus could only check Python. Mohamed hasn't chosen how his page is built, s
 - **Tests:** 3,063 by default, 168 JS, 34 live sandbox. New: `computer.py` (a computer with uv, Node and npm, without any of them), `test_web_work.py`, `test_checks.py`, `test_packages.py`, `test_live_web.py`.
 - **Breaks:** [docs/breaks/commit-26.txt](docs/breaks/commit-26.txt).
 
+### 2026-12-29 — Commit 26b: a project can start from nothing
+
+- **"New project"** in the project menu: a name, a place and his idea, typed, pasted or dropped in. It says what will be made, makes it, and opens it ([workspace.md](docs/spec/workspace.md), [terminal.md](docs/spec/terminal.md)). No framework, no example code, no package.
+- **All of it or none.** It's made beside the place he chose and moved there in one step, so a folder with anything in it, a hidden file too, is never touched, and a project that failed is never in the menu.
+- **His idea** is `Your idea.md`, byte for byte as he wrote it. Who may change it, and what follows from it, is commit 26c.
+- **What assumed that a project already had files:** the checkup called it passed (✓) that there was nothing to test, spoke of pytest where there's no Python, and said the agents' files were missing; a plan had to say what it leaves as it is; Claude's briefing didn't say there was nothing to read; lint read his idea as a note of an agent's. With 26a: the checkup's lock and commands, the environment, and a goal's settings. What was fine already: approving, running and adding a first plan in Python, on the web, and with both, and a plan from his own words with no note to link (23e).
+- **Decisions the request didn't specify:** the folder's name is made from what he types ("My Atlas" is `My-Atlas`); a project isn't made inside another one; a name that differs from another project's only in its capitals is taken; the idea can be left out and written later; the Frontend agent owns `web/**` and every `.html` and `.css`, and runs nothing but the project's own checks; an agent's card can still only set Daedalus up in a project that's there, never start one from nothing.
+- **Tests:** 3,120 by default, 172 JS, 34 live sandbox. New: `test_beginning.py`, `test_first_plan.py`, `test_new_project.py`, `newproject.test.mjs`.
+- **Breaks:** [docs/breaks/commit-26.txt](docs/breaks/commit-26.txt).
+
 ## Key decisions
 
 - ★ **A report by test name is put in pytest's own form** (commit 26a), so there's one set of rules about tests and not one for each tool.

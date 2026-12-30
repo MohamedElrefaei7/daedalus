@@ -32,6 +32,7 @@ Where each section went, in its old order:
 | The agents' cards (commit 23b) | 1,677 | [workspace.md](workspace.md#the-agents-cards-commit-23b) |
 | An agent's window (commit 25d) | 1,053 | [workspace.md](workspace.md#an-agents-window-commit-25d) |
 | Adding an agent (commit 23c) | 1,547 | [workspace.md](workspace.md#adding-an-agent-commit-23c) |
+| A new project (commit 26b) | 917 | [workspace.md](workspace.md#a-new-project-commit-26b) |
 | The Plans page (commit 20a) | 2,917 | [workspace.md](workspace.md#the-plans-page-commit-20a) |
 | What each agent is working from (commit 21b) | 717 | [workspace.md](workspace.md#what-each-agent-is-working-from-commit-21b) |
 | Claude on the graph (commit 23f) | 838 | [workspace.md](workspace.md#claude-on-the-graph-commit-23f) |

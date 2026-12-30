@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Callable
 
 from daedalus import toolset
-from daedalus.core import activity, context, freenotes, gate, plain, planning, planruns, plans, roles, tools
+from daedalus.core import activity, beginning, context, freenotes, gate, plain, planning, planruns, plans, roles, tools
 from daedalus.core.errors import ProposalError
 from daedalus.core.policy import Op, PolicyError, authorize, secret_match
 from daedalus.core.session import Area, Session
@@ -45,6 +45,9 @@ MOST_NAMES = 400
 DECISION_CHARS = 700
 DECISIONS_CHARS = 16_000
 MAX_ANSWER = 2_000
+NOTHING_YET = ("# The project has nothing in it yet\n\nThere's no code to read, and no test to run. Yours is the first plan. Keep it to the small piece he asked for. Every file is a new one, "
+               "in a place one of the agents may write. What the project is built and tested with isn't there either: list it in packages and checks, and where neither he nor a "
+               "decision says which, it's a choice for him.")
 MAX_PROBLEMS = 12
 MOST_OF_A_RUN = 30_000  # characters
 DONE = "proposed"  # ends the turn
@@ -301,6 +304,8 @@ def compose(session: Session, p: planning.Planning, prep: Prepared, before: str 
     parts.append(f"# The agents, and what each may change\n\n{agents(session)}\n\nPrograms a task may run: "
                  + json.dumps({k: v for k, v in context.allowed_commands(session).items() if k != "note"}, ensure_ascii=False)
                  + f"\nA task's budget_usd is at most ${plans.default_cap(session):.2f}.")
+    if beginning.nothing_yet(context.tracked(session.active_repo)):  # commit 26b
+        parts.append(NOTHING_YET)
     parts.append(f"# What's decided already\n\nMohamed's accepted decisions for this project. Follow them.\n\n{decided(session)}")
     parts.append(prompts.practices_block(session))
     given, left, used, blocks, chars = [], [], 0, [], {}

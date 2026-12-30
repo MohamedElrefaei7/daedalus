@@ -309,13 +309,14 @@ def _options(where: str, options: Any, more: str = "changes_tasks") -> list[str]
     return out + ([f"{where}: two options have the same name"] if len(set(names)) < len(names) else [])
 
 
-def plan_problems(fm: dict[str, Any], basis: Callable[[Any], str]) -> list[str]:
-    """★ Every plain field of a plan that can't be shown, at once. ``basis``: why a suggestion's basis can't be checked, or ""."""
+def plan_problems(fm: dict[str, Any], basis: Callable[[Any], str], first: bool = False) -> list[str]:
+    """★ Every plain field of a plan that can't be shown, at once. ``basis``: why a suggestion's basis can't be checked, or "". ``first``: there's nothing in
+    the project yet, so nothing has to be said about what stays as it is."""
     out = _say("title", fm.get("title"), "headline") + _say("summary", fm.get("summary"), "summary")
     tasks = [t for t in fm.get("tasks") or [] if isinstance(t, dict)] if isinstance(fm.get("tasks"), list) else []
     for t in tasks:
         out += _say(f"tasks[{t.get('id')}].adds", t.get("adds"), "adds")
-    out += _say("leaves_alone", fm.get("leaves_alone"), "line")
+    out += [] if first and not fm.get("leaves_alone") else _say("leaves_alone", fm.get("leaves_alone"), "line")
     out += [e for n, x in enumerate(_list(fm.get("not_included")), 1) for e in _say(f"not_included[{n}]", x, "line")]
     if not isinstance(fm.get("not_included", []), list):
         out.append("not_included: must be a list of lines; [] if nothing is left for later")

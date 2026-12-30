@@ -51,6 +51,7 @@ daedalus/
 │   │   ├── about.py          # commit 25c: what he writes under a decision: a question, or his own answer
 │   │   ├── errors.py         # commit 21a: whose lint errors are whose, each in exactly one place; read-only
 │   │   ├── workspace.py      # commit 17b: the workspace's graph, agent cards and windows; read-only
+│   │   ├── newproject.py     # commit 26b: what "New project" says before anything is made
 │   │   ├── newagent.py       # commit 23c: what "Add an agent" offers, and what would surprise Mohamed; read-only
 │   │   ├── plainplan.py      # commit 23d: a plan in plain words: what it adds, who does it, in which order, and what it costs; read-only
 │   │   ├── planner.py        # commit 23e: a plan the orchestrator and Claude write together: the rounds, the pauses, and what each of Claude's calls does
@@ -136,6 +137,7 @@ daedalus/
 │       ├── context.py        # what Claude reads in its own app (commit 13): the boundary round the briefing, where_is, the read log, read windows
 │       ├── alive.py          # commit 18a: which daedalus processes are still running
 │       ├── activity.py       # the activity feed (commit 17a): who does what, recorded at the core; its own SQLite file
+│       ├── beginning.py      # commit 26b: a project from nothing, all of it or none
 │       ├── checks.py         # commit 26a: a project's checks, and what a report by test name says
 │       ├── needs.py          # commit 26a: the packages and checks a plan brings, and what agents may not write
 │       ├── weblinks.py       # commit 26a: what a page, a script and a style use
@@ -144,6 +146,7 @@ daedalus/
 │       └── tools.py          # note read tools; list_files/read_code; propose_*; write_log; edit/write/delete_code
 ├── templates/
 │   ├── project-vault/        # copied wholesale to create a project vault
+│   ├── more-agents/          # agents he can add when he starts a project
 │   └── shared-vault/         # copied to create ~/daedalus/shared/
 └── tests/
     ├── test_templates.py     # template contract test

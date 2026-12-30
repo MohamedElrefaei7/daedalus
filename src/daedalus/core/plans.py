@@ -46,7 +46,7 @@ from typing import Any
 
 import yaml
 
-from . import activity, checks, context, gate, needs, notes, plain, planning, planruns, queue, roles, schema, tools
+from . import activity, beginning, checks, context, gate, needs, notes, plain, planning, planruns, queue, roles, schema, tools
 from .apply import repo_for
 from .errors import DraftInvalid, ProposalError
 from .policy import Authorized, Op, PolicyError, authorize, check_argv
@@ -929,7 +929,7 @@ def read_before_plan_errors(session: Session, tasks: Any, read: set[str]) -> lis
 def _plain_errors(session: Session, slug: Any, fm: dict[str, Any], rests: str) -> tuple[list[str], tuple[str, ...]]:
     """★ (what sends it back, what was taken as it is): what Mohamed couldn't read (commit 23d). Claude is told; the second time the plan is taken as it is, and what fails is
     worded from the task list when it's shown (``app.plainplan``), so a plan always reaches him."""
-    found = plain.plan_problems(fm, lambda basis: basis_of(session, basis, rests)[1])
+    found = plain.plan_problems(fm, lambda basis: basis_of(session, basis, rests)[1], beginning.nothing_yet(context.tracked(session.active_repo)))
     if found and plain.failed(f"plan {session.active}:{slug}", len(found)) < plain.TRIES:
         return found, ()
     return [], tuple(found)
