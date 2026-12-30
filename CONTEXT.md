@@ -1541,6 +1541,16 @@ Daedalus could only check Python. Mohamed hasn't chosen how his page is built, s
 - **The five commits from 26.0 to the README's last change were made again, on his word,** without some private text. Their dates and messages are the same. That needed a forced push, as an exception he made; the rule against it stands.
 - **The commits' address** is GitHub's private one from here on.
 
+### 2026-12-30 — Somebody else can run it
+
+- **What a stranger ran into:** nothing made the settings, the project list or the shared vault, so every command stopped at "registry file not found". Without a DeepSeek key the page never opened. Claude missing or signed out was only said once planning had started. And a new shared vault had a mistake in its notes (`types.json`) that only they could put right.
+- **`daedalus new <name> [folder]`** starts a project from the terminal, and the first one makes the project list and the shared vault too. It never changes one that's there (`core/firsttime.py`).
+- **The page opens without a key and without Claude,** and says what's missing before anything else: on the strip, and first in Setup (`app/ready.py`). Every call is refused before it's sent. A key added later is used without starting again.
+- **`DAEDALUS_HOME`** keeps a second Daedalus apart from the first (`places.py`). The demo uses it.
+- **`tests/test_readme.py` runs the README's own commands** in a clean clone with an empty home folder, looks for every link and picture, and fails while anything is left to write.
+- **Moved or removed:** `SPEC.md` is `docs/short-version.md`, word for word. `config/vaults.example.toml` went, since `daedalus new` makes the real one, and so did `scripts/smoke_read.py`, a leftover from commit 2 that read his scratch project.
+- 17 guards broken, each red ([docs/breaks/ready-for-github.txt](docs/breaks/ready-for-github.txt)).
+
 ## Key decisions
 
 - ★ **What a person using the project would notice is his to decide, and nothing is chosen for him in advance** (commit 26c). A quote shows where a line comes from; without one it's a choice, never a refusal that hides it.

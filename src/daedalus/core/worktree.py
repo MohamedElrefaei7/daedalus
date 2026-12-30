@@ -36,12 +36,14 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Iterator
 
+from daedalus import places
+
 from . import gitrefs, queue, samenote
 from .registry import PROJECT_NAME, Registry
 from .session import Session
 from .vaultio import write_lock
 
-WORKTREE_ROOT = Path("~/.cache/daedalus/worktrees").expanduser()
+WORKTREE_ROOT = places.at(".cache/daedalus/worktrees")
 BRANCH_PREFIX = "agent/"
 TRAILER = "Daedalus-Worktree"
 VAULT = "vault"

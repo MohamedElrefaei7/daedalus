@@ -130,7 +130,7 @@ def _fill(at: Path, idea: str, more: tuple[str, ...], templates: Path) -> str:
     return commit_paths(at, files, [INIT_MESSAGE], add=files)
 
 
-def _who_commits(beside: Path) -> None:
+def who_commits(beside: Path) -> None:
     try:
         git(beside, "var", "GIT_COMMITTER_IDENT")
         git(beside, "var", "GIT_AUTHOR_IDENT")
@@ -155,7 +155,7 @@ def begin(name: str, place: str = "", idea: str = "", more: tuple[str, ...] = ()
             for p in asked.parents:
                 p.mkdir()
                 made.append(p)
-            _who_commits(asked.place.parent)
+            who_commits(asked.place.parent)
             making.mkdir()
             sha = _fill(making, idea, tuple(more), templates)
             ours = {p.relative_to(making) for p in making.rglob("*")}
@@ -195,4 +195,4 @@ def _take_away(at: Path, ours: set[Path], keep: bool) -> None:
             pass
 
 
-__all__ = ["Asked", "Begun", "CantBegin", "IDEA_MAX", "MORE_AGENTS", "begin", "look", "name_of", "nothing_yet", "place_for"]
+__all__ = ["Asked", "Begun", "CantBegin", "IDEA_MAX", "MORE_AGENTS", "begin", "look", "name_of", "nothing_yet", "place_for", "who_commits"]

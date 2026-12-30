@@ -22,10 +22,10 @@ from rich.table import Table
 from rich.text import Text
 
 from daedalus import secrets
-from daedalus.app import commands, frontend, startup
+from daedalus.app import commands, describe, frontend, startup
 from daedalus.app.commands import HELP  # noqa: F401  (re-exported for tests and docs)
 from daedalus.app.state import App, LoopView  # noqa: F401
-from daedalus.core import activity, queue
+from daedalus.core import activity, firsttime, queue
 from daedalus.core.registry import RegistryError
 from daedalus.core.session import Session
 from daedalus.core.state import StateError, load_session, set_active
@@ -36,6 +36,12 @@ from .config import Config, ConfigError, load_config
 from .deepseek import DeepSeek, Reply
 from .meter import Reading, render
 
+MORE = """also:
+  daedalus new <name> [folder]          start a new project
+  daedalus ui [project]                 open Daedalus in the browser
+  daedalus lint [project]               look for problems in the notes, changing nothing
+  daedalus activity [project]           what the agents did, as sentences
+  daedalus try <project> <what>         try something before it's in the project"""
 log = logging.getLogger("daedalus.terminal")
 
 # Every slash command the REPL handles: the command layer's registry, which the browser dispatches through too.
@@ -297,6 +303,10 @@ def main(argv: list[str] | None = None, *, transport=None, read_line: Callable[.
         from daedalus.web.server import main as ui_main
 
         return ui_main(argv[1:], transport=transport)
+    if argv[:1] == ["new"]:  # `daedalus new <name> [folder]`: the first project too, on a computer that has nothing yet
+        from daedalus.new_cli import main as new_main
+
+        return new_main(argv[1:])
     if argv[:1] == ["lint"]:  # `daedalus lint [project] [--all] [--json]` (commit 15): read-only
         from daedalus.lint_cli import main as lint_main
 
@@ -309,7 +319,7 @@ def main(argv: list[str] | None = None, *, transport=None, read_line: Callable[.
         from daedalus.activity_cli import main as activity_main
 
         return activity_main(argv[1:])
-    parser = argparse.ArgumentParser(prog="daedalus", description="The Daedalus terminal.")
+    parser = argparse.ArgumentParser(prog="daedalus", description="The Daedalus terminal.", epilog=MORE, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("project", nargs="?", help="make this the active project first")
     parser.add_argument("--registry", help=argparse.SUPPRESS)
     parser.add_argument("--state", help=argparse.SUPPRESS)
@@ -321,6 +331,8 @@ def main(argv: list[str] | None = None, *, transport=None, read_line: Callable[.
         out.print(Text(message, style="bold red"))
         return 1
 
+    if firsttime.no_project(args.registry):
+        return fail(describe.FIRST_PROJECT)
     try:
         if args.project:
             set_active(args.project, args.registry, args.state)

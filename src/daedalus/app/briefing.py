@@ -25,7 +25,7 @@ from daedalus.core.session import Area, Session
 from daedalus.sandbox.config import orchestrator_budget
 from daedalus.terminal import followed, prompts
 from daedalus.terminal.agent import Agent, ToolOutcome, cap_result
-from daedalus.terminal.deepseek import DeepSeekError
+from daedalus.terminal.deepseek import DeepSeekError, NoKey
 from daedalus.terminal.ledger import CapExceeded
 from daedalus.terminal.meter import Interrupted
 
@@ -127,6 +127,8 @@ def turn(app: "App", session: Session, pid: str, job: Job, message: str, seconds
                 agent.turn(f"You haven't called {job.name}. Call it now with what you know.", view)
         except CapExceeded as e:
             raise Couldnt("budget", str(e)) from None
+        except NoKey as e:
+            raise Couldnt("no_key", str(e)) from None
         except DeepSeekError as e:
             raise Couldnt("error", str(e)) from None
         except (KeyboardInterrupt, Interrupted) as e:

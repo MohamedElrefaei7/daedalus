@@ -17,7 +17,9 @@ from typing import Mapping
 
 import tomlkit
 
-DEFAULT_REGISTRY = Path("~/.config/daedalus/vaults.toml")
+from daedalus import places
+
+DEFAULT_REGISTRY = places.at(".config/daedalus/vaults.toml")
 
 # The shared vault is addressed as "shared" in refs like "shared:practices/x.md",
 # so no project may take that name.

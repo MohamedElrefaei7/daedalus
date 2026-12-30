@@ -25,6 +25,8 @@ import httpx2
 import openai
 from openai import OpenAI
 
+from daedalus import secrets
+
 from .pricing import Usage
 
 BASE_URL = "https://api.deepseek.com"
@@ -143,12 +145,16 @@ def _api_message(e: openai.APIStatusError) -> str:
         return e.response.text[:300] if e.response is not None else str(e)
 
 
+class NoKey(DeepSeekError):
+    """There's no key, so nothing was sent."""
+
+
 def explain(e: openai.APIStatusError) -> DeepSeekError:
     status = e.status_code
     detail = _api_message(e)
     if status == 401:
         return DeepSeekError("DeepSeek rejected the API key (401). Store a working one with: "
-                             "python -m daedalus.secrets set deepseek", status)
+                             f"{secrets.SET_HINT}", status)
     if status == 402:
         return DeepSeekError("DeepSeek says the balance is too low (402 Insufficient Balance). Top up at "
                              "https://platform.deepseek.com/top_up", status)
@@ -168,12 +174,26 @@ def _retryable(status: int) -> bool:
 class DeepSeek:
     """A DeepSeek API client. ``transport`` replaces the network in tests."""
 
-    def __init__(self, api_key: str, transport: httpx2.BaseTransport | None = None,
-                 sleep: Callable[[float], None] = time.sleep) -> None:
+    def __init__(self, api_key: str | None, transport: httpx2.BaseTransport | None = None,
+                 sleep: Callable[[float], None] = time.sleep, find: Callable[[], str | None] = lambda: None) -> None:
+        """Without a key it can be made, and it refuses every call before anything is sent. ``find`` looks for one again then."""
         self._http = httpx2.Client(transport=transport, timeout=TIMEOUT_S)
+        self._sleep, self._find = sleep, find
+        self._use(api_key)
+
+    def _use(self, api_key: str | None) -> None:
         self._key = api_key
-        self._sleep = sleep
-        self.client = OpenAI(api_key=api_key, base_url=BASE_URL, http_client=self._http, max_retries=0)
+        self.client = OpenAI(api_key=api_key, base_url=BASE_URL, http_client=self._http, max_retries=0) if api_key else None
+
+    @property
+    def has_key(self) -> bool:
+        return self._key is not None
+
+    def look_for_key(self) -> bool:
+        """★ One he added since is used at once, without starting again."""
+        if self._key is None and (found := self._find()):
+            self._use(found)
+        return self.has_key
 
     def __repr__(self) -> str:  # never show the key
         return "DeepSeek(base_url=%r)" % BASE_URL
@@ -185,6 +205,7 @@ class DeepSeek:
         429 and 5xx retry twice with backoff; nothing has streamed yet, so
         nothing was billed. Other errors raise DeepSeekError at once.
         """
+        self._needs_key()
         kwargs: dict[str, Any] = dict(
             model=model, messages=messages, stream=True, stream_options={"include_usage": True},
             max_tokens=max_tokens, reasoning_effort=reasoning_effort,
@@ -205,6 +226,10 @@ class DeepSeek:
                 raise DeepSeekError(f"couldn't reach DeepSeek: {e}") from None
         raise AssertionError("unreachable")
 
+    def _needs_key(self) -> None:
+        if not self.look_for_key():
+            raise NoKey(secrets.missing_key_message("deepseek"))
+
     @staticmethod
     def read_stream(stream: Any, acc: Accumulator) -> Reply:
         """Consume an open stream into ``acc``. No usage chunk means StreamInterrupted."""
@@ -221,6 +246,7 @@ class DeepSeek:
 
     def balance(self) -> dict[str, Any]:
         """GET /user/balance: {"is_available": bool, "balance_infos": [{currency, total_balance, ...}]}."""
+        self._needs_key()
         try:
             r = self._http.get(f"{BASE_URL}/user/balance",
                                headers={"Authorization": f"Bearer {self._key}", "Accept": "application/json"})

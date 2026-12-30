@@ -34,7 +34,7 @@ from daedalus.terminal.deepseek import DeepSeek, DeepSeekError
 from daedalus.terminal.ledger import CapExceeded
 from daedalus.terminal.meter import Interrupted
 
-from . import describe, frontend, standing, versioning, waiting
+from . import describe, frontend, ready, standing, versioning, waiting
 from .frontend import Cancelled, Frontend, Markdown, Plain, Say, Table
 
 log = logging.getLogger("daedalus.terminal")
@@ -440,6 +440,8 @@ class App:
         (commit 22e). Its environment is built now if it never was, so what's missing is said before anything is decided."""
         from daedalus.terminal import checkup
 
+        for m in ready.missing(self.ds):
+            self.say(describe.setup_line("problem", m["name"], m["how"]), "yellow", soft_wrap=True)
         found = checkup.look(session or self.session, self.runner, lambda text: self.say(text, "dim"))
         styles = {checkup.PROBLEM: "yellow", checkup.UNKNOWN: "yellow", checkup.OK: "dim"}
         for i in found.items:

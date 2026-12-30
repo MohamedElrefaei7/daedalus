@@ -16,7 +16,9 @@ import tomllib
 from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
 
-DEFAULT_CONFIG = Path("~/.config/daedalus/config.toml")
+from daedalus import places
+
+DEFAULT_CONFIG = places.at(".config/daedalus/config.toml")
 
 REASONING_EFFORTS = ("low", "high", "max")
 DAILY_CAP = 1.00

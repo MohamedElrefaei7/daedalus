@@ -61,14 +61,14 @@ from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from python_multipart.multipart import MultipartParser, parse_options_header
 
-from daedalus import secrets
-from daedalus.app import acts, commands, describe, errors, frontend, newagent, newproject, panels, planpage, refs, startup, strip, versioncontrol, versiontree, versioning, waiting, workspace
+from daedalus import places, secrets
+from daedalus.app import acts, commands, describe, errors, frontend, newagent, newproject, panels, planpage, ready, refs, startup, strip, versioncontrol, versiontree, versioning, waiting, workspace
 from daedalus.app.ideas import Ideas, mark as idea_mark
 from daedalus.app.orchestrator import Orchestrator
 from daedalus.app.planner import Planner
 from daedalus.app.state import App
 from daedalus.app.versioncontrol import VersionControl
-from daedalus.core import activity, beginning, idea, items, messages, planning, planruns, playbook, plans, queue, roles, versions, worktree
+from daedalus.core import activity, beginning, firsttime, idea, items, messages, planning, planruns, playbook, plans, queue, roles, versions, worktree
 from daedalus.core.ingest import MAX_INPUT_BYTES
 from daedalus.core.registry import SHARED_NAME, RegistryError
 from daedalus.core.state import StateError, load_session, set_active
@@ -102,7 +102,7 @@ SAFE_METHODS = ("GET", "HEAD", "OPTIONS")
 STATIC = Path(__file__).parent / "static"
 STATIC_NAME = re.compile(r"^[a-z0-9_-]+\.(js|css|html|svg|woff2|txt)$")
 PROJECT_HEADER = "x-daedalus-project"  # which project an answer is about, and which one an upload is for
-USER_CSS = Path("~/.config/daedalus/ui.css")
+USER_CSS = places.at(".config/daedalus/ui.css")
 AUTH_TIMEOUT_S = 2.0
 IDLE_CHECK_S = 15.0
 TRANSCRIPT = 2000  # settled events kept for a tab that takes over
@@ -947,7 +947,7 @@ class Server:
         works, settling = version_acts.works(self.app.session), self.version_control.settling
         needs = versioncontrol.needs(self.app.session, settling, works, shown=False)
         asked = (*(f"q-{r.id}" for r in self.ui.open_requests() if not r.item), *(f"c-{c.id}" for c in self.desk.open_cards()), *(f"c-{wid}" for wid in list(self.desk.waiting)))
-        plans_ = html_render.clean_data(strip.read(self.app.session, shown["items"], asked=asked, settling=settling, works=works, needs=needs))
+        plans_ = html_render.clean_data(strip.read(self.app.session, shown["items"], asked=asked, settling=settling, works=works, needs=needs, missing=ready.missing(self.app.ds)))
         # ★ One number for everything that needs him (commit 26.0): his decisions, and what only the strip shows, such as a plan that stopped.
         only_there = plans_["count"] - len(asked) - len(shown["items"])
         found = workspace.agents(self.app.session, cards=cards_open, questions=self.ui.asking(),
@@ -965,7 +965,7 @@ class Server:
 
     def setup_badge(self) -> str:
         try:
-            n = checkup.known(self.app.session).to_look_at()
+            n = checkup.known(self.app.session).to_look_at() + len(ready.missing(self.app.ds))
         except Exception:  # noqa: BLE001 - a checkout that's changing under it: the next look has it
             log.exception("the checkup failed")
             return ""
@@ -1209,7 +1209,7 @@ def create_app(server: Server) -> Any:
 
     @api.get("/api/checkup")  # commit 22e: as far as it's known; the checkup action asks the rest
     def api_checkup(request: Request) -> Response:
-        return read(request, lambda server: html_render.clean_data(checkup.view(checkup.known(server.app.session))))
+        return read(request, lambda server: html_render.clean_data(checkup.view(checkup.known(server.app.session), ready.rows(server.app.ds))))
 
     @api.get("/api/versions")  # commit 25a
     def api_versions(request: Request) -> Response:
@@ -1978,6 +1978,9 @@ def main(argv: list[str] | None = None, *, transport=None, open_browser: Callabl
     parser.add_argument("--state", help=argparse.SUPPRESS)
     parser.add_argument("--config", help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
+    if firsttime.no_project(args.registry):
+        out(describe.FIRST_PROJECT)
+        return 1
     try:
         if args.project:
             set_active(args.project, args.registry, args.state)
@@ -1989,10 +1992,7 @@ def main(argv: list[str] | None = None, *, transport=None, open_browser: Callabl
     if args.idle_minutes is not None and args.idle_minutes < 1:
         out("error: --idle-minutes must be at least 1")
         return 1
-    key = secrets.get_key("deepseek")
-    if key is None:
-        out(secrets.missing_key_message("deepseek"))
-        return 1
+    key = secrets.get_key("deepseek")  # ★ without one the page opens all the same, and says what's missing (app.ready)
 
     fd, running = take_lock()
     if fd is None:
@@ -2008,7 +2008,7 @@ def main(argv: list[str] | None = None, *, transport=None, open_browser: Callabl
     undo_logging = setup_logging()
     activity.startup()
     startup.reconcile()
-    ds = DeepSeek(key, transport=transport)
+    ds = DeepSeek(key, transport=transport, find=secrets.get_key)
     sock = loopback_socket()
     try:
         port = sock.getsockname()[1]
@@ -2020,6 +2020,9 @@ def main(argv: list[str] | None = None, *, transport=None, open_browser: Callabl
         server.app.reconcile_plan_runs()
         for note in cfg.notes:
             server.ui.notice(note, "warn")
+        ready.start(ds, server.wake_feed)
+        if key is None:
+            out(secrets.missing_key_message("deepseek"))
         log.info("ui session %s started on %s:%s, project %s", server.app.session_id, HOST, port, session.active)
         out(f"daedalus ui · {session.active} · {url}")
         out("Ctrl-C stops it; it also stops after "

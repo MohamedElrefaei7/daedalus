@@ -54,7 +54,7 @@ claude -p --output-format stream-json --verbose --input-format text --session-id
 
 ## When planning pauses (commit 23e)
 
-It pauses, with one item that says why, when Claude isn't installed or signed in, isn't on his plan, had the wrong tools, took more than `plan_minutes` (10) or `plan_turns` (40), is out of usage (and until when, if it says), ended early, when the orchestrator reached its budget or couldn't be reached, when he stopped it, and when Daedalus closed (`describe.PLANNING_PAUSED`, one entry for each).
+It pauses, with one item that says why, when Claude isn't installed or signed in, isn't on his plan, had the wrong tools, took more than `plan_minutes` (10) or `plan_turns` (40), is out of usage (and until when, if it says), ended early, when there's no DeepSeek key, when the orchestrator reached its budget or couldn't be reached, when he stopped it, and when Daedalus closed (`describe.PLANNING_PAUSED`, one entry for each).
 
 - ★ **Only his Try again goes on.** Nothing is tried again by itself, and Daedalus never switches to a key or another model. Try again resumes the same session; each pause is an item of its own.
 - ★ **Claude's cost figure is an estimate, not a charge.** It never goes into the ledger or toward the daily cap. The orchestrator's part does both (`run_id` `planning-<id>`, on the orchestrator's budget for one plan).

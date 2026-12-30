@@ -232,6 +232,7 @@ const strip = createStrip({ doc: document, box: $("strip"), go: ({ to, ref }) =>
   if (to === "decision") openWindow(ORCHESTRATOR, "", ref);
   else if (to === "plan") go(planPath(ref));
   else if (to === "plans") go("/plans");
+  else if (to === "setup") openCheckup();
   else if (to === "version") {
     versions.pick(ref);
     go("/versions");

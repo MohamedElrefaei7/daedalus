@@ -21,9 +21,11 @@ import threading
 from pathlib import Path
 from typing import Iterator, NamedTuple
 
+from daedalus import places
+
 from . import notes
 
-CACHE_ROOT = Path("~/.cache/daedalus").expanduser()
+CACHE_ROOT = places.at(".cache/daedalus")
 SCHEMA_VERSION = 2
 
 _TOKEN = re.compile(r"\w+")

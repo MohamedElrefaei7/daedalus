@@ -659,8 +659,11 @@ def not_agreed(point: str, answer: str | None) -> str:
     return f"The orchestrator says: {point} Claude says: {answer}" if answer else f"The orchestrator still says: {point}"
 
 
+NO_KEY_HOW = "The agents think with DeepSeek, which needs a key of your own from platform.deepseek.com. In a terminal, in Daedalus's own folder, type " \
+    "uv run python -m daedalus.secrets set deepseek, and paste it. Then try again."
 # ★ Why planning is paused: (heading, what it means). Each pause ends only when he says so.
 PLANNING_PAUSED = {
+    "no_key": ("Daedalus has no DeepSeek key", NO_KEY_HOW),
     "missing": ("Claude isn't on this computer", "Planning starts Claude Code, and it isn't installed here. Install it, sign in, then try again."),
     "signed_out": ("Claude needs you to sign in", "Open a terminal, type claude auth login, and sign in with your Claude plan. Then try again."),
     "not_his_plan": ("Claude isn't on your Claude plan", "It would have used a key or another provider, so it was stopped before it did anything. In a terminal, type claude auth login."),
@@ -823,7 +826,7 @@ STRIP = {"started": "Just started", "going": "Being built", "nearly": "Nearly do
          "not_started": "Approved. Not started yet", "setup": "Needs something set up first", "stopped_setup": "Needs something set up first", "old": "Can't start as it is",
          "cap": "Paused. Today's money is spent", "paused": "Paused. It can go on", "stopped_question": "Your answer is in. It can go on", "stopped_checkin": "Your answer is in. It can go on",
          "changing": "Claude is changing the plan", "to_claude": "Goes back to Claude next", "change_paused": "Planning is paused. Needs you",
-         "new_plan": "A new plan", "writing": "Claude is writing it", "others": "Something else", "nothing": "Nothing needs you"}
+         "new_plan": "A new plan", "writing": "Claude is writing it", "others": "Something else", "nothing": "Nothing needs you", "missing": "Nothing can be planned without it. See what to do"}
 STRIP_WORDS = {"label": "How each plan is going", "handled": HANDLED["small"], "one": "1 thing", "many": "{n} things", "bar": "{done} of {parts} parts finished"}
 
 
@@ -2078,6 +2081,11 @@ _CANT_BEGIN = {
 def cant_begin(why: str, /, **about: str) -> str:
     text = _CANT_BEGIN[why].format(**about)
     return text.replace(" already has something in it", f" already has something in it ({about['what']})") if about.get("what") else text
+
+
+# A computer that has none yet: what the terminal says.
+FIRST_PROJECT = "There's no project yet. Make the first one with: uv run daedalus new my-project"
+FIRST_OPEN = "To open Daedalus, type: uv run daedalus ui"
 
 
 def begun(name: str, place: str) -> str:

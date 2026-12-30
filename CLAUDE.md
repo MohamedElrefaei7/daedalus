@@ -28,6 +28,7 @@ Every commit uses these names. Don't invent alternatives.
 | Global config | `~/.config/daedalus/` (vault registry: `vaults.toml`) |
 | Per-vault runtime state | `.daedalus/` inside each vault, git-ignored |
 | Shared vault | `~/daedalus/shared/` |
+| A second Daedalus, apart from the first | `DAEDALUS_HOME`: a folder that stands in for the home folder in every path above ([terminal.md](docs/spec/terminal.md)) |
 
 ## Rule
 
@@ -124,6 +125,7 @@ uv sync --extra dev                 # once
 uv run pytest                       # the default suite, on every core (-n0 for one process); runs the JS tests if Node is installed
 uv run pytest --quick               # while you work: without the slow tests. Never enough for a commit
 uv run pytest -m sandbox            # the live sandbox tests, on purpose; they fail, never skip
+uv run daedalus new <name>          # a new project; the first one makes the settings and the shared vault too
 uv run daedalus [project]           # the REPL
 uv run daedalus ui [project]        # the browser
 uv run daedalus lint [project]      # lint, read-only

@@ -36,13 +36,15 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
+from daedalus import places
+
 from . import vaultio
 from .errors import (  # re-exported: callers import these from daedalus.core.queue
     CommitFailed, DraftInvalid, LockBusy, NotPending, PlanApprovalOnly, ProposalError, ProposalTooLarge,
     StaleProposal, UnknownProposal,
 )
 
-STATE_ROOT = Path("~/.local/state/daedalus").expanduser()
+STATE_ROOT = places.at(".local/state/daedalus")
 MAX_CONTENT_BYTES = 256 * 1024
 SCHEMA_VERSION = 28
 

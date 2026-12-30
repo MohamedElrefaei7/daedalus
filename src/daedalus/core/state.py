@@ -20,10 +20,12 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from daedalus import places
+
 from .registry import DEFAULT_REGISTRY, Registry, RegistryError, load_registry
 from .session import Session, SessionError
 
-DEFAULT_STATE = Path("~/.config/daedalus/state.json")
+DEFAULT_STATE = places.at(".config/daedalus/state.json")
 
 FIX_HINT = "python -m daedalus.state set-active <name>"
 

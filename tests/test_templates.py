@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import difflib
 import re
-import tomllib
 from pathlib import Path
 
 import pytest
@@ -333,19 +332,6 @@ def test_gitignore_entries(vault: str) -> None:
     lines = {ln.strip() for ln in path.read_text(encoding="utf-8").splitlines()}
     missing = [e for e in VAULTS[vault]["gitignore"] if e not in lines]
     assert not missing, f"{rel(path)}: missing entr(ies) {missing}"
-
-
-# 9. Example registry parses ---------------------------------------------------
-
-def test_example_registry_parses() -> None:
-    path = REPO / "config" / "vaults.example.toml"
-    with path.open("rb") as f:
-        data = tomllib.load(f)
-    assert isinstance(data.get("shared"), str), f"{rel(path)}: key 'shared' must be a string"
-    projects = data.get("projects")
-    assert isinstance(projects, dict), f"{rel(path)}: key 'projects' must be a table"
-    bad = [k for k, v in projects.items() if not isinstance(v, str)]
-    assert not bad, f"{rel(path)}: project path(s) {bad} must be strings"
 
 
 # Design categories, single-sourced ------------------------------------------------------

@@ -23,7 +23,7 @@ from keyring.errors import KeyringError
 SERVICE = "daedalus"
 PROVIDERS = {"deepseek": "DEEPSEEK_API_KEY"}
 
-SET_HINT = "python -m daedalus.secrets set deepseek"
+SET_HINT = "uv run python -m daedalus.secrets set deepseek"
 
 
 def env_var(provider: str) -> str:

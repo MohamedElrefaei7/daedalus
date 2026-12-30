@@ -11,15 +11,15 @@ daedalus/
 ├── pyproject.toml            # hatchling build, src/ layout; deps pyyaml, fastmcp (pinned), openai, keyring, prompt_toolkit, rich, markitdown (pinned, 4 local extras), fastapi, uvicorn, markdown-it-py, python-multipart
 ├── uv.lock
 ├── LICENSE                   # MIT
+├── README.md                 # Mohamed writes every word of it; tests/test_readme.py runs its commands
 ├── docs/
+│   ├── short-version.md      # the goal, the parts and what it isn't, on one page (was SPEC.md)
 │   ├── spec/                 # commit 22e: this contract's detail, by topic; README.md there says where each section is
 │   └── design/
 │       └── workspace-prototype.html   # the workspace's visual reference: six and ten agents, plans, decisions, versions (sample data)
-├── config/
-│   └── vaults.example.toml   # shape of ~/.config/daedalus/vaults.toml
-├── scripts/
-│   └── smoke_read.py         # live read-layer smoke test against the real registry
 ├── src/daedalus/
+│   ├── places.py             # where Daedalus keeps its own files, and DAEDALUS_HOME
+│   ├── new_cli.py            # `daedalus new <name> [folder]`: a project from the terminal, the first one too
 │   ├── mcp_server.py         # daedalus-mcp: the stdio MCP server for the Claude desktop app
 │   ├── activity_cli.py       # `daedalus activity [project] [--follow]` (commit 17a): the feed as sentences; read-only
 │   ├── lint_cli.py           # `daedalus lint [project] [--all] [--json]` (commit 15): read-only; exit 1 on errors
@@ -60,6 +60,7 @@ daedalus/
 │   │   ├── standing.py       # commit 24.0: how every plan stands right now, for the orchestrator's calls and under what it says
 │   │   ├── versioning.py     # commit 25.0: when a version action is carried out and when he's asked first
 │   │   ├── versioncontrol.py # commit 25a: the agent on the Versions page: what he said, what it does with it, and finished work that needs him
+│   │   ├── ready.py          # what the computer itself lacks: DeepSeek's key, Claude signed in
 │   │   ├── strip.py          # commit 25d: the strip above the graph: what needs him, what's at work, what was added; read-only, no model
 │   │   ├── versiontree.py    # commit 25b: the project's history as a tree, where each line stands, and what one of them is; read-only
 │   │   ├── reading.py        # commit 24a: what a planning step says Claude read, from the file's own description
@@ -74,7 +75,7 @@ daedalus/
 │   │   ├── protocol.py       # the WebSocket events (v1) as dataclasses, and their validator
 │   │   ├── cards.py          # commit 16a: the Actor that runs act, and the Desk of action cards only Mohamed's click completes
 │   │   ├── render.py         # server-side HTML: markdown-it-py with HTML off, links http/https/mailto only
-│   │   └── static/           # no build. The page: index.html, colors.css, workspace.css, workspace.js; the graph: graph.js, seats.js (every position on it), names.js, turn.js, wires.js, routes.js (how lines go round agents), slots.js, targets.js; the top bar: rings.js, phrases.js; strip.js (the strip above the graph); the windows: windows.js, feed.js, decisions.js, items.js, compare.js (options side by side), questions.js, runs.js, cards.js, split.js, agentcard.js (the cards, and an agent's lint errors), panel.js (the cards' rows and height), newagent.js (the form that adds an agent), ask.js, uploads.js; the Plans page: plans.js, idea.js (his idea, the first card), talk.js (asking for a plan, and the conversation), checkup.js, route.js; the Versions page: versions.js, tree.js, treelayout.js (where everything on it sits); drawer.js, dom.js, careful.js (no accept in a button's first second); api.js (asks the server, and asks again when the answer is another project's), boot.js, session.js, token.js; michroma.woff2, and michroma-license.txt, which has to go with it
+│   │   └── static/           # no build. The page: index.html, colors.css, workspace.css, workspace.js; the graph: graph.js, seats.js (every position on it), names.js, turn.js, wires.js, routes.js (how lines go round agents), slots.js, targets.js; the top bar: rings.js, phrases.js; strip.js (the strip above the graph); the windows: windows.js, feed.js, decisions.js, items.js, compare.js (options side by side), questions.js, runs.js, cards.js, split.js, agentcard.js (the cards, and an agent's lint errors), panel.js (the cards' rows and height), newagent.js (the form that adds an agent), ask.js, uploads.js; the Plans page: plans.js, idea.js (his idea, the first card), talk.js (asking for a plan, and the conversation), checkup.js, route.js; the Versions page: versions.js, tree.js, treelayout.js (where everything on it sits); drawer.js, dom.js, careful.js (no accept in a button's first second); api.js (asks the server, and asks again when the answer is another project's), boot.js, session.js, token.js; michroma.woff2, and michroma-ofl.txt, which has to go with it
 │   ├── terminal/             # `daedalus`: the REPL (commit 5), now one front end over app/ (commit 14a)
 │   │   ├── repl.py           # Repl: the front-end interface with rich and prompt_toolkit; main() is the script
 │   │   ├── agent.py          # tool specs, the 12-round tool loop, reasoning_content kept in history
@@ -103,6 +104,7 @@ daedalus/
 │   │   └── config.py         # ~/.config/daedalus/config.toml: model, effort, max_tokens, caps
 │   └── core/                 # the safety core
 │       ├── schema.py         # SCHEMA: single source of truth for frontmatter
+│       ├── firsttime.py      # the project list and the shared vault, made when there are none
 │       ├── registry.py       # vaults.toml loading + validation; register/unregister_project (tomlkit)
 │       ├── roles.py          # commit 18b: the agents, read from the vault's agents/ notes every time
 │       ├── session.py        # Session dataclass, Area enum

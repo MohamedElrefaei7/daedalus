@@ -9,7 +9,7 @@ import pytest
 
 REPO = Path(__file__).resolve().parents[1]
 CLAUDE, SPEC = REPO / "CLAUDE.md", REPO / "docs/spec"
-DOCS = [CLAUDE, REPO / "AGENTS.md", REPO / "SPEC.md", *sorted(SPEC.glob("*.md"))]
+DOCS = [CLAUDE, REPO / "AGENTS.md", REPO / "docs/short-version.md", *sorted(SPEC.glob("*.md"))]
 MAX_BYTES = 25_000
 
 

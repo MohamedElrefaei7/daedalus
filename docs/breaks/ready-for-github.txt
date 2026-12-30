@@ -1,0 +1,19 @@
+Getting ready for GitHub: each guard broken, its own test red, then restored.
+
+RED  readme: one command changed | tests/test_readme.py::test_a_stranger_can_run_the_readmes_commands
+RED  readme: the key's command changed | tests/test_readme.py::test_a_stranger_can_run_the_readmes_commands
+RED  readme: a picture that isn't there | tests/test_readme.py::test_every_link_and_picture_in_the_readme_is_there
+RED  readme: a part left to write | tests/test_readme.py::test_nothing_is_left_for_mohamed_to_write
+RED  one folder doesn't follow DAEDALUS_HOME | tests/core/test_first_time.py::test_every_folder_of_daedaluss_own_follows_the_setting
+RED  DAEDALUS_HOME outside the home folder | tests/core/test_first_time.py::test_the_setting_has_to_name_a_folder_the_sandbox_hides[/opt/daedalus]
+RED  a list that's there is written again | tests/core/test_first_time.py::test_what_he_has_already_is_never_changed
+RED  the shared vault over something of his | tests/core/test_first_time.py::test_what_he_has_already_is_never_changed
+RED  the new shared vault has a mistake in it | tests/core/test_first_time.py::test_the_first_project_brings_the_list_and_the_shared_vault
+RED  no project: the bare error | tests/core/test_first_time.py::test_with_no_project_it_says_how_to_make_one[daedalus.web.server]
+RED  without a key the page doesn't open | tests/web/test_ready.py::test_the_page_opens_without_a_key
+RED  without a key it's sent all the same | tests/web/test_ready.py::test_without_a_key_nothing_is_sent_and_one_he_adds_is_used_at_once
+RED  a key he adds needs a restart | tests/web/test_ready.py::test_without_a_key_nothing_is_sent_and_one_he_adds_is_used_at_once
+RED  the strip says nothing about it | tests/web/test_ready.py::test_what_is_missing_comes_first_on_the_strip_and_in_the_list
+RED  Check again doesn't look | tests/web/test_ready.py::test_check_again_looks_for_both
+RED  planning calls it unreachable | tests/web/test_ready.py::test_planning_without_a_key_says_its_the_key
+RED  Claude isn't asked at the start | tests/test_readme.py::test_without_a_key_and_without_claude_the_page_opens_and_says_so

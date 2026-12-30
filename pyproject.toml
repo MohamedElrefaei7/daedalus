@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "Personal knowledge-graph and agent system built on Obsidian."
 requires-python = ">=3.11"
 license = "MIT"
-license-files = ["LICENSE", "src/daedalus/web/static/michroma-license.txt"]
+license-files = ["LICENSE", "src/daedalus/web/static/michroma-ofl.txt"]
 dependencies = [
     "fastapi>=0.165",
     "fastmcp==4.2.6",

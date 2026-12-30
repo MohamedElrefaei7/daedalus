@@ -8,7 +8,7 @@ what waits for him and belongs to no plan gets a block of its own.
 from __future__ import annotations
 
 import contextlib
-from collections.abc import Container
+from collections.abc import Container, Iterable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -22,7 +22,7 @@ from . import describe, plainplan, planpage, versioncontrol, waiting
 MOST = 5  # blocks beside "Handled for you" and "2 more". ★ What needs him is always there, however many that is (commit 26.0)
 STAYS = timedelta(days=1)  # how long a plan is here once it's added
 NEARLY = 0.75  # of its parts, at least
-DECISION, PLAN, VERSION, PLANS = "decision", "plan", "version", "plans"  # where a press leads; `ref` says to which one
+DECISION, PLAN, VERSION, PLANS, SETUP = "decision", "plan", "version", "plans", "setup"  # where a press leads; `ref` says to which one
 
 
 def _block(name: str, says: str, to: str, ref: str = "", *, done: int | None = None, parts: int = 0, tone: str = "", needs: bool = False, runs: bool = False, at: str = "") -> dict[str, Any]:
@@ -84,8 +84,10 @@ def _ran(session: Session, w: acts.Work, name: str, his: list[dict[str, Any]], n
 
 
 def read(session: Session, waits: list[dict[str, Any]], *, asked: tuple[str, ...] = (), settling: Container[str] = (), works: list[acts.Work] | None = None,
-         needs: list[dict[str, Any]] | None = None, now: datetime | None = None) -> dict[str, Any]:
-    """``waits``: his decisions as they're shown (``waiting.listed``), in their order. ``asked``: the ids of the questions and cards open on his page."""
+         needs: list[dict[str, Any]] | None = None, now: datetime | None = None,
+         missing: Iterable[dict[str, str]] = ()) -> dict[str, Any]:
+    """``waits``: his decisions as they're shown (``waiting.listed``), in their order. ``asked``: the ids of the questions and cards open on his page.
+    ``missing``: what this computer still needs (``ready.missing``). ★ It comes first: nothing else can go on without it."""
     project, now = session.active, now or datetime.now(UTC)
     works = acts.works(session) if works is None else works
     needs = versioncontrol.needs(session, settling, works, shown=False) if needs is None else needs
@@ -132,6 +134,8 @@ def read(session: Session, waits: list[dict[str, Any]], *, asked: tuple[str, ...
     # ★ What needs him first, in the order of his decisions; then what's at work; then what's in the project, the newest first.
     blocks.sort(key=lambda b: b["at"] if not b["needs"] and not b["runs"] else "", reverse=True)
     blocks.sort(key=lambda b: (not b["needs"], not b["runs"], order.get(b["go"]["ref"], len(order))))
+    blocks[:0] = lacks = [_block(m["name"], describe.STRIP["missing"], SETUP, m["what"], needs=True) for m in missing]
+    counted += len(lacks)
     quiet = not any(b["needs"] or b["runs"] for b in blocks)
     shown = max(MOST, sum(b["needs"] for b in blocks))  # ★ only what needs nothing from him is ever folded
     more = len(blocks) - shown
@@ -140,4 +144,4 @@ def read(session: Session, waits: list[dict[str, Any]], *, asked: tuple[str, ...
             "quiet": describe.STRIP["nothing"] if quiet else "", "words": describe.STRIP_WORDS}
 
 
-__all__ = ["DECISION", "MOST", "PLAN", "PLANS", "VERSION", "far", "read"]
+__all__ = ["DECISION", "MOST", "PLAN", "PLANS", "SETUP", "VERSION", "far", "read"]

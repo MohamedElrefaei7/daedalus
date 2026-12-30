@@ -31,7 +31,7 @@ def test_set_uses_getpass_and_status_never_prints_the_key(memory_keyring, monkey
 
 def test_status_without_key(capsys) -> None:
     secrets.main(["status"])
-    assert "no key; set one with: python -m daedalus.secrets set deepseek" in capsys.readouterr().out
+    assert "no key; set one with: uv run python -m daedalus.secrets set deepseek" in capsys.readouterr().out
 
 
 def test_empty_key_refused(monkeypatch, memory_keyring) -> None:

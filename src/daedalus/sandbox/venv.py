@@ -26,10 +26,12 @@ import shutil
 from pathlib import Path
 from typing import Iterable
 
+from daedalus import places
+
 from .errors import VenvError
 from .exec import Executor
 
-VENV_ROOT = Path("~/.cache/daedalus/venvs").expanduser()
+VENV_ROOT = places.at(".cache/daedalus/venvs")
 READY = ".daedalus-ready"
 SYNC_TIMEOUT_S = 900
 

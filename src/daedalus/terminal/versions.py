@@ -24,6 +24,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
+from daedalus import places
 from daedalus.app import describe
 from daedalus.core import checks, history, idea, items, messages, planruns, rework, versions, weblinks, worktree
 from daedalus.core.planruns import PlanRun
@@ -698,7 +699,7 @@ def copies_root(session: Session) -> Path:
     return COPIES_ROOT / session.active
 
 
-COPIES_ROOT = Path("~/daedalus/copies").expanduser()
+COPIES_ROOT = places.at("daedalus/copies")
 
 
 def separate_copy(session: Session, title: str, start: str = "HEAD") -> Action:

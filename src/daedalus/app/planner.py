@@ -24,7 +24,7 @@ from daedalus.core.session import Session
 from daedalus.terminal import claude
 from daedalus.terminal.claude import ClaudeStopped
 
-from . import briefing, describe, looking, reading
+from . import briefing, describe, looking, reading, ready
 from .connection import Connection
 
 if TYPE_CHECKING:
@@ -313,6 +313,8 @@ class Planner:
             why = ("closed" if self.closing else "stopped", "", None)
         except ClaudeStopped as e:
             why = (e.why, e.text, e.until)
+            if e.why in ready.OF_CLAUDE:
+                ready.heard(e.why)
         except briefing.Couldnt as e:
             why = (e.why, str(e), None)
         except Exception as e:  # noqa: BLE001 - ★ whatever it is, he's told, and nothing goes on by itself
@@ -338,6 +340,7 @@ class Planner:
     def _converse(self, talk: Talk, p: planning.Planning, session: Session) -> None:
         program = claude.program()
         claude.signed_in(program)  # ★ before anything is spent
+        ready.heard()
         before = briefing.old_plan(session, p)
         old = p.claude or self._carried_over(p)
         if old:

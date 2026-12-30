@@ -39,7 +39,7 @@ from daedalus.terminal import loop as goal_loop
 from daedalus.terminal.deepseek import DeepSeekError
 from daedalus.toolset import refusal
 
-from . import about, describe, frontend, ideas, newagent, panels, reading, waiting
+from . import about, describe, frontend, ideas, newagent, panels, reading, ready, waiting
 from .state import App, LoopView
 
 HELP = """\
@@ -736,6 +736,7 @@ def checkup_(app: App, a: Args) -> None:
     """What a plan needs from the project (commit 22e). It changes nothing in it."""
     if a.rest.strip():
         raise ValueError("usage: /checkup")
+    ready.look(app.ds)  # DeepSeek's key and Claude's login: his to put right, and he may just have
     app.check_setup()
 
 
