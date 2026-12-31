@@ -1576,6 +1576,15 @@ Daedalus could only check Python. Mohamed hasn't chosen how his page is built, s
 - ★ **What a check only holds back isn't spent.** Each call reserves the most it could cost, so two at once could make the budget look used up for the rest of the plan. One that's refused is asked again with nothing beside it, and only that answer counts.
 - 9 guards broken, each red (the same file).
 
+### 2026-12-30 — The second rehearsal, and a second look at a plan
+
+- **What it took:** 7 min 4 s to plan (6 min 43 s before) and 3 min 39 s to build (4 min 7 s before), for $0.17 at peak prices. One choice for him, not six. ★ Settling the demo's small things didn't make planning faster: the plan was still sent back twice, for gaps in its tests.
+- **The orchestrator's three looks took 3 min 7 s of it.** Each went through the whole plan and the code again.
+- **Now, on his word, a later look is at two things:** what it said before, and what Claude changed since. Everything is looked at again when his words, his idea, a decision or a file Claude has changed in between.
+- ★ **What it finds only then in words it had before doesn't send the plan back by itself.** It isn't kept quiet either: it's at the top of the plan as still open. The second rehearsal's last round came from one like that.
+- **The price, which he accepted:** what the first look overlooks may not be found by a later one. ★ How much time it saves isn't known until the next real run.
+- 9 guards broken, each red ([docs/breaks/ready-for-github.txt](docs/breaks/ready-for-github.txt)).
+
 ## Key decisions
 
 - ★ **What a person using the project would notice is his to decide, and nothing is chosen for him in advance** (commit 26c). A quote shows where a line comes from; without one it's a choice, never a refusal that hides it.

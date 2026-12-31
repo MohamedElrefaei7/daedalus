@@ -48,6 +48,7 @@ class Talk:
         self.plan: str | None = None  # the plan's reference, once it's with Mohamed
         self.plan_at = 0.0
         self.lock = threading.Lock()  # one call at a time
+        self.seen: briefing.Seen | None = None  # the plan as the orchestrator last looked at it; a new conversation starts with a whole look
         self.left_open = p.not_settled  # plain lines, from the last look at a plan
 
     def step(self, who: str, kind: str, line: str, full: str = "") -> None:
@@ -194,10 +195,13 @@ class Talk:
             view = plans.view(text, "plans/plan-v1.md")
             self.step("claude", "plan", describe.claude_wrote(view.title, n + 1), "\n".join([text, *(f"{oid}: {answer} ({basis})" for oid, answer, basis in given)]))
             with activity.action(s, "show_plan", "agent", "orchestrator", through=True) as span:
-                found = briefing.review(self.app, s, self.p, asked, text, self.stopped)
-                # ★ A round is used only by an objection that holds. One that quotes words the plan doesn't have costs nothing.
-                n = planning.next_round(pid) if found is not None and found.raised else n
-                back = found is not None and bool(found.raised) and n < planning.ROUNDS
+                now = briefing.seen(s, self.p, asked, text)  # ★ before the look: what changes while it looks is new to the next one
+                found = briefing.review(self.app, s, self.p, asked, text, self.stopped, self.seen)
+                self.seen = now if found is not None else self.seen
+                # ★ A round is used only by an objection that holds. One that quotes words the plan doesn't have costs nothing, and neither does
+                # one about what an earlier look had seen: that's for him, or goes along with another.
+                n = planning.next_round(pid) if found is not None and found.sends_back else n
+                back = found is not None and found.sends_back and n < planning.ROUNDS
                 span.say("tool", f"✓\n{describe.went_back([x.plain for x in found.raised]) if back else describe.looked(None if found is None else found.open)}")
             if found is not None and found.dropped:
                 self.step("orchestrator", "dropped", describe.objections_dropped(found.dropped),

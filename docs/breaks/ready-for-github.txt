@@ -50,3 +50,15 @@ RED  his message waits for the checks | tests/web/test_orchestrator.py::test_no_
 RED  a late check goes before what waits | tests/web/test_orchestrator.py::test_no_event_turn_runs_beside_a_check_and_his_message_waits_for_none
 RED  the longer check has others beside it | tests/web/test_followed.py::test_the_second_check_has_its_own_time_and_lets_others_go_first
 RED  the budget is never used up | tests/web/test_followed.py::test_with_no_budget_left_it_says_so_and_calls_nobody
+
+A second look at a plan:
+
+RED  every look goes through all of it | tests/web/test_planning_with_claude.py::test_a_second_look_is_at_what_it_said_and_what_changed
+RED  it isn't told what changed | tests/web/test_planning_with_claude.py::test_a_second_look_is_at_what_it_said_and_what_changed
+RED  what it sees late sends the plan back | tests/web/test_planning_with_claude.py::test_what_it_sees_late_is_shown_and_doesnt_send_it_back
+RED  what it sees late is kept quiet | tests/web/test_planning_with_claude.py::test_what_it_sees_late_is_shown_and_doesnt_send_it_back
+RED  something that's gone can't be objected to | tests/web/test_planning_with_claude.py::test_what_changed_can_be_sent_back_with_what_it_saw_late[what's gone]
+RED  a change is never sent back | tests/web/test_planning_with_claude.py::test_what_changed_can_be_sent_back_with_what_it_saw_late[what's new]
+RED  a new decision isn't looked at | tests/web/test_planning_with_claude.py::test_all_of_it_is_looked_at_again_when_what_it_goes_by_changed[a decision]
+RED  the rounds have no end | tests/web/test_planning_with_claude.py::test_after_three_rounds_it_goes_to_him_with_whats_open_on_top
+RED  a changed idea isn't noticed | tests/web/test_planning_with_claude.py::test_all_of_it_is_looked_at_again_when_what_it_goes_by_changed[his idea]

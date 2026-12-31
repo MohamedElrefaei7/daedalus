@@ -359,8 +359,9 @@ def looks(*replies):
 
 def test_after_three_rounds_it_goes_to_him_with_whats_open_on_top(two, srv, fake, child) -> None:  # noqa: F811
     """Break 6 target: Claude would go on for ever, and so would the orchestrator."""
-    fake.planning = looks(look(objects(TRIPS["title"])), look(objects(TRIPS["summary"])), look(objects(TRIPS["tasks"][0]["summary"])), look(objects(TRIPS["tasks"][1]["summary"])))
-    child.plays({"steps": [*reads(two), *[handed_in()] * 5]})
+    titles = [f"Trips saved in way number {n}" for n in range(5)]  # something new to object to each time
+    fake.planning = looks(*(look(objects(t)) for t in titles))
+    child.plays({"steps": [*reads(two), *(handed_in(plan_fm(title=t)) for t in titles)]})
     begin(srv)
     p = done(srv)
     got = [a.get("status", "over") for a in child.answers()[len(reads(two)):]]
@@ -369,6 +370,59 @@ def test_after_three_rounds_it_goes_to_him_with_whats_open_on_top(two, srv, fake
     assert on_top(two) == ["It doesn't say whether saved trips stay private."], "what they didn't settle isn't on top"
     with pytest.raises(ProposalError, match="that's the most"):
         planning.next_round(p.id)
+
+
+FIRST, SECOND = "Riders can save a trip and find it again.", "Riders can save a trip, and nobody else sees it."
+
+
+def second_look(srv, fake, child, w, *said: dict, between: tuple = (), **changed) -> tuple[planning.Planning, dict]:
+    """The first look objects to the summary, Claude changes it, and the second look says ``said``: (how it ended, what Claude was told)."""
+    fake.planning = looks(look(objects(FIRST)), look(*said))
+    child.plays({"steps": [*reads(w), handed_in(plan_fm(summary=FIRST)), *between, handed_in(plan_fm(**{"summary": SECOND, **changed}))]})
+    begin(srv)
+    p = done(srv)
+    return p, child.answers()[-1]
+
+
+def test_a_second_look_is_at_what_it_said_and_what_changed(two, srv, fake, child) -> None:  # noqa: F811
+    """★ In two rehearsals the looks took nearly half of the planning, since each went through the whole plan and the code again."""
+    p, told = second_look(srv, fake, child, two)
+    first, second = [s for s in fake.planned if "Look at Claude's plan" in s]
+    assert "Look at Claude's plan again" in second and "Look at Claude's plan again" not in first
+    before, rest = second.split("## What changed")
+    assert "o1 (Claude says it changed the plan)" in before and FIRST in before
+    changes = rest.split("## What Mohamed asked for")[0]
+    assert f"-summary: {FIRST}" in changes and f"+summary: {SECOND}" in changes and len(changes.splitlines()) < 20, changes
+    assert WORDS in second and TRIPS["tasks"][1]["summary"] in second.split("## The whole plan")[1], "nothing to look things up in"
+    assert (p.rounds, told["status"], on_top(two)) == (1, "with_mohamed", [])
+
+
+def test_what_it_sees_late_is_shown_and_doesnt_send_it_back(two, srv, fake, child) -> None:  # noqa: F811
+    """★ It had those words in front of it the first time. That costs no round, and it's never kept quiet either."""
+    p, told = second_look(srv, fake, child, two, objects(TRIPS["title"], plain="Nothing says who can see a trip."))
+    assert (p.rounds, told["status"]) == (1, "with_mohamed"), "a point it could have made before cost another round"
+    assert on_top(two) == ["Nothing says who can see a trip."], "it found something, and Mohamed isn't told"
+
+
+@pytest.mark.parametrize("about", ["what's new", "what's gone"])
+def test_what_changed_can_be_sent_back_with_what_it_saw_late(two, srv, fake, child, about) -> None:  # noqa: F811
+    gone = {**TRIPS, "tasks": copy.deepcopy(TRIPS["tasks"])}["tasks"]
+    gone[1]["summary"] = "Something else is built here now."
+    new = objects(SECOND) if about == "what's new" else objects(TRIPS["tasks"][1]["summary"])
+    p, told = second_look(srv, fake, child, two, objects(TRIPS["title"]), new, **({"tasks": gone} if about == "what's gone" else {}))
+    assert (p.rounds, told["status"]) == (2, "sent_back"), "a change that broke something wasn't sent back"
+    assert [x["quote"] for x in told["problems"]] == [TRIPS["title"], new["quote"]], "what it saw late goes along: Claude is changing the plan anyway"
+
+
+@pytest.mark.parametrize("what", ["a decision", "his idea"])
+def test_all_of_it_is_looked_at_again_when_what_it_goes_by_changed(two, srv, fake, child, what) -> None:  # noqa: F811
+    """★ What was fine before may not be any more."""
+    path, text = ("decisions/private-trips.md", "---\ntype: decision\nstatus: accepted\ncreated: \"2026-12-30\"\nsource: human\ncategory: product\nrelated: []\nshared_refs: []\n"
+                  "project_refs: []\n---\n\n# Trips are private\n\n## Decision\n\nNobody sees another rider's trips.\n") if what == "a decision" else \
+        ("Your idea.md", "# Your idea\n\nTrips are private.\n")
+    second_look(srv, fake, child, two, between=({"write": [str(two.alpha / path), text]},))
+    second = [s for s in fake.planned if "Look at Claude's plan" in s][1]
+    assert "Look at Claude's plan again" not in second and "What changed" not in second
 
 
 def test_a_look_that_never_came_is_never_its_fine(two, srv, fake, child) -> None:  # noqa: F811

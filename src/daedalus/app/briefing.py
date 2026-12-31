@@ -8,6 +8,7 @@ task, or an accepted decision. What code can check by itself (files, agents, ord
 
 from __future__ import annotations
 
+import difflib
 import hashlib
 import json
 import logging
@@ -478,6 +479,9 @@ REVIEW = {"name": "review_plan", "description": (
     "parameters": _obj({"problems": {"type": "array", "items": _obj({"about": {"type": "string", "enum": ["asked", "test", "decision"]}, "quote": _S, "evidence": _S, "detail": _S,
                                                                       "plain": _S}, ("about", "quote", "evidence", "detail", "plain"))},
                         "disagree": {"type": "array", "items": _S}}, ("problems",))}
+REVIEW_AGAIN = {**REVIEW, "description": REVIEW["description"] + (
+    " ★ This is a second look: you've looked at the whole plan already. Only what you objected to and what Claude changed since are looked at now. A new objection quotes words that "
+    "are new, or words that are gone.")}
 LEAST_QUOTE = 8  # characters: less than that is in any plan
 
 
@@ -488,10 +492,41 @@ class Look:
     raised: tuple[planning.Objection, ...]  # new ones that hold: for Claude to put right, or to answer
     his: tuple[planning.Objection, ...]  # ★ what the two don't agree on: Mohamed's, at the top of the plan
     dropped: int  # objections with a quote or evidence that isn't there
+    late: tuple[planning.Objection, ...] = ()  # ★ of ``raised``: about what an earlier look had already seen, so not a reason to send it back
+
+    @property
+    def sends_back(self) -> bool:
+        return len(self.raised) > len(self.late)
 
     @property
     def open(self) -> tuple[planning.Objection, ...]:
         return (*self.raised, *self.his)
+
+
+@dataclass(frozen=True)
+class Seen:
+    """The plan as the last look saw it, and what that look measured it by."""
+
+    text: str
+    by: tuple[Any, ...]
+    files: dict[str, str]  # what Claude had then: its version
+
+
+def seen(session: Session, p: planning.Planning, asked: list[str], text: str) -> Seen:
+    try:
+        now = idea.read(session)
+    except idea.IdeaError as e:  # nobody can read it now: whoever needs it says so
+        now = idea.Idea("", e.why)
+    return Seen(text, (tuple(asked), now.sha if now is not None else "", tuple(tuple(d.values()) for d in decisions(session))), {h.target: h.sha256 for h in planning.held(p.id)})
+
+
+def _still(before: Seen | None, now: Seen) -> bool:
+    """★ Whether what was looked at before still stands. His words, his idea, a decision or a file that changed since means all of it is looked at."""
+    return before is not None and before.by == now.by and all(now.files.get(f) == sha for f, sha in before.files.items())
+
+
+def _changes(before: str, now: str) -> str:
+    return "\n".join(list(difflib.unified_diff(before.splitlines(), now.splitlines(), "the plan before", "the plan now", lineterm="", n=2))[2:])
 
 
 def _whole(text: str) -> str:
@@ -545,15 +580,17 @@ def check_evidence(session: Session, asked: list[str], evidence: Any) -> str:
     raise Wrong(f"{text[:120] or 'nothing'!r} isn't evidence: it's {EVIDENCE}")
 
 
-def _problems(session: Session, p: planning.Planning, asked: list[str], plan: str, args: dict[str, Any], tries: list[int]) -> Look:
-    """★ Told once what doesn't hold, so a slip can be put right in the same turn. After that what doesn't hold is dropped, and costs nothing."""
+def _problems(session: Session, p: planning.Planning, asked: list[str], plan: str, args: dict[str, Any], tries: list[int], before: str | None = None) -> Look:
+    """★ Told once what doesn't hold, so a slip can be put right in the same turn. After that what doesn't hold is dropped, and costs nothing.
+    ``before``: the plan as an earlier look saw it. ★ What it finds only now in words that were there then is kept for Mohamed, or goes along with
+    something else, but doesn't send the plan back by itself."""
     had = planning.objections(p.id)
     good, bad, wrong = [], [], []
     for n, x in enumerate(_list(args["problems"], "problems")[:MAX_PROBLEMS], 1):
         x = x if isinstance(x, dict) else {}
         about, quote, detail = str(x.get("about")), str(x.get("quote") or "").strip(), str(x.get("detail") or "").strip()[:1_500]
         no = [] if about in describe.OPEN_POINT else ["about is asked, test or decision"]
-        no += [] if in_plan(plan, quote) else ["quote isn't in the plan: copy its exact words"]
+        no += [] if in_plan(plan, quote) or (before is not None and in_plan(before, quote)) else ["quote isn't in the plan: copy its exact words"]
         try:
             evidence = check_evidence(session, asked, x.get("evidence"))
         except Wrong as e:
@@ -573,12 +610,14 @@ def _problems(session: Session, p: planning.Planning, asked: list[str], plan: st
     if wrong and not tries:
         tries.append(1)
         raise Wrong("Nothing was taken. Put these right, or leave them out, and call review_plan again. What still doesn't hold then won't count:\n- " + "\n- ".join(wrong))
-    raised, his = [], {str(d) for d in disagree}
+    raised, late, his = [], [], {str(d) for d in disagree}
     for about, quote, evidence, detail, said in good:
         if again := next((o for o in had if o.status != planning.DROPPED_IT and planning.same_objection(o, about, quote, evidence)), None):
             his.add(again.id)  # ★ it was raised before: never sent back again, whatever became of it
         else:
             raised.append(planning.object_to(p.id, planning.RAISED, about, quote, evidence, detail, said))
+            if before is not None and in_plan(before, quote) and in_plan(plan, quote):
+                late.append(raised[-1])
     for x in bad:
         planning.object_to(p.id, planning.DROPPED_IT, *x)
     for o in had:
@@ -586,7 +625,7 @@ def _problems(session: Session, p: planning.Planning, asked: list[str], plan: st
             planning.settle_objection(p.id, o.id, planning.HIS)
         elif o.status in (planning.ANSWERED, planning.RAISED):  # answered and not held on to, or put right
             planning.settle_objection(p.id, o.id, planning.ACCEPTED)
-    return Look(tuple(raised), tuple(o for o in planning.objections(p.id) if o.status == planning.HIS), len(bad))
+    return Look(tuple(raised), tuple(o for o in planning.objections(p.id) if o.status == planning.HIS), len(bad), tuple(late))
 
 
 def _earlier(pid: str) -> str:
@@ -597,12 +636,31 @@ def _earlier(pid: str) -> str:
     return "\n\n## What you said before\n\nFor each one Claude answered, look its evidence up. Accept the answer, or name the id in disagree and Mohamed settles it.\n\n" + "\n".join(rows) if rows else ""
 
 
-def review(app: "App", session: Session, p: planning.Planning, asked: list[str], text: str, stopped: Callable[[], bool]) -> Look | None:
-    """What it found, or None if it couldn't look. ★ None is never "it's fine"."""
+AGAIN = """## Look at Claude's plan again
+
+You looked at all of it before, and Claude handed it in again. Look at two things only:
+
+1. What you said before: is each point put right, or answered well?
+2. What changed: is anything wrong in it, or is something gone that was needed?
+
+The whole plan is at the end to look things up in. Don't go through the rest of it again, and read a file only if one of these two depends on it."""
+
+
+def review(app: "App", session: Session, p: planning.Planning, asked: list[str], text: str, stopped: Callable[[], bool], before: Seen | None = None) -> Look | None:
+    """What it found, or None if it couldn't look. ★ None is never "it's fine".
+
+    ``before``: what the last look saw. If it still stands, only its objections and what changed are looked at. Going through everything each time
+    took nearly half of the time a plan did."""
     tries: list[int] = []
-    job = Job(session, REVIEW, lambda args: _problems(session, p, asked, text, args, tries))
-    said = ("## Look at Claude's plan\n\nMohamed asked for this, in his own words:\n\n" + "\n\n".join(asked)
-            + f"\n\n## The plan\n\n{text}\n\n## What's decided already\n\n{decided(session)}" + _earlier(p.id))
+    again = _still(before, seen(session, p, asked, text))
+    had = before.text if again and before is not None else None
+    job = Job(session, REVIEW if had is None else REVIEW_AGAIN, lambda args: _problems(session, p, asked, text, args, tries, had))
+    if had is not None:
+        said = (f"{AGAIN}{_earlier(p.id)}\n\n## What changed\n\n{_changes(had, text) or 'Nothing: it is the same plan.'}\n\n## What Mohamed asked for, in his own words\n\n"
+                + "\n\n".join(asked) + f"\n\n## What's decided already\n\n{decided(session)}\n\n## The whole plan\n\n{text}")
+    else:
+        said = ("## Look at Claude's plan\n\nMohamed asked for this, in his own words:\n\n" + "\n\n".join(asked)
+                + f"\n\n## The plan\n\n{text}\n\n## What's decided already\n\n{decided(session)}" + _earlier(p.id))
     try:
         return job.result if turn(app, session, p.id, job, said, REVIEW_S, stopped) else None
     except Couldnt as e:
