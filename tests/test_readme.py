@@ -35,7 +35,7 @@ class Pretend(KeyringBackend):
 
 
 def commands(text: str) -> list[str]:
-    part = re.search(r"(?ms)^## Run it$(.*?)(?=^## |\Z)", text)
+    part = re.search(r"(?msi)^## Run it$(.*?)(?=^## |\Z)", text)
     block = part and re.search(r"(?ms)^```sh\n(.*?)^```$", part[1])
     return [ln for ln in block[1].splitlines() if ln.strip() and not ln.startswith("#")] if block else []
 

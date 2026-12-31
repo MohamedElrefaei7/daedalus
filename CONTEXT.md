@@ -1585,6 +1585,11 @@ Daedalus could only check Python. Mohamed hasn't chosen how his page is built, s
 - **The price, which he accepted:** what the first look overlooks may not be found by a later one. ★ How much time it saves isn't known until the next real run.
 - 9 guards broken, each red ([docs/breaks/ready-for-github.txt](docs/breaks/ready-for-github.txt)).
 
+### 2026-12-31 — The README's layout
+
+- **His edits on GitHub are merged,** and his words are as he wrote them. What he can do with it is a list, there's a line between the screenshots, and a License section links to `LICENSE` and the font's own licence.
+- **`tests/test_readme.py` finds "Run it" in capitals or not,** since he renamed it "Run It".
+
 ## Key decisions
 
 - ★ **What a person using the project would notice is his to decide, and nothing is chosen for him in advance** (commit 26c). A quote shows where a line comes from; without one it's a choice, never a refusal that hides it.
