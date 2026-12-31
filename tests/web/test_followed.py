@@ -7,6 +7,7 @@ import json
 import re
 import sqlite3
 import threading
+import time
 from dataclasses import replace
 
 import httpx2
@@ -24,6 +25,8 @@ from daedalus.app import describe, orchestrator, planpage
 from daedalus.core import planruns
 from daedalus.terminal import followed, ledger, planrun
 from daedalus.terminal import loop as goal_loop
+from daedalus.terminal import meter as pricing
+from daedalus.web.server import WebUI
 
 RAISES = "An empty list raises ValueError in src/a.py."
 PRINTS = "A = 0  # prints a message"
@@ -225,6 +228,9 @@ def test_with_no_budget_left_it_says_so_and_calls_nobody(decided) -> None:
     srv.app.run_plan("mathx")
     assert planruns.latest("alpha").status == "done" and not fake.judged
     assert describe.ORCHESTRATOR_OUT_JUDGE in facts(srv)[0]
+    with pytest.raises(followed.NotChecked, match=describe.ORCHESTRATOR_OUT_JUDGE):
+        srv.app.orchestrator.judge("another", "t1", followed.SYSTEM, "the change")
+    assert "another" in srv.app.orchestrator.spent, "asked alone and refused, so now it's really used up"
 
 
 def cut_first(times: int, then, about: str = ""):
@@ -263,14 +269,58 @@ def test_the_second_check_has_its_own_time_and_lets_others_go_first(decided, mon
     """★ Thinking up to the limit takes half of an event turn's time, so what's left of it wouldn't do for a longer answer."""
     plan(decided)
     lane, made = [], []
-    real_turn, real_timed = orchestrator.Lane.turn, orchestrator._Timed
-    monkeypatch.setattr(orchestrator.Lane, "turn", lambda self, **kw: lane.append(1) or real_turn(self, **kw))
+    real_turn, real_check, real_timed = orchestrator.Lane.turn, orchestrator.Lane.check, orchestrator._Timed
+    monkeypatch.setattr(orchestrator.Lane, "turn", lambda self, **kw: lane.append("alone") or real_turn(self, **kw))
+    monkeypatch.setattr(orchestrator.Lane, "check", lambda self: lane.append("beside others") or real_check(self))
     monkeypatch.setattr(orchestrator, "_Timed", lambda *a: made.append(a[2]) or real_timed(*a))
     srv, fake = several(decided, {"t1": [], "t2": []})
     fake.judge = cut_first(1, lambda _said: "It does.")
     assert srv.app.orchestrator.judge("r1", "t1", followed.SYSTEM, "the change") == "It does."
-    assert len(lane) == 2, "the orchestrator was held through both"
+    assert lane == ["beside others", "alone"], "the orchestrator was held through both"
     assert len(made) == 2 and made[1] > made[0], "the second had only what the first left"
+
+
+def test_parts_that_finish_together_are_checked_together(decided, monkeypatch) -> None:
+    """★ In his first rehearsal three parts were done within a second, and the fourth waited a minute while they were checked one by one."""
+    plan(decided)
+    both, streams = threading.Barrier(2), []
+    real = WebUI.stream
+    monkeypatch.setattr(WebUI, "stream", lambda self, task="": streams.append(task) or real(self, task))
+
+    def judge(said: str) -> str:
+        both.wait(20)  # ★ broken, and the check with it, if the other isn't under way too
+        return says(ValueError="followed")(said)
+
+    srv, fake, run = run_plan(decided, turn(*writes(a=OBEYS)), judge)
+    assert run.status == "done" and len(fake.judged) == 2 and facts(srv)[0].startswith("Followed")
+    assert {"orchestrator t1", "orchestrator t2"} <= set(streams), "the page's meter would count only one of the two"
+
+
+def test_what_another_check_holds_back_isnt_spent(decided) -> None:
+    """★ Each call reserves the most it could cost. Two at once, and the second is refused with nearly all of the budget still there: taken
+    at its word, the orchestrator would be out of budget for the rest of the plan."""
+    plan(decided)
+    srv, fake = several(decided, {"t1": [], "t2": []})
+    orch, cfg = srv.app.orchestrator, srv.app.cfg
+    most = float(pricing.worst_case(200, cfg.max_tokens, cfg.model, ledger.utc_now()))
+    (decided.alpha_repo / "daedalus.toml").write_text((decided.alpha_repo / "daedalus.toml").read_text() + f"\n[agents]\norchestrator_budget = {most * 1.6:.6f}\n")
+
+    def judge(said: str) -> str:
+        until = time.monotonic() + 20
+        while said == "first" and not orch.lane.queued and time.monotonic() < until:
+            time.sleep(0.01)  # until the second was refused and waits to be asked alone
+        return f"about the {said}"
+
+    fake.judge, got = judge, {}
+    threads = [threading.Thread(target=lambda n=n: got.update({n: orch.judge("r1", n, followed.SYSTEM, n)})) for n in ("first", "second")]
+    threads[0].start()
+    until = time.monotonic() + 20
+    while not fake.judged and time.monotonic() < until:
+        time.sleep(0.01)
+    threads[1].start()
+    for t in threads:
+        t.join(30)
+    assert got == {"first": "about the first", "second": "about the second"} and not orch.spent
 
 
 def test_a_change_too_long_to_read_isnt_cut_and_isnt_judged() -> None:

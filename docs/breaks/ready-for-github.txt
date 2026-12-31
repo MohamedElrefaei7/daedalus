@@ -38,3 +38,15 @@ RED  the page hears Ctrl-C twice | tests/web/test_demo.py::test_the_window_for_t
 RED  the demo's open question isn't where Claude looks | tests/web/test_demo.py::test_one_thing_is_open_and_claude_is_told_which
 RED  a small thing in the demo is left open | tests/web/test_demo.py::test_one_thing_is_open_and_claude_is_told_which
 RED  a decision is too long to be given whole | tests/web/test_demo.py::test_one_thing_is_open_and_claude_is_told_which
+
+Finished parts checked together:
+
+RED  parts are checked one by one | tests/web/test_followed.py::test_parts_that_finish_together_are_checked_together
+RED  the checks share one meter | tests/web/test_followed.py::test_parts_that_finish_together_are_checked_together
+RED  what's only held back counts as spent | tests/web/test_followed.py::test_what_another_check_holds_back_isnt_spent
+RED  a refused check isn't asked again | tests/web/test_followed.py::test_what_another_check_holds_back_isnt_spent
+RED  an event turn runs beside a check | tests/web/test_orchestrator.py::test_no_event_turn_runs_beside_a_check_and_his_message_waits_for_none
+RED  his message waits for the checks | tests/web/test_orchestrator.py::test_no_event_turn_runs_beside_a_check_and_his_message_waits_for_none
+RED  a late check goes before what waits | tests/web/test_orchestrator.py::test_no_event_turn_runs_beside_a_check_and_his_message_waits_for_none
+RED  the longer check has others beside it | tests/web/test_followed.py::test_the_second_check_has_its_own_time_and_lets_others_go_first
+RED  the budget is never used up | tests/web/test_followed.py::test_with_no_budget_left_it_says_so_and_calls_nobody

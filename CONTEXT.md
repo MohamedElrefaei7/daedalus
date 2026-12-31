@@ -1566,8 +1566,15 @@ Daedalus could only check Python. Mohamed hasn't chosen how his page is built, s
 - **Where the time went:** Claude asked five questions and wrote the plan three times. Each time it was sent back cost about 100 s, half for the orchestrator's look and half for writing it again.
 - **Why: the demo's own notes.** They were meant to leave him one choice and left six. The one real question was in a note Claude wasn't given, so the orchestrator answered it from a decision that doesn't settle it, and then sent the plan back for that.
 - **Now** the small things (a button's words, a list's heading, what shows after a press, how many are kept) are settled by the demo's decisions, and the open question is said in one of them, because Claude always gets those. ★ How long it takes now isn't known until the next real run.
-- **Seen, not changed:** when parts are done at the same moment, the orchestrator checks them against the decisions one after another. Here the last part waited a minute for that.
+- **Seen:** when parts are done at the same moment, the orchestrator checks them against the decisions one after another. Here the last part waited a minute for that. Changed next, on his word.
 - 3 guards broken, each red (the same file).
+
+### 2026-12-30 — Parts that finish together are checked together
+
+- **The orchestrator checks several finished parts at once** (`Lane.check`). Before, each waited for the one ahead, and so did the parts that build on them. In his rehearsal that was a minute for three parts, where the longest check took 27 s.
+- **Only these checks:** they have no tools and change nothing. ★ Turns in which it acts are still one at a time and never beside a check. One that waits goes before any check that hasn't started, so an agent's question isn't held up by a row of them. Mohamed's message waits for no check any more.
+- ★ **What a check only holds back isn't spent.** Each call reserves the most it could cost, so two at once could make the budget look used up for the rest of the plan. One that's refused is asked again with nothing beside it, and only that answer counts.
+- 9 guards broken, each red (the same file).
 
 ## Key decisions
 

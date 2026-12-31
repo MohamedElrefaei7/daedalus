@@ -89,9 +89,11 @@ class ByTask(FakeDeepSeek):
             return answered
         body = json.loads(request.content)
         if "tools" not in body and str(body["messages"][0]["content"]).startswith("You check whether a finished change"):
-            self.judged.append(body["messages"][1]["content"])
-            self.judge_limits.append(body["max_tokens"])
-            r = self.judge(self.judged[-1]) if self.judge is not None else '{"decisions": []}'
+            said = body["messages"][1]["content"]
+            with self.lock:  # several are checked at once
+                self.judged.append(said)
+                self.judge_limits.append(body["max_tokens"])
+            r = self.judge(said) if self.judge is not None else '{"decisions": []}'
             return r if isinstance(r, httpx2.Response) else _stream(r if isinstance(r, list) else reply_chunks(r))
         if "tools" not in body and str(body["messages"][0]["content"]).startswith("Mohamed directs a project and doesn't write code. He has to choose"):
             self.heard.append(body["messages"][1]["content"])

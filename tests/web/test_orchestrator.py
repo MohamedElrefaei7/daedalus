@@ -226,6 +226,44 @@ def test_his_message_goes_before_any_event_turn_that_hasnt_started(two) -> None:
     assert order == ["event 1", "Mohamed", "event 2"], "an event turn ran before Mohamed's message"
 
 
+def test_no_event_turn_runs_beside_a_check_and_his_message_waits_for_none() -> None:
+    """★ The checks only read. An event turn acts, and its budget is the checks' too; and a row of checks holds up no agent's question."""
+    lane, order = orchestrator.Lane(), []
+    checking, let_go = threading.Barrier(3), threading.Event()
+
+    def check(name, first=False):
+        with lane.check():
+            order.append(name)
+            if first:
+                checking.wait(10)  # two of them at once
+                let_go.wait(10)
+                order.append(f"{name} ended")
+
+    def turn(name, his):
+        with lane.turn(mohamed=his):
+            order.append(name)
+
+    def start(fn, *args):
+        t = threading.Thread(target=fn, args=args)
+        t.start()
+        return t
+
+    ts = [start(check, "a", True), start(check, "b", True)]
+    checking.wait(10)
+    ts.append(start(turn, "event", False))
+    time.sleep(0.1)
+    ts.append(start(check, "late"))
+    time.sleep(0.3)
+    assert len(order) == 2, f"something started beside the checks, or before what waited: {order}"
+    lane.expect()
+    start(turn, "Mohamed", True).join(10)
+    assert order[2:] == ["Mohamed"], "his message waited for a check"
+    let_go.set()
+    for t in ts:
+        t.join(10)
+    assert {*order[3:5]} == {"a ended", "b ended"} and order[5:] == ["event", "late"]
+
+
 def test_one_event_turn_at_a_time(two) -> None:  # noqa: F811
     """Break 5 target: events from many threads, and never two calls at once."""
     srv, fake = several(two, {})

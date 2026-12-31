@@ -172,15 +172,21 @@ def plan_view(session: Any, run: planruns.PlanRun) -> plans.PlanView:
     return plans.view((session.active_vault / rel).read_text("utf-8"), rel)
 
 
-# One turn at a time, Mohamed's first -----------------------------------------------------------------------------
+# One turn at a time, Mohamed's first; checks beside each other ------------------------------------------------------
 
 class Lane:
-    """★ Mohamed's messages go before any event turn that hasn't started, from the moment one arrives (``expect``)."""
+    """★ Mohamed's messages go before any event turn that hasn't started, from the moment one arrives (``expect``).
+
+    A check of finished work (``check``) has no tools and changes nothing, so several run at once. ★ An event turn still never runs
+    beside one: both spend the plan's one budget for the orchestrator, and what a check only holds back would look spent. Mohamed's
+    message waits for no check."""
 
     def __init__(self) -> None:
         self.cond = threading.Condition()
         self.active = False
         self.expected = 0
+        self.checks = 0  # running now
+        self.queued = 0  # event turns that wait for their turn
 
     def expect(self) -> None:
         with self.cond:
@@ -195,8 +201,12 @@ class Lane:
     def turn(self, *, mohamed: bool) -> Iterator[None]:
         """Mohamed's turn was ``expect``ed when his message arrived."""
         with self.cond:
-            while self.active or (not mohamed and self.expected):
-                self.cond.wait(0.2)
+            self.queued += not mohamed
+            try:
+                while self.active or (not mohamed and (self.expected or self.checks)):
+                    self.cond.wait(0.2)
+            finally:
+                self.queued -= not mohamed
             self.active = True
         try:
             yield
@@ -205,6 +215,20 @@ class Lane:
                 self.active = False
                 if mohamed:
                     self.expected -= 1
+                self.cond.notify_all()
+
+    @contextmanager
+    def check(self) -> Iterator[None]:
+        """★ One that hasn't started lets everything that waits go first, so a row of checks never holds up an agent's question."""
+        with self.cond:
+            while self.active or self.expected or self.queued:
+                self.cond.wait(0.2)
+            self.checks += 1
+        try:
+            yield
+        finally:
+            with self.cond:
+                self.checks -= 1
                 self.cond.notify_all()
 
 
@@ -422,8 +446,9 @@ class Orchestrator:
     def judge(self, run_id: str, task: str, system: str, user: str) -> str:
         """Does a finished change follow what was decided (commit 22a)? One call with no tools, on the orchestrator's own budget for the
         plan. ★ It only says what it thinks: it can't act, and what it says changes no check. A reply that was cut off is no answer:
-        it's asked once more, with more room. Each call waits its turn like any event turn and has its own time, so between the two
-        Mohamed's messages and the agents' questions go first."""
+        it's asked once more, with more room. Several parts that finish together are checked together (``Lane.check``). ★ The second,
+        longer call has a turn of its own, with nothing beside it that holds back part of the budget it needs. Each call has its own
+        time, and lets Mohamed's messages and the agents' questions go first."""
         for room in (None, more_room(self.app.cfg)):
             reply = self._judge(run_id, task, system, user, room)
             if not reply.cut_off:
@@ -445,12 +470,27 @@ class Orchestrator:
         return ""
 
     def _judge(self, run_id: str, task: str, system: str, user: str, room: int | None, done: str = "") -> Reply:
+        if room is None:
+            try:
+                with self.lane.check():
+                    return self._judge_now(run_id, task, system, user, None, done)
+            except CapExceeded:
+                pass  # ★ perhaps only for what the checks beside it hold back: asked again alone, and only that answer counts
+        with self.lane.turn(mohamed=False):
+            try:
+                return self._judge_now(run_id, task, system, user, room, done)
+            except CapExceeded as e:
+                if e.cap == "goal":
+                    self.spent.add(run_id)
+                raise followed.NotChecked(describe.ORCHESTRATOR_OUT_JUDGE if e.cap == "goal" else str(e)) from None
+
+    def _judge_now(self, run_id: str, task: str, system: str, user: str, room: int | None, done: str) -> Reply:
         if run_id in self.spent:
             raise followed.NotChecked(describe.ORCHESTRATOR_OUT_JUDGE)
         app = self.app
-        with self.lane.turn(mohamed=False), activity.acting(ORCHESTRATOR, app.session), \
-                activity.action(app.session, "event_turn") as span:
-            view = _Timed(app.ui.stream("orchestrator"), self.stopped, time.monotonic() + TURN_S)
+        with activity.acting(ORCHESTRATOR, app.session), activity.action(app.session, "event_turn") as span:
+            # ★ a stream of its own, or the page's meter would count one of the calls beside each other and not the rest
+            view = _Timed(app.ui.stream(f"orchestrator {task}".strip()), self.stopped, time.monotonic() + TURN_S)
             try:
                 view.call_start()
                 reply, reading = metered_call(app.ds, app.agent.meter, app.cfg, app.session_id,
@@ -462,10 +502,6 @@ class Orchestrator:
                 if not reply.cut_off:
                     span.say("agent", done or describe.judged_turn(task))
                 return reply
-            except CapExceeded as e:
-                if e.cap == "goal":
-                    self.spent.add(run_id)
-                raise followed.NotChecked(describe.ORCHESTRATOR_OUT_JUDGE if e.cap == "goal" else str(e)) from None
             except (KeyboardInterrupt, Interrupted) as e:
                 if self.stopped() and not isinstance(getattr(e, "cause", e), _TooLong):
                     raise KeyboardInterrupt from None
