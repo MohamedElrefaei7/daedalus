@@ -1560,6 +1560,15 @@ Daedalus could only check Python. Mohamed hasn't chosen how his page is built, s
 - **Ctrl-C ends the page quietly.** It printed a long error with his folders in it.
 - 15 guards broken, each red (the same file).
 
+### 2026-12-30 — The first rehearsal, and why planning took so long
+
+- **What it took:** 6 min 43 s to plan and 4 min 8 s to build, for $0.10. Everything it built went in, with no failure. He found the wait before there was a plan far too long.
+- **Where the time went:** Claude asked five questions and wrote the plan three times. Each time it was sent back cost about 100 s, half for the orchestrator's look and half for writing it again.
+- **Why: the demo's own notes.** They were meant to leave him one choice and left six. The one real question was in a note Claude wasn't given, so the orchestrator answered it from a decision that doesn't settle it, and then sent the plan back for that.
+- **Now** the small things (a button's words, a list's heading, what shows after a press, how many are kept) are settled by the demo's decisions, and the open question is said in one of them, because Claude always gets those. ★ How long it takes now isn't known until the next real run.
+- **Seen, not changed:** when parts are done at the same moment, the orchestrator checks them against the decisions one after another. Here the last part waited a minute for that.
+- 3 guards broken, each red (the same file).
+
 ## Key decisions
 
 - ★ **What a person using the project would notice is his to decide, and nothing is chosen for him in advance** (commit 26c). A quote shows where a line comes from; without one it's a choice, never a refusal that hides it.

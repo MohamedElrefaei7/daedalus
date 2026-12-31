@@ -17,7 +17,7 @@ It should start on any computer with Python, with nothing to install.
 
 ## Decision
 
-The app uses no packages. pytest is for the tests alone.
+The app uses no packages. pytest is for the tests alone, and a test calls `answer` in `planner/web/app.py` for anything the page is asked or sent. No test starts a server.
 
 ## Consequences
 

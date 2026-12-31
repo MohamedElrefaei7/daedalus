@@ -35,3 +35,6 @@ RED  what's beside the environment can be listed | tests/sandbox/test_live.py::t
 RED  made-up activity in the demo | tests/web/test_demo.py::test_it_starts_from_the_same_point_each_time_and_holds_no_activity
 RED  Ctrl-C prints a traceback | tests/web/test_demo.py::test_the_window_for_the_recording_shows_only_the_demo
 RED  the page hears Ctrl-C twice | tests/web/test_demo.py::test_the_window_for_the_recording_shows_only_the_demo
+RED  the demo's open question isn't where Claude looks | tests/web/test_demo.py::test_one_thing_is_open_and_claude_is_told_which
+RED  a small thing in the demo is left open | tests/web/test_demo.py::test_one_thing_is_open_and_claude_is_told_which
+RED  a decision is too long to be given whole | tests/web/test_demo.py::test_one_thing_is_open_and_claude_is_told_which

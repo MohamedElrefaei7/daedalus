@@ -17,8 +17,8 @@ Nobody wants to think of a name.
 
 ## Decision
 
-A rider never types a name. Something of theirs is called after where it starts, where it ends and when it leaves, such as Harbour to University, 09:00.
+A rider never types a name. Something of theirs is called after where it starts, where it ends and when it leaves, such as Harbour to University, 09:00. Keeping one that's there already changes nothing, not even its place in a list.
 
 ## Consequences
 
-Two of the same trip have the same name, and keeping one that's there already changes nothing.
+Two of the same trip have the same name, so one of them is enough.

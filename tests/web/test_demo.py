@@ -191,6 +191,19 @@ def test_the_window_for_the_recording_shows_only_the_demo(home, tmp_path) -> Non
     assert not profile.exists() and not (Path(env["DAEDALUS_HOME"]) / ".local/state/daedalus/ui.url").exists()
 
 
+def test_one_thing_is_open_and_claude_is_told_which(home) -> None:
+    """★ In the first rehearsal six were, and the note that named the real one wasn't given to Claude: five questions, three plans, and
+    eight minutes before there was one to approve. The decisions are what it always gets, each up to a limit."""
+    _, env = home
+    run(env, "scripts/demo")
+    told = run(env, sys.executable, "-c", "from daedalus.app import briefing; from daedalus.core.state import load_session as s; print(briefing.decided(s()))")
+    assert told.count("still open") == 1 and "the trip as it was, or the next one that goes from there" in told
+    for settled in ('a verb and "this trip"', "leads to the first page, and no message", "two words for what's in it", "pushes out the oldest, and nothing is removed by hand",
+                    "Keeping one that's there already changes nothing", "No test starts a server"):
+        assert settled in told, settled
+    assert "…" not in told and "more: list_decisions" not in told, "★ whole, or it isn't told"
+
+
 @pytest.mark.sandbox
 def test_a_trip_can_be_saved_and_opened_from_the_request_to_try_it(home, tmp_path) -> None:
     """★ The whole recording, once, before he spends anything on it."""
